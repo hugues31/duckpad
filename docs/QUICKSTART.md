@@ -11,6 +11,9 @@ Prefer to explore an existing pipeline? Open the [Northstar tour](EXAMPLE.md).
 Already have an account on a team instance? Sign in at its address and skip to
 step 2: any account can create its own project.
 
+With Docker, follow [Run with Docker](INSTALLATION.md#run-with-docker) and open
+the setup link from the container logs. Continue to step 2 after signing in.
+
 With **Python 3.11+** and **Git** installed, run:
 
 ```sh

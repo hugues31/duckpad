@@ -59,6 +59,19 @@ jobs:
           uv pip install --python /tmp/duckpad-smoke/bin/python dist/*.whl
           uv run python scripts/smoke_wheel.py --python /tmp/duckpad-smoke/bin/python
 
+      - if: matrix.python == '3.12'
+        uses: actions/upload-artifact@v7
+        with:
+          name: container-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+  containers:
+    needs: python
+    uses: ./.github/workflows/container.yml
+    with:
+      artifact: container-wheel
+
   typing-policy:
     name: Python typing exceptions may only shrink
     runs-on: ubuntu-latest
