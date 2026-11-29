@@ -8,6 +8,7 @@ from ..auth import Auth
 from ..jobs import Jobs
 from ..monitoring import Monitoring
 from ..notifications import Notifications
+from ..oauth import OAuth
 from ..oidc import OIDC
 from ..scenarios import Scenarios
 from ..services import Services
@@ -18,6 +19,7 @@ class Context:
     services: Services
     auth: Auth
     oidc: OIDC
+    oauth: OAuth
     jobs: Jobs
     scenarios: Scenarios
     notifications: Notifications

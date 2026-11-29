@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, automation
 from .agent_api import AgentAPI
-from .api import account, admin, git, http, jobs, projects, results, scenarios, session, worktrees
+from .api import account, admin, git, http, jobs, oauth, projects, results, scenarios, session, worktrees
 from .api.context import Context
 from .api.security import authorize_unknown_route
 from .assistant.api import router as assistant_router
@@ -21,6 +21,7 @@ from .auth import Auth
 from .jobs import Jobs
 from .monitoring import Monitoring
 from .notifications import Notifications
+from .oauth import OAuth
 from .oidc import OIDC
 from .scenarios import Scenarios
 from .services import Services
@@ -40,6 +41,7 @@ def create_app(
         services=services,
         auth=auth,
         oidc=OIDC(services.store, auth),
+        oauth=OAuth(services.store, auth),
         jobs=jobs_service,
         scenarios=Scenarios(services, jobs_service, notifications),
         notifications=notifications,
@@ -71,6 +73,7 @@ def create_app(
     app.state.services = services
     app.state.auth = auth
     app.state.oidc = ctx.oidc
+    app.state.oauth = ctx.oauth
     app.state.access = ctx.access
     app.state.assistant = ctx.assistant
     app.state.jobs = ctx.jobs
@@ -80,7 +83,7 @@ def create_app(
     app.include_router(app.state.agent_api.router())
     app.include_router(assistant_router(ctx.assistant))
     app.include_router(automation.router(ctx.jobs, ctx.scenarios, ctx.access))
-    for module in (session, account, admin, projects, worktrees, git, jobs, scenarios, results):
+    for module in (session, account, admin, oauth, projects, worktrees, git, jobs, scenarios, results):
         # Keep the internal route inventory flat for access audits and application tooling.
         app.router.routes.extend(module.router(ctx).routes)
 
@@ -96,6 +99,9 @@ def create_app(
     def frontend(path: str, request: Request) -> Response:
         if path == "api" or path.startswith("api/"):
             authorize_unknown_route(request)
+            raise Problem("Not found", 404)
+        if path.startswith(".well-known/"):
+            # Discovery clients probe several documents; only those Duckpad serves answer 200.
             raise Problem("Not found", 404)
         if (STATIC / "index.html").exists():
             return FileResponse(STATIC / "index.html")
