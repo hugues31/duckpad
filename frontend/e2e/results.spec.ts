@@ -279,6 +279,32 @@ test("a sample filters, sorts and limits displayed rows without changing the res
   await expect(panel.locator(".preview-footer")).toContainText("1–100 / 107");
 });
 
+test("SQL copied from an input sample runs in the inspected node", async ({
+  page,
+}) => {
+  const { id, endpoint } = await createFilterProject(page);
+  expect((await runProject(page, id)).status).toBe("success");
+  await page.goto(`/worktrees/${id}/flow?node=output`);
+  const panel = page.getByRole("region", { name: "Results", exact: true });
+  await panel
+    .getByLabel("Output", { exact: true })
+    .selectOption("input:source");
+  await panel.getByRole("button", { name: /^Sample:/ }).click();
+  const sample = page.getByRole("dialog", { name: "Sample", exact: true });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await sample.getByRole("button", { name: "Copy SQL", exact: true }).click();
+  await expect(sample.getByText("SQL copied", { exact: true })).toBeVisible();
+  const sql = await page.evaluate(() => navigator.clipboard.readText());
+  const preview = await page.request.post(`${endpoint}/draft-preview/output`, {
+    data: {
+      environment: "dev",
+      code: `-- @input source\n-- @output result\n${sql}`,
+    },
+  });
+  expect(preview.ok(), await preview.text()).toBe(true);
+  expect((await preview.json()).outputs[0].rows).toEqual([[1, "input"]]);
+});
+
 test("a rerun that shrinks the result returns to a page that exists", async ({
   page,
 }) => {
