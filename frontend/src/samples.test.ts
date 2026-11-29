@@ -124,8 +124,24 @@ describe("samples", () => {
         rows: 5,
         order: [["amount", "asc"]],
       }),
-    ).toContain(") ORDER BY amount ASC;");
+    ).toBe(
+      "SELECT * FROM {{ result }}\nUSING SAMPLE reservoir(5 ROWS) REPEATABLE (0)\nORDER BY amount ASC;",
+    );
     expect(quoteIdentifier('a"b')).toBe('"a""b"');
+  });
+
+  it("samples matching rows before sorting the draw in copied SQL", () => {
+    expect(
+      sampleSql("orders", {
+        method: "random",
+        rows: 5,
+        seed: 7,
+        filter: "amount < 10",
+        order: [["amount", "desc"]],
+      }),
+    ).toBe(
+      "SELECT * FROM (\n  SELECT * FROM {{ orders }}\n  WHERE amount < 10\n)\nUSING SAMPLE reservoir(5 ROWS) REPEATABLE (7)\nORDER BY amount DESC;",
+    );
   });
 
   it("quotes names that are not plain identifiers or are SQL keywords", () => {
