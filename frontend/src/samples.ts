@@ -79,30 +79,27 @@ export const usesVariables = (filter: string) => VARIABLE.test(filter);
  * rather than internal table names.
  */
 export function sampleSql(port: string, sample: Sample) {
-  const lines = [`SELECT * FROM {{ ${port} }}`];
+  const random = sample.method === "random" && !!sample.rows;
+  const select = [`SELECT * FROM {{ ${port} }}`];
   const filter = sample.filter?.trim();
-  if (filter) lines.push(`WHERE ${filter}`);
+  if (filter) select.push(`WHERE ${filter}`);
+  // DuckDB samples the FROM relation before applying WHERE in the same SELECT.
+  const lines =
+    random && filter
+      ? ["SELECT * FROM (", ...select.map((line) => `  ${line}`), ")"]
+      : select;
+  if (random)
+    lines.push(
+      `USING SAMPLE reservoir(${sample.rows} ROWS) REPEATABLE (${sample.seed ?? 0})`,
+    );
   const order = (sample.order || [])
     .map(
       ([column, direction]) =>
         `${quoteIdentifier(column)} ${direction.toUpperCase()}`,
     )
     .join(", ");
-  if (sample.rows && sample.method === "random") {
-    if (order) {
-      lines.unshift("SELECT * FROM (");
-      lines.push(
-        `USING SAMPLE reservoir(${sample.rows} ROWS) REPEATABLE (${sample.seed ?? 0})`,
-        `) ORDER BY ${order}`,
-      );
-    } else
-      lines.push(
-        `USING SAMPLE reservoir(${sample.rows} ROWS) REPEATABLE (${sample.seed ?? 0})`,
-      );
-  } else {
-    if (order) lines.push(`ORDER BY ${order}`);
-    if (sample.rows) lines.push(`LIMIT ${sample.rows}`);
-  }
+  if (order) lines.push(`ORDER BY ${order}`);
+  if (sample.rows && !random) lines.push(`LIMIT ${sample.rows}`);
   return lines.join("\n") + ";";
 }
 

@@ -165,7 +165,7 @@ for (const width of [820, 390]) {
 test("a sample filters, sorts and limits displayed rows without changing the result", async ({
   page,
 }) => {
-  const { panel } = await openPaidOrders(page);
+  const { panel, worktree } = await openPaidOrders(page);
   await expect(panel.locator(".preview-footer")).toContainText("1–100 / 107");
   await panel.getByRole("button", { name: /^Sample: all rows/ }).click();
   const popover = page.getByRole("dialog", { name: "Sample", exact: true });
@@ -236,11 +236,32 @@ test("a sample filters, sorts and limits displayed rows without changing the res
   await popover.getByRole("button", { name: "Random", exact: true }).click();
   await popover.getByLabel("Number of rows", { exact: true }).fill("5");
   await popover.getByLabel("Seed", { exact: true }).fill("42");
+  await popover.getByLabel("Filter", { exact: true }).fill("amount > 450");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await popover.getByRole("button", { name: "Copy SQL", exact: true }).click();
+  await expect(popover.getByText("SQL copied", { exact: true })).toBeVisible();
+  const sql = await page.evaluate(() => navigator.clipboard.readText());
   await popover.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(
     panel.getByRole("button", { name: /^Sample: 5 random rows/ }),
   ).toBeVisible();
   await expect(panel.locator(".preview-footer")).toContainText("1–5 / 5");
+  // Reuse the copied query on the same input and compare its sorted values with the grid.
+  const copied = await page.request.post(
+    `/api/worktrees/${worktree}/draft-preview/net`,
+    {
+      data: {
+        environment: "dev",
+        code: `-- @input orders\n-- @input fees\n-- @output result\n${sql}`,
+      },
+    },
+  );
+  expect(copied.ok()).toBe(true);
+  const [output] = (await copied.json()).outputs;
+  expect(output.count).toBe(5);
+  await expect(amounts).toHaveText(
+    output.rows.map((row: unknown[]) => String(row[3])),
+  );
   const random = await panel.locator(".data-table tbody").textContent();
   await page.reload();
   await expect(panel.locator(".preview-footer")).toContainText("1–5 / 5");
