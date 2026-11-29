@@ -526,6 +526,38 @@ test("the log keeps the export execution and download alongside its input data",
   ).toBeEnabled();
 });
 
+test("SQL copied from an input sample runs against that input on the inspected node", async ({
+  page,
+}) => {
+  const { id, endpoint } = await createFilterProject(page);
+  await runProject(page, id);
+  await page.goto(`/worktrees/${id}/flow?node=output`);
+  const panel = page.getByRole("region", { name: "Results", exact: true });
+  await panel
+    .getByLabel("Output", { exact: true })
+    .selectOption("input:source");
+  await panel.getByRole("button", { name: /^Sample:/ }).click();
+  const sample = page.getByRole("dialog", { name: "Sample", exact: true });
+  await sample
+    .getByLabel("Filter", { exact: true })
+    .fill("input_only = 'input'");
+  await expect(sample.getByRole("status")).toHaveText("1 matching rows");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await sample.getByRole("button", { name: "Copy SQL", exact: true }).click();
+  await expect(sample.getByText("SQL copied", { exact: true })).toBeVisible();
+  const sql = await page.evaluate(() => navigator.clipboard.readText());
+  expect(sql).toContain("FROM {{ source }}");
+  const preview = await page.request.post(`${endpoint}/draft-preview/output`, {
+    data: {
+      environment: "dev",
+      code: `-- @input source\n-- @output result\n${sql}`,
+    },
+  });
+  expect(preview.ok()).toBe(true);
+  const [output] = (await preview.json()).outputs;
+  expect(output.rows).toEqual([[1, "input"]]);
+});
+
 test("failing rows drop an incompatible input sample before returning to output rows", async ({
   page,
 }) => {
