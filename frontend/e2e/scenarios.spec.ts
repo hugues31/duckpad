@@ -80,41 +80,68 @@ test("an admin chains Jobs in a scenario, runs it with a launch value and reads 
   await form.getByRole("checkbox", { name: /batch_size/ }).check();
   await form.getByRole("button", { name: "Add schedule", exact: true }).click();
   const schedule = form.getByRole("group", { name: "Schedule 1" });
-  await expect(schedule.getByLabel("Frequency of schedule 1")).toHaveValue(
-    "daily",
-  );
-  await schedule.getByLabel("Frequency of schedule 1").selectOption("weekly");
-  // Weekdays are chosen first; dropping Friday leaves Monday to Thursday.
-  await schedule.getByRole("button", { name: "Friday", exact: true }).click();
-  await schedule.getByLabel("Time of schedule 1").fill("02:30");
+  const title = schedule.locator(".schedule-title strong");
+  await expect(title).toHaveText("Every day at 2:00 AM");
   await schedule.getByLabel("Time zone", { exact: true }).selectOption("UTC");
-  await expect(schedule.locator(".schedule-summary")).toHaveText(
-    "Mon, Tue, Wed, and Thu at 2:30 AM · cron 30 2 * * 1-4",
+  await schedule
+    .getByRole("button", { name: "Every 15 minutes", exact: true })
+    .click();
+  await expect(title).toHaveText("Every 15 minutes");
+  // Then only during office hours on weekdays, field by field.
+  await schedule
+    .getByRole("radiogroup", { name: "Hour" })
+    .getByRole("radio", { name: "Range" })
+    .check();
+  await schedule.getByLabel("Hour range start").selectOption("8");
+  await schedule.getByLabel("Hour range end").selectOption("18");
+  await schedule
+    .getByRole("radiogroup", { name: "Day of the week" })
+    .getByRole("radio", { name: "Specific" })
+    .check();
+  for (const day of ["Tuesday", "Wednesday", "Thursday", "Friday"])
+    await schedule
+      .getByRole("button", { name: `Day of the week ${day}`, exact: true })
+      .click();
+  await expect(title).toHaveText(
+    "Every 15 minutes, between 8:00 AM and 6:59 PM, Monday through Friday",
   );
-  await expect(schedule.getByText(/^Next:/)).toBeVisible();
-  // A cron expression stays available, with its errors explained.
-  await schedule.getByLabel("Frequency of schedule 1").selectOption("custom");
   const cron = schedule.getByLabel("Cron expression 1");
-  await expect(cron).toHaveValue("30 2 * * 1-4");
+  await expect(cron).toHaveValue("*/15 8-18 * * 1-5");
+  await expect(
+    schedule.getByRole("button", { name: "Every 15 min, weekdays 8 AM–7 PM" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(schedule.getByText(/^Next:/)).toBeVisible();
+  // A typed expression updates the fields, and its errors are explained.
   await cron.fill("30 25 * * *");
   await expect(
     schedule.getByText("The hour field accepts 0 to 23"),
   ).toBeVisible();
-  await cron.fill("30 2 * * 1-5");
-  await expect(schedule.locator(".schedule-summary")).toHaveText(
-    "Monday to Friday at 2:30 AM",
-  );
-  await schedule.getByLabel("Frequency of schedule 1").selectOption("weekly");
+  await expect(title).toHaveText("Invalid cron expression");
+  await cron.fill("0 9 1,15 * *");
+  await expect(title).toHaveText("At 9:00 AM, on day 1 and 15 of the month");
   await expect(
-    schedule.getByRole("button", { name: "Friday", exact: true }),
+    schedule.getByRole("button", { name: "Day of the month 15", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    schedule
+      .getByRole("radiogroup", { name: "Day of the week" })
+      .getByRole("radio", { name: "Every" }),
+  ).toBeChecked();
+  await schedule
+    .getByRole("button", { name: "Every 15 min, weekdays 8 AM–7 PM" })
+    .click();
+  await expect(cron).toHaveValue("*/15 8-18 * * 1-5");
   await form.getByLabel("Accept webhook deliveries").check();
   await form.getByRole("button", { name: "Create", exact: true }).click();
   await expect(form).toHaveCount(0);
   const details = page.getByRole("region", { name: `Nightly ${suffix}` });
   await expect(details.getByText("Load orders")).toBeVisible();
   await expect(details.getByText("If previous steps succeeded")).toBeVisible();
-  await expect(details.getByText(/Monday to Friday at 2:30 AM/)).toBeVisible();
+  await expect(
+    details.getByText(
+      /Every 15 minutes, between 8:00 AM and 6:59 PM, Monday through Friday/,
+    ),
+  ).toBeVisible();
 
   await details
     .getByRole("button", { name: "Run scenario", exact: true })

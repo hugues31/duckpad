@@ -181,7 +181,11 @@ function ProjectJobs({ project }: { project: Project }) {
                         ...(item.webhook ? [t(triggerKeys.webhook)] : []),
                       ].join(" · ") || t(triggerKeys.manual)}
                     </td>
-                    <td>{next ? zonedTime(next.next!, next.timezone) : "—"}</td>
+                    <td>
+                      {next
+                        ? zonedTime(next.next!, next.timezone, language)
+                        : "—"}
+                    </td>
                     <td>
                       {item.last_run
                         ? new Date(item.last_run.started).toLocaleString()

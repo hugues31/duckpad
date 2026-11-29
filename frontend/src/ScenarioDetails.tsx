@@ -216,7 +216,7 @@ export function ScenarioDetails({
                   <span className="muted">
                     {" · "}
                     {t("nextOccurrence")}{" "}
-                    {zonedTime(schedule.next, schedule.timezone)}
+                    {zonedTime(schedule.next, schedule.timezone, language)}
                   </span>
                 )}
               </li>

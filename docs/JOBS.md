@@ -89,22 +89,31 @@ be deleted until it is removed from that scenario.
 
 ### Schedules
 
-Each schedule runs in an IANA time zone. Choose its frequency: **Every few
-minutes** (every 5, 10, 15, 20 or 30 minutes), **Every hour** at a minute,
-**Every day** at a time, **On chosen days of the week**, with a toggle per day,
-or **Every month** on a day. The form describes the schedule in words, such as
-*Monday to Friday at 2:30 AM*, with its cron expression and next three
-occurrences. The scenario details and list show the same description.
+Each schedule runs in an IANA time zone and is a cron expression, which you can
+build without writing it:
 
-**Custom (cron expression)** accepts any cron expression, for example
-`0 9 * 1-3 *` for 09:00 every day of the first quarter. Its five fields are the
-minute, hour, day of month, month and day of week (0 or 7 is Sunday). Fields
-accept `*`, values, ranges, lists, steps such as `*/15`, and English month and
-day abbreviations; `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` are
-also accepted. When both day fields are restricted, a day matching either one
-matches, as in standard cron. While you type, the form shows the next three
-occurrences or explains the error. Choosing a frequency again keeps the time and
-days of an expression the visual controls can show.
+- **Quick choices** set common schedules in one click: every 15 minutes, every
+  hour, every day, weekdays, every 15 minutes during office hours on weekdays,
+  Mondays, or the first of the month.
+- **One row per field**: minute, hour, day of the month, month and day of the
+  week. Each row chooses **Every** value, an **Interval** (every 15 minutes, every
+  2 hours, every 3 months, optionally from a starting value), a **Range** (8:00 to
+  18:00, Monday to Friday) or **Specific** values picked on a grid. Combining rows
+  gives schedules such as every 15 minutes from 8:00 to 18:59 on weekdays, or
+  9:00 on the 1st and 15th of January, April, July and October.
+- The **cron expression** stays in sync with the rows: typing one updates them.
+
+The schedule is described in words as you edit, for example *Every 15 minutes,
+between 8:00 AM and 6:59 PM, Monday through Friday*, with its next three
+occurrences or the reason it is invalid. Scenario details, the scenario list and
+the run history show the same description.
+
+Expressions have five fields: minute, hour, day of month, month and day of week
+(0 or 7 is Sunday). Fields accept `*`, values, ranges, lists, steps such as
+`*/15` or `9-17/2`, and English month and day abbreviations; `@hourly`, `@daily`,
+`@weekly`, `@monthly` and `@yearly` are also accepted. When both day fields are
+restricted, a day matching either one matches, as in standard cron; the editor
+says so when you restrict both.
 
 - **Daylight-saving changes.** A time skipped when clocks move forward runs
   once, when the gap ends: on that day, 02:30 in Europe/Paris runs at 03:00. A

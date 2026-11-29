@@ -141,10 +141,14 @@ export function runSeconds(run: Pick<ScenarioRun, "started" | "finished">) {
 }
 
 /** An instant as wall-clock time in a schedule's time zone. */
-export function zonedTime(instant: string, timeZone: string) {
+export function zonedTime(
+  instant: string,
+  timeZone: string,
+  language?: string,
+) {
   const date = new Date(instant);
   try {
-    return date.toLocaleString(undefined, {
+    return date.toLocaleString(language, {
       timeZone,
       dateStyle: "medium",
       timeStyle: "short",

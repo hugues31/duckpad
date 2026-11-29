@@ -366,12 +366,6 @@
   gap: 8px;
   align-items: center;
 }
-.schedule-editor > small {
-  font-size: 11px;
-}
-.schedule-editor .schedule-error {
-  color: var(--danger);
-}
 .scenario-first {
   font-size: 11px;
 }
@@ -411,71 +405,199 @@
 }
 .schedule-editor {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 12px;
+  padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--surface);
 }
-.schedule-editor-head {
+.schedule-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(170px, 230px) auto;
+  gap: 10px;
+  align-items: start;
 }
-.schedule-editor-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 10px 18px;
-}
-.schedule-editor-fields:empty {
-  display: none;
-}
-.schedule-editor-fields .field {
-  margin: 0;
-}
-.schedule-editor-fields input[type="number"] {
-  width: 90px;
-}
-.schedule-editor-fields input[type="time"] {
-  width: 130px;
-}
-.schedule-editor-fields .schedule-cron {
-  flex: 1 1 240px;
-}
-.schedule-editor-fields .schedule-cron input {
-  font-family: var(--mono);
-  font-size: 12px;
-}
-.weekday-toggles {
-  display: flex;
-  flex-wrap: wrap;
+.schedule-title {
+  display: grid;
   gap: 4px;
+  min-width: 0;
 }
-.weekday-toggles button {
-  min-width: 46px;
-  min-height: 36px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--muted);
+.schedule-title strong {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.schedule-title small {
+  min-height: 1.4em;
   font-size: 11px;
-  font-weight: 600;
 }
-.weekday-toggles button[aria-pressed="true"] {
+.schedule-error {
+  color: var(--danger);
+}
+.schedule-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.schedule-presets > span {
+  margin-right: 4px;
+  font-size: 11px;
+}
+.chip-button {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 550;
+}
+.chip-button:hover {
+  background: var(--surface-alt);
+}
+.chip-button[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
 }
-.weekday-toggles button:disabled {
-  cursor: default;
+.schedule-fields {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }
-.schedule-summary {
+.schedule-field {
+  display: grid;
+  grid-template-columns: 140px auto minmax(0, 1fr);
+  gap: 8px 14px;
+  align-items: center;
+  padding: 9px 12px;
+}
+.schedule-field + .schedule-field {
+  border-top: 1px solid var(--border);
+}
+.schedule-field-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.schedule-field .segmented label {
+  position: relative;
+  padding: 5px 10px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.schedule-field .segmented label.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 4px #0000000a;
+}
+.schedule-field .segmented label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.schedule-field .segmented input {
+  position: absolute;
+  inset: 0;
   margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.schedule-field-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
   font-size: 12px;
 }
-.schedule-summary code {
+.schedule-field.mode-values .schedule-field-value {
+  grid-column: 2 / -1;
+}
+.schedule-field-value input[type="number"] {
+  width: 72px;
+}
+.schedule-field-value select {
+  width: auto;
+  min-width: 96px;
+}
+.schedule-hint {
+  flex-basis: 100%;
+}
+.value-grid {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+}
+.value-grid-minute {
+  grid-template-columns: repeat(15, minmax(0, 1fr));
+}
+.value-grid-minute.fives {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.value-grid-hour,
+.value-grid-month {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.value-grid-day {
+  grid-template-columns: repeat(16, minmax(0, 1fr));
+}
+.value-grid-weekday {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.value-grid button {
+  min-height: 28px;
+  padding: 4px 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
   font-size: 11px;
+}
+.value-grid button:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+.value-grid button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.schedule-note {
+  margin: 0;
+  font-size: 11px;
+}
+.schedule-cron {
+  margin: 0;
+}
+.schedule-cron input {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+@media (width <= 760px) {
+  .schedule-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .schedule-head select {
+    grid-row: 2;
+  }
+  .schedule-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .schedule-field.mode-values .schedule-field-value {
+    grid-column: auto;
+  }
+  .value-grid-minute,
+  .value-grid-minute.fives {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .value-grid-hour,
+  .value-grid-month {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .value-grid-day {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
 }
