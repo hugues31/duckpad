@@ -2,7 +2,8 @@ import { CalendarClock, Plus, Workflow } from "lucide-react";
 import { useState } from "react";
 import { useParams } from "react-router";
 import { api } from "../api";
-import { useT } from "../i18n";
+import { scheduleSummary } from "../cronSchedule";
+import { useLanguage, useT } from "../i18n";
 import { Job, active, version } from "../jobTypes";
 import { ConfirmModal } from "../modals";
 import { useShell, useWorkspace } from "../shell";
@@ -31,6 +32,7 @@ export default function JobsPage() {
 
 function ProjectJobs({ project }: { project: Project }) {
   const t = useT();
+  const language = useLanguage();
   const { refreshWorkspace } = useShell();
   const jobs = useApiResource<Job[]>(`/projects/${project.id}/jobs`, {
     interval: 2000,
@@ -166,7 +168,14 @@ function ProjectJobs({ project }: { project: Project }) {
                       {[
                         ...(item.schedules.length
                           ? [
-                              `${t(triggerKeys.schedule)} (${item.schedules.length})`,
+                              scheduleSummary(
+                                item.schedules[0].cron,
+                                t,
+                                language,
+                              ) +
+                                (item.schedules.length > 1
+                                  ? ` +${item.schedules.length - 1}`
+                                  : ""),
                             ]
                           : []),
                         ...(item.webhook ? [t(triggerKeys.webhook)] : []),

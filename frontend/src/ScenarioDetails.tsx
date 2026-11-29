@@ -3,7 +3,8 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api, errorDetail, send, withQuery } from "./api";
 import { RunDetails } from "./HistoryPanel";
-import { useT } from "./i18n";
+import { scheduleSummary } from "./cronSchedule";
+import { useLanguage, useT } from "./i18n";
 import { ConfirmModal, Modal, ModalForm } from "./modals";
 import { worktreeUrl } from "./navigation";
 import RunRequester from "./RunRequester";
@@ -45,6 +46,7 @@ export function ScenarioDetails({
   onDelete: () => void;
 }) {
   const t = useT();
+  const language = useLanguage();
   const action = useAsyncAction();
   const runs = useRunHistory<ScenarioRun>(
     withQuery(`/scenarios/${scenario.slug}/runs`, { limit: 20 }),
@@ -205,7 +207,11 @@ export function ScenarioDetails({
             <li>{t("scenarioManual")}</li>
             {scenario.schedules.map((schedule, index) => (
               <li key={index}>
-                <code>{schedule.cron}</code> · {schedule.timezone}
+                {scheduleSummary(schedule.cron, t, language)} ·{" "}
+                {schedule.timezone}{" "}
+                <span className="muted">
+                  (<code>{schedule.cron}</code>)
+                </span>
                 {scenario.enabled && schedule.next && (
                   <span className="muted">
                     {" · "}
@@ -399,6 +405,7 @@ function ScenarioRunRow({
   onOpenRun: (id: string) => void;
 }) {
   const t = useT();
+  const language = useLanguage();
   const [open, setOpen] = useState(false);
   const values = Object.entries(run.parameters || {});
   const source = run.trigger.source;
@@ -415,12 +422,9 @@ function ScenarioRunRow({
         </span>
         <span className="grow">
           {new Date(run.started).toLocaleString()} · {t(triggerKeys[source])}
-          {source === "schedule" && run.trigger.cron && (
-            <>
-              {" "}
-              <code>{run.trigger.cron}</code>
-            </>
-          )}
+          {source === "schedule" &&
+            run.trigger.cron &&
+            ` · ${scheduleSummary(run.trigger.cron, t, language)}`}
           {run.requester && source !== "schedule" && (
             <>
               {" · "}

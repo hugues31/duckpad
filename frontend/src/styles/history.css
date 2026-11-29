@@ -366,14 +366,10 @@
   gap: 8px;
   align-items: center;
 }
-.scenario-schedule {
-  display: grid;
-  gap: 4px;
-}
-.scenario-schedule small {
+.schedule-editor > small {
   font-size: 11px;
 }
-.scenario-schedule .schedule-error {
+.schedule-editor .schedule-error {
   color: var(--danger);
 }
 .scenario-first {
@@ -395,10 +391,6 @@
   width: auto;
   flex-shrink: 0;
 }
-.scenario-schedule input {
-  font-family: var(--mono);
-  font-size: 12px;
-}
 .notification-fields {
   display: grid;
   gap: 12px;
@@ -416,4 +408,74 @@
 }
 .notification-fields .destination-row {
   margin-bottom: 0;
+}
+.schedule-editor {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.schedule-editor-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.schedule-editor-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 18px;
+}
+.schedule-editor-fields:empty {
+  display: none;
+}
+.schedule-editor-fields .field {
+  margin: 0;
+}
+.schedule-editor-fields input[type="number"] {
+  width: 90px;
+}
+.schedule-editor-fields input[type="time"] {
+  width: 130px;
+}
+.schedule-editor-fields .schedule-cron {
+  flex: 1 1 240px;
+}
+.schedule-editor-fields .schedule-cron input {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.weekday-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.weekday-toggles button {
+  min-width: 46px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.weekday-toggles button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.weekday-toggles button:disabled {
+  cursor: default;
+}
+.schedule-summary {
+  margin: 0;
+  font-size: 12px;
+}
+.schedule-summary code {
+  font-size: 11px;
 }

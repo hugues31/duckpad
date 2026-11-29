@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, send, withQuery } from "./api";
+import { useState } from "react";
+import { api, send } from "./api";
 import { useT } from "./i18n";
 import { jobSlug } from "./jobs";
 import type { Job } from "./jobTypes";
@@ -13,41 +13,13 @@ import {
   type Scenario,
   type ScenarioSchedule,
   type StepCondition,
-  zonedTime,
 } from "./scenarioTypes";
+import { browserZone, ScheduleEditor } from "./ScheduleEditor";
 import Select from "./Select";
 import type { Project } from "./types";
-import { useApiResource, useResource } from "./useApiResource";
+import { useResource } from "./useApiResource";
 
 type Offered = Record<string, { type: string; description: string }>;
-
-const browserZone = () => {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-};
-
-const timeZones = (() => {
-  try {
-    return [
-      "UTC",
-      ...Intl.supportedValuesOf("timeZone").filter((zone) => zone !== "UTC"),
-    ];
-  } catch {
-    return ["UTC"];
-  }
-})();
-
-function useDebounced<T>(value: T, delay = 400) {
-  const [current, setCurrent] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setCurrent(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return current;
-}
 
 export function ScenarioForm({
   project,
@@ -324,7 +296,7 @@ export function ScenarioForm({
         <legend>{t("scenarioTriggers")}</legend>
         <p className="muted">{t("scenarioTriggersHint")}</p>
         {schedules.map((schedule, index) => (
-          <ScheduleRow
+          <ScheduleEditor
             key={index}
             index={index}
             schedule={schedule}
@@ -448,79 +420,5 @@ export function ScenarioForm({
         </button>
       </fieldset>
     </ModalForm>
-  );
-}
-
-function ScheduleRow({
-  index,
-  schedule,
-  onChange,
-  onRemove,
-}: {
-  index: number;
-  schedule: ScenarioSchedule;
-  onChange: (schedule: ScenarioSchedule) => void;
-  onRemove: () => void;
-}) {
-  const t = useT();
-  const cron = useDebounced(schedule.cron.trim());
-  const preview = useApiResource<{ next: string[] }>(
-    cron
-      ? withQuery("/schedule-preview", { cron, timezone: schedule.timezone })
-      : null,
-  );
-  const zones = timeZones.includes(schedule.timezone)
-    ? timeZones
-    : [schedule.timezone, ...timeZones];
-  return (
-    <div className="scenario-schedule">
-      <div className="scenario-row">
-        <input
-          aria-label={t("scheduleCron").replace("{index}", String(index + 1))}
-          aria-describedby={`schedule-preview-${index}`}
-          required
-          maxLength={200}
-          spellCheck={false}
-          value={schedule.cron}
-          onChange={(event) =>
-            onChange({ ...schedule, cron: event.target.value })
-          }
-        />
-        <Select
-          aria-label={t("scheduleTimeZone")}
-          value={schedule.timezone}
-          onChange={(event) =>
-            onChange({ ...schedule, timezone: event.target.value })
-          }
-        >
-          {zones.map((zone) => (
-            <option key={zone} value={zone}>
-              {zone}
-            </option>
-          ))}
-        </Select>
-        <button
-          type="button"
-          className="icon"
-          aria-label={t("removeSchedule")}
-          title={t("removeSchedule")}
-          onClick={onRemove}
-        >
-          <X size={14} />
-        </button>
-      </div>
-      <small
-        id={`schedule-preview-${index}`}
-        className={preview.error ? "schedule-error" : "muted"}
-      >
-        {preview.error
-          ? preview.error
-          : preview.data
-            ? `${t("nextOccurrences")} ${preview.data.next
-                .map((item) => zonedTime(item, schedule.timezone))
-                .join(" · ")}`
-            : t("scheduleSyntax")}
-      </small>
-    </div>
   );
 }

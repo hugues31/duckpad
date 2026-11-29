@@ -89,14 +89,22 @@ be deleted until it is removed from that scenario.
 
 ### Schedules
 
-A schedule is a cron expression evaluated in an IANA time zone, for example
-`30 2 * * 1-5` in `Europe/Paris` for 02:30 on weekdays. Its five fields are the
+Each schedule runs in an IANA time zone. Choose its frequency: **Every few
+minutes** (every 5, 10, 15, 20 or 30 minutes), **Every hour** at a minute,
+**Every day** at a time, **On chosen days of the week**, with a toggle per day,
+or **Every month** on a day. The form describes the schedule in words, such as
+*Monday to Friday at 2:30 AM*, with its cron expression and next three
+occurrences. The scenario details and list show the same description.
+
+**Custom (cron expression)** accepts any cron expression, for example
+`0 9 * 1-3 *` for 09:00 every day of the first quarter. Its five fields are the
 minute, hour, day of month, month and day of week (0 or 7 is Sunday). Fields
 accept `*`, values, ranges, lists, steps such as `*/15`, and English month and
 day abbreviations; `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` are
 also accepted. When both day fields are restricted, a day matching either one
 matches, as in standard cron. While you type, the form shows the next three
-occurrences or explains the error.
+occurrences or explains the error. Choosing a frequency again keeps the time and
+days of an expression the visual controls can show.
 
 - **Daylight-saving changes.** A time skipped when clocks move forward runs
   once, when the gap ends: on that day, 02:30 in Europe/Paris runs at 03:00. A
