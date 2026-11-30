@@ -172,11 +172,11 @@ every value contribution through intermediate stages to the original input
 tables. It reports an incomplete path as `null`.
 
 The following measurements used DuckDB 2.0.1 and eight threads. Three
-alternating main/branch pairs ran at each size, each with a fresh project
+alternating pairs, without and with occurrence capture, ran at each size, each with a fresh project
 and one warm-up run. Run times and retained memory are medians. Trace times
 are the slowest observed across the three operators and measured runs.
 
-| Input rows | Main run (s) | With capture (s) | Main / capture retained (MiB) | Stored witness bytes | Open cell (s) | Through inputs (s) |
+| Input rows | Run without capture (s) | Run with capture (s) | Retained without / with capture (MiB) | Stored witness bytes | Open cell (s) | Through inputs (s) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 100,000 | 1.496 | 1.605 | 5.04 / 6.30 | 700,000 | 0.036 | 0.157 |
 | 1,000,000 | 2.134 | 2.338 | 33.62 / 41.16 | 7,000,000 | 0.039 | 0.140 |
@@ -188,3 +188,8 @@ projections use views over the captured inputs. The retained column payload
 at 10M is 70 MB. DuckDB's total retained allocation grew by 77.03 MiB,
 including allocation overhead. The 100k and 1M runs took 0.11 s and 0.20 s
 longer with capture. The 10M run medians differed by 0.007 s.
+
+The `id` column is a unique integer key, so this workload skips occurrence
+numbering. With repeated tuples and no unique key, the numbered pairing took
+0.5 to 0.65 s at 10M rows, against 0.4 to 0.5 s for the native INTERSECT ALL
+and EXCEPT ALL.
