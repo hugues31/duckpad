@@ -2,6 +2,7 @@
 
 import copy
 import io
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -304,26 +305,36 @@ def test_python_traceback_starts_at_user_code(services):
     assert "python_execution" not in error
 
 
+def presented(code=SPLIT, keywords="", docstring=None):
+    """SPLIT with class keywords such as `label="Splitter"` and a class docstring."""
+    header = "class Split(dp.Node" + (", " + keywords if keywords else "") + "):\n"
+    return code.replace("class Split(dp.Node):\n", header + (f'    """{docstring}"""\n' if docstring else ""))
+
+
 def test_relabeling_python_code_keeps_fingerprints(services):
     _, projects, _, engine = services
     worktree = flow(services)
     snapshot = projects.snapshot(worktree["id"])
     before, _ = engine.fingerprints.batch(snapshot["bundle"], "dev")
-    proposal = {**snapshot["files"], "nodes/python.py": "# @label Reusable splitter\n" + SPLIT}
+    proposal = {**snapshot["files"], "nodes/python.py": presented(keywords='label="Reusable splitter"')}
     snapshot = projects.write(worktree["id"], snapshot["revision"], proposal)
     after, _ = engine.fingerprints.batch(snapshot["bundle"], "dev")
     assert after == before
-    # An icon and a color restyle the node like a label renames it.
-    proposal["nodes/python.py"] = "# @icon Split\n# @color purple\n" + proposal["nodes/python.py"]
+    # An icon, a color and a description restyle and document the node like a label renames it.
+    proposal["nodes/python.py"] = presented(
+        keywords='label="Reusable splitter", icon="split", color="purple"',
+        docstring="Split orders into valid and rejected rows.",
+    )
     snapshot = projects.write(worktree["id"], snapshot["revision"], proposal)
     styled, _ = engine.fingerprints.batch(snapshot["bundle"], "dev")
     assert styled == before
     # The flow retains the signature the interface draws the node from.
     contract = next(n for n in snapshot["bundle"]["flow"]["nodes"] if n["id"] == "python")["python_contract"]
-    assert (contract["label"], contract["icon"], contract["color"]) == (
+    assert (contract["label"], contract["icon"], contract["color"], contract["description"]) == (
         "Reusable splitter",
         "split",
         "purple",
+        "Split orders into valid and rejected rows.",
     )
     snapshot = projects.write(
         worktree["id"], snapshot["revision"], {**proposal, "nodes/python.py": SPLIT + "\n# note\n"}
@@ -332,19 +343,95 @@ def test_relabeling_python_code_keeps_fingerprints(services):
     assert changed["python"] != before["python"]
 
 
-def test_python_icon_and_color_are_comments_written_like_the_label():
+def test_python_label_icon_and_color_are_typed_class_keywords():
     contract = parse_python(SPLIT)
     assert contract["label"] == "Split" and "icon" not in contract and "color" not in contract
-    styled = parse_python("# @label Splitter\n  # @icon   Left-Join  \n# @color TEAL\n" + SPLIT)
+    styled = parse_python(presented(keywords='label=" Splitter ", icon="left-join", color="teal"'))
     assert (styled["label"], styled["icon"], styled["color"]) == ("Splitter", "left-join", "teal")
-    # The first comment of each kind counts, like the label; unknown names stay for the interface.
-    repeated = parse_python("# @icon a\n# @icon b\n# @color not-a-color\n" + SPLIT)
-    assert (repeated["icon"], repeated["color"]) == ("a", "not-a-color")
-    # Only "# @name value" is a directive: other comments stay part of the code.
-    for comment in ("#@icon filter", "#  @icon filter", "# @icon", "x = 1  # @icon filter"):
-        assert "icon" not in parse_python(comment + "\n" + SPLIT)
-        assert comment in executable_python(comment + "\n" + SPLIT)
-    assert executable_python("# @icon filter\n# @color red\n# @label A\n" + SPLIT) == SPLIT.rstrip("\n")
+    # The names are those of dp.Icon and dp.Color, as a type checker reads them.
+    for keywords, message in (
+        ('icon="fitler"', "Python line 5: Unknown icon 'fitler'; did you mean 'filter'?"),
+        ('color="Teal"', "Python line 5: Unknown color 'Teal'; did you mean 'teal'?"),
+        ('color="#00ff00"', "Python line 5: Unknown color '#00ff00'; see the color names in docs/ICONS.md"),
+        ('colour="teal"', "Python line 5: Unsupported node keyword: colour; use label, icon or color"),
+        ("**style", "Python line 5: Unsupported node keyword: **; use label, icon or color"),
+        ("icon=ICON", "Python line 5: Write icon as a literal string"),
+        ('label=f"Split {1}"', "Python line 5: Write label as a literal string"),
+        ('label="  "', "Python line 5: A node label is a nonempty line of text"),
+        ('label="Split\\norders"', "Python line 5: A node label is a nonempty line of text"),
+        ('label="Split\\u2028orders"', "Python line 5: A node label is a nonempty line of text"),
+    ):
+        with pytest.raises(Problem) as error:
+            parse_python(presented(keywords=keywords))
+        assert str(error.value) == message
+    # None is each keyword's default in the SDK.
+    assert parse_python(presented(keywords="label=None, icon=None"))["label"] == "Split"
+    # Comments are only comments, wherever they are.
+    commented = parse_python("# @label Splitter\n# @icon split\n" + SPLIT)
+    assert commented["label"] == "Split" and "icon" not in commented
+
+
+LABELS_FILE = Path(__file__).parents[1] / "frontend" / "src" / "pythonLabels.json"
+LABELS = json.loads(LABELS_FILE.read_text()) if LABELS_FILE.exists() else []
+
+
+@pytest.mark.skipif(not LABELS_FILE.exists(), reason="The sdist has no frontend sources")
+@pytest.mark.parametrize("case", LABELS, ids=[case["class"] for case in LABELS])
+def test_a_python_node_without_a_label_is_named_after_its_class(case):
+    """The editor names nodes the same way (pythonNode.test.ts)."""
+    assert parse_python(SPLIT.replace("class Split(", f"class {case['class']}("))["label"] == case["label"]
+
+
+def test_presentation_is_not_part_of_the_executable_python():
+    plain = executable_python(SPLIT)
+    assert plain == SPLIT
+    for code in (
+        presented(keywords='label="Splitter", icon="split", color="teal"', docstring="Split orders."),
+        # However the header is laid out, with comments, parentheses or Windows line breaks.
+        SPLIT.replace(
+            "class Split(dp.Node):\n",
+            'class Split(\n    dp.Node,\n    label=("Split (orders) "  # )\n "and more"),\n    icon="split",\n):\n'
+            '    """Split orders.\n\n    Into valid and rejected rows, with U+2028 \u2028 inside.\n    """\n',
+        ),
+    ):
+        assert executable_python(code) == plain
+        assert executable_python(code.replace("\n", "\r\n")) == plain.replace("\n", "\r\n")
+    # The header is read from its parentheses, whatever the class name or its type parameters.
+    for name in ("s", "lass", "ﬁlter", "Split[T]"):
+        renamed = SPLIT.replace("class Split(dp.Node):", f"class {name}(dp.Node):")
+        styled = renamed.replace("(dp.Node):", '(\n    dp.Node,\n    label="Splitter",\n):')
+        assert executable_python(styled) == executable_python(renamed) != executable_python(SPLIT)
+    # Removing the last keyword leaves a header that reads the same as one never styled.
+    for header in ("(\n    dp.Node,\n)", "(dp.Node,)", "( dp . Node )"):
+        assert executable_python(SPLIT.replace("(dp.Node)", header)) == plain
+    # A class body can keep its docstring for run(): it then counts as code.
+    keeps = presented(docstring="Split orders.").replace(
+        "    constant: ClassVar[int] = 99\n",
+        "    constant: ClassVar[int] = 99\n    DOC: ClassVar[str] = __doc__\n",
+    )
+    assert executable_python(keeps.replace("Split orders.", "Valid orders.")) != executable_python(keeps)
+    # Text that looks like a label inside the code is code: changing it changes the fingerprint.
+    quoted = SPLIT.replace('print("processing orders")', 'print("""\n# @label v1\n""")')
+    assert executable_python(quoted.replace("v1", "v2")) != executable_python(quoted)
+    assert parse_python(quoted)["label"] == "Split"
+    # Code Duckpad cannot read stays as it is written.
+    assert executable_python("class Split(:") == "class Split(:"
+
+
+def test_the_sdk_drops_presentation_at_run_time():
+    import duckpad as dp
+
+    class Split(dp.Node, label="Split orders", icon="split", color="purple"):
+        """Split orders."""
+
+        def run(self) -> None:
+            return None
+
+    # run() cannot read what only presents the node, so presenting it never changes a result.
+    assert Split.__doc__ is None
+    assert not {"label", "icon", "color"} & set(vars(Split))
+    with pytest.raises(TypeError):
+        type("Styled", (dp.Node,), {}, colour="purple")
 
 
 def test_restyling_python_code_compares_as_documentation(services):
@@ -356,13 +443,20 @@ def test_restyling_python_code_compares_as_documentation(services):
     after = projects.write(
         worktree["id"],
         before["revision"],
-        {**before["files"], "nodes/python.py": "# @label Splitter\n# @icon split\n# @color teal\n" + SPLIT},
+        {
+            **before["files"],
+            "nodes/python.py": presented(
+                keywords='label="Splitter", icon="split", color="teal"', docstring="Doc."
+            ),
+        },
     )
     # The signature retained in the flow follows the code: a name and a look are not processing.
     report = compare_files(before["files"], after["files"])
     changed = next(e for e in report["entities"] if e["id"] == "node/python")
     assert changed["categories"] == ["documentation"]
-    assert {"python_contract/icon", "python_contract/color"} <= set(changed["fields"])
+    assert {"python_contract/icon", "python_contract/color", "python_contract/description"} <= set(
+        changed["fields"]
+    )
     assert report["impact"]["direct"] == []
     assert commit_message(before["files"], after["files"]).startswith("docs(node): ")
 
@@ -370,7 +464,7 @@ def test_restyling_python_code_compares_as_documentation(services):
 def test_an_icon_removed_from_python_code_leaves_a_node_whose_ports_changed(services):
     from duckpad.python_nodes import retained_contract
 
-    styled = parse_python("# @icon split\n# @color teal\n" + SPLIT)
+    styled = parse_python(presented(keywords='icon="split", color="teal"'))
     node = {"id": "python", "language": "python", "python_contract": styled}
     edges = [
         {"id": "e", "source": "python", "sourceHandle": "valid", "target": "x", "targetHandle": "source"}

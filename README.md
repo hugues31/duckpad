@@ -155,18 +155,16 @@ ORDER BY revenue DESC;
 SELECT * FROM {{ result }} WHERE revenue <= 0;
 ```
 
-A Python node is a class with typed attributes. It receives and returns DuckDB
-relations, and can use the packages your project declares:
+A Python node is a class with typed attributes, and typed keywords for its
+label, icon and color. It receives and returns DuckDB relations, and can use
+the packages your project declares:
 
 ```python
 import duckpad as dp
 from duckdb import col
 
 
-# @label Split orders
-# @icon split
-# @color purple
-class Split(dp.Node):
+class Split(dp.Node, label="Split orders", icon="split", color="purple"):
     minimum: int = dp.param(default=300, ge=0)
     column: dp.Column = dp.param(default="amount", input="orders")
 

@@ -308,7 +308,15 @@ export default function NodeAppearanceField({
             )}
           </div>
           <p className="muted small appearance-hint">
-            {t(node.template ? "appearanceSharedHint" : "appearanceCodeHint")}
+            {t(
+              node.language === "python"
+                ? node.template
+                  ? "appearancePythonSharedHint"
+                  : "appearancePythonCodeHint"
+                : node.template
+                  ? "appearanceSharedHint"
+                  : "appearanceCodeHint",
+            )}
           </p>
         </div>
       )}

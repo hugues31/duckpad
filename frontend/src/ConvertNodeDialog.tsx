@@ -3,6 +3,7 @@ import { identifier } from "./graph";
 import { useT } from "./i18n";
 import { ConfirmModal } from "./modals";
 import { linkNode, nodeCode, nodeGraph } from "./nodeCode";
+import { withNodeKeywords } from "./pythonNode";
 import type { Snapshot } from "./types";
 import { useWorktree } from "./worktree";
 
@@ -41,15 +42,13 @@ export default function ConvertNodeDialog({
             const id =
               identifier("template") +
               (target.language === "python" ? ".py" : "");
-            // Labels are descriptive directives; changing one leaves execution fingerprints intact.
-            const sql = nodeCode(bundle, target, parent).replace(
-              /^[\t ]*--[\t ]*@label\b[^\n]*(?:\n|$)/gm,
-              "",
-            );
+            // A label only presents the code; changing it leaves execution fingerprints intact.
+            const code = nodeCode(bundle, target, parent);
+            const label = name.trim().replace(/[\r\n]/g, " ");
             bundle.templates[id] =
               target.language === "python"
-                ? `# @label ${name.trim().replace(/[\r\n]/g, " ")}\n${sql.replace(/^[\t ]*#[\t ]*@label\b[^\n]*(?:\n|$)/gm, "")}`
-                : `-- @label ${name.trim().replace(/[\r\n]/g, " ")}\n${sql}`;
+                ? withNodeKeywords(code, { label })
+                : `-- @label ${label}\n${code.replace(/^[\t ]*--[\t ]*@label\b[^\n]*(?:\n|$)/gm, "")}`;
             linkNode(bundle, target, id, parent);
           }
         });

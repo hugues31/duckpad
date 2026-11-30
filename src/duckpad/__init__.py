@@ -1,6 +1,25 @@
 """Duckpad: local SQL pipelines with execution-bound lineage."""
 
 from importlib.metadata import PackageNotFoundError, version
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # Editors and type checkers see the SDK names that __getattr__ loads on first use.
+    from .python_sdk import (
+        Color,
+        Column,
+        Connection,
+        Date,
+        Destination,
+        File,
+        Icon,
+        Node,
+        Outputs,
+        Relation,
+        SchemaName,
+        TableName,
+        param,
+    )
 
 try:
     __version__ = version("duckpad")
@@ -8,11 +27,13 @@ except PackageNotFoundError:  # pragma: no cover - only when imported from an un
     __version__ = "0.0.0"
 
 __all__ = [
+    "Color",
     "Column",
     "Connection",
     "Date",
     "Destination",
     "File",
+    "Icon",
     "Node",
     "Outputs",
     "Relation",

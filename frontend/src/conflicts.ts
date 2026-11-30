@@ -4,6 +4,7 @@ import type { Conflict, Json } from "./types";
 import { displayNodeName, type NodeNames } from "./nodeNames";
 import { conflictLabel } from "./variables";
 import { templateCodePath } from "./nodeCode";
+import { pythonLabel } from "./pythonNode";
 import { CHARTS_FILE } from "./charts";
 
 /** Per-output files whose list entries are identified by `name` instead of `id`. */
@@ -35,13 +36,10 @@ function definition(files: Record<string, string>, file: string) {
   }
 }
 
-/** The label a node's code declares: `-- @label` in SQL; `# @label`, else the class name, in Python. */
+/** The label a node's code declares: `-- @label` in SQL; `label=`, else the class name, in Python. */
 function codeLabel(code: string | undefined, python: boolean) {
-  const label = python
-    ? code?.match(/^[\t ]*# @label (.+)$/m)?.[1] ||
-      code?.match(/^class\s+(\w+)\s*\([^)]*\bNode\b/m)?.[1]
-    : code?.match(/^\s*--\s*@label\s+(.+)$/m)?.[1];
-  return label?.trim();
+  if (python) return code === undefined ? undefined : pythonLabel(code);
+  return code?.match(/^\s*--\s*@label\s+(.+)$/m)?.[1]?.trim();
 }
 
 /** Prefer a user label, then the code/component label, then the stable identifier. */

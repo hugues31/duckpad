@@ -78,8 +78,10 @@ SQL definitions and parameters:
   files. Extensions must be enabled for the project. Saving or compiling does not execute SQL.
 - -- @test name: error queries return failing rows (not COUNT(*)). -- @message queries return
   level and message columns. Checks run before outputs publish or external writes occur.
-- Optional -- @icon name and -- @color name lines (# @icon and # @color comments in Python) choose
-  how a node looks without changing its results. Read the icons guide for the names.
+- Optional -- @icon name and -- @color name lines choose how a node looks without changing its
+  results. Python nodes declare them as class keywords instead, with an optional label:
+  class Split(dp.Node, label="Split orders", icon="split", color="purple"). An unknown Python icon
+  or color is an error. Read the icons guide for the names.
 
 Project variables:
 - variables.json declarations are separate from SQL @param declarations. Names are lowercase

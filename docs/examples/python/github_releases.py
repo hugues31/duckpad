@@ -7,7 +7,7 @@ from urllib.request import Request, urlopen
 import duckpad as dp
 
 
-class GitHubReleases(dp.Node):
+class GitHubReleases(dp.Node, label="GitHub releases", icon="api"):
     """Read public releases, one bounded response at a time."""
 
     api: dp.Connection

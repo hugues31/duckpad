@@ -12,12 +12,7 @@ import {
   type PythonMember,
   type SqlFunction,
 } from "./codeCatalog";
-import {
-  lintPythonAppearance,
-  PYTHON_DIRECTIVES,
-  pythonDirectiveCursor,
-  readPythonDirective,
-} from "./appearanceCode";
+import { lintPythonAppearance } from "./appearanceCode";
 import {
   appearancePreviews,
   appearanceSuggestions,
@@ -31,7 +26,16 @@ import {
   knownAppearance,
   type AppearanceKey,
 } from "./nodeAppearance";
-import { outlinePython, pythonCursor, stringPurpose } from "./pythonNode";
+import {
+  headerCursor,
+  headerKeyword,
+  NODE_KEYWORDS,
+  nodeHeader,
+  outlinePython,
+  pythonCursor,
+  stringPurpose,
+  type NodeKeyword,
+} from "./pythonNode";
 import { quoteIdentifier, RESERVED_KEYWORDS } from "./samples";
 import { showSuggestionDetails } from "./suggestionDetails";
 import {
@@ -104,6 +108,13 @@ const DIRECTIVE_SNIPPETS: Record<DirectiveName, string> = {
   output: "output ${1:result}",
   test: "test ${1:name}: ${2|error,warning|}",
   message: "message",
+};
+/** The keywords of a Python node class, written like the directives of SQL. */
+const KEYWORD_SNIPPETS: Record<NodeKeyword, string> = {
+  label: 'label="${1:Label}"',
+  // Their names are suggested as soon as the keyword is inserted.
+  icon: 'icon="$1"',
+  color: 'color="$1"',
 };
 const TYPE_DOCS: Record<ParameterType, TranslationKey> = {
   text: "codeTypeText",
@@ -1257,7 +1268,7 @@ export function clearTemplateChecks(model: Model) {
   monaco.editor.setModelMarkers(model, "duckpad", []);
 }
 
-/** Mark the icon and color names of a Python node that Duckpad cannot show. */
+/** Mark the icon and color names of a Python node class that Duckpad does not know. */
 export function checkPythonNode(model: Model, t: Translate) {
   markProblems(model, lintPythonAppearance(model.getValue()), t);
 }
@@ -1310,36 +1321,43 @@ async function pythonCompletions(
   const { t } = context;
   const lineText = model.getLineContent(position.lineNumber);
   const before = lineText.slice(0, position.column - 1);
-  // Comments complete nothing but the directives that name and style the node.
-  const directive = pythonDirectiveCursor(before);
-  showSuggestionDetails(directive?.kind === "appearance");
-  if (directive?.kind === "appearance")
-    return appearanceList(
-      directive.key,
-      position,
-      directive.prefix,
-      lineText.slice(position.column - 1),
-      t,
-    );
-  if (directive)
+  // The keywords of the node class name and style it.
+  const header = headerCursor(model.getValue(), model.getOffsetAt(position));
+  const styled =
+    header?.kind === "value"
+      ? APPEARANCE_KEYWORDS.find((key) => key === header.key)
+      : undefined;
+  showSuggestionDetails(!!styled);
+  if (header?.kind === "value")
+    return styled
+      ? appearanceList(
+          styled,
+          position,
+          header.prefix,
+          lineText.slice(position.column - 1),
+          t,
+        )
+      : { suggestions: [] };
+  if (header)
     return {
-      suggestions: PYTHON_DIRECTIVES.map((name, index) => ({
-        label: "@" + name,
+      suggestions: NODE_KEYWORDS.filter(
+        (name) => !header.given.includes(name),
+      ).map((name, index) => ({
+        label: name + "=",
         filterText: name,
-        kind: Kind.Keyword,
+        kind: Kind.Property,
         documentation: markdown(t(DIRECTIVE_DOCS[name])),
-        insertText: DIRECTIVE_SNIPPETS[name],
+        insertText: KEYWORD_SNIPPETS[name],
         insertTextRules: Rule.InsertAsSnippet,
         sortText: String(index),
-        range: lineRange(position, position.column - directive.prefix.length),
+        range: lineRange(position, position.column - header.prefix.length),
         ...(name === "label" ? {} : { command: SUGGEST_NAMES }),
       })),
     };
-  // These characters only continue a directive, or the text of a string.
+  // These characters only continue the text of a string.
   if (
-    trigger.triggerCharacter === "@" ||
-    ((trigger.triggerCharacter === " " || trigger.triggerCharacter === "-") &&
-      pythonCursor(before).kind !== "string")
+    (trigger.triggerCharacter === " " || trigger.triggerCharacter === "-") &&
+    pythonCursor(before).kind !== "string"
   )
     return { suggestions: [] };
   const word = model.getWordUntilPosition(position);
@@ -1464,6 +1482,51 @@ async function pythonCompletions(
   return { suggestions: [] };
 }
 
+const APPEARANCE_KEYWORDS = ["icon", "color"] as const;
+
+/** The documentation of a node class keyword, or what its icon or color shows. */
+function keywordHover(
+  model: Model,
+  position: Position,
+  t: Translate,
+): monaco.languages.Hover | null {
+  const text = model.getValue();
+  const header = nodeHeader(text, outlinePython(text).sdk ?? "dp");
+  const offset = model.getOffsetAt(position);
+  if (!header || offset <= header.open || offset > header.close) return null;
+  const range = (start: number, end: number) =>
+    monaco.Range.fromPositions(
+      model.getPositionAt(start),
+      model.getPositionAt(end),
+    );
+  for (const key of NODE_KEYWORDS) {
+    const found = headerKeyword(header, key);
+    if (!found) continue;
+    const name = found.argument.tokens[0];
+    if (offset >= name.start && offset <= name.end)
+      return {
+        range: range(name.start, name.end),
+        contents: [markdown(`**${key}**\n\n${t(DIRECTIVE_DOCS[key])}`)],
+      };
+    const content = found.literal?.content;
+    const value = found.literal?.value;
+    const appearance = APPEARANCE_KEYWORDS.find((known) => known === key);
+    if (
+      appearance &&
+      content &&
+      value !== undefined &&
+      offset >= content.start &&
+      offset <= content.end &&
+      knownAppearance(appearance, value)
+    )
+      return {
+        range: range(content.start, content.end),
+        contents: [markdown(appearancePreviews(appearance)(value))],
+      };
+  }
+  return null;
+}
+
 async function pythonHover(
   model: Model,
   position: Position,
@@ -1472,8 +1535,8 @@ async function pythonHover(
   if (!context?.template) return null;
   const { t } = context;
   const lineText = model.getLineContent(position.lineNumber);
-  const directive = readPythonDirective(lineText);
-  if (directive) return directiveHover(directive, position, t);
+  const keyword = keywordHover(model, position, t);
+  if (keyword) return keyword;
   const word = model.getWordAtPosition(position);
   if (!word) return null;
   const range = lineRange(position, word.startColumn, word.endColumn);
@@ -1613,7 +1676,7 @@ export function registerCodeIntelligence() {
     provideSignatureHelp: sqlSignatureHelp,
   });
   monaco.languages.registerCompletionItemProvider("python", {
-    triggerCharacters: [".", '"', "'", "(", ",", "@", " ", "-"],
+    triggerCharacters: [".", '"', "'", "(", ",", " ", "-"],
     provideCompletionItems: pythonCompletions,
   });
   monaco.languages.registerCodeActionProvider(
