@@ -13,6 +13,7 @@ from .column_analysis import Incomplete, analyze
 from .components import expand_for
 from .execution.statements import compile_node, statement_kind
 from .graph import connection_references, topological
+from .reshape import identifier_key
 from .types import Record
 from .util import Problem, digest, qi
 
@@ -274,7 +275,7 @@ class ColumnLineage:
                                     "DESCRIBE " + statement["sql"], statement["bindings"]
                                 ).fetchall()
                                 # Duplicate names are renamed when stored: only a run knows them.
-                                if len({c[0].casefold() for c in described}) == len(described):
+                                if len({identifier_key(c[0]) for c in described}) == len(described):
                                     known = [{"name": c[0], "type": c[1]} for c in described]
                             except duckdb.Error:
                                 # Explicit output names are still useful without a type. Stars
@@ -286,8 +287,8 @@ class ColumnLineage:
                         known = []
                         status = "python" if reason == "python" else "needs_run"
                         missing = missing or [key]
-                    elif analyzed is not None and [c["name"].casefold() for c in known] != [
-                        a["name"].casefold() for a in analyzed
+                    elif analyzed is not None and [identifier_key(c["name"]) for c in known] != [
+                        identifier_key(a["name"]) for a in analyzed
                     ]:
                         # Retained columns may belong to an older definition. Never align by position.
                         analyzed = None
@@ -304,13 +305,10 @@ class ColumnLineage:
                             "column": ref[1],
                         }
 
-                    for col in known:
+                    for ordinal, col in enumerate(known):
                         id_ = identity(key, port, col["name"])
-                        # DuckDB keeps the written case of a name and compares names without it.
-                        analysis = next(
-                            (a for a in analyzed or [] if a["name"].casefold() == col["name"].casefold()),
-                            None,
-                        )
+                        # The complete name sequence was checked against the native schema above.
+                        analysis = analyzed[ordinal] if analyzed else None
                         refs = [reference(ref) for ref in analysis["refs"]] if analysis else []
                         kind = (
                             "source"

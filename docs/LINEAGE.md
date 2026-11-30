@@ -10,7 +10,7 @@ The **Lineage** side panel replaces the inspector while it is open. The canvas a
 
 The analysis uses compiled saved SQL, with the selected environment's parameters and variables. It reuses the schemas of valid results; without a result, or once the definitions changed, it describes the saved code against empty typed relations in a database with external access disabled. Expressions are shown as written: a column is qualified by its input only when two inputs share its name. Column names keep their written case. A join whose inputs share column names needs one run, since the stored names of the duplicates exist only then. It never reads source files or output rows, runs a node, or changes results. If a schema cannot be determined, the panel names the node to run. Analysis is cached by definitions, environment, computed variable metadata and schemas; configuration edits invalidate it.
 
-Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. Correlated or recursive queries, named windows, pivots, expanding UNNEST projections, table aliases with column lists (`FROM t AS x(a, b)`) and set operations BY NAME are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
+Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. Direct two-table UNION BY NAME aligns the input schemas by DuckDB identifier spelling and includes right-only columns. Correlated or recursive queries, named windows, pivots, expanding UNNEST projections, table aliases with column lists (`FROM t AS x(a, b)`) and composed set operations BY NAME are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
 
 **Column Impact** lists references to edit, outputs that carry the name, derived columns and exports. It includes SQL outputs, tests, messages, expression parameters, saved views, chart fields, computed variable sources and partition keys. Unaffected downstream nodes and documentation mentions appear separately. The canvas highlights affected nodes with edit, follows, calculation and file badges. The assistant's `column_impact` tool returns the same groups without reading data, including when assistant data access is disabled.
 
@@ -77,7 +77,7 @@ itself gives two output rows. Guided Deduplicate uses the captured winner to
 identify kept and discarded rows, including ties. Direct Unpivot follows its
 input row to each emitted output row.
 
-Python, composed CTE/subquery mappings, other set operations, Pivot, grouped windows, partitions
+Python, composed CTE/subquery mappings, set operations outside the matrix below, Pivot, grouped windows, partitions
 and other unsupported forward mappings show **Cannot follow**. After an unknown
 mapping, downstream membership remains unknown rather than being called absent.
 LIMIT/OFFSET rejection is not guessed. These forward coverage limits are separate
@@ -120,7 +120,7 @@ Row Impact and static Column Origin have separate coverage for the four forms ad
 
 | Transformation | Downstream row Impact | Static Column Origin |
 | --- | --- | --- |
-| Union | ALL and ALL BY NAME with a captured append boundary | Positional modes |
+| Union | All four modes on two complete inputs | All four modes on two complete inputs |
 | Pivot | Unsupported | Unsupported |
 | Unpivot | Direct materialized input | Unsupported |
 | Deduplicate | Retained and discarded occurrences with a captured winner | Carried column and QUALIFY selection |
@@ -138,6 +138,50 @@ input and row. This works even when both branches contain identical values.
 A null introduced for a missing BY NAME column has no source cell. Distinct
 unions compare whole aligned rows using the output types.
 [DuckDB order preservation](https://duckdb.org/docs/2.0/sql/dialect/order_preservation)
+
+### Free SQL coverage by construct
+
+The first family in the executable free-SQL matrix covers the eight binary set
+operators in DuckDB 2.0. Each operand is a `SELECT *` from a retained table.
+The fixture uses the default binary collation and insertion-order preservation.
+The percentages count a form only when it handles the duplicate cases as well
+as the unique ones. Python is outside the SQL denominator.
+[DuckDB 2.0 set operations](https://duckdb.org/docs/2.0/sql/query_syntax/setops)
+
+| Free SQL construct | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| UNION | Yes | Yes | Yes |
+| UNION ALL | Yes | Yes | Yes |
+| UNION BY NAME | Yes | Yes | Yes |
+| UNION ALL BY NAME | Yes | Yes | Yes |
+| INTERSECT | Yes | Yes | Yes |
+| INTERSECT ALL | Partial | Partial | Yes |
+| EXCEPT | Yes | Yes | Yes |
+| EXCEPT ALL | Partial | Partial | Yes |
+| **Fully covered forms in this family** | **6/8 (75%)** | **6/8 (75%)** | **8/8 (100%)** |
+
+`tests/test_set_lineage.py::test_sql_set_operation_matrix` compares native DuckDB
+types and row multiplicities, checks every output cell and follows every input
+row downstream. It checks static value dependencies and selection columns for
+each output, including a column present only on the right. The inputs include
+duplicates, real and padded nulls, a public `RowID`, reordered fields, and values
+such as `'01'` and `1` that differ after coercion to the output type.
+
+Distinct membership compares the entire aligned tuple, including nulls. For
+EXCEPT the right input supplies exclusion context. With INTERSECT ALL or
+EXCEPT ALL, lineage checks how many input occurrences could have supplied
+the selected output. A unique candidate is traceable. When several equal
+rows could have supplied it, the native result contains no evidence of
+their pairing. Origin and Impact identify the ambiguity with
+`complete: false`. Impact can still prove a discard when no output matches.
+A collation that merges different spellings can also lose the identity of
+the selected spelling. Origin reports that limit on the affected text cell.
+
+Other SQL families still await three-dimensional measurement. The guided
+transformation count above measures a separate set of cases.
+
+These eight forms run their native SQL unchanged and store no witness column.
+[Set-operation lineage benchmark](BENCHMARKS.md#set-operation-lineage)
 
 ### Upstream value origin
 
@@ -168,7 +212,7 @@ uninstrumented DuckDB. The matrix describes verified coverage, not all SQL.
 
 These constructs remain executable when they satisfy the template contract, but exact lineage is not claimed:
 
-- `INTERSECT ALL`, `EXCEPT ALL` and `UNION ALL` without a captured append boundary. The boundary requires two plain `SELECT *` inputs backed by materialized tables, an unmodified append and insertion-order preservation at execution time. Older generations without this evidence report the limitation.
+- Ambiguous duplicate pairings or composed operands in `INTERSECT ALL` and `EXCEPT ALL`, and `UNION ALL` without a captured append boundary. The boundary requires two plain `SELECT *` inputs backed by materialized tables, an unmodified append and insertion-order preservation at execution time. Older generations without this evidence report the limitation.
 - Recursive CTEs, grouping sets, `ROLLUP`, `CUBE` and `QUALIFY` outside the guided ordered `ROW_NUMBER() = 1` form.
 - Dynamic or composed pivots, multiple pivot measures and unpivots outside the explicit column-list form.
 - SEMI/ANTI join selection provenance. The built-in join form offers inner/left/right/full joins.

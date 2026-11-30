@@ -270,3 +270,13 @@ def test_group_selection_is_read_from_the_executed_row(services, tmp_path):
     second = lineage.explain(worktree, "dev", preview["id"], 1, "total")
     assert first["calculation"]["selection"] == ["grp = 'A'"]
     assert second["calculation"]["selection"] == ["grp = 'B'"]
+
+
+@pytest.mark.parametrize("group", ["ROLLUP (grp)", "CUBE (grp)", "GROUPING SETS ((grp), ())"])
+def test_grouping_sets_report_the_unsupported_step(services, tmp_path, group):
+    worktree, preview, lineage = pipeline(
+        services, tmp_path, f"SELECT grp, SUM(value) AS total FROM {{{{ source }}}} GROUP BY {group}"
+    )
+    result = lineage.explain(worktree, "dev", preview["id"], 0, "total")
+    assert not result["complete"] and not result["contributions"]
+    assert result["warnings"] == ["Grouping sets, ROLLUP and CUBE provenance is not yet supported."]

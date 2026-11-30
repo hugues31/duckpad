@@ -56,7 +56,7 @@ class TraceQuery:
         """Contribution and selection cells of one output column, and its distinct value groups."""
         self.calculation = {}
         if isinstance(tree, exp.SetOperation):
-            return SetOperationVisitor(self).visit(tree, column_index)
+            return SetOperationVisitor(self).visit(tree, column_index, all_context)
         reshape = reshape_input(tree)
         if reshape:
             source, operation = reshape

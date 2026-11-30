@@ -5,6 +5,7 @@ they never reopen a source resource or change result values or cardinalities.
 """
 
 import json
+import logging
 import threading
 
 from sqlglot import exp
@@ -355,9 +356,11 @@ class Lineage:
                 raise Problem(INTERRUPTED, 409) from error
             if isinstance(error, Problem):
                 raise
+            logging.getLogger(__name__).debug("Cell lineage replay failed", exc_info=True)
+            warning = "Exact cell lineage is not yet supported for this SQL step."
             if rows_dataset is not None:
-                raise Problem(f"Contributing rows could not be explained: {error}", 422) from error
-            return incomplete(response, f"This SQL step could not be explained: {error}")
+                raise Problem(warning, 422) from error
+            return incomplete(response, warning)
         finally:
             # Unregister first: a recalculation interrupts only registered, still open cursors.
             with context.lock:

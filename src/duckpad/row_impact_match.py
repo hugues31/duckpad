@@ -3,12 +3,13 @@
 from sqlglot import exp
 
 from .materialize import outer_aggregates, to_physical
-from .reshape import dedup_window, union_inputs
+from .reshape import dedup_window, set_inputs
 from .sqlast import explained, sql
 from .trace import Coverage
 from .trace import builders as b
 from .trace.describe import Display
 from .trace.normalize import parse, qualify_columns
+from .trace.set_operation import aligned_names, equal_tuple, matching_inputs, require_unique_input
 from .trace.step import check_supported
 from .util import clean, qi
 
@@ -26,18 +27,19 @@ class Matcher:
         # external relations and newer generations can never be substituted here.
         dependencies = {name: context.datasets[identity] for name, identity in data.dependencies.items()}
         tree = parse(data)
-        self.append_rows = []
         if isinstance(tree, exp.SetOperation):
-            inputs = union_inputs(tree, dependencies)
-            if not inputs or tree.args.get("distinct") is not False or data.append_boundary is None:
-                raise Coverage(
-                    "This set operation has no captured append boundary for downstream row tracing."
-                )
-            for side, source in inputs.items():
-                if source.id == parent.id:
-                    self.append_rows.append(row if side == "left" else data.append_boundary + row)
-            if not self.append_rows:
-                raise Coverage("This append does not capture the selected input generation.")
+            inputs = set_inputs(tree, dependencies)
+            if not inputs:
+                raise Coverage("Forward set-operation lineage requires two complete materialized inputs.")
+            self.sides = [side for side, source in inputs.items() if source.id == parent.id]
+            if not self.sides:
+                raise Coverage("This set operation does not read the selected input generation.")
+            if (
+                isinstance(tree, exp.Union)
+                and tree.args.get("distinct") is False
+                and data.append_boundary is None
+            ):
+                raise Coverage("This UNION ALL generation has no captured append boundary.")
             self.tree = tree
             return
         if dedup_window(tree) is not None:
@@ -87,6 +89,25 @@ class Matcher:
         }
 
     def rejection(self):
+        if isinstance(self.tree, exp.Union):
+            raise Coverage("The stored union has no matching output for this input occurrence.")
+        if isinstance(self.tree, (exp.Intersect, exp.Except)):
+            if isinstance(self.tree, exp.Intersect):
+                condition = "The tuple occurs in both inputs"
+            elif "left" in self.sides:
+                condition = (
+                    "The left tuple occurs more often than the right tuple"
+                    if self.tree.args.get("distinct") is False
+                    else "The left tuple is absent from the right input"
+                )
+            else:
+                condition = "The row comes from the left input of EXCEPT"
+            return {
+                "kind": self.tree.key,
+                "condition": self.tree.key.upper(),
+                "evaluated": condition,
+                "result": False,
+            }
         if qualify := self.tree.args.get("qualify"):
             # The captured winner rules out this occurrence, even if ordering keys tie.
             condition = self.display(qualify.this)
@@ -126,13 +147,8 @@ class Matcher:
         raise Coverage("No captured output row matches; this SQL selection is not yet covered.")
 
     def match(self):
-        if self.append_rows:
-            places = ", ".join("?" for _ in self.append_rows)
-            return (
-                f"SELECT rowid FROM {qi(self.data.relation)} WHERE rowid IN ({places})",
-                self.append_rows,
-                {},
-            )
+        if isinstance(self.tree, exp.SetOperation):
+            return self.set_operation()
         witnesses = [w for w in self.data.witnesses.values() if w["dataset"] == self.parent.id]
         if witnesses:
             where = " OR ".join(f"{qi(w['column'])}=?" for w in witnesses)
@@ -164,6 +180,32 @@ class Matcher:
                 {},
             )
         raise Coverage("This SQL step has no captured forward row witnesses.")
+
+    def set_operation(self):
+        bag = self.tree.args.get("distinct") is False
+        if bag and isinstance(self.tree, exp.Union):
+            rows = [
+                self.row if side == "left" else self.data.append_boundary + self.row for side in self.sides
+            ]
+            places = ", ".join("?" for _ in rows)
+            return f"SELECT rowid FROM {qi(self.data.relation)} WHERE rowid IN ({places})", rows, {}
+        if isinstance(self.tree, exp.Except) and "left" not in self.sides:
+            # Right-hand rows only decide which left-hand tuples to exclude.
+            return "SELECT NULL::BIGINT AS rowid WHERE FALSE", [], {}
+        names = aligned_names(self.parent, self.data, self.tree.args.get("by_name"))
+        condition = equal_tuple(self.parent, self.data, names)
+        query = (
+            exp.select(b.rowid("o"))
+            .from_(b.table(self.data.relation, "o"))
+            .join(b.table(self.parent.relation, "d"), on=condition)
+            .where(b.rowid("d").eq(b.value(self.row)))
+        )
+        if bag:
+            result = self.cursor.execute(sql(query.limit(1))).fetchone()
+            if result:
+                rows = matching_inputs(self.parent, self.data, names, result[0])
+                require_unique_input(self.cursor, rows, self.tree)
+        return sql(query), [], {}
 
     def grouped(self):
         group = self.tree.args.get("group")

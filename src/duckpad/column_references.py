@@ -35,6 +35,9 @@ def references(text, schema, renamed, *, definition=None, automatic=None):
     not. Scopes keep unrelated same-named columns, CTEs and strings independent.
     """
     tree = query_tree(text)
+    if any(operation.args.get("by_name") for operation in tree.find_all(exp.SetOperation)):
+        # Renaming one input can split an aligned output into two columns.
+        raise Incomplete("set_alignment")
     active_names = {name.casefold() for names in renamed.values() for name in names}
     if any(
         identifier.name.casefold() in active_names

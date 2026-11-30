@@ -37,7 +37,7 @@ def has_filtering_join(tree):
 
 def has_grouping_sets(group):
     """Whether a GROUP BY clause uses GROUPING SETS, CUBE or ROLLUP."""
-    return any(group.args.get(key) for key in ("grouping_sets", "cube", "rollup"))
+    return group.find(exp.GroupingSets, exp.Cube, exp.Rollup) is not None
 
 
 def expand_group_by_all(tree):
