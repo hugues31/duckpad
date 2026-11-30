@@ -114,6 +114,10 @@ test("structures generated notes into groups, scopes, links and migration notes"
         "pip install duckpad==1.1.0",
         "````",
         "",
+        "````sh",
+        "docker pull ghcr.io/hugues31/duckpad:1.1.0",
+        "````",
+        "",
         "### Breaking changes",
         "",
         `- **cli:** Rename the home option (#12) ${commit("a".repeat(40))}`,
@@ -140,6 +144,7 @@ test("structures generated notes into groups, scopes, links and migration notes"
     "release-v1.1.0",
   );
   assert.equal(notes.install, "pip install duckpad==1.1.0");
+  assert.equal(notes.dockerPull, "docker pull ghcr.io/hugues31/duckpad:1.1.0");
   assert.deepEqual(notes.compare, {
     href: "https://github.com/hugues31/duckpad/compare/v1.0.0...v1.1.0",
     label: "v1.0.0...v1.1.0",
@@ -169,7 +174,7 @@ test("structures generated notes into groups, scopes, links and migration notes"
   assert.match(html, /<a href="[^"]+\/commit\/b{40}" class="release-commit"/);
   assert.doesNotMatch(
     html,
-    /\(<a|<\/a>\)|pip install|Full changelog|The wheel/,
+    /\(<a|<\/a>\)|pip install|docker pull|Full changelog|The wheel/,
   );
   // The migration note belongs to its breaking change, with options intact.
   assert.match(

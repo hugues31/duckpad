@@ -18,6 +18,8 @@ export interface ReleaseNotes {
   groups: ReleaseGroup[];
   /** The `pip install` command the notes start with. */
   install?: string;
+  /** The `docker pull` command for the same version's GHCR image. */
+  dockerPull?: string;
   /** The "Full changelog" comparison link. */
   compare?: { href: string; label: string };
 }
@@ -113,7 +115,7 @@ function decorateItem(item: Element) {
   });
 }
 
-function structure(notes: ReleaseNotes) {
+function structure(notes: ReleaseNotes, dockerPull: string) {
   return () => (tree: Root) => {
     const children: RootContent[] = [];
     let group: { container: Element; summary: ReleaseGroup } | undefined;
@@ -125,6 +127,10 @@ function structure(notes: ReleaseNotes) {
       const text = textOf(node).trim();
       if (isElement(node, "pre") && /^pip install \S+$/.test(text)) {
         notes.install = text;
+        continue;
+      }
+      if (isElement(node, "pre") && notes.install && text === dockerPull) {
+        notes.dockerPull = text;
         continue;
       }
       if (isElement(node, "p") && text.startsWith("Full changelog:")) {
@@ -207,6 +213,7 @@ export async function renderReleaseNotes(
   prefix: string,
 ): Promise<ReleaseNotes> {
   const notes: ReleaseNotes = { html: "", groups: [] };
+  const dockerPull = `docker pull ghcr.io/hugues31/duckpad:${release.tag.replace(/^v/, "")}`;
   const renderer = await createMarkdownProcessor({
     syntaxHighlight: false,
     // Keep command-line options such as --home as GitHub shows them.
@@ -241,7 +248,7 @@ export async function renderReleaseNotes(
         }
         visit(tree);
       },
-      structure(notes),
+      structure(notes, dockerPull),
     ],
   });
   const lines = release.body.split("\n");

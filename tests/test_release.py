@@ -44,11 +44,12 @@ def test_release_versions_and_github_outputs(repository, monkeypatch, tmp_path, 
     output = tmp_path / "outputs"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     notes = tmp_path / "notes.md"
-    actual_version, prerelease = release.prepare_release("v" + version, "example/duckpad", notes)
+    actual_version, prerelease = release.prepare_release("v" + version, "Example/Duckpad", notes)
     assert actual_version == version
     assert prerelease is (version != "1.2.3")
     assert f"version={version}\nprerelease={str(prerelease).lower()}\n" == output.read_text()
     assert f"pip install duckpad=={version}" in notes.read_text()
+    assert f"docker pull ghcr.io/example/duckpad:{version}" in notes.read_text().splitlines()
     assert ("**Pre-release:**" in notes.read_text()) is prerelease
 
 
