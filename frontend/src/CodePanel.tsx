@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Download, ExternalLink, Loader2, Plus, Save } from "lucide-react";
+import { Download, Loader2, Plus, Save } from "lucide-react";
 import { downloadProject } from "./api";
+// Microsoft's unmodified VS Code icon, as its brand guidelines ask for "Open in VS Code".
+import vscodeLogo from "./assets/vscode.svg";
 import { codeVariables, nodeCodeContext, savedProblems } from "./codeContext";
 import type { CodeContext } from "./codeEditing";
 import { nodeLocation, nodeSourcePath } from "./nodeCode";
@@ -171,19 +173,28 @@ export default function CodePanel({
           </p>
           {gitRemote.data?.url === null && (
             <p className="muted">
-              {t("vsCodeRemoteHint")}{" "}
-              <button
-                className="text-button"
-                onClick={() =>
-                  openModal({
-                    kind: "git",
-                    worktree: snapshot.worktree.id,
-                    mode: "sync",
-                  })
-                }
-              >
-                {t("gitSynchronization")}
-              </button>
+              {t(
+                snapshot.role === "admin"
+                  ? "vsCodeConnectHint"
+                  : "vsCodeRemoteHint",
+              )}
+              {snapshot.role === "admin" && (
+                <>
+                  {" "}
+                  <button
+                    className="text-button"
+                    onClick={() =>
+                      openModal({
+                        kind: "git",
+                        worktree: snapshot.worktree.id,
+                        mode: "sync",
+                      })
+                    }
+                  >
+                    {t("gitSynchronization")}
+                  </button>
+                </>
+              )}
             </p>
           )}
         </div>
@@ -248,7 +259,7 @@ export default function CodePanel({
               href={vscodeCloneLink(gitRemote.data.url)}
               title={gitRemote.data.url}
             >
-              <ExternalLink size={14} aria-hidden="true" />
+              <img src={vscodeLogo} alt="" width={16} height={16} />
               {t("openInVsCode")}
             </a>
           )}

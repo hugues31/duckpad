@@ -108,6 +108,7 @@
   "flow": "Flow",
   "code": "Code",
   "openInVsCode": "In VS Code öffnen",
+  "vsCodeConnectHint": "Verbinden Sie ein Git-Repository, um dieses Projekt in VS Code zu öffnen.",
   "vsCodeRemoteHint": "Um VS Code zu verwenden, muss ein Projektadministrator ein Git-Repository verbinden.",
   "downloadProject": "Projekt-ZIP herunterladen",
   "downloadProjectHint": "Die gespeicherten Projektdateien dieses Branches herunterladen.",

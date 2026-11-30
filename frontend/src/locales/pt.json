@@ -108,6 +108,7 @@
   "flow": "Fluxo",
   "code": "Código",
   "openInVsCode": "Abrir no VS Code",
+  "vsCodeConnectHint": "Conecte um repositório Git para abrir este projeto no VS Code.",
   "vsCodeRemoteHint": "Para usar o VS Code, um administrador do projeto precisa conectar um repositório Git.",
   "downloadProject": "Baixar ZIP do projeto",
   "downloadProjectHint": "Baixe os arquivos salvos do projeto neste branch.",
