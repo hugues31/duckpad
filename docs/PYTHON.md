@@ -8,9 +8,6 @@ an independent copy of the code; **Add linked** (right-click the
 palette entry) creates instances that share the template. Results, parameters, messages and downloads use the same panels.
 Operators run reviewed jobs; they cannot activate Python or edit its code.
 
-Use a `# @label My transform` comment to name the template's palette entry, and
-`# @icon` and `# @color` comments to choose its [icon and color](ICONS.md).
-
 The editor completes the SDK after `dp.`, the node's parameters and methods after
 `self.`, `dp.param` options, and the DuckDB relation API after an input name,
 such as `orders.filter`, or after `self.db.`, with their descriptions. Inside a
@@ -26,6 +23,9 @@ problem, such as an unsupported annotation, is underlined on its line.
 import duckpad as dp
 from duckdb import col
 
+# @label Split orders
+# @icon split
+# @color purple
 class Split(dp.Node):
     minimum: int = dp.param(default=100, ge=0)
     column: dp.Column = dp.param(default="amount", input="orders")
@@ -41,6 +41,16 @@ class Split(dp.Node):
             rejected=orders.filter(col(self.column) < self.minimum),
         )
 ```
+
+The three comments set the palette label and the node's [icon and color](ICONS.md).
+Editing them keeps existing results valid. If you omit the label, Duckpad uses
+the class name (`Split` here).
+
+| Declaration | What Duckpad does with it |
+| --- | --- |
+| `# @label Split orders` | Displays **Split orders** in the palette. |
+| `label: str = "Split orders"` inside the class | Adds a text parameter called `label` to each instance's form. |
+| `label: ClassVar[str] = "Split orders"` inside the class | Leaves the value available to Python code as a class attribute. The palette still takes its label from the directive or class name. Import `ClassVar` from `typing` for this form. |
 
 Declare exactly one direct `dp.Node` subclass, imported as `dp`. Annotated
 attributes are instance parameters; `typing.ClassVar` constants are excluded.
