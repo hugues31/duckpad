@@ -100,15 +100,43 @@ test("homepage, captions and recorded media are available", async ({
   await expect(video).not.toHaveAttribute("autoplay");
   await expect(caption).toHaveAttribute("srclang", "en");
   await video.evaluate((element: HTMLVideoElement) => element.pause());
-  await expect(
-    page.getByRole("link", { name: "Install with Python" }),
-  ).toHaveAttribute("href", /installation\/#install-with-python$/);
+  // Python comes first, then Docker; the hero and "Get started" show pip.
   await expect(
     page.getByRole("link", { name: "Join your team’s instance" }),
-  ).toHaveAttribute("href", /installation\/#join-your-team$/);
-  await page.getByRole("link", { name: "Run with Docker" }).click();
+  ).toHaveCount(0);
+  const hero = page.locator(".hero");
+  const choices = hero.locator(".hero-actions").getByRole("link");
+  await expect(choices).toHaveCount(2);
+  await expect(choices.first()).toHaveAccessibleName("Install with Python");
+  await expect(choices.first()).toHaveClass("button");
+  await expect(choices.first()).toHaveAttribute(
+    "href",
+    /installation\/#install-with-python$/,
+  );
+  await expect(choices.last()).toHaveAccessibleName("Run with Docker");
+  await expect(choices.last()).toHaveAttribute(
+    "href",
+    /installation\/#run-with-docker$/,
+  );
+  const start = page.locator(".start-section");
+  for (const terminal of [hero, start]) {
+    await expect(
+      terminal.getByLabel("Install and start Duckpad").locator("code"),
+    ).toHaveJSProperty("textContent", "pip install duckpad\nduckpad start");
+  }
   await expect(
-    page.getByRole("heading", { name: "Run with Docker", exact: true }),
+    start.getByRole("link", { name: "run with Docker" }),
+  ).toHaveAttribute("href", /installation\/#run-with-docker$/);
+  await expect(start.locator("pre, a").first()).toHaveAttribute(
+    "aria-label",
+    "Install and start Duckpad",
+  );
+  await expect(start.locator("pre, a").nth(1)).toHaveAccessibleName(
+    "run with Docker",
+  );
+  await choices.first().click();
+  await expect(
+    page.getByRole("heading", { name: "Install with Python", exact: true }),
   ).toBeInViewport();
   await expect(
     page
