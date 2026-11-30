@@ -18,6 +18,7 @@ export interface ReleaseNotes {
   groups: ReleaseGroup[];
   /** The `pip install` command the notes start with. */
   install?: string;
+  /** The `docker pull` command for the same version's GHCR image. */
   dockerPull?: string;
   /** The "Full changelog" comparison link. */
   compare?: { href: string; label: string };
@@ -212,8 +213,7 @@ export async function renderReleaseNotes(
   prefix: string,
 ): Promise<ReleaseNotes> {
   const notes: ReleaseNotes = { html: "", groups: [] };
-  const version = release.tag.replace(/^v/, "");
-  const dockerPull = `docker pull ghcr.io/hugues31/duckpad:${version}`;
+  const dockerPull = `docker pull ghcr.io/hugues31/duckpad:${release.tag.replace(/^v/, "")}`;
   const renderer = await createMarkdownProcessor({
     syntaxHighlight: false,
     // Keep command-line options such as --home as GitHub shows them.
@@ -255,11 +255,5 @@ export async function renderReleaseNotes(
   if ([`# ${release.name}`, `## ${release.name}`].includes(lines[0]))
     lines.shift();
   notes.html = (await renderer.render(lines.join("\n"))).code;
-  // The first GHCR image shipped before the notes included its pull command.
-  if (
-    release.tag === "v0.27.0" &&
-    notes.install === `pip install duckpad==${version}`
-  )
-    notes.dockerPull = dockerPull;
   return notes;
 }

@@ -183,26 +183,3 @@ test("structures generated notes into groups, scopes, links and migration notes"
   );
   assert.match(html, /<span class="release-count">2<\/span>/);
 });
-
-test("adds the pull command to legacy notes only for the published image", async () => {
-  for (const version of ["0.26.0", "0.27.0"]) {
-    const install = `pip install duckpad==${version}`;
-    const notes = await renderReleaseNotes(
-      {
-        tag: `v${version}`,
-        name: `Duckpad v${version}`,
-        publishedAt: release.published_at,
-        prerelease: false,
-        body: ["```sh", install, "```"].join("\n"),
-      },
-      `release-v${version}`,
-    );
-    assert.equal(notes.install, install);
-    assert.equal(
-      notes.dockerPull,
-      version === "0.27.0"
-        ? "docker pull ghcr.io/hugues31/duckpad:0.27.0"
-        : undefined,
-    );
-  }
-});
