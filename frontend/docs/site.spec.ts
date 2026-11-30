@@ -849,7 +849,7 @@ test("release versions follow the reading position and flag breaking changes", a
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  const feed: { tag: string; body: string }[] = await (
+  const feed: { tag: string; body: string; publishedAt: string }[] = await (
     await page.request.get("releases.json")
   ).json();
   await page.goto("releases/");
@@ -866,15 +866,53 @@ test("release versions follow the reading position and flag breaking changes", a
   await expect(second).toHaveAttribute("aria-current", "true");
   await expect(versions.locator("[aria-current]")).toHaveCount(1);
 
+  // Versions are listed by publication month, each under its month.
+  const month = new Intl.DateTimeFormat("en", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
   for (const release of feed) {
     const id = `release-${encodeURIComponent(release.tag)}`;
-    const breaking = /^### Breaking changes$/m.test(release.body);
+    const link = versions.locator(`a[href="#${id}"]`);
     await expect(
-      versions.locator(`a[href="#${id}"] .breaking-mark`),
-    ).toHaveCount(breaking ? 1 : 0);
+      versions
+        .getByRole("list", {
+          name: month.format(new Date(release.publishedAt)),
+          exact: true,
+        })
+        .locator(`a[href="#${id}"]`),
+    ).toHaveCount(1);
+    const breaking = /^### Breaking changes$/m.test(release.body);
+    await expect(link.locator(".breaking-mark")).toHaveCount(breaking ? 1 : 0);
+    if (breaking) await expect(link).toHaveAccessibleName(/Breaking changes/);
     await expect(
       page.locator(`[id="${id}"] .release-group[data-kind="breaking-changes"]`),
     ).toHaveCount(breaking ? 1 : 0);
+  }
+
+  // The list keeps the version being read in view and fades the edges that
+  // hide more versions.
+  const list = versions.locator("[data-scroll-fade]");
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect(versions.getByRole("link").first()).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  if (
+    await list.evaluate(
+      (element) => element.scrollHeight > element.clientHeight,
+    )
+  ) {
+    await expect(list).not.toHaveAttribute("data-more-above");
+    await expect(list).toHaveAttribute("data-more-below");
+    await page.evaluate(() =>
+      scrollTo(0, document.documentElement.scrollHeight),
+    );
+    const oldest = versions.getByRole("link").last();
+    await expect(oldest).toHaveAttribute("aria-current", "true");
+    await expect(oldest).toBeInViewport();
+    await expect(list).toHaveAttribute("data-more-above");
   }
 
   await page.setViewportSize({ width: 390, height: 844 });

@@ -19,11 +19,25 @@ const long = new Intl.DateTimeFormat("en", {
   dateStyle: "long",
   timeZone: "UTC",
 });
-const short = new Intl.DateTimeFormat("en", {
-  month: "short",
+const monthOf = new Intl.DateTimeFormat("en", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const dayOf = new Intl.DateTimeFormat("en", {
   day: "numeric",
   timeZone: "UTC",
 });
+// The version index groups releases by publication month, newest first.
+const months = [
+  ...Map.groupBy(releases, (release) =>
+    monthOf.format(new Date(release.publishedAt)),
+  ),
+].map(([label, entries], index) => ({
+  label,
+  id: `release-month-${index}`,
+  entries,
+}));
 const latest = releases.find((release) => !release.prerelease);
 const total = (kind: string) =>
   releases
@@ -123,23 +137,50 @@ const chips = (groups: ReleaseGroup[]) =>
     <div class="releases-layout wrap">
       {releases.length > 0 && (
         <aside class="release-index">
-          <nav class="toc" aria-label="Versions" data-toc>
-            <strong>Versions</strong>
-            <ul>
-              {releases.map((release) => (
-                <li>
-                  <a href={`#${release.id}`} data-label={release.tag}>
-                    <span class="release-index-tag">{release.tag}</span>
-                    {release.breaking && (
-                      <span class="breaking-mark" title="Breaking changes">
-                        <span class="sr-only">, breaking changes</span>
-                      </span>
-                    )}
-                    <small>{short.format(new Date(release.publishedAt))}</small>
-                  </a>
-                </li>
-              ))}
-            </ul>
+          <nav aria-label="Versions">
+            <p class="release-index-head">
+              <strong>Versions</strong>
+              <span class="release-index-count">{releases.length}</span>
+            </p>
+            <div class="release-index-scroll" data-toc data-scroll-fade>
+              <ul class="release-months">
+                {months.map((month) => (
+                  <li>
+                    <span class="release-month" id={month.id}>
+                      {month.label}
+                    </span>
+                    <ul aria-labelledby={month.id}>
+                      {month.entries.map((release) => (
+                        <li>
+                          <a href={`#${release.id}`} data-label={release.tag}>
+                            <span class="release-dot" aria-hidden="true" />
+                            <span class="release-index-row">
+                              <span class="release-index-tag">
+                                {release.tag}
+                              </span>
+                              {release.breaking && (
+                                <span class="breaking-mark">
+                                  <span class="sr-only">, </span>Breaking
+                                  <span class="sr-only"> changes</span>
+                                </span>
+                              )}
+                              <time datetime={release.publishedAt}>
+                                <span aria-hidden="true">
+                                  {dayOf.format(new Date(release.publishedAt))}
+                                </span>
+                                <span class="sr-only">
+                                  , {long.format(new Date(release.publishedAt))}
+                                </span>
+                              </time>
+                            </span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </nav>
         </aside>
       )}
@@ -245,6 +286,7 @@ const chips = (groups: ReleaseGroup[]) =>
 
 <script>
   import "../lib/toc";
+  import "../lib/scroll-fade";
 </script>
 
 <style>
@@ -378,43 +420,212 @@ const chips = (groups: ReleaseGroup[]) =>
   /* Version index and entries. */
   .releases-layout {
     display: grid;
-    grid-template-columns: 170px minmax(0, 1fr);
-    gap: 56px;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 48px;
     padding-top: 30px;
   }
-  .release-index {
-    font-size: 12px;
-  }
-  .release-index .toc {
+
+  /* A timeline of versions grouped by month: a dot per release on a rail,
+     the version being read raised as a card. */
+  .release-index nav {
     position: sticky;
     top: calc(var(--header-height) + 24px);
+    display: flex;
+    flex-direction: column;
     max-height: calc(100dvh - var(--header-height) - 48px);
+  }
+  .release-index-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 12px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .release-index-count {
+    min-width: 26px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--soft);
+    color: var(--blue);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .release-index-scroll {
+    --month-height: 36px;
+    min-height: 0;
+    /* Room for the current version's halo and shadow inside the clip. */
+    padding-inline: 2px 8px;
     overflow-y: auto;
     overscroll-behavior: contain;
+    /* Versions kept in view stay clear of the pinned month. */
+    scroll-padding-top: calc(var(--month-height) + 8px);
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    transition: scrollbar-color 200ms ease;
+  }
+  .release-index-scroll:is(:hover, :focus-within) {
+    scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent)
+      transparent;
+  }
+  .release-index ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  /* Edge fades: where more versions are hidden, they dissolve under the
+     pinned month at the top and into the page at the bottom. */
+  .release-months::before,
+  .release-months::after {
+    content: "";
+    display: block;
+    position: sticky;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 200ms ease;
+  }
+  .release-months::before {
+    top: var(--month-height);
+    z-index: 1;
+    height: 28px;
+    margin-bottom: -28px;
+    background: linear-gradient(var(--bg), transparent);
+  }
+  .release-months::after {
+    bottom: 0;
+    z-index: 3;
+    height: 56px;
+    margin-top: -56px;
+    background: linear-gradient(transparent, var(--bg) 85%);
+  }
+  [data-more-above] > .release-months::before,
+  [data-more-below] > .release-months::after {
+    opacity: 1;
+  }
+  .release-month {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: block;
+    height: var(--month-height);
+    padding-top: 12px;
+    background: var(--bg);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.11em;
+    line-height: 16px;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .release-months > li > ul {
+    position: relative;
+    padding-bottom: 4px;
+  }
+  .release-months > li > ul::before {
+    content: "";
+    position: absolute;
+    top: 17px;
+    bottom: 21px;
+    left: 7px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--line);
   }
   .release-index a {
     display: flex;
     align-items: center;
     gap: 8px;
+    padding: 2px 0;
+    color: var(--ink);
+    font-size: 12.5px;
+  }
+  .release-dot {
+    position: relative;
+    flex: 0 0 16px;
+    height: 16px;
+  }
+  .release-dot::before {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border: 2px solid var(--line);
+    border-radius: 50%;
+    background: var(--bg);
+    transition:
+      background-color 200ms ease,
+      border-color 200ms ease,
+      box-shadow 200ms ease;
+  }
+  .release-index-row {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    transition:
+      background-color 160ms ease,
+      box-shadow 160ms ease;
   }
   .release-index-tag {
     font-weight: 650;
     font-variant-numeric: tabular-nums;
-  }
-  .release-index a[aria-current] .release-index-tag {
-    color: var(--blue);
-  }
-  .release-index small {
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--muted);
-    white-space: nowrap;
+    transition: color 160ms ease;
   }
   .breaking-mark {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--breaking);
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--breaking-soft);
+    color: var(--breaking);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 17px;
+  }
+  .release-index time {
+    margin-left: auto;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .release-index a:hover .release-index-row {
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+  .release-index a:hover .release-dot::before {
+    border-color: color-mix(in srgb, var(--blue) 65%, var(--line));
+  }
+  .release-index a:is(:hover, [aria-current="true"]) .release-index-tag {
+    color: var(--blue);
+  }
+  .release-index a[aria-current="true"] .release-index-row {
+    background: var(--surface);
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--blue) 30%, var(--line)),
+      0 6px 16px #152c5d14;
+  }
+  .release-index a[aria-current="true"] .release-dot::before {
+    border-color: var(--blue);
+    background: var(--blue);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 20%, transparent);
+  }
+  /* The list clips outlines that stand outside the row. */
+  .release-index a:focus-visible {
+    outline: none;
+  }
+  .release-index a:focus-visible .release-index-row {
+    outline: 2px solid var(--blue);
+    outline-offset: -2px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .release-index-scroll {
+      scroll-behavior: smooth;
+    }
   }
   .release-list {
     min-width: 0;
