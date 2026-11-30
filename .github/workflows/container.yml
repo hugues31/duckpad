@@ -1,0 +1,48 @@
+name: Test release containers
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        required: true
+        type: string
+      release:
+        default: false
+        type: boolean
+permissions:
+  contents: read
+jobs:
+  smoke:
+    name: Northstar on linux/${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: bundle
+      - name: Build from the tested wheel and run the example
+        env:
+          IMAGE: duckpad-tested:${{ matrix.arch }}
+          WHEEL_DIR: ${{ inputs.release && 'bundle/dist' || 'bundle' }}
+        run: |
+          if [[ -f "$WHEEL_DIR/SHA256SUMS" ]]; then (cd "$WHEEL_DIR" && sha256sum --check SHA256SUMS); fi
+          bash scripts/build-container.sh "$IMAGE" "$WHEEL_DIR"/*.whl
+          python3 scripts/smoke_container.py "$IMAGE"
+      - if: inputs.release
+        run: docker save duckpad-tested:${{ matrix.arch }} | gzip -1 > image-${{ matrix.arch }}.tar.gz
+      - if: inputs.release
+        uses: actions/upload-artifact@v7
+        with:
+          name: container-${{ matrix.arch }}
+          path: image-${{ matrix.arch }}.tar.gz
+          compression-level: 0
+          if-no-files-found: error
