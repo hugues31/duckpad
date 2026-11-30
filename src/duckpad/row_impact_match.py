@@ -11,7 +11,7 @@ from .trace import Coverage
 from .trace import builders as b
 from .trace.describe import Display
 from .trace.normalize import parse, qualify_columns
-from .trace.set_operation import aligned_names, equal_tuple, matching_inputs, require_unique_input
+from .trace.set_operation import Pairing, aligned_names, equal_tuple
 from .trace.step import check_supported
 from .util import clean, qi
 
@@ -44,6 +44,7 @@ class Matcher:
             inputs = set_inputs(tree, dependencies)
             if not inputs:
                 raise Coverage("Forward set-operation lineage requires two complete materialized inputs.")
+            self.inputs = inputs
             self.sides = [side for side, source in inputs.items() if source.id == parent.id]
             if not self.sides:
                 raise Coverage("This set operation does not read the selected input generation.")
@@ -273,7 +274,9 @@ class Matcher:
                     offset = data.append_boundary if side == "right" else 0
                     predicates.append(f"o.rowid IN (SELECT rowid + {offset} FROM ({rows}) matched)")
                 elif tree.args.get("distinct") is False:
-                    raise Coverage("This set stage has no captured occurrence pairing.")
+                    if isinstance(tree, exp.Union):
+                        raise Coverage("This set stage has no captured append boundary.")
+                    predicates.append(f"o.rowid IN ({Pairing(tree, data, inputs).output_rows(side, rows)})")
                 else:
                     names = aligned_names(source, data, tree.args.get("by_name"))
                     equal = sql(equal_tuple(source, data, names))
@@ -305,6 +308,16 @@ class Matcher:
         if isinstance(self.tree, exp.Except) and "left" not in self.sides:
             # Right-hand rows only decide which left-hand tuples to exclude.
             return "SELECT NULL::BIGINT AS rowid WHERE FALSE", [], {}
+        if bag:
+            # INTERSECT ALL and EXCEPT ALL pair equal occurrences when traced.
+            pairing = Pairing(self.tree, self.data, self.inputs)
+            sides = [s for s in self.sides if s == "left" or isinstance(self.tree, exp.Intersect)]
+            query = " UNION ".join(pairing.output_rows(side, str(int(self.row))) for side in sides)
+            rows = [r[0] for r in self.cursor.execute(query).fetchall()]
+            if not rows:
+                return "SELECT NULL::BIGINT AS rowid WHERE FALSE", [], {}
+            places = ", ".join("?" for _ in rows)
+            return f"SELECT rowid FROM {qi(self.data.relation)} WHERE rowid IN ({places})", rows, {}
         names = aligned_names(self.parent, self.data, self.tree.args.get("by_name"))
         condition = equal_tuple(self.parent, self.data, names)
         query = (
@@ -313,11 +326,6 @@ class Matcher:
             .join(b.table(self.parent.relation, "d"), on=condition)
             .where(b.rowid("d").eq(b.value(self.row)))
         )
-        if bag:
-            result = self.cursor.execute(sql(query.limit(1))).fetchone()
-            if result:
-                rows = matching_inputs(self.parent, self.data, names, result[0])
-                require_unique_input(self.cursor, rows, self.tree)
         return sql(query), [], {}
 
     def grouped(self):
