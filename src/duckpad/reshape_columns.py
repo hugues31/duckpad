@@ -1,6 +1,7 @@
 """Resolve a DuckDB reshape against the ordered public columns of its input."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import duckdb
 from sqlglot import exp
@@ -85,12 +86,19 @@ def expand_columns(entry, columns):
     )
     if not all(isinstance(node, expressions) for node in selector.walk()):
         raise UnsupportedReshape("This COLUMNS selector has no captured column expansion.")
+    return list(bind_columns(sql(entry), tuple(columns)))
+
+
+@lru_cache(maxsize=256)
+def bind_columns(selector, columns):
+    # Opening a database costs tens of milliseconds; runs, traces and static
+    # analysis resolve the same selector against the same schema repeatedly.
     fields = ", ".join(f"NULL AS {qi(n)}" for n in columns)
     try:
         with duckdb.connect(config={"enable_external_access": "false", "threads": "1"}) as db:
-            return [
-                r[0] for r in db.execute(f"DESCRIBE SELECT {sql(entry)} FROM (SELECT {fields})").fetchall()
-            ]
+            return tuple(
+                r[0] for r in db.execute(f"DESCRIBE SELECT {selector} FROM (SELECT {fields})").fetchall()
+            )
     except duckdb.Error as error:
         raise UnsupportedReshape("This COLUMNS selector could not be bound to the input schema.") from error
 
