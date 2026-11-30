@@ -50,10 +50,18 @@ function locate() {
 function keepInView(link: HTMLAnchorElement) {
   const list = link.closest<HTMLElement>("[data-toc]");
   if (!list || list.scrollHeight <= list.clientHeight) return;
-  const top = link.offsetTop;
+  // Measure from the list itself: links may sit in positioned groups, and
+  // pinned labels or edge fades may cover the scroll padding.
+  const top =
+    link.getBoundingClientRect().top -
+    list.getBoundingClientRect().top +
+    list.scrollTop;
+  const style = getComputedStyle(list);
+  const above = parseFloat(style.scrollPaddingTop) || 0;
+  const below = parseFloat(style.scrollPaddingBottom) || 0;
   if (
-    top < list.scrollTop ||
-    top + link.offsetHeight > list.scrollTop + list.clientHeight
+    top < list.scrollTop + above ||
+    top + link.offsetHeight > list.scrollTop + list.clientHeight - below
   )
     list.scrollTop = top - list.clientHeight / 3;
 }
