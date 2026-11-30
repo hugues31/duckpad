@@ -144,9 +144,8 @@ const values = [
           </a>
         </div>
         <p class="hero-note">
-          <a class="text-link" href="#demo">
-            Watch the demo <span aria-hidden="true">↓</span>
-          </a>
+          <a href="#demo">Watch the demo ↓</a> <span>·</span> Local execution
+          <span>·</span> MIT licensed
         </p>
       </div>
       <FlowIllustration />
@@ -354,15 +353,26 @@ const values = [
     >
       <div class="start-copy">
         <p class="eyebrow">GET STARTED</p>
-        <h2 id="start-heading">Run your first pipeline.</h2>
+        <h2 id="start-heading">Running in two commands.</h2>
         <p>
-          Sign in and open the Northstar example. Run it, select Regional
-          revenue, and click a number in its report to see which orders
-          contributed. When you’re ready, drop your own CSV into an empty
-          project.
+          Duckpad runs on your machine, with no sign-up. Open the setup link
+          from the logs, then run the Northstar example and click any number to
+          trace it to its source orders.
         </p>
       </div>
       <div class="start-actions">
+        <div class="install-terminal">
+          <div class="terminal-bar">
+            <span class="terminal-lights" aria-hidden="true">
+              <i></i>
+              <i></i>
+              <i></i>
+            </span>
+            <span>Terminal</span>
+          </div>
+          <pre aria-label="Start Duckpad with Docker"><code><span>docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:latest
+</span><span>docker logs duckpad</span></code></pre>
+        </div>
         <a class="button light" href={url("docs/example/")}>
           Explore the Northstar example ↗
         </a>
