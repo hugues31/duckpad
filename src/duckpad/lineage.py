@@ -394,13 +394,14 @@ class Lineage:
             parameters = []
             if search:
                 matching = " OR ".join(
-                    f"CAST({qi(dataset.stored(c['name']))} AS VARCHAR) ILIKE ?" for c in dataset.columns
+                    f"contains(lower(CAST({qi(dataset.stored(c['name']))} AS VARCHAR)), lower(?))"
+                    for c in dataset.columns
                 )
                 identities = (
                     f"SELECT rowid AS row_id FROM {qi(dataset.relation)} "
                     f"WHERE rowid IN ({identities}) AND ({matching})"
                 )
-                parameters = [f"%{search}%"] * len(dataset.columns)
+                parameters = [search] * len(dataset.columns)
                 filtered = f"SELECT count(*) FROM ({identities}) counted"
                 total = cursor.execute(filtered, parameters).fetchone()[0]
             # Only identities are sorted to find the page; whole rows are read for that page alone.
