@@ -5,7 +5,9 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
 
+from .column_reshape import MissingPivotSchema, project_reshape
 from .reshape import identifier_key, set_inputs
+from .reshape_columns import UnsupportedReshape
 from .sqlast import expand_group_by_all, sql
 
 
@@ -17,13 +19,20 @@ def unique(items):
     return list(dict.fromkeys(items))
 
 
-def analyze(query, schema, labels=None, bindings=None):
+def analyze(query, schema, labels=None, bindings=None, *, output_names=None, pivot_schema=None):
     """Return each projection's value inputs separately from its row-selection inputs.
 
     Qualification expands stars (including EXCLUDE/REPLACE), join aliases and CTE aliases.
     References are resolved through scopes, never by matching unqualified column names.
     """
     tree = sqlglot.parse_one(query, read="duckdb")
+    if tree.find(exp.Pivot):
+        try:
+            tree = project_reshape(tree, schema, analyze, output_names, pivot_schema)
+        except MissingPivotSchema as error:
+            raise Incomplete("dynamic_pivot_schema") from error
+        except UnsupportedReshape as error:
+            raise Incomplete(str(error)) from error
     if not isinstance(tree, exp.Query):
         raise Incomplete("query")
     labels = labels or {}

@@ -617,7 +617,7 @@ def check_access(block, tree, allowed, connections, resources):
     no flow data at all. Later outputs can trace through that snapshot normally.
     """
     if block["output"] or is_check(block):
-        if not isinstance(tree, exp.Query):
+        if not isinstance(tree, (exp.Query, exp.Pivot)):
             raise Problem("Outputs, tests and messages must be read-only tabular queries")
     elif not isinstance(tree, (exp.Copy, exp.Insert)):
         raise Problem("A tabular query needs an @output declaration; writes must use COPY TO or INSERT")

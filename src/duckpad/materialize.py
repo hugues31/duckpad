@@ -12,7 +12,16 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 
-from .reshape import dedup_window, identifier_key, reshape_input, set_inputs, simple_column
+from .reshape import dedup_window, identifier_key, reshape_input, set_inputs
+from .reshape_columns import (
+    CATEGORY_TERMS,
+    UnpivotColumns,
+    UnsupportedReshape,
+    columns_in,
+    direct_input,
+    resolve_layout,
+    unalias,
+)
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, sql
 from .util import qi, uid
 
@@ -27,8 +36,10 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     tree = sqlglot.parse_one(query, read="duckdb")
     if (
         compose
-        and tree.find(exp.SetOperation)
-        and not set_inputs(tree, dependencies)
+        and (
+            (tree.find(exp.SetOperation) and not set_inputs(tree, dependencies))
+            or (tree.find(exp.Pivot) and not direct_reshape(tree, dependencies))
+        )
         and (composed := compose(tree, columns))
     ):
         return composed
@@ -51,7 +62,18 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         if _binds_columns(cursor, augmented, bindings, columns, len(columns) + len(witnesses)):
             return _plan(storage, columns, augmented, witnesses)
         return plan
-    occurrence = winner_or_unpivot_query(tree, dependencies)
+    if shape := reshape_input(tree):
+        plan = _plan(storage, columns, query)
+        if not is_volatile(tree):
+            try:
+                data, spec = resolve_layout(shape, dependencies)
+                return reshape_plan(cursor, tree, spec, data, plan, bindings)
+            except duckdb.InterruptException:
+                raise
+            except (UnsupportedReshape, KeyError, duckdb.Error):
+                pass
+        return plan
+    occurrence = winner_query(tree, dependencies)
     if occurrence:
         augmented, witnesses = occurrence
         if _binds_columns(cursor, augmented, bindings, columns, len(columns) + len(witnesses)):
@@ -191,34 +213,139 @@ def set_occurrences(tree, inputs, columns, *, unique=False):
     return query, witnesses
 
 
-def winner_or_unpivot_query(tree, dependencies):
-    """Carry the source rowid through row selection or expansion alongside the public values."""
-    if not isinstance(tree, exp.Select) or not tree.args.get("from_"):
+def direct_reshape(tree, dependencies):
+    shape = reshape_input(tree)
+    if shape:
+        try:
+            table, _ = direct_input(shape[0])
+            return table.name in dependencies
+        except UnsupportedReshape:
+            pass
+    return False
+
+
+def witness_source(data, names, hidden, rowid="rowid"):
+    public = [f"{qi(data.stored(n))} AS {qi(n)}" for n in names]
+    public.append(f"{rowid} AS {qi(hidden)}")
+    return f"(SELECT {', '.join(public)} FROM {qi(data.relation)})"
+
+
+def reshape_rowid(cursor, data):
+    # A sparse stage or a transaction-local table can have large rowids even
+    # when it has few rows. Check the stored identities before narrowing them.
+    small = cursor.execute(
+        f"SELECT coalesce(max(rowid), 0) <= 2147483647 FROM {qi(data.relation)}"
+    ).fetchone()[0]
+    return "rowid::INTEGER" if small else "rowid"
+
+
+def first_pivot_query(cursor, spec, buckets, data, columns):
+    """FIRST selects a struct containing both the value and its physical row.
+
+    Ties and a selected NULL keep the identity from this execution. Native
+    PIVOT groups and arranges the measures before the private IDs are unpacked.
+    """
+    hidden = uid("__dp_row_")
+    used = {identifier_key(n) for e in [spec.category, *spec.measures] for n in columns_in(e)}
+    used.update(identifier_key(n) for n in spec.groups)
+    source = witness_source(
+        data,
+        [c["name"] for c in data.columns if identifier_key(c["name"]) in used],
+        hidden,
+        reshape_rowid(cursor, data),
+    )
+    measures = []
+    for i, measure in enumerate(spec.measures):
+        agg = unalias(measure).copy()
+        if isinstance(agg, exp.First):
+            target = agg.this.this if isinstance(agg.this, exp.Order) else agg.this
+            pair = f"struct_pack(cell := {sql(target)}, rid := {qi(hidden)})"
+            target.replace(sqlglot.parse_one(pair, read="duckdb"))
+        measures.append(f"{sql(agg)} AS {qi(f'm{i}')}")
+    pivot_sql = (
+        f"PIVOT {source} ON {sql(spec.category)} IN ({', '.join(sql(v) for v in buckets)}) "
+        f"USING {', '.join(measures)}"
+    )
+    if spec.groups:
+        pivot_sql += " GROUP BY " + ", ".join(qi(n) for n in spec.groups)
+
+    positions = [qi(uid("__dp_field_")) for _ in columns]
+    fields, private, witnesses = [], [], {}
+    for i, (position, column) in enumerate(zip(positions, columns, strict=True)):
+        name = column["name"]
+        if i >= len(spec.groups) and isinstance(
+            unalias(spec.measures[(i - len(spec.groups)) % len(spec.measures)]), exp.First
+        ):
+            witness = uid("__dp_first_")
+            witnesses[name] = {"column": witness, "dataset": data.id}
+            private.append(f"{position}.rid AS {qi(witness)}")
+            position += ".cell"
+        fields.append(f"{position} AS {qi(name)}")
+    return f"SELECT {', '.join(fields + private)} FROM ({pivot_sql}) p({', '.join(positions)})", witnesses
+
+
+def reshape_plan(cursor, tree, spec, data, plan, bindings):
+    columns = plan["columns"]
+    if isinstance(spec, UnpivotColumns):
+        # Resolve COLUMNS against the original schema, before adding the private row.
+        hidden = uid("__dp_row_")
+        used = {identifier_key(n) for e in spec.entries.values() for n in columns_in(e)}
+        names = [*spec.retained, *(c["name"] for c in data.columns if identifier_key(c["name"]) in used)]
+        source = witness_source(data, names, hidden, reshape_rowid(cursor, data))
+        entries = ", ".join(f"{sql(e)} AS {qi(label)}" for label, e in spec.entries.items())
+        nulls = "INCLUDE NULLS" if spec.include_nulls else ""
+        clause = f"UNPIVOT {nulls} ({qi(spec.value)} FOR {qi(spec.label)} IN ({entries}))"
+        query = f"SELECT * EXCLUDE ({qi(hidden)}), {qi(hidden)} FROM {source} {clause}"
+        witnesses = {"input": {"column": hidden, "dataset": data.id}}
+    else:
+        buckets = spec.buckets
+        if buckets:
+            plan["pivot_labels"] = []  # Explicit labels are in the SQL; retain the native output names.
+        else:
+            category = sql(spec.category)
+            # Freeze DuckDB's dynamic labels. Bind the explicit list back to the
+            # original schema before using its positional mapping, including collisions.
+            labels = cursor.execute(
+                f"SELECT DISTINCT CAST({category} AS VARCHAR) AS label FROM {qi(data.table)} "
+                f"WHERE ({category}) IS NOT NULL ORDER BY label",
+                {p.name: bindings[p.name] for p in spec.category.find_all(exp.Placeholder)},
+            ).fetchall()
+            if not labels:
+                return plan | {"pivot_labels": []}
+            buckets = [exp.Literal.string(row[0]) for row in labels]
+            fixed = tree.copy()
+            term = spec.category.copy()
+            if not isinstance(term, CATEGORY_TERMS):
+                term = exp.paren(term)
+            fixed.set("expressions", [exp.In(this=term, expressions=buckets)])
+            query = sql(fixed)
+            if not _binds_columns(cursor, query, bindings, columns, len(columns)):
+                return plan
+            plan = _plan(plan["storage"], columns, query) | {"pivot_labels": [row[0] for row in labels]}
+        if not any(isinstance(unalias(m), exp.First) for m in spec.measures):
+            return plan
+        if len(columns) != len(spec.groups) + len(buckets) * len(spec.measures):
+            return plan
+        query, witnesses = first_pivot_query(cursor, spec, buckets, data, columns)
+    for clause in ("order", "limit", "offset"):
+        if tree.args.get(clause):
+            query += " " + sql(tree.args[clause])
+    if _binds_columns(cursor, query, bindings, columns, len(columns) + len(witnesses)):
+        return _plan(plan["storage"], columns, query, witnesses) | {"pivot_labels": plan.get("pivot_labels")}
+    return plan
+
+
+def winner_query(tree, dependencies):
+    """Carry the winning source row alongside the public values."""
+    if dedup_window(tree) is None:
         return None
     table = tree.args["from_"].this
-    if not isinstance(table, exp.Table) or table.name not in dependencies:
+    if table.name not in dependencies:
         return None
-    if tree.args.get("qualify") and dedup_window(tree) is not None:
-        clause = sql(tree.args["qualify"])
-    elif table.args.get("pivots") and (shape := reshape_input(tree)):
-        pivot = shape[1]
-        fields = pivot.args.get("fields") or []
-        # A dynamic column list could consume a newly added witness.
-        if (
-            not pivot.args.get("unpivot")
-            or len(fields) != 1
-            or not fields[0].expressions
-            or not all(simple_column(c) for c in fields[0].expressions)
-            or any(tree.args.get(k) for k in ("order", "limit", "offset"))
-        ):
-            return None
-        clause = sql(pivot)
-    else:
-        return None
+    clause = sql(tree.args["qualify"])
     data = dependencies[table.name]
     hidden = uid("__dp_witness_")
-    public = [f"{qi(data.stored(c['name']))} AS {qi(c['name'])}" for c in data.columns]
-    source = f"(SELECT {', '.join(public)}, rowid AS {qi(hidden)} FROM {qi(data.relation)})"
+    source = witness_source(data, [c["name"] for c in data.columns], hidden)
     query = f"SELECT * EXCLUDE ({qi(hidden)}), {qi(hidden)} FROM {source} {clause}"
     return query, {"input": {"column": hidden, "dataset": data.id}}
 
@@ -236,12 +363,12 @@ def to_physical(tree, datasets):
     """
     aliases = {t.alias_or_name: datasets[t.name] for t in tree.find_all(exp.Table)}
     stored_names = {
-        alias: {identifier_key(public): stored for public, stored in data.column_map.items()}
+        alias: {identifier_key(c["name"]): data.stored(c["name"]) for c in data.columns}
         for alias, data in aliases.items()
-        if data.column_map
     }
     for column in tree.find_all(exp.Column):
-        if stored := stored_names.get(column.table, {}).get(identifier_key(column.name)):
+        stored = stored_names.get(column.table, {}).get(identifier_key(column.name))
+        if stored is not None and stored != column.name:
             column.set("this", exp.to_identifier(stored, quoted=True))
     for table in tree.find_all(exp.Table):
         table.set("this", exp.to_identifier(datasets[table.name].relation, quoted=True))

@@ -35,6 +35,31 @@ def retained_schemas(engine, worktree, environment):
         }
 
 
+def retained_pivots(engine, worktree, environment):
+    """Only schema metadata is needed for a dynamic pivot, including one inside a CTE."""
+    context = engine.pool.find(worktree, environment)
+    if context is None:
+        return {}
+    result = {}
+    with context.lock:
+        for node, ports in context.outputs.items():
+            for port, output in ports.items():
+                if output.status != "valid":
+                    continue
+                stages = [
+                    context.datasets[k]
+                    for k in output.dependencies.values()
+                    if k.startswith("set_stage_") and k in context.datasets
+                ]
+                pivots = [d for d in [output, *stages] if d.pivot_labels is not None]
+                if len(pivots) == 1:
+                    result[node, port] = {
+                        "labels": pivots[0].pivot_labels,
+                        "names": [c["name"] for c in pivots[0].columns],
+                    }
+    return result
+
+
 def stale_outputs(engine, worktree, environment):
     """Retained outputs computed from other definitions than the saved ones."""
     context = engine.pool.find(worktree, environment)
@@ -74,11 +99,16 @@ class ColumnLineage:
         schemas = retained_schemas(engine, worktree, environment)
         stale = stale_outputs(engine, worktree, environment)
         computed = engine.pool.computed(worktree, environment, bundle)
-        key = (worktree, environment, digest([bundle, sorted(schemas.items()), sorted(stale), computed]))
+        pivots = retained_pivots(engine, worktree, environment)
+        key = (
+            worktree,
+            environment,
+            digest([bundle, sorted(schemas.items()), sorted(stale), computed, sorted(pivots.items())]),
+        )
         with self.lock:
             analysis = self.cache.get(key)
             if analysis is None:
-                analysis = self._build(worktree, environment, snapshot, schemas, computed, stale)
+                analysis = self._build(worktree, environment, snapshot, schemas, computed, stale, pivots)
                 self.cache[key] = analysis
                 while len(self.cache) > 8:
                     self.cache.popitem(last=False)
@@ -177,7 +207,7 @@ class ColumnLineage:
             return {}
         return {e["targetHandle"]: (e["source"], e["sourceHandle"]) for e in edges if e["target"] == node}
 
-    def _build(self, worktree, environment, snapshot, schemas, computed, stale=frozenset()):
+    def _build(self, worktree, environment, snapshot, schemas, computed, stale=frozenset(), pivots=None):
         engine = self.engine
         bundle = snapshot["bundle"]
         nodes, edges, boundaries = static_nodes(bundle, environment, computed)
@@ -247,26 +277,13 @@ class ColumnLineage:
                     }
                     if statement:
                         query = sqlglot.parse_one(statement["sql"], read="duckdb")
-                        if not isinstance(query, exp.Query):
+                        if not isinstance(query, (exp.Query, exp.Pivot)):
                             raise Problem("An output must be a query", 422)
                         # A block reading an earlier output remains a link, even on a source node.
                         reads = [t for t in query.find_all(exp.Table) if t.name in dependencies]
                         source = bool(statement["source"] and not reads)
-                        try:
-                            labels = {
-                                relations[(e["source"], e["sourceHandle"])]: e["targetHandle"]
-                                for e in incoming
-                                if (e["source"], e["sourceHandle"]) in relations
-                            }
-                            labels.update({value: name for name, value in names.items()})
-                            analyzed = (
-                                analyze(statement["sql"], schema, labels, statement["bindings"])
-                                if not source
-                                else None
-                            )
-                            status = "complete"
-                        except (Incomplete, sqlglot.errors.SqlglotError, KeyError, IndexError):
-                            status = "incomplete"
+                        native = known if (key, port) not in stale else None
+                        describe_failed = False
                         # Columns retained from other definitions describe an older query: the
                         # saved code is the reference whenever DuckDB can describe it.
                         if known is None or (key, port) in stale:
@@ -276,13 +293,46 @@ class ColumnLineage:
                                 ).fetchall()
                                 # Duplicate names are renamed when stored: only a run knows them.
                                 if len({identifier_key(c[0]) for c in described}) == len(described):
-                                    known = [{"name": c[0], "type": c[1]} for c in described]
+                                    native = known = [{"name": c[0], "type": c[1]} for c in described]
                             except duckdb.Error:
-                                # Explicit output names are still useful without a type. Stars
-                                # with unknown schemas must name the node to run instead.
-                                selected = [a["name"] for a in analyzed] if analyzed else query.named_selects
-                                if known is None and selected and "*" not in selected:
-                                    known = [{"name": name, "type": ""} for name in selected]
+                                describe_failed = True
+                        try:
+                            labels = {
+                                relations[(e["source"], e["sourceHandle"])]: e["targetHandle"]
+                                for e in incoming
+                                if (e["source"], e["sourceHandle"]) in relations
+                            }
+                            labels.update({value: name for name, value in names.items()})
+                            analyzed = (
+                                analyze(
+                                    statement["sql"],
+                                    schema,
+                                    labels,
+                                    statement["bindings"],
+                                    output_names=[c["name"] for c in native] if native else None,
+                                    pivot_schema=(pivots or {}).get((key, port)),
+                                )
+                                if not source
+                                else None
+                            )
+                            status = "complete"
+                        except Incomplete as error:
+                            status = "incomplete"
+                            if error.args == ("dynamic_pivot_schema",):
+                                status = "needs_run"
+                                missing = missing or [key]
+                        except (sqlglot.errors.SqlglotError, KeyError, IndexError):
+                            status = "incomplete"
+                        if describe_failed and known is None:
+                            # Explicit output names are still useful without a type. Stars
+                            # with unknown schemas must name the node to run instead.
+                            selected = (
+                                [a["name"] for a in analyzed]
+                                if analyzed
+                                else getattr(query, "named_selects", [])
+                            )
+                            if selected and "*" not in selected:
+                                known = [{"name": name, "type": ""} for name in selected]
                     if not known:
                         known = []
                         status = "python" if reason == "python" else "needs_run"

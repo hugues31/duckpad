@@ -1,9 +1,11 @@
 """Forward row correspondence over captured storage, never external source queries."""
 
+import sqlglot
 from sqlglot import exp
 
 from .materialize import outer_aggregates, to_physical
-from .reshape import dedup_window, set_inputs
+from .reshape import dedup_window, reshape_input, set_inputs
+from .reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout
 from .sqlast import explained, sql
 from .trace import Coverage
 from .trace import builders as b
@@ -31,6 +33,12 @@ class Matcher:
         if self.composed:
             self.tree = tree
             self.context = context
+            return
+        if shape := reshape_input(tree):
+            self.context, self.tree = context, tree
+            self.reshape_source, self.reshape = self.layout(shape)
+            if self.reshape_source.id != parent.id:
+                raise Coverage("The reshape uses a different input generation.")
             return
         if isinstance(tree, exp.SetOperation):
             inputs = set_inputs(tree, dependencies)
@@ -65,6 +73,30 @@ class Matcher:
         self.base = b.without(tree, "group", "having", "order", "limit", "offset", "distinct", "qualify")
         self.base.set("expressions", [exp.Star()])
 
+    def layout(self, shape):
+        try:
+            return resolve_layout(shape, self.context.datasets)
+        except (UnsupportedReshape, KeyError) as error:
+            raise Coverage(str(error)) from error
+
+    def reshape_rows(self, data, source, spec, rows):
+        if isinstance(spec, UnpivotColumns):
+            witness = data.witnesses.get("input")
+            if not witness or witness["dataset"] != source.id:
+                raise Coverage("This UNPIVOT generation has no captured input rows.")
+            return f"SELECT rowid FROM {qi(data.relation)} WHERE {qi(witness['column'])} IN ({rows})"
+        keys = (
+            " AND ".join(
+                f"o.{qi(data.stored(data.columns[i]['name']))} IS NOT DISTINCT FROM d.{qi(source.stored(n))}"
+                for i, n in enumerate(spec.groups)
+            )
+            or "TRUE"
+        )
+        return (
+            f"SELECT o.rowid FROM {qi(data.relation)} o WHERE EXISTS "
+            f"(SELECT 1 FROM {qi(source.relation)} d WHERE d.rowid IN ({rows}) AND {keys})"
+        )
+
     @staticmethod
     def original_column(data, name):
         return next((key for key, value in data.column_map.items() if value == name), name)
@@ -95,6 +127,11 @@ class Matcher:
         }
 
     def rejection(self):
+        if reshape_input(self.tree) or (
+            self.composed and sqlglot.parse_one(self.data.query, read="duckdb").find(exp.Pivot)
+        ):
+            condition = "The input row reaches a retained reshape output"
+            return {"kind": "reshape", "condition": condition, "evaluated": condition, "result": False}
         if self.composed or (
             isinstance(self.tree, exp.SetOperation)
             and any(self.tree.args.get(k) for k in ("limit", "offset"))
@@ -170,6 +207,9 @@ class Matcher:
         if self.composed:
             query = self.stage_rows(self.data)
             return query or "SELECT NULL::BIGINT AS rowid WHERE FALSE", [], {}
+        if reshape_input(self.tree):
+            query = self.reshape_rows(self.data, self.reshape_source, self.reshape, f"SELECT {int(self.row)}")
+            return query, [], {"grouped": not isinstance(self.reshape, UnpivotColumns)}
         if isinstance(self.tree, exp.SetOperation):
             return self.set_operation()
         witnesses = [w for w in self.data.witnesses.values() if w["dataset"] == self.parent.id]
@@ -211,6 +251,10 @@ class Matcher:
         if data is not self.data and not data.id.startswith("set_stage_"):
             return None
         tree = parse(data)
+        if shape := reshape_input(tree):
+            source, spec = self.layout(shape)
+            rows = self.stage_rows(source)
+            return self.reshape_rows(data, source, spec, rows) if rows else None
         inputs = set_inputs(tree, self.context.datasets)
         predicates = []
         if data.witnesses:
@@ -316,6 +360,21 @@ class Matcher:
         return query, [], metadata
 
     def group_details(self, row):
+        if reshape_input(self.tree):
+            spec, source = self.reshape, self.reshape_source
+            group = []
+            predicates = []
+            for i, name in enumerate(spec.groups):
+                column = qi(self.data.stored(self.data.columns[i]["name"]))
+                recorded = f"SELECT {column} FROM {qi(self.data.relation)} WHERE rowid={int(row)}"
+                predicates.append(f"{qi(source.stored(name))} IS NOT DISTINCT FROM ({recorded})")
+                group.append(
+                    {"expression": name, "value": clean(self.cursor.execute(recorded).fetchone()[0])}
+                )
+            count = self.cursor.execute(
+                f"SELECT count(*) FROM {qi(source.relation)} WHERE " + (" AND ".join(predicates) or "TRUE")
+            ).fetchone()[0]
+            return {"group": group, "other_rows": max(0, count - 1)}
         keys = self.tree.args["group"].expressions if self.tree.args.get("group") else []
         values = (
             self.cursor.execute(

@@ -51,6 +51,8 @@ class Dataset:
     artifact_id: str | None = None
     partition_context: Record | None = None
     incomplete: Record | None = None
+    # Native pivot schema. Dynamic categories are stored in order; explicit labels live in the SQL.
+    pivot_labels: list[str] | None = None
 
     @property
     def table(self) -> str:

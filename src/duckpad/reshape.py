@@ -88,7 +88,9 @@ def simple_column(column):
 
 
 def reshape_input(tree):
-    """An explicit pivot or unpivot attached to the sole input of SELECT *."""
+    """A simplified reshape statement or a standard reshape on the sole input of SELECT *."""
+    if isinstance(tree, exp.Pivot) and tree.this is not None and not tree.args.get("with_"):
+        return tree.this, tree
     if not star_select(tree, "order", "limit", "offset"):
         return None
     source = tree.args["from_"].this

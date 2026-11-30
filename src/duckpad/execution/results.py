@@ -102,7 +102,7 @@ def reads_only(sql: str, tables: set[str]) -> bool:
         tree = sqlglot.parse_one(sql, read="duckdb")
     except sqlglot.errors.SqlglotError:
         return False
-    if not isinstance(tree, exp.Query):
+    if not isinstance(tree, (exp.Query, exp.Pivot)):
         return False
     local = {cte.alias_or_name for cte in tree.find_all(exp.CTE)}
     for table in tree.find_all(exp.Table):
