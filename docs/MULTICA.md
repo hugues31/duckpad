@@ -75,9 +75,10 @@ source with `DUCKDB_OPTIMIZATION_PROFILE=NONE` and baseline x86-64 compiler flag
 or reuses an existing validated wheel. Ticket previews do not rebuild DuckDB.
 
 The validated wheel and checksum live under
-`~/.local/share/duckpad-tools/wheels/2.0.0`. `scripts/setup.sh` installs it when
+`~/.local/share/duckpad-tools/wheels/<version>`. `scripts/setup.sh` installs it when
 needed in each Python 3.12 worktree, and subsequent `uv sync` retains it. The
-Dockerfile reuses `duckpad-python:3.12-duckdb2.0.0` on the Coolify build server.
+Dockerfile reuses `duckpad-python:3.12-duckdb<version>` on the Coolify build server;
+`preview.sh` checks the image named by the deployed branch's Dockerfile.
 Its `coolify.managed=true` label preserves it during automatic image cleanup.
 Keep the image and wheel directory; update both together with the lockfile.
 

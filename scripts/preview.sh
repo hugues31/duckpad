@@ -27,13 +27,15 @@ case "${1:-}" in
     deploy)
         : "${DUCKPAD_PREVIEW_DOMAIN:?Set DUCKPAD_PREVIEW_DOMAIN in the private preview configuration}"
         : "${COOLIFY_API_URL:?Set COOLIFY_API_URL in the private preview configuration}"
-        docker image inspect duckpad-python:3.12-duckdb2.0.0 >/dev/null 2>&1 || {
-            echo "Run bash scripts/provision-runtime.sh once before deploying previews on this server." >&2
-            exit 1
-        }
         branch="${3:-$(git branch --show-current)}"
         [[ -n "$branch" ]] || { echo "Specify a branch when HEAD is detached." >&2; exit 1; }
         git check-ref-format --branch "$branch" >/dev/null
+        # The branch's Dockerfile names the runtime image it builds on.
+        runtime="$(git show "$branch:Dockerfile" | sed -n 's/^FROM \(duckpad-python:[^ ]*\).*/\1/p')"
+        [[ -n "$runtime" ]] && docker image inspect "$runtime" >/dev/null 2>&1 || {
+            echo "Run bash scripts/provision-runtime.sh from $branch once before deploying previews on this server." >&2
+            exit 1
+        }
         local_commit="$(git rev-parse "$branch")"
         remote_commit="$(git ls-remote --exit-code origin "refs/heads/$branch" | cut -f1)"
         [[ "$local_commit" == "$remote_commit" ]] || {
