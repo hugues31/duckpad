@@ -284,7 +284,7 @@ export function SamplePopover({
           onClick={() =>
             copy.run(async () => {
               await navigator.clipboard.writeText(
-                sampleSql(target.port, normalizedSample(draft)),
+                sampleSql(target.input ?? target.port, normalizedSample(draft)),
               );
               setCopied(true);
             })

@@ -57,7 +57,7 @@
   "openProject": "Projekt öffnen",
   "createdOn": "Erstellt",
   "noProjects": "Hier beginnt Ihre erste Pipeline.",
-  "noProjectsDescription": "Erstellen Sie ein neues Projekt oder erkunden Sie das Beispiel, um loszulegen.",
+  "noProjectsDescription": "Öffnen Sie Northstar und führen Sie den Flow aus. Wählen Sie Regional revenue und klicken Sie auf eine Zahl im Bericht, um die zugehörigen Bestellungen zu sehen.",
   "newProject": "Neues Projekt",
   "projectStartingPoint": "Wählen Sie, wie Ihr Projekt beginnen soll",
   "emptyProject": "Leeres Projekt",

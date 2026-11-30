@@ -57,7 +57,7 @@
   "openProject": "Ouvrir le projet",
   "createdOn": "Créé le",
   "noProjects": "Votre premier pipeline commence ici.",
-  "noProjectsDescription": "Créez un projet de zéro ou explorez l’exemple pour commencer.",
+  "noProjectsDescription": "Ouvrez Northstar et lancez le flux. Sélectionnez Regional revenue et cliquez sur un chiffre du rapport pour retrouver les commandes à son origine.",
   "newProject": "Nouveau projet",
   "projectStartingPoint": "Choisissez comment démarrer votre projet",
   "emptyProject": "Projet vide",

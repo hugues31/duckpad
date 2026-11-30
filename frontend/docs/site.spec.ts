@@ -100,11 +100,23 @@ test("homepage, captions and recorded media are available", async ({
   await expect(video).not.toHaveAttribute("autoplay");
   await expect(caption).toHaveAttribute("srclang", "en");
   await video.evaluate((element: HTMLVideoElement) => element.pause());
-  await page
-    .getByRole("link", { name: "Build your first pipeline", exact: true })
-    .click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Duckpad in 15 minutes",
+  await expect(
+    page.getByRole("link", { name: "Install with Python" }),
+  ).toHaveAttribute("href", /installation\/#install-with-python$/);
+  await expect(
+    page.getByRole("link", { name: "Join your team’s instance" }),
+  ).toHaveAttribute("href", /installation\/#join-your-team$/);
+  await page.getByRole("link", { name: "Run with Docker" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Run with Docker", exact: true }),
+  ).toBeInViewport();
+  await expect(
+    page
+      .locator("pre")
+      .filter({ hasText: "docker run -d --name duckpad" })
+      .first(),
+  ).toContainText(
+    "-p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:latest",
   );
   expect(
     (

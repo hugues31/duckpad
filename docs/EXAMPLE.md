@@ -1,5 +1,16 @@
 # Northstar example tour
 
+Choose **New project** on the Projects page or beside the active project selector. Enter your project name, then choose **Start from an example → Create**. This creates an independent copy of Northstar under your chosen name, even when other projects already exist. It creates its own local inputs and a connection named Northstar; no credentials or external database are needed. The **Open example project** shortcut is also available when the project list is empty.
+
+Choose **Run** in `dev`. Select **Regional revenue**, choose **report** in
+**Data**, and click South’s **net_share** value to trace its calculation back
+to individual orders. To repeat the workflow with your own file, create an
+empty project and [drop a CSV on the canvas](YOUR_DATA.md).
+
+New to Duckpad? Follow the [quickstart](QUICKSTART.md) to install it and run your
+first pipeline. The website version of this guide includes a captioned recording
+of the steps below.
+
 Drag **Preparation tour** from the example's palette onto the canvas. This
 self-contained component loads its own sample inputs and demonstrates the expanded default palette:
 union, deduplication, calculated columns, reproducible sampling, ranking, running
@@ -9,12 +20,6 @@ component to edit its ordinary SQL templates and public parameter forms. Its
 branch produces four region rows and twelve region/channel rows. See
 [data preparation](DATA_PREPARATION.md) for configuration, expected results and
 lineage limitations.
-
-Choose **New project** on the Projects page or beside the active project selector. Enter your project name, then choose **Start from an example → Create**. This creates an independent copy of Northstar under your chosen name, even when other projects already exist. It creates its own local inputs and a connection named Northstar; no credentials or external database are needed. The **Open example project** shortcut is also available when the project list is empty.
-
-New to Duckpad? Follow the [quickstart](QUICKSTART.md) to install it and run your
-first pipeline. The website version of this guide includes a captioned recording
-of the steps below.
 
 ## Explore the pipeline
 
