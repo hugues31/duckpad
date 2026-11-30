@@ -51,15 +51,17 @@ function keepInView(link: HTMLAnchorElement) {
   const list = link.closest<HTMLElement>("[data-toc]");
   if (!list || list.scrollHeight <= list.clientHeight) return;
   // Measure from the list itself: links may sit in positioned groups, and
-  // pinned labels may cover the scroll padding at the top.
+  // pinned labels or edge fades may cover the scroll padding.
   const top =
     link.getBoundingClientRect().top -
     list.getBoundingClientRect().top +
     list.scrollTop;
-  const inset = parseFloat(getComputedStyle(list).scrollPaddingTop) || 0;
+  const style = getComputedStyle(list);
+  const above = parseFloat(style.scrollPaddingTop) || 0;
+  const below = parseFloat(style.scrollPaddingBottom) || 0;
   if (
-    top < list.scrollTop + inset ||
-    top + link.offsetHeight > list.scrollTop + list.clientHeight
+    top < list.scrollTop + above ||
+    top + link.offsetHeight > list.scrollTop + list.clientHeight - below
   )
     list.scrollTop = top - list.clientHeight / 3;
 }

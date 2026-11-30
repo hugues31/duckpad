@@ -456,13 +456,16 @@ const chips = (groups: ReleaseGroup[]) =>
   }
   .release-index-scroll {
     --month-height: 36px;
+    --fade-above: 28px;
+    --fade-below: 56px;
     min-height: 0;
     /* Room for the current version's halo and shadow inside the clip. */
     padding-inline: 2px 8px;
     overflow-y: auto;
     overscroll-behavior: contain;
-    /* Versions kept in view stay clear of the pinned month. */
-    scroll-padding-top: calc(var(--month-height) + 8px);
+    /* Versions kept in view stay clear of the pinned month and the fades. */
+    scroll-padding-block: calc(var(--month-height) + var(--fade-above))
+      var(--fade-below);
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
     transition: scrollbar-color 200ms ease;
@@ -490,15 +493,15 @@ const chips = (groups: ReleaseGroup[]) =>
   .release-months::before {
     top: var(--month-height);
     z-index: 1;
-    height: 28px;
-    margin-bottom: -28px;
+    height: var(--fade-above);
+    margin-bottom: calc(-1 * var(--fade-above));
     background: linear-gradient(var(--bg), transparent);
   }
   .release-months::after {
     bottom: 0;
     z-index: 3;
-    height: 56px;
-    margin-top: -56px;
+    height: var(--fade-below);
+    margin-top: calc(-1 * var(--fade-below));
     background: linear-gradient(transparent, var(--bg) 85%);
   }
   [data-more-above] > .release-months::before,

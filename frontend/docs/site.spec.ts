@@ -906,6 +906,38 @@ test("release versions follow the reading position and flag breaking changes", a
   ) {
     await expect(list).not.toHaveAttribute("data-more-above");
     await expect(list).toHaveAttribute("data-more-below");
+    // Reading down the page, the current version never sits under a fade.
+    const hidden = await list.evaluate(async (scroller) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const offset = parseFloat(
+        getComputedStyle(document.documentElement).scrollPaddingTop,
+      );
+      // The fades are the list's ::before (under the pinned month) and ::after.
+      const fades = scroller.firstElementChild!;
+      const before = getComputedStyle(fades, "::before");
+      const above = parseFloat(before.top) + parseFloat(before.height);
+      const below = parseFloat(getComputedStyle(fades, "::after").height);
+      const failures: string[] = [];
+      for (const link of scroller.querySelectorAll("a")) {
+        const target = document.getElementById(
+          decodeURIComponent(link.hash.slice(1)),
+        )!;
+        scrollTo(0, target.getBoundingClientRect().top + scrollY - offset);
+        for (let i = 0; i < 4; i++) await frame();
+        const box = scroller.getBoundingClientRect();
+        const row = link.getBoundingClientRect();
+        if (
+          !link.hasAttribute("aria-current") ||
+          (scroller.hasAttribute("data-more-above") &&
+            row.top < box.top + above) ||
+          (scroller.hasAttribute("data-more-below") &&
+            row.bottom > box.bottom - below)
+        )
+          failures.push(link.dataset.label!);
+      }
+      return failures;
+    });
+    expect(hidden).toEqual([]);
     await page.evaluate(() =>
       scrollTo(0, document.documentElement.scrollHeight),
     );
