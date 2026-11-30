@@ -13,6 +13,7 @@ from ..reshape import dedup_window, reshape_input
 from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, sql
 from . import builders as b
 from .coverage import Coverage
+from .step import check_supported
 
 
 def normalize(tracer, dataset):
@@ -27,6 +28,7 @@ def normalize(tracer, dataset):
     materialize_derived_tables(tracer, tree, dataset)
     if isinstance(tree, exp.SetOperation):
         return tree
+    check_supported(tree)
     return resolve(tracer, tree, dataset)
 
 
@@ -113,7 +115,7 @@ def qualify_columns(tree, datasets):
     try:
         return expand_group_by_all(qualify(tree, dialect="duckdb", schema=schema))
     except Exception as error:
-        raise Coverage(f"Column resolution is not supported for this SQL step: {error}") from error
+        raise Coverage("The input columns of this SQL step could not be resolved for lineage.") from error
 
 
 def grouped_stage(tree):

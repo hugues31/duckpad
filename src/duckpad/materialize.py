@@ -12,7 +12,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 
-from .reshape import dedup_window, reshape_input, simple_column, union_inputs
+from .reshape import dedup_window, reshape_input, set_inputs, simple_column
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, sql
 from .util import qi, uid
 
@@ -27,7 +27,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True):
     tree = sqlglot.parse_one(query, read="duckdb")
     if isinstance(tree, exp.Union) and tree.args.get("distinct") is False:
         plan = _plan(storage, columns, query)
-        inputs = union_inputs(tree, dependencies)
+        inputs = set_inputs(tree, dependencies)
         # A full scan of an immutable CTAS reads its dense rowids in insertion order.
         # Record the boundary only when DuckDB preserves that order through the sink.
         if (

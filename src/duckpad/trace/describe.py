@@ -74,7 +74,11 @@ def carried_column(tracer, response):
         formula = sql(column)
         if formula not in formulas:
             formulas.append(formula)
-    formula = formulas[0] if len(formulas) == 1 else " UNION ".join(f"SELECT {f}" for f in formulas)
+    formula = (
+        formulas[0]
+        if len(formulas) == 1
+        else f" {tracer.kind.upper()} ".join(f"SELECT {f}" for f in formulas)
+    )
     return {"formula": formula, "passthrough": unchanged}
 
 

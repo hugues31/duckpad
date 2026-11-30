@@ -25,8 +25,8 @@ def simple_relation(node, *clauses):
     return only(node, "this", "alias", *clauses) and (not alias or not alias.columns)
 
 
-def union_inputs(tree, datasets):
-    if not isinstance(tree, exp.Union) or not only(tree, "this", "expression", "distinct", "by_name"):
+def set_inputs(tree, datasets):
+    if not isinstance(tree, exp.SetOperation) or not only(tree, "this", "expression", "distinct", "by_name"):
         return None
     inputs = {}
     for side, query in (("left", tree.this), ("right", tree.expression)):

@@ -315,3 +315,88 @@ it.each([
       document.querySelector(".root .lineage-selection")?.textContent,
     ).toBe(selection[0]);
 });
+
+it.each(["UNION BY NAME", "INTERSECT", "INTERSECT ALL", "EXCEPT"])(
+  "follows equal input values independently through %s",
+  async (operator) => {
+    const left = {
+      node: "orders",
+      dataset: "orders",
+      port: "result",
+      row: 3,
+      column: "amount",
+      value: 10,
+      source: true,
+    };
+    const right = {
+      ...left,
+      row: 7,
+      ...(operator === "EXCEPT" ? {} : { node: "sales", dataset: "sales" }),
+    };
+    serve({
+      "total:0": {
+        ...left,
+        source: false,
+        node: "total",
+        dataset: "total",
+        row: 0,
+        kind: operator.split(" ")[0].toLowerCase(),
+        complete: true,
+        warnings: [],
+        total: 2,
+        page_size: 5,
+        contributions: [left, right],
+        context_total: 0,
+        calculation: {
+          operation: "column",
+          formula: "amount",
+          passthrough: true,
+          selection: [operator],
+        },
+      },
+    });
+    open("total", 0);
+    await screen.findByText(operator, { selector: ".lineage-selection span" });
+    const inputs = await screen.findAllByRole("button", { name: "10" });
+    expect(inputs).toHaveLength(2);
+    fireEvent.click(inputs[1]);
+    await waitFor(() =>
+      expect(
+        document.querySelector(".root .lineage-source-location")?.textContent,
+      ).toBe(`Carried from ${right.node} · result · amount`),
+    );
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole("button", { name: "10" })[1]
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+  },
+);
+
+it("shows the missing EXCEPT ALL pairing beside the stored value", async () => {
+  const warning =
+    "EXCEPT ALL has no captured pairing of duplicate input occurrences.";
+  serve({
+    "total:0": {
+      dataset: "total",
+      node: "total",
+      row: 0,
+      column: "amount",
+      value: 10,
+      complete: false,
+      warnings: [warning],
+      total: 0,
+      page_size: 5,
+      contributions: [],
+      context_total: 0,
+    },
+  });
+  open("total", 0);
+  await screen.findByText(warning);
+  expect(document.querySelector(".root .lineage-formula")?.textContent).toMatch(
+    /amount\s*=\s*10/,
+  );
+  expect(document.querySelector(".root .lineage-contributions")).toBeNull();
+});

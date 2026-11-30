@@ -539,7 +539,8 @@ function StepDetails({
     (result.kind === "aggregate" ||
       result.kind === "window" ||
       result.kind === "pivot" ||
-      (result.kind === "union" && result.total > 1) ||
+      (["union", "intersect", "except"].includes(result.kind ?? "") &&
+        result.total > 1) ||
       !!result.groups);
   // A plain sum reads as one equation: its values, then its total.
   const summed =

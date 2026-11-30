@@ -239,8 +239,13 @@ class Walk:
                 else:
                     reason = metadata.get("reason") or matcher.rejection()
                     entry.update(state="discarded", reason=reason)
-            except (Coverage, duckdb.Error, sqlglot.errors.SqlglotError) as error:
+            except Coverage as error:
                 entry.update(state="unknown", warning=str(error))
+            except (duckdb.Error, sqlglot.errors.SqlglotError):
+                entry.update(
+                    state="unknown",
+                    warning="The stored result has no provable row mapping for this SQL step.",
+                )
         entry["children"] = self.children(
             data,
             entry.get("row", 0),

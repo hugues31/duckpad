@@ -604,7 +604,12 @@ def test_union_aligns_reordered_columns_and_padding_by_name(context, mode, disti
             assert origins == expected
             assert not padded
             assert code_calculation["passthrough"]
-            assert extra_calculation == {"operation": "literal", "formula": "NULL", "passthrough": False}
+            assert extra_calculation == {
+                "operation": "literal",
+                "formula": "NULL",
+                "passthrough": False,
+                **({"selection": ["UNION BY NAME"]} if distinct else {}),
+            }
         else:
             pos = int(extra is not None)
             assert origins == [("rhs", pos, "CODE")]
@@ -699,3 +704,15 @@ def test_deduplicate_keeps_the_stored_winner_and_all_competing_null_keys(context
     trace = tracer.trace(tracer.normalize(out), 0)
     assert cells(tracer, trace.contributions) == [("tied", winner - 1, "rowid")]
     assert cells(tracer, trace.context) == [("tied", i, c) for i in (0, 1) for c in ("grp", "score")]
+
+
+def test_collation_does_not_attribute_a_spelling_to_a_different_source_value(context):
+    for table, name in (("lhs", "Abc"), ("rhs", "abc")):
+        materialize(context, table, f"SELECT '{name}' COLLATE nocase AS label, 1 AS n", source=True)
+    output = materialize(context, "merged", "SELECT * FROM lhs UNION SELECT * FROM rhs")
+    assert output.count == 1
+    tracer = TraceQuery(context, context.db, output, 0)
+    tree = tracer.normalize(output)
+    with pytest.raises(Coverage, match="selected spelling"):
+        tracer.trace(tree, 0)
+    assert cells(tracer, tracer.trace(tree, 1).contributions) == [("lhs", 0, "n"), ("rhs", 0, "n")]

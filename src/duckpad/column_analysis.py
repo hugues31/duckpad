@@ -5,6 +5,7 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
 
+from .reshape import identifier_key, set_inputs
 from .sqlast import expand_group_by_all, sql
 
 
@@ -30,7 +31,10 @@ def analyze(query, schema, labels=None, bindings=None):
 
     def shared(name):
         """Whether several inputs of the query have a column of this name."""
-        return sum(name.casefold() in {n.casefold() for n in columns} for columns in schema.values()) > 1
+        return (
+            sum(identifier_key(name) in {identifier_key(n) for n in columns} for columns in schema.values())
+            > 1
+        )
 
     def display(expression):
         """SQL as its author would write it: input columns are qualified, by the name of
@@ -47,6 +51,34 @@ def analyze(query, schema, labels=None, bindings=None):
             return item
 
         return sql(expression.transform(readable))
+
+    if isinstance(tree, exp.Union) and tree.args.get("by_name"):
+        tables = set_inputs(tree, {name: name for name in schema})
+        if not tables:
+            raise Incomplete("set_alignment")
+        # DuckDB keeps the first spelling and appends right-only columns in order.
+        names = {}
+        sources = {}
+        for table in tables.values():
+            for column in schema[table]:
+                key = identifier_key(column)
+                names.setdefault(key, column)
+                sources.setdefault(key, []).append((table, column))
+        selection = []
+        if tree.args.get("distinct"):
+            refs = unique([ref for values in sources.values() for ref in values])
+            selection.append({"kind": "union", "expression": "UNION BY NAME", "refs": refs})
+        expression = display(tree)
+        return [
+            {
+                "name": name,
+                "refs": unique(sources[key]),
+                "expression": expression,
+                "passthrough": False,
+                "selection": selection,
+            }
+            for key, name in names.items()
+        ]
 
     if any(
         isinstance(item, (exp.Pivot, exp.Unnest, exp.Explode, exp.Columns))
@@ -74,7 +106,7 @@ def analyze(query, schema, labels=None, bindings=None):
     memo = {}
 
     def projection(scope, name):
-        key = (id(scope), name.casefold())
+        key = (id(scope), identifier_key(name))
         if key in memo:
             if memo[key] is None:
                 raise Incomplete("recursive_reference")
@@ -84,7 +116,7 @@ def analyze(query, schema, labels=None, bindings=None):
         if isinstance(query, exp.SetOperation):
             left, right = scope.set_operation_scopes
             names = query.named_selects
-            index = next((i for i, n in enumerate(names) if n.casefold() == name.casefold()), None)
+            index = next((i for i, n in enumerate(names) if identifier_key(n) == identifier_key(name)), None)
             if index is None or query.args.get("by_name"):
                 raise Incomplete("set_alignment")
             a = projection(left, left.expression.named_selects[index])
@@ -93,7 +125,9 @@ def analyze(query, schema, labels=None, bindings=None):
             refs = unique(a[0] + b[0]) if isinstance(query, exp.Union) else a[0]
             result = (refs, query.copy(), False)
         elif isinstance(query, exp.Select):
-            selected = next((s for s in query.selects if s.alias_or_name.casefold() == name.casefold()), None)
+            selected = next(
+                (s for s in query.selects if identifier_key(s.alias_or_name) == identifier_key(name)), None
+            )
             if selected is None or selected.is_star:
                 raise Incomplete("unknown_column")
             value = selected.this if isinstance(selected, exp.Alias) else selected
@@ -131,7 +165,7 @@ def analyze(query, schema, labels=None, bindings=None):
                     (
                         s
                         for s in scope.expression.selects
-                        if s.alias_or_name.casefold() == item.name.casefold()
+                        if identifier_key(s.alias_or_name) == identifier_key(item.name)
                     ),
                     None,
                 )
@@ -146,7 +180,9 @@ def analyze(query, schema, labels=None, bindings=None):
                     refs.extend(found)
                 return value.copy() if isinstance(value, exp.Column) else exp.Paren(this=value.copy())
             if isinstance(source, exp.Table) and source.name in schema:
-                column = next((n for n in schema[source.name] if n.casefold() == item.name.casefold()), None)
+                column = next(
+                    (n for n in schema[source.name] if identifier_key(n) == identifier_key(item.name)), None
+                )
                 if column is None:
                     raise Incomplete("unknown_column")
                 if collect:
