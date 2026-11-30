@@ -501,6 +501,25 @@ def test_contributing_rows_are_whole_rows_listed_once(context, explain):
     assert rows(joined, offset=1, size=1, search="X") == ([1], 3, 2)
 
 
+@pytest.mark.parametrize(
+    ("search", "expected"),
+    [("%", [0, 2]), ("_", [0, 3]), ("sale_10%", [0]), ("%%", [])],
+)
+def test_contributing_rows_search_matches_literal_text(context, explain, search, expected):
+    labels = materialize(
+        context,
+        "labels",
+        "SELECT * FROM (VALUES ('SALE_10%', 1), ('saleA100', 2), ('saleB10%', 3), ('Sale_100', 4)) "
+        "t(label, amount)",
+        source=True,
+    )
+    result = explain("SELECT SUM(amount) FROM labels")
+    found = Lineage.rows(result.tracer.cursor, labels, result.records, 0, 100, search)
+    assert [row["id"] for row in found["rows"]] == expected
+    assert found["filtered_count"] == len(expected)
+    assert found["count"] == 4
+
+
 def test_witnessed_rows_are_matched_through_one_joined_row(explain):
     witnessed = explain("SELECT id, value * 2 FROM src WHERE value > 5 ORDER BY id", row=2, column=1)
     assert witnessed.contributions == [("src", 2, "value")]
