@@ -71,13 +71,73 @@ it kept. A duplicated row lists five outputs per page; selecting a different
 output changes the single row followed downstream. Only successful plain full-row
 COPY/INSERT exports from the captured input generation are reported as written.
 
-Python, composed CTE/subquery mappings, set operations, grouped windows, partitions
+For a plain two-table UNION ALL, by position or by name, the captured append
+boundary locates each input occurrence in the result. Appending an input to
+itself gives two output rows. Guided Deduplicate uses the captured winner to
+identify kept and discarded rows, including ties. Direct Unpivot follows its
+input row to each emitted output row.
+
+Python, composed CTE/subquery mappings, other set operations, Pivot, grouped windows, partitions
 and other unsupported forward mappings show **Cannot follow**. After an unknown
 mapping, downstream membership remains unknown rather than being called absent.
 LIMIT/OFFSET rejection is not guessed. These forward coverage limits are separate
 from Origin coverage below. No source is reopened, no export is replayed and no
 result is changed. The assistant's `trace_row` tool returns the same verdict and
 steps, subject to its data-reading permission and row budget.
+
+### Guided transformation coverage
+
+**Upstream value origin covers 14 of 14 guided transformations (100%)**, up from
+**10 of 14 (71%)**. Each row counts one verified cell-origin case. The Union case requires
+all four form modes. The executable matrix compiles the shipped templates and
+checks the input columns returned by the tracer in
+`tests/test_trace.py::test_guided_value_origin_matrix`.
+
+| Transformation | Before | Now | Cell checked |
+| --- | --- | --- | --- |
+| Join | Yes | Yes | Selected column from the joined input |
+| Filter | Yes | Yes | Value on a retained row |
+| Select columns | Yes | Yes | Renamed column |
+| Clean values | Yes | Yes | Trimmed text |
+| Aggregate | Yes | Yes | Values in a sum |
+| Sort | Yes | Yes | Row identity after sorting |
+| Calculated columns | Yes | Yes | Arithmetic operand |
+| Sample | Yes | Yes | Value on a sampled row |
+| Rank | Yes | Yes | Ordering column |
+| Running total | Yes | Yes | Values in the window frame |
+| Union | Partial | Yes | Input occurrence for ALL, matching input cells for DISTINCT, by name or position |
+| Pivot | No | Yes | Measure cells in the selected group and category |
+| Unpivot | No | Yes | Original row and column of a reshaped value, including a stored null |
+| Deduplicate | No | Yes | Value on the actual winning row, with sort and key cells available as context |
+
+The denominator covers the guided transformation forms. Loaders are origins,
+exports consume their input, and the SQL editor accepts an open-ended language.
+Advanced SQL expressions can reach the limitations below. Exact coverage for
+every possible query would require execution-time evidence for volatile
+expressions and explicit mappings from opaque code such as Python.
+
+Row Impact and static Column Origin have separate coverage for the four forms added here.
+
+| Transformation | Downstream row Impact | Static Column Origin |
+| --- | --- | --- |
+| Union | ALL and ALL BY NAME with a captured append boundary | Positional modes |
+| Pivot | Unsupported | Unsupported |
+| Unpivot | Direct materialized input | Unsupported |
+| Deduplicate | Retained and discarded occurrences with a captured winner | Carried column and QUALIFY selection |
+
+Pivot runs its native query and looks up the selected group and category on
+request. SUM, AVG and COUNT skip null measures. MIN and MAX retain every tied
+cell. A missing category has no contributing cell. Unpivot and Deduplicate
+carry one private input row ID per output row to distinguish equal occurrences.
+An unpivoted column label comes from the SQL definition.
+
+For a plain append of two materialized tables, Duckpad records one integer per
+result generation, the number of rows in the left input. With insertion-order
+preservation enabled, a selected occurrence maps directly to its original
+input and row. This works even when both branches contain identical values.
+A null introduced for a missing BY NAME column has no source cell. Distinct
+unions compare whole aligned rows using the output types.
+[DuckDB order preservation](https://duckdb.org/docs/2.0/sql/dialect/order_preservation)
 
 ### Upstream value origin
 
@@ -108,8 +168,9 @@ uninstrumented DuckDB. The matrix describes verified coverage, not all SQL.
 
 These constructs remain executable when they satisfy the template contract, but exact lineage is not claimed:
 
-- `UNION ALL`, `INTERSECT ALL` and `EXCEPT ALL`: duplicate-occurrence assignment is not implemented.
-- Recursive CTEs, `QUALIFY`, grouping sets, `ROLLUP` and `CUBE`.
+- `INTERSECT ALL`, `EXCEPT ALL` and `UNION ALL` without a captured append boundary. The boundary requires two plain `SELECT *` inputs backed by materialized tables, an unmodified append and insertion-order preservation at execution time. Older generations without this evidence report the limitation.
+- Recursive CTEs, grouping sets, `ROLLUP`, `CUBE` and `QUALIFY` outside the guided ordered `ROW_NUMBER() = 1` form.
+- Dynamic or composed pivots, multiple pivot measures and unpivots outside the explicit column-list form.
 - SEMI/ANTI join selection provenance. The built-in join form offers inner/left/right/full joins.
 - Unsupported specialized windows or `IGNORE NULLS` wrappers.
 - Window arguments that combine columns from multiple joined relations without an intermediate projection.

@@ -3,6 +3,7 @@
 from sqlglot import exp
 
 from .materialize import outer_aggregates, to_physical
+from .reshape import dedup_window, union_inputs
 from .sqlast import explained, sql
 from .trace import Coverage
 from .trace import builders as b
@@ -21,15 +22,31 @@ class Matcher:
             raise Coverage("This output reads external data and has no captured input-row mapping.")
         if data.partition or data.partition_context or data.origins or data.disk:
             raise Coverage("Downstream row tracing across partitions is not yet supported.")
-        tree = parse(data)
-        if isinstance(tree, exp.SetOperation):
-            raise Coverage("UNION, INTERSECT and EXCEPT have no captured forward row mapping.")
-        check_supported(tree)
-        if tree.args.get("with_") or tree.find(exp.Subquery):
-            raise Coverage("This composed SQL step has no captured forward row mapping.")
         # Restrict qualification to this generation's captured dependencies. Table functions,
         # external relations and newer generations can never be substituted here.
         dependencies = {name: context.datasets[identity] for name, identity in data.dependencies.items()}
+        tree = parse(data)
+        self.append_rows = []
+        if isinstance(tree, exp.SetOperation):
+            inputs = union_inputs(tree, dependencies)
+            if not inputs or tree.args.get("distinct") is not False or data.append_boundary is None:
+                raise Coverage(
+                    "This set operation has no captured append boundary for downstream row tracing."
+                )
+            for side, source in inputs.items():
+                if source.id == parent.id:
+                    self.append_rows.append(row if side == "left" else data.append_boundary + row)
+            if not self.append_rows:
+                raise Coverage("This append does not capture the selected input generation.")
+            self.tree = tree
+            return
+        if dedup_window(tree) is not None:
+            if not any(w["dataset"] == parent.id for w in data.witnesses.values()):
+                raise Coverage("This deduplicated result has no captured winning row identity.")
+        else:
+            check_supported(tree)
+        if tree.args.get("with_") or tree.find(exp.Subquery):
+            raise Coverage("This composed SQL step has no captured forward row mapping.")
         tree = qualify_columns(tree, dependencies)
         self.sources = to_physical(tree, dependencies)
         self.tree = tree
@@ -70,6 +87,10 @@ class Matcher:
         }
 
     def rejection(self):
+        if qualify := self.tree.args.get("qualify"):
+            # The captured winner rules out this occurrence, even if ordering keys tie.
+            condition = self.display(qualify.this)
+            return {"kind": "qualify", "condition": condition, "evaluated": condition, "result": False}
         before = b.without(self.base, "where").where(self.member)
         if not self.count(before):
             joins = self.tree.args.get("joins") or []
@@ -105,6 +126,13 @@ class Matcher:
         raise Coverage("No captured output row matches; this SQL selection is not yet covered.")
 
     def match(self):
+        if self.append_rows:
+            places = ", ".join("?" for _ in self.append_rows)
+            return (
+                f"SELECT rowid FROM {qi(self.data.relation)} WHERE rowid IN ({places})",
+                self.append_rows,
+                {},
+            )
         witnesses = [w for w in self.data.witnesses.values() if w["dataset"] == self.parent.id]
         if witnesses:
             where = " OR ".join(f"{qi(w['column'])}=?" for w in witnesses)

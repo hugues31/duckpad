@@ -9,6 +9,7 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 
 from ..materialize import outer_aggregates
+from ..reshape import dedup_window, reshape_input
 from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, sql
 from . import builders as b
 from .coverage import Coverage
@@ -16,6 +17,12 @@ from .coverage import Coverage
 
 def normalize(tracer, dataset):
     tree = parse(dataset)
+    if tree.find(exp.Pivot):
+        if reshape_input(tree):
+            return tree
+        raise Coverage("Cell lineage for composed or dynamic pivot and unpivot queries is not yet supported.")
+    if dedup_window(tree) is not None:
+        return tree
     tree = materialize_ctes(tracer, tree, dataset)
     materialize_derived_tables(tracer, tree, dataset)
     if isinstance(tree, exp.SetOperation):
@@ -60,13 +67,16 @@ def bound_value(expression, dataset):
 
 def rename_tables(expression, tables):
     """Read the given relations instead of the named tables, keeping their aliases."""
-    return expression.transform(
-        lambda e: (
-            exp.alias_(exp.to_table(tables[e.name]), e.alias_or_name, table=True)
-            if isinstance(e, exp.Table) and e.name in tables
-            else e
-        )
-    )
+
+    def rename(node):
+        if isinstance(node, exp.Table) and node.name in tables and tables[node.name] != node.name:
+            original = node.this
+            node.set("this", exp.to_identifier(tables[node.name], quoted=True))
+            if not node.args.get("alias"):
+                node.set("alias", exp.TableAlias(this=original))
+        return node
+
+    return expression.transform(rename)
 
 
 def materialize_ctes(tracer, tree, owner):

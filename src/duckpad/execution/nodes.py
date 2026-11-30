@@ -365,6 +365,7 @@ class NodeExecutor:
                 column_map=column_map,
                 witnesses=plan["witnesses"],
                 groups=plan["groups"],
+                append_boundary=plan.get("append_boundary"),
             )
         except duckdb.Error as error:
             raise SqlSourceError(error, location, executed) from error

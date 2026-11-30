@@ -83,10 +83,10 @@ accumulated, sorted and exported as Parquet. Its pivot has four region rows and
 its unpivot has twelve region/channel rows, including nulls. Its regional summary
 uses grouping and measure forms. Change the sample percentage to experiment.
 
-Lineage keeps the existing SQL coverage for projections, joins, filters,
-aggregates, supported set operations and windows. **Pivot, Unpivot, Deduplicate (QUALIFY) and Union BY NAME report
-incomplete cell lineage**; their results and previews work. Custom SQL may also
-leave the supported subset. See [Lineage](LINEAGE.md).
+Explain a pivoted measure to see its input amounts, or an appended value to see
+the branch and row that supplied it. Equal values remain distinguishable after
+Unpivot and Deduplicate. The [cell lineage matrix](LINEAGE.md#guided-transformation-coverage)
+lists verified upstream value origins for all 14 guided transformations and describes the limits for custom SQL.
 
 ## Reusable forms
 

@@ -252,7 +252,7 @@ class Lineage:
                     context=[],
                 )
             else:
-                tracer = TraceQuery(context, cursor, dataset, row)
+                tracer = TraceQuery(context, cursor, dataset, row, record)
                 tree = tracer.normalize(dataset)
                 # Operand pages and contributing rows only need their own contributions.
                 summary = not context_values and operand is None and rows_dataset is None

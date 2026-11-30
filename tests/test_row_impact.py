@@ -203,3 +203,45 @@ def test_northstar_orders_paths_and_no_source_replay(services, monkeypatch):
     source.status = "stale"
     with pytest.raises(Problem, match="stale"):
         trace(engine, worktree, "dev", source.id, 1)
+
+
+@pytest.mark.parametrize("mode", ["ALL", "ALL BY NAME"])
+def test_append_impact_keeps_both_occurrences_when_an_input_is_reused(context, mode):
+    _, rows, _ = matched(context, f"SELECT * FROM src UNION {mode} SELECT * FROM src", row=2)
+    assert sorted(rows) == [(2,), (context.datasets["src"].count + 2,)]
+
+
+def test_append_impact_uses_the_matching_branch_and_requires_the_recorded_boundary(context):
+    left = materialize(context, "lhs", "SELECT 5 AS id", source=True)
+    right = materialize(context, "rhs", "SELECT 5 AS id, 7 AS extra", source=True)
+    out = materialize(context, "appended", "SELECT * FROM lhs UNION ALL BY NAME SELECT * FROM rhs")
+    for parent, expected in ((left, 0), (right, 1)):
+        matcher = Matcher(context, context.db, out, parent, 0)
+        query, params, _ = matcher.match()
+        assert context.db.execute(query, params).fetchall() == [(expected,)]
+        assert matcher.join_details(expected) == {}
+    out.append_boundary = None
+    with pytest.raises(Coverage, match="boundary"):
+        Matcher(context, context.db, out, right, 0)
+
+
+def test_deduplicate_impact_distinguishes_tied_winners_and_discarded_occurrences(context):
+    src = materialize(context, "tied", "SELECT 5 AS rowid, NULL::INT AS grp FROM range(2)", source=True)
+    out = materialize(
+        context,
+        "winner",
+        "SELECT * FROM tied QUALIFY ROW_NUMBER() OVER (PARTITION BY grp ORDER BY rowid) = 1",
+    )
+    hidden = next(iter(out.witnesses.values()))["column"]
+    (winner,) = context.db.execute(f'SELECT "{hidden}" FROM winner_storage').fetchone()
+    for row in range(2):
+        matcher = Matcher(context, context.db, out, src, row)
+        query, params, _ = matcher.match()
+        assert context.db.execute(query, params).fetchall() == ([(0,)] if row == winner else [])
+        if row != winner:
+            reason = matcher.rejection()
+            assert reason["kind"] == "qualify" and reason["result"] is False
+            assert "ROW_NUMBER()" in reason["condition"] and "rowid" in reason["condition"]
+    out.witnesses.clear()
+    with pytest.raises(Coverage, match="winning row"):
+        Matcher(context, context.db, out, src, winner)

@@ -7,9 +7,11 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from duckpad.builtin_templates import BUILTINS
 from duckpad.datasets import Context, Dataset
 from duckpad.lineage import Lineage
 from duckpad.materialize import plan_materialization, publish_view
+from duckpad.templates import compile_template, parse_template
 from duckpad.trace import Coverage, TraceQuery
 from duckpad.trace import builders as b
 from duckpad.util import literal
@@ -21,16 +23,16 @@ SOURCE = (
 )
 
 
-def materialize(context, name, query, source=False):
+def materialize(context, name, query, source=False, bindings=None):
     """Publish a dataset as the engine does, with its row witnesses and group values."""
     dependencies = {
         t.name: context.datasets[t.name]
         for t in sqlglot.parse_one(query, read="duckdb").find_all(exp.Table)
         if t.name in context.datasets
     }
-    statement = {"table": name, "sql": query, "bindings": {}}
+    statement = {"table": name, "sql": query, "bindings": bindings or {}}
     plan = plan_materialization(context.db, statement, dependencies, instrument=not source)
-    context.db.execute(plan["sql"])
+    context.db.execute(plan["sql"], statement["bindings"])
     columns, column_map, _ = publish_view(context.db, name, plan)
     data = Dataset(
         id=name,
@@ -40,7 +42,7 @@ def materialize(context, name, query, source=False):
         count=context.db.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0],
         run="run",
         query=query,
-        bindings={},
+        bindings=statement["bindings"],
         dependencies={table: dependency.id for table, dependency in dependencies.items()},
         fingerprint="fingerprint",
         source=source,
@@ -48,6 +50,7 @@ def materialize(context, name, query, source=False):
         column_map=column_map,
         witnesses=plan["witnesses"],
         groups=plan["groups"],
+        append_boundary=plan.get("append_boundary"),
     )
     context.datasets[name] = data
     return data
@@ -528,3 +531,171 @@ def test_witnessed_rows_are_matched_through_one_joined_row(explain):
     # Without witnesses every candidate row is compared with scalar values.
     scanned = explain("SELECT DISTINCT grp FROM src ORDER BY grp")
     assert "CROSS JOIN" not in str(scanned.records)
+
+
+ORDER = [{"column": "id"}]
+
+
+@pytest.mark.parametrize(
+    ("name", "params", "column", "expected"),
+    [
+        ("join", {"condition": [{"left": "id", "right": "id"}]}, "right_id", ["id"]),
+        ("filter", {"condition": {"column": "id", "operator": ">", "value": 0}}, "id", ["id"]),
+        ("select_columns", {"columns": [{"source": "id", "name": "number"}]}, "number", ["id"]),
+        ("clean_values", {"columns": [{"source": "grp", "trim": True}]}, "grp", ["grp"]),
+        ("aggregate", {"measures": [{"function": "SUM", "column": "id", "alias": "total"}]}, "total", ["id"]),
+        ("sort", {"order": ORDER}, "id", ["id"]),
+        ("calculate", {"calculations": "id * 2 AS doubled"}, "doubled", ["id"]),
+        ("sample", {"key": "id", "percent": 100}, "id", ["id"]),
+        ("rank", {"order": ORDER}, "rank", ["id"]),
+        ("running_total", {"order": ORDER, "value": "value"}, "running_total", ["value"]),
+        ("deduplicate", {"keys": ["grp"], "order": ORDER}, "id", ["id"]),
+        ("pivot", {"category": "category", "categories": ["X", "Y"], "value": "value"}, "X", ["value"]),
+        ("unpivot", {"columns": ["id", "value"]}, "value", ["id"]),
+        *[("union", {"mode": mode}, "id", ["id"]) for mode in ("ALL", "DISTINCT", "BY NAME", "ALL BY NAME")],
+    ],
+)
+def test_guided_value_origin_matrix(context, tmp_path, name, params, column, expected):
+    template = parse_template(BUILTINS[name])
+    inputs = dict.fromkeys(template["inputs"], '"src"')
+    (stmt,) = compile_template(
+        template,
+        params,
+        inputs,
+        {"result": "out"},
+        {},
+        tmp_path,
+        input_schemas=dict.fromkeys(inputs, context.datasets["src"].columns),
+    )
+    result = materialize(context, "out", stmt["sql"], bindings=stmt["bindings"])
+    tracer = TraceQuery(context, context.db, result, 0)
+    index = [c["name"] for c in result.columns].index(column)
+    records = tracer.trace(tracer.normalize(result), index).contributions
+    origins = cells(tracer, records)
+    assert sorted({name for _, _, name in origins}) == expected
+
+
+@pytest.mark.parametrize(("mode", "distinct"), [("ALL BY NAME", False), ("BY NAME", True)])
+def test_union_aligns_reordered_columns_and_padding_by_name(context, mode, distinct):
+    materialize(context, "lhs", """SELECT * FROM (VALUES (1,'01'),(1,'01')) t("RowID", code)""", source=True)
+    materialize(
+        context,
+        "rhs",
+        """SELECT * FROM (VALUES (1,1,NULL::INT), (1,1,7)) t(CODE, rowid, extra)""",
+        source=True,
+    )
+    query = f"SELECT * FROM lhs UNION {mode} SELECT * FROM rhs"
+    out = materialize(context, "appended", query)
+    native = context.db.execute(query).fetchall()
+    assert sorted(context.db.execute("SELECT * FROM appended").fetchall(), key=str) == sorted(native, key=str)
+    for row, code, extra in context.db.execute(
+        "SELECT rowid,code,extra FROM appended_storage ORDER BY rowid"
+    ).fetchall():
+        trace = TraceQuery(context, context.db, out, row)
+        tree = trace.normalize(out)
+        records = trace.trace(tree, 1).contributions
+        origins = cells(trace, records)
+        code_calculation = trace.describe({"column": "code", **Lineage.page(context.db, records, 0)})
+        records = trace.trace(tree, 2).contributions
+        padded = cells(trace, records)
+        extra_calculation = trace.describe({"column": "extra", **Lineage.page(context.db, records, 0)})
+        if code == "01":
+            expected = [("lhs", i, "code") for i in ([0, 1] if distinct else [row])]
+            assert origins == expected
+            assert not padded
+            assert code_calculation["passthrough"]
+            assert extra_calculation == {"operation": "literal", "formula": "NULL", "passthrough": False}
+        else:
+            pos = int(extra is not None)
+            assert origins == [("rhs", pos, "CODE")]
+            assert padded == [("rhs", pos, "extra")]
+            assert not code_calculation["passthrough"]
+            assert code_calculation["formula"] == 'CAST("CODE" AS TEXT)'
+
+
+@pytest.mark.parametrize(
+    ("fn", "ids"),
+    [("SUM", [0, 1, 2]), ("AVG", [0, 1, 2]), ("MAX", [1, 2]), ("MIN", [0]), ("COUNT", [0, 1, 2])],
+)
+def test_pivot_only_reads_the_selected_bucket_and_tied_measure_cells(context, fn, ids):
+    materialize(
+        context,
+        "sales",
+        """SELECT * FROM (VALUES
+        (NULL,1,3),(NULL,1,8),(NULL,1,8),(NULL,1,NULL),(NULL,2,8),('B',1,8)
+        ) t(region, channel, amount)""",
+        source=True,
+    )
+    q = f"""SELECT * FROM sales PIVOT ({fn}(amount) FOR channel IN ('1','01')) ORDER BY region NULLS FIRST"""
+    out = materialize(context, "pivoted", q)
+    assert not out.witnesses and not out.groups
+    tracer = TraceQuery(context, context.db, out, 0)
+    tree = tracer.normalize(out)
+    records = tracer.trace(tree, 1).contributions
+    assert cells(tracer, records) == [("sales", i, "amount") for i in ids]
+    calculation = tracer.describe({"column": "1", **Lineage.page(context.db, records, 0)})
+    assert calculation["operation"] == fn.lower()
+    assert calculation["formula"] == f"{fn}(amount)"
+    assert calculation["selection"] == ["region IS NULL", "CAST(channel AS TEXT) = '1'"]
+    assert not cells(tracer, tracer.trace(tree, 2).contributions)
+    assert cells(tracer, tracer.trace(tree, 0).contributions) == [("sales", i, "region") for i in range(5)]
+
+
+def test_unpivot_preserves_null_cell_identity_across_duplicate_rows(context):
+    materialize(
+        context,
+        "wide",
+        """SELECT * FROM (VALUES (5,1,NULL::INT),(5,1,NULL::INT)) t(rowid,"a.b",b)""",
+        source=True,
+    )
+    query = """SELECT * FROM wide UNPIVOT INCLUDE NULLS (measure FOR field IN ("a.b", b))"""
+    out = materialize(context, "long", query)
+    assert context.db.execute("SELECT * FROM long").fetchall() == context.db.execute(query).fetchall()
+    for row in range(4):
+        tracer = TraceQuery(context, context.db, out, row)
+        tree = tracer.normalize(out)
+        assert cells(tracer, tracer.trace(tree, 0).contributions) == [("wide", row // 2, "rowid")]
+        assert not tracer.trace(tree, 1).contributions
+        assert cells(tracer, tracer.trace(tree, 2).contributions) == [
+            ("wide", row // 2, ["a.b", "b"][row % 2])
+        ]
+
+
+def test_unordered_append_never_infers_duplicate_occurrences_from_row_numbers(context):
+    context.db.execute("SET preserve_insertion_order = false")
+    out = materialize(context, "appended", "SELECT * FROM src UNION ALL SELECT * FROM src")
+    assert out.append_boundary is None
+    tracer = TraceQuery(context, context.db, out, 0)
+    with pytest.raises(Coverage, match="append boundary"):
+        tracer.trace(tracer.normalize(out), 0)
+
+
+def test_positional_append_uses_right_column_names_and_an_empty_left_boundary(context):
+    materialize(context, "empty", "SELECT 0 AS x, 0 AS y WHERE FALSE", source=True)
+    materialize(context, "swapped", "SELECT 2 AS y, 1 AS x", source=True)
+    out = materialize(context, "appended", "SELECT * FROM empty UNION ALL SELECT * FROM swapped")
+    assert out.append_boundary == 0 and not out.witnesses
+    tracer = TraceQuery(context, context.db, out, 0)
+    tree = tracer.normalize(out)
+    assert cells(tracer, tracer.trace(tree, 0).contributions) == [("swapped", 0, "y")]
+    assert cells(tracer, tracer.trace(tree, 1).contributions) == [("swapped", 0, "x")]
+
+
+def test_deduplicate_keeps_the_stored_winner_and_all_competing_null_keys(context):
+    materialize(
+        context,
+        "tied",
+        """SELECT * FROM (VALUES
+        (1, NULL, 5),(2, NULL, 5),(3, 'B', 5)) t(rowid, grp, score)""",
+        source=True,
+    )
+    out = materialize(
+        context, "chosen", "SELECT * FROM tied QUALIFY row_number() OVER (PARTITION BY grp ORDER BY score)=1"
+    )
+    row, winner = context.db.execute(
+        f'SELECT rowid,"{out.stored("rowid")}" FROM chosen_storage WHERE grp IS NULL'
+    ).fetchone()
+    tracer = TraceQuery(context, context.db, out, row)
+    trace = tracer.trace(tracer.normalize(out), 0)
+    assert cells(tracer, trace.contributions) == [("tied", winner - 1, "rowid")]
+    assert cells(tracer, trace.context) == [("tied", i, c) for i in (0, 1) for c in ("grp", "score")]

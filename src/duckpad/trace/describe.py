@@ -12,7 +12,11 @@ OPERATIONS = (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)
 def describe(tracer, response):
     step = tracer.step
     if step is None:
-        return {"operation": tracer.kind, "formula": tracer.expression, "passthrough": False}
+        calculation = {"operation": tracer.kind, "formula": tracer.expression, "passthrough": False}
+        calculation.update(tracer.calculation)
+        if calculation["operation"] == "column":
+            calculation.update(carried_column(tracer, response))
+        return calculation
     display = Display(tracer, step.tree)
     calculation = {
         "operation": "expression",
@@ -53,6 +57,27 @@ def describe(tracer, response):
     return calculation
 
 
+def carried_column(tracer, response):
+    """Describe only the input columns that supplied this cell, including alignment casts."""
+    inputs = response.get("first_inputs", response["contributions"])
+    if not inputs:
+        return {"operation": "literal", "formula": "NULL"}  # Missing UNION BY NAME column.
+    sources = {data.id: {c["name"]: c["type"] for c in data.columns} for data in tracer.sources.values()}
+    output_type = next(c["type"] for c in tracer.dataset.columns if c["name"] == response["column"])
+    formulas = []
+    unchanged = True
+    for item in inputs:
+        column = b.column(item["column"])
+        if sources[item["dataset"]][item["column"]] != output_type:
+            column = exp.cast(column, output_type, dialect="duckdb")
+            unchanged = False
+        formula = sql(column)
+        if formula not in formulas:
+            formulas.append(formula)
+    formula = formulas[0] if len(formulas) == 1 else " UNION ".join(f"SELECT {f}" for f in formulas)
+    return {"formula": formula, "passthrough": unchanged}
+
+
 class Display:
     """Show expressions with public column names, qualified only when a name is ambiguous."""
 
@@ -84,13 +109,17 @@ def group_selection(tracer, step, display):
     selection = []
     for expression, stored in zip(group.expressions, tracer.dataset.groups.values(), strict=True):
         value = tracer.lookup(tracer.dataset.relation, stored, tracer.row)
-        try:
-            right = b.value(value)
-        except (Problem, ValueError):
-            continue
-        comparison = exp.Is if value is None else exp.EQ
-        selection.append(sql(comparison(this=display(expression), expression=right)))
+        selection.extend(selected_value(display(expression), value))
     return selection
+
+
+def selected_value(expression, value):
+    try:
+        right = b.value(value)
+    except (Problem, ValueError):
+        return []
+    comparison = exp.Is if value is None else exp.EQ
+    return [sql(comparison(this=expression, expression=right))]
 
 
 def aggregate_operation(target):

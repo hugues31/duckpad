@@ -2,7 +2,7 @@
 
 Only deterministic SELECTs with a proven cardinality-preserving augmentation
 receive hidden witnesses, and only when DuckDB binds the augmented query to the
-original columns. DISTINCT and set operations keep their native query.
+original columns. DISTINCT set operations keep their native query.
 Public views expose exactly the original columns, including a user column named
 rowid. Hidden storage identities never become inputs to SELECT *.
 """
@@ -12,6 +12,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 
+from .reshape import dedup_window, reshape_input, simple_column, union_inputs
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, sql
 from .util import qi, uid
 
@@ -24,10 +25,28 @@ def plan_materialization(cursor, statement, dependencies, instrument=True):
     columns = [{"name": c[0], "type": c[1]} for c in cursor.execute("DESCRIBE " + query, bindings).fetchall()]
     witnesses, groups = {}, {}
     tree = sqlglot.parse_one(query, read="duckdb")
+    if isinstance(tree, exp.Union) and tree.args.get("distinct") is False:
+        plan = _plan(storage, columns, query)
+        inputs = union_inputs(tree, dependencies)
+        # A full scan of an immutable CTAS reads its dense rowids in insertion order.
+        # Record the boundary only when DuckDB preserves that order through the sink.
+        if (
+            inputs
+            and not any(d.disk for d in inputs.values())
+            and cursor.execute("SELECT current_setting('preserve_insertion_order')").fetchone()[0]
+        ):
+            plan["append_boundary"] = inputs["left"].count
+        return plan
+    occurrence = winner_or_unpivot_query(tree, dependencies)
+    if occurrence:
+        augmented, witnesses = occurrence
+        if _binds_columns(cursor, augmented, bindings, columns, len(columns) + len(witnesses)):
+            return _plan(storage, columns, augmented, witnesses)
+        return _plan(storage, columns, query)
     eligible = (
         isinstance(tree, exp.Select)
         and not any(tree.args.get(k) for k in ("distinct", "with_", "qualify"))
-        and not tree.find(exp.Subquery)
+        and not tree.find(exp.Subquery, exp.Pivot)
         and not has_filtering_join(tree)
         and not is_volatile(tree)
     )
@@ -75,6 +94,38 @@ def plan_materialization(cursor, statement, dependencies, instrument=True):
         except (sqlglot.errors.SqlglotError, KeyError, IndexError):
             witnesses, groups = {}, {}
     return _plan(storage, columns, query, witnesses, groups)
+
+
+def winner_or_unpivot_query(tree, dependencies):
+    """Carry the source rowid through row selection or expansion alongside the public values."""
+    if not isinstance(tree, exp.Select) or not tree.args.get("from_"):
+        return None
+    table = tree.args["from_"].this
+    if not isinstance(table, exp.Table) or table.name not in dependencies:
+        return None
+    if tree.args.get("qualify") and dedup_window(tree) is not None:
+        clause = sql(tree.args["qualify"])
+    elif table.args.get("pivots") and (shape := reshape_input(tree)):
+        pivot = shape[1]
+        fields = pivot.args.get("fields") or []
+        # A dynamic column list could consume a newly added witness.
+        if (
+            not pivot.args.get("unpivot")
+            or len(fields) != 1
+            or not fields[0].expressions
+            or not all(simple_column(c) for c in fields[0].expressions)
+            or any(tree.args.get(k) for k in ("order", "limit", "offset"))
+        ):
+            return None
+        clause = sql(pivot)
+    else:
+        return None
+    data = dependencies[table.name]
+    hidden = uid("__dp_witness_")
+    public = [f"{qi(data.stored(c['name']))} AS {qi(c['name'])}" for c in data.columns]
+    source = f"(SELECT {', '.join(public)}, rowid AS {qi(hidden)} FROM {qi(data.relation)})"
+    query = f"SELECT * EXCLUDE ({qi(hidden)}), {qi(hidden)} FROM {source} {clause}"
+    return query, {"input": {"column": hidden, "dataset": data.id}}
 
 
 def outer_aggregates(tree):

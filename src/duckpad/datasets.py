@@ -33,6 +33,8 @@ class Dataset:
     column_map: dict[str, str] = field(default_factory=dict)
     witnesses: Record = field(default_factory=dict)
     groups: Record = field(default_factory=dict)
+    # First right-hand output row of an insertion-ordered, full-input UNION ALL.
+    append_boundary: int | None = None
     # Placeholder -> project variable, for the bindings that hold a variable's value.
     labels: dict[str, str] = field(default_factory=dict)
     # Seconds the run spent computing this output.
