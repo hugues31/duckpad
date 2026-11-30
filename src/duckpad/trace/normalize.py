@@ -6,10 +6,10 @@ explainable relations. The remaining SELECT is qualified and reads physical stor
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.optimizer.qualify import qualify
 
 from ..materialize import outer_aggregates
 from ..reshape import dedup_window, reshape_input
+from ..sql_windows import qualify_query
 from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, sql
 from . import builders as b
 from .coverage import Coverage
@@ -113,7 +113,7 @@ def qualify_columns(tree, datasets):
             raise Coverage("A SQL relation is not an available materialized dependency.")
         schema[table.name] = {c["name"]: c["type"] for c in data.columns}
     try:
-        return expand_group_by_all(qualify(tree, dialect="duckdb", schema=schema))
+        return expand_group_by_all(qualify_query(tree, schema))
     except Exception as error:
         raise Coverage("The input columns of this SQL step could not be resolved for lineage.") from error
 
@@ -143,6 +143,11 @@ def split_grouped_window(tracer, tree, owner, stage):
     inner = b.without(tree, "order", "limit", "offset", "distinct", "qualify")
     inner.set("expressions", [e.copy().as_(names[key]) for key, e in stage.items()])
     data = tracer.virtual(inner, owner, "grouped_window_input")
+    keys = tree.args["group"].expressions if tree.args.get("group") else []
+    if len(keys) == len(owner.groups):
+        tracer.grouped_keys[data.table] = [
+            (names[sql(key)], hidden) for key, hidden in zip(keys, owner.groups.values(), strict=True)
+        ]
     outer = b.without(tree, "group", "having", "where", "joins")
     outer.set("from_", exp.From(this=exp.to_table(data.table)))
     return outer.transform(lambda e: exp.column(names[sql(e)]) if sql(e) in names else e)

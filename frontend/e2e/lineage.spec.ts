@@ -989,3 +989,65 @@ test("SQL reshape cells show the category, calculation and original input", asyn
   );
   await expect(carried).toContainText("Carried from Sales · result · amount");
 });
+
+test("QUALIFY shows the retained rank and the original non-null neighbor", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "Ranked orders" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const flow = {
+    nodes: ["orders", "ranked"].map((id) => ({ id, params: {} })),
+    edges: [
+      {
+        id: "orders",
+        source: "orders",
+        sourceHandle: "result",
+        target: "ranked",
+        targetHandle: "orders",
+      },
+    ],
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/orders.sql":
+          "-- @label Orders\n-- @output result\nSELECT * FROM (VALUES (1,7),(2,NULL),(3,12)) t(seq,amount)",
+        "nodes/ranked.sql":
+          "-- @label Ranked\n-- @input orders\n-- @output result\nSELECT rank() OVER w AS pos, lag(amount IGNORE NULLS) OVER w AS previous FROM {{ orders }} WINDOW w AS (ORDER BY seq) QUALIFY pos = 3",
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  await page.goto(`/worktrees/${project.id}/flow?node=ranked`);
+  const root = (await explain(page, "previous")).locator(".lineage-step.root");
+  await expect(root.locator(".lineage-formula")).toContainText(
+    "LAG(amount IGNORE NULLS)",
+  );
+  await expect(root.locator(".lineage-selection")).toContainText(
+    "RANK() OVER (ORDER BY seq) = 3",
+  );
+  await expect(root.locator(".lineage-equation").first()).toContainText("= 7");
+  await expect(root.locator(".lineage-value")).toHaveText("7");
+  await expect(root.locator(".lineage-values-label")).toHaveText("amount");
+  await expect(
+    page.locator(".lineage-step").filter({ hasText: "Orders" }).last(),
+  ).toContainText("Row 1");
+});

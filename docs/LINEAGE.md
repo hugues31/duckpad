@@ -215,6 +215,36 @@ formula, category, result and contributing values, and the original unpivoted ce
 [DuckDB pivot internals](https://duckdb.org/docs/2.0/internals/pivot)
 and [reshape lineage benchmark](BENCHMARKS.md#reshape-lineage).
 
+#### QUALIFY and windows
+
+The executable matrix in `tests/test_window_lineage.py` compares the public
+schema, values and multiplicities with native DuckDB, checks the source cells
+of window results, and follows input occurrences forward. Row Impact follows
+the input row carried into each output. A row can supply a neighboring value
+to a different output even if QUALIFY discards its own row.
+
+| Free SQL construct | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| RANK and DENSE_RANK predicates with SELECT aliases | Yes | Yes | Yes |
+| Qualified and computed partition keys, including NULL keys | Yes | Yes | Yes |
+| Unordered windows and tied ROW_NUMBER winners | Yes | Yes | Yes |
+| Named and inherited window specifications | Yes | Yes | Yes |
+| LAG, LEAD, FIRST_VALUE, LAST_VALUE and NTH_VALUE with IGNORE NULLS | Yes | Yes | Yes |
+| Aggregate and navigation arguments spanning joined inputs | Yes | Yes | Yes |
+| **Covered forms in these fixtures** | **6/6 (100%)** | **6/6 (100%)** | **6/6 (100%)** |
+
+QUALIFY retains the identities of the input rows actually selected. Rank
+origins show their partition's ordering cells, including peers. Navigation
+can select a NULL cell, skip it or return a literal default with no source
+cell. When peer order could change the answer, the window selects a struct
+holding its value and input identities together. A proven unique ordering
+allows Duckpad to replay the navigation within the selected partition instead.
+
+The browser test in `frontend/e2e/lineage.spec.ts` checks the displayed rank
+predicate, navigation formula, value and original input row.
+[DuckDB window functions](https://duckdb.org/docs/2.0/sql/functions/window_functions)
+and [window lineage benchmark](BENCHMARKS.md#window-lineage).
+
 ### Upstream value origin
 
 | Construct | Status | Behavior |
@@ -245,7 +275,7 @@ uninstrumented DuckDB. The matrix describes verified coverage, not all SQL.
 These constructs remain executable when they satisfy the template contract, but exact lineage is not claimed:
 
 - Older ALL results can lack an append boundary or occurrence witnesses. If several equal inputs could have supplied a surviving occurrence, Origin and Impact report `complete: false`. Distinct operations that collapse different spellings under a collation can also lack evidence for the selected spelling. A new execution captures pairings for supported ALL shapes.
-- Recursive CTEs, grouping sets, `ROLLUP`, `CUBE` and `QUALIFY` outside the guided ordered `ROW_NUMBER() = 1` form.
+- Recursive CTEs, grouping sets, `ROLLUP` and `CUBE`.
 - `PIVOT … ON k - 5 IN (…)`: DuckDB reads an unparenthesized operator expression
   and its IN list as one true/false category. Write `ON (k - 5) IN (…)` to trace it.
 - Multiple PIVOT category axes, aggregates outside SUM/AVG/MIN/MAX/COUNT/FIRST,
@@ -255,8 +285,13 @@ These constructs remain executable when they satisfy the template contract, but 
   needs the captured category layout; multiple dynamic reshapes in one statement
   can leave the static layout ambiguous.
 - SEMI/ANTI join selection provenance. The built-in join form offers inner/left/right/full joins.
-- Unsupported specialized windows or `IGNORE NULLS` wrappers.
-- Window arguments that combine columns from multiple joined relations without an intermediate projection.
+- QUALIFY predicates using non-ranking windows have no exact value-selection
+  rule. Older generations can lack the retained input or navigation witness.
+  Tied ROWS frames that depend on peer order and lack a captured frame order
+  report incomplete coverage. Use a unique ordering key to resolve those ties.
+- Specialized window functions, navigation with a row-dependent offset or
+  default, argument-level ordering, and navigation embedded in a mixed
+  projection can lack an exact value rule.
 - Multi-expression distinct aggregates/windows.
 - Volatile expressions such as random values, UUIDs or current timestamps: replay must not invent an explanation from a new evaluation.
 - Projections that expand into several columns, such as `COLUMNS(...)`, `struct.*` or `UNNEST` of a struct: the step runs its native query without captured row witnesses, and lineage reports this limitation for its cells.

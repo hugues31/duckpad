@@ -79,8 +79,6 @@ def test_expressions_read_as_written_and_qualify_decides_rows():
 
 def test_unknown_semantics_are_incomplete():
     with pytest.raises(Incomplete):
-        analyze("SELECT SUM(amount) OVER w AS total FROM a WINDOW w AS (PARTITION BY region)", SCHEMA)
-    with pytest.raises(Incomplete):
         analyze("SELECT amount + (SELECT rate FROM b WHERE b.id = a.id) AS net FROM a", SCHEMA)
     with pytest.raises(Incomplete):
         analyze("WITH RECURSIVE t(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM t WHERE x<5) SELECT x FROM t", {})

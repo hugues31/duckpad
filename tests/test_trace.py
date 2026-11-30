@@ -247,14 +247,27 @@ def test_distinct_window_groups_frame_values(explain):
     assert result.contributions == [("src", 2, "category")]
 
 
+def test_joined_window_keeps_independent_source_cells(context, explain):
+    materialize(context, "fees", "SELECT * FROM (VALUES (1,2),(2,NULL),(3,4)) t(id,fee)", source=True)
+    query = """SELECT a.id, SUM(a.value * b.fee) OVER w AS total,
+            LAG(a.value * b.fee IGNORE NULLS) OVER w AS prior
+        FROM src a JOIN fees b ON a.id=b.id WINDOW w AS (ORDER BY a.id)
+        QUALIFY rank() OVER w = 3"""
+    assert context.db.execute(query).fetchall() == [(3, 100, 20)]
+    assert explain(query, column=1).contributions == [
+        ("fees", 0, "fee"),
+        ("fees", 2, "fee"),
+        ("src", 0, "value"),
+        ("src", 2, "value"),
+    ]
+    assert explain(query, column=2).contributions == [("fees", 0, "fee"), ("src", 0, "value")]
+
+
 @pytest.mark.parametrize(
     ("query", "message"),
     [
         ("SELECT STRING_AGG(category, ',') OVER () FROM src", "does not yet have an exact provenance rule"),
-        (
-            "SELECT SUM(a.value + b.value) OVER () FROM src a JOIN src b ON a.id = b.id",
-            "spanning joined relations",
-        ),
+        ("SELECT lag(value ORDER BY id) OVER () FROM src", "Argument-level window ordering"),
     ],
 )
 def test_window_refuses_constructs_without_exact_provenance(explain, query, message):
@@ -325,7 +338,6 @@ def test_source_columns_named_with_spaces_stand_for_whole_rows(context, explain)
             "Recursive CTE",
         ),
         ("SELECT a.id FROM src a SEMI JOIN src b ON a.id = b.id", "SEMI/ANTI join"),
-        ("SELECT id FROM src QUALIFY ROW_NUMBER() OVER (PARTITION BY grp ORDER BY id) = 1", "QUALIFY"),
         ("SELECT COLUMNS('id|value') FROM src", "expanding into several columns"),
     ],
 )
