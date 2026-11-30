@@ -28,10 +28,10 @@ import tomllib
 import urllib.request
 from pathlib import Path
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 FLAGS = "-march=x86-64 -mtune=generic"
 REPOSITORY = Path(__file__).resolve().parents[1]
-CACHE = Path.home() / ".cache/duckpad-build"
+CACHE = Path.home() / ".cache/duckpad-build" / VERSION
 WORK = CACHE / "runtime"
 PREFIX = WORK / "dependencies"
 SOURCE = Path(os.environ.get("DUCKPAD_BUILD_SOURCE", str(CACHE / f"duckdb-{VERSION}")))
@@ -256,7 +256,7 @@ def main():
             "cmake.define.EXPAT_LIBRARY": str(PREFIX / "lib/libexpat.a"),
             "cmake.define.EXPAT_INCLUDE_DIR": str(PREFIX / "include"),
             "cmake.define.PostgreSQL_INCLUDE_DIR": str(PREFIX / "include"),
-            "cmake.define.PostgreSQL_TYPE_INCLUDE_DIR": str(PREFIX / "include/server"),
+            "cmake.define.PostgreSQL_TYPE_INCLUDE_DIR": str(PREFIX / "include/postgresql/server"),
             "cmake.define.PostgreSQL_LIBRARY": str(PREFIX / "lib/libpq.a"),
             "cmake.define.OPENSSL_USE_STATIC_LIBS": "TRUE",
             "cmake.define.CMAKE_CXX_STANDARD_LIBRARIES": " ".join(map(str, libraries)) + " -lpthread -ldl",

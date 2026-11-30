@@ -16,6 +16,8 @@ from duckpad.execution.samples import Sample
 from duckpad.services import Services
 from duckpad.util import Problem
 
+# Hash every input so the query stays active until its reader interrupts it.
+SLOW_QUERY = "SELECT bit_xor(hash(i)) FROM range(10000000000) AS rows(i)"
 ORDERS = "id,channel,amount,note\n" + "".join(
     f"{i},{['Web', 'Retail', 'Partner'][i % 3]},{i * 10},{'' if i % 4 == 0 else 'n' + str(i % 5)}\n"
     for i in range(1, 31)
@@ -183,9 +185,7 @@ def test_slow_reads_stop_after_the_timeout(services, project, monkeypatch):
         pytest.raises(Problem, match="took more than") as error,
         samples.reading(context, [dataset]) as cursor,
     ):
-        cursor.execute(
-            "SELECT count(*) FROM range(10000000000) a WHERE a.range % 13 = 99999999999"
-        ).fetchall()
+        cursor.execute(SLOW_QUERY).fetchall()
     assert error.value.status == 422
     assert not context.lineage
     monkeypatch.undo()
@@ -272,9 +272,7 @@ def test_statistics_computation_can_be_canceled(services, project, monkeypatch):
     def slow(context, dataset, computation):
         def statistics(cursor, data):
             started.set()
-            cursor.execute(
-                "SELECT count(*) FROM range(5000000000) a WHERE a.range % 13 = 99999999999"
-            ).fetchall()
+            cursor.execute(SLOW_QUERY).fetchall()
             return {}
 
         monkeypatch.setattr("duckpad.execution.results.column_statistics", statistics)

@@ -489,7 +489,7 @@ def test_lock_environment_reuse_runtime_constraints_and_archive(services):
     snapshot = projects.snapshot(worktree["id"])
     files = {**snapshot["files"], "modules/business.py": "FACTOR = 3\n"}
     files["pyproject.toml"] = files["pyproject.toml"].replace(
-        '"pytz>=2024.1"', '"pytz>=2024.1", "humanize==4.13.0"'
+        '"tzdata>=2025.2"', '"tzdata>=2025.2", "humanize==4.13.0"'
     )
     snapshot = projects.write(worktree["id"], snapshot["revision"], files)
     assert 'name = "humanize"' in snapshot["files"]["uv.lock"]
@@ -557,7 +557,7 @@ class Adapters(dp.Node):
     snapshot = projects.snapshot(worktree["id"])
     files = dict(snapshot["files"])
     files["pyproject.toml"] = files["pyproject.toml"].replace(
-        '"pytz>=2024.1"', '"pytz>=2024.1", "pyarrow>=18", "pandas>=2.2", "polars[rtcompat]>=1.30"'
+        '"tzdata>=2025.2"', '"tzdata>=2025.2", "pyarrow>=18", "pandas>=2.2", "polars[rtcompat]>=1.30"'
     )
     projects.write(worktree["id"], snapshot["revision"], files)
     result = wait_run(store, engine.launch(worktree["id"], "dev"), timeout=90)

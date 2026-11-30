@@ -8,7 +8,7 @@ node -e 'if (Number(process.versions.node.split(".")[0]) < 20) { console.error("
 portable=false
 if [[ "$(uname -m)" == x86_64 && -r /proc/cpuinfo ]] && { ! grep -qw avx2 /proc/cpuinfo || ! grep -qw bmi2 /proc/cpuinfo; }; then
     portable=true
-    wheelhouse="${DUCKPAD_WHEELHOUSE:-$HOME/.local/share/duckpad-tools/wheels/2.0.0}"
+    wheelhouse="${DUCKPAD_WHEELHOUSE:-$HOME/.local/share/duckpad-tools/wheels/2.0.1}"
     [[ -f "$wheelhouse/SHA256SUMS" ]] || {
         echo "Run bash scripts/provision-runtime.sh once on this server before setting up worktrees." >&2
         exit 1
@@ -19,7 +19,7 @@ uv sync --locked --python 3.12 --no-build-package duckdb
 if "$portable"; then
     # Install by package name so subsequent locked uv sync/run calls retain it.
     uv pip install --python .venv/bin/python --reinstall-package duckdb \
-        --no-index --find-links "$wheelhouse" duckdb==2.0.0
+        --no-index --find-links "$wheelhouse" duckdb==2.0.1
 fi
 uv run python -c "import duckdb; print('DuckDB', duckdb.__version__)"
 npm ci --prefix frontend

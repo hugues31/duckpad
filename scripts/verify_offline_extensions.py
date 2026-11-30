@@ -40,7 +40,7 @@ def verify_loaded(db):
     assert db.execute(QUERY).fetchall() == [(True, 9)]
     row = db.execute(
         "SELECT loaded, installed, install_mode, extension_version "
-        "FROM duckdb_extensions() WHERE extension_name = 'h3'"
+        "FROM duckdb_extensions() WHERE extension_name = 'h3' AND loaded"
     ).fetchone()
     assert row[0] and row[1] and row[2] != "STATICALLY_LINKED", row
     return row[3]

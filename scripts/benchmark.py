@@ -126,6 +126,10 @@ def worker(folder):
         expected = native.execute(
             f"SELECT region, SUM(amount), AVG(amount), COUNT(*), COUNT(DISTINCT f.customer_id) FROM read_parquet({literal(str(folder / 'facts.parquet'))}) f JOIN read_csv({literal(str(folder / 'customers.csv'))}) c USING (customer_id) GROUP BY region ORDER BY region"
         ).fetchall()
+        extensions = native.execute(
+            "SELECT extension_name, extension_version FROM duckdb_extensions() "
+            "WHERE loaded AND extension_name IN ('core_functions', 'parquet') ORDER BY extension_name"
+        ).fetchall()
         native.close()
         observed = sorted([row["values"] for row in preview["rows"]])
         assert [row[0] for row in observed] == [row[0] for row in expected]
@@ -164,7 +168,7 @@ def worker(folder):
             "node_seconds": {k: v.get("duration") for k, v in result["nodes"].items()},
             "flow": "Read 50-column Parquet facts and CSV dimension; one-to-many join; grouped SUM, AVG, COUNT and COUNT DISTINCT; CSV export",
             "distribution": "10,000 customer keys; uniform fact multiplicity (100 at 1M rows); dimension contains 12,000 rows, with two matches for keys 0..1999 and one for remaining keys; 8 regions; 16-character numeric strings; amounts in 0.00..999.99",
-            "extensions": ["core_functions 2.0.0", "parquet 2.0.0"],
+            "extensions": [f"{name} {version}" for name, version in extensions],
         }
     finally:
         instance.close()

@@ -28,7 +28,7 @@ def test_new_project_has_a_dependency_manifest_and_separate_markdown(services, t
         "version": "0.1.0",
         "readme": "README.md",
         "requires-python": f"=={sys.version_info.major}.{sys.version_info.minor}.*",
-        "dependencies": [f"duckdb=={duckdb.__version__}", "pytz>=2024.1"],
+        "dependencies": [f"duckdb=={duckdb.__version__}", "tzdata>=2025.2"],
     }
     assert manifest["tool"]["uv"]["package"] is False
     assert snapshot["bundle"]["documentation"] == bundle["documentation"]

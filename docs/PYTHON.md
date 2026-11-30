@@ -95,7 +95,8 @@ Keep the generated `duckdb==...` pin, `.duckpad-runtime/...` source and
 `tool.duckpad.sdk-contract`. The runtime wheel is supplied from the server's
 installed DuckDB binary, including an operator's portable CPU build. It is not
 downloaded from PyPI. Package `.pth` hooks run only after the worker applies confinement. The
-generated `pytz` dependency supports DuckDB timestamp conversion. Tags and jobs
+generated `tzdata` dependency supplies IANA time zones for DuckDB timestamp
+conversion when Python cannot read the system time zone database. Tags and jobs
 use `uv --locked`: missing, conflicting, stale or incompatible locks fail without
 editing the tag. Regenerate a conflicted lock on an editable branch and tag the
 result. Moving a project to another Python ABI, OS or DuckDB runtime requires
@@ -135,7 +136,7 @@ workers hold a lease that prevents removal.
 
 Configure the environment of the **Duckpad server process** before starting it.
 Python dependencies are resolved by the server's `uv`, so this is an instance-wide
-operator setting, not a node parameter or a Duckpad connection. Installing `pytz`
+operator setting, not a node parameter or a Duckpad connection. Installing `tzdata`
 in the server's own Python environment does not install it in project environments.
 
 Use the Artifactory PyPI repository's **simple API** endpoint, for example:
@@ -144,7 +145,7 @@ Use the Artifactory PyPI repository's **simple API** endpoint, for example:
 https://artifactory.example.com/artifactory/api/pypi/python-virtual/simple
 ```
 
-The repository must serve `pytz` and all other project dependencies as compatible wheels. It can be
+The repository must serve `tzdata` and all other project dependencies as compatible wheels. It can be
 a virtual repository combining internal packages and a remote PyPI repository,
 or a local repository populated in advance for an offline installation.
 
@@ -198,14 +199,14 @@ configured sources. Keep TLS verification enabled.
 See [uv's custom CA configuration](https://docs.astral.sh/uv/concepts/authentication/certificates/#custom-certificates).
 
 After restarting the server, run the Python node on an editable branch. Its
-`uv.lock` still takes `pytz` from PyPI, so Duckpad resolves it again against
+`uv.lock` still takes `tzdata` from PyPI, so Duckpad resolves it again against
 Artifactory and commits the new lock; no manual edit is needed. The project's
 Python settings show the preparation status. Tags are immutable and refuse the
 old PyPI lock: create a new tag from the updated branch before running jobs.
 
 If preparation still fails:
 
-- A request to `https://pypi.org/simple/pytz/` means the resolver is still using
+- A request to `https://pypi.org/simple/tzdata/` means the resolver is still using
   PyPI. Check the environment of the actual server process, its restart, and that
   a default index was configured with `UV_DEFAULT_INDEX`, `index-url` or
   `[[index]]` with `default = true`, rather than an additional index alone.

@@ -25,7 +25,7 @@ classifiers = [
     "Topic :: Database",
 ]
 dependencies = [
-    "duckdb>=2.0",
+    "duckdb>=2.0.1",
     "fastapi>=0.115",
     "uvicorn>=0.34",
     "uv>=0.8",
@@ -34,8 +34,6 @@ dependencies = [
     "python-multipart>=0.0.20",
     "filelock>=3.18",
     "psutil>=7.2",
-    # DuckDB needs pytz to return TIMESTAMP WITH TIME ZONE values to Python.
-    "pytz>=2024.1",
     "authlib>=1.9.1,<2",
     "httpx2>=2.4,<3",
     "joserfc>=1.7.7,<2",
@@ -46,8 +44,8 @@ dependencies = [
     "sqlalchemy>=2.0,<3",
     "pydantic-ai-slim[anthropic,google,mistral,openai]>=2.64,<3",
     "mcp>=1.26,<2",
-    # Schedule time zones; Windows has no system time zone database.
-    "tzdata>=2025.2; sys_platform == 'win32'",
+    # ZoneInfo fallback for schedules and DuckDB timestamps on systems without an IANA database.
+    "tzdata>=2025.2",
 ]
 
 [project.urls]

@@ -16,7 +16,7 @@ https://extensions.duckdb.org/<version>/<platform>/<name>.duckdb_extension.gz
 https://community-extensions.duckdb.org/<version>/<platform>/<name>.duckdb_extension.gz
 ```
 
-For example, `v2.0.0/linux_amd64/httpfs.duckdb_extension.gz` selects the Linux
+For example, `v2.0.1/linux_amd64/httpfs.duckdb_extension.gz` selects the Linux
 x86-64 core binary, even when downloaded with a Windows browser. The interface
 constructs this URL from the backend runtime. A missing download means that
 name/version/platform combination is unavailable in the selected repository;
@@ -34,7 +34,7 @@ needs no network access.
 Duckpad validates the file in a temporary cache with DuckDB's native `INSTALL`.
 Core and community imports always verify signatures, even when the separate
 unsigned option is enabled. The pinned public keys come from
-[DuckDB 2.0's trust roots](https://github.com/duckdb/duckdb/blob/v2.0.0/src/main/extension/extension_helper.cpp);
+[DuckDB 2.0.1's trust roots](https://github.com/duckdb/duckdb/blob/v2.0.1/src/main/extension/extension_helper.cpp);
 uploaded files cannot introduce additional trusted keys. Other signing keys
 require the explicit unsigned policy and source selection.
 
