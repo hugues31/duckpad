@@ -51,8 +51,8 @@ Use it to:
   bad rows before it is published or exported, and you can trace a number back
   to the source values behind it.
 - **Run it again tomorrow.** Every save is a Git commit. Review a change, then
-  run the approved version from the interface, the command line or your
-  scheduler.
+  run the approved version from the interface, the command line, a schedule or
+  a webhook.
 
 ## Try it
 
