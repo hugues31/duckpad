@@ -56,23 +56,25 @@ Use it to:
 
 ## Try it
 
-You need Python 3.11+ and Git.
+**Docker.** Start a local instance with its own persistent data volume:
 
 ```sh
-pip install duckpad
-duckpad start
+docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:latest
 ```
 
-Your browser opens Duckpad: choose the administrator password, and you are in.
+Open the one-time setup link from `docker logs duckpad` and choose your admin password.
+See [Docker requirements, Compose and upgrades](docs/INSTALLATION.md#run-with-docker).
 
-On macOS or Windows, run `duckpad start --trusted-local` instead, for your own
-projects on your own machine. The default mode confines pipelines to the files
-they are allowed to read, which requires Linux with Landlock; see the
-[platform requirements](docs/INSTALLATION.md#platform-requirements).
+**Python.** With Python 3.11+ and Git, run `pip install duckpad`, then `duckpad start`.
+The default mode requires Linux with Landlock. For your own trusted projects on a
+single-user macOS or Windows workstation, see [trusted local mode](docs/INSTALLATION.md#trusted-local-mode).
 
-Then choose **New project → Start from an example** and **Run** to explore
-a finished pipeline, or follow **[Duckpad in 15 minutes](docs/QUICKSTART.md)**
-to build your first one from scratch.
+**Team instance.** Open the address your administrator gave you and sign in.
+
+On **Projects**, choose **Open example project**, then **Run** in `dev`. Select
+**Regional revenue → Data → report** and click South’s **net_share** cell to trace
+it to the source orders. Next, [upload your own CSV](docs/YOUR_DATA.md) in a new
+project, or follow the [15-minute quickstart](docs/QUICKSTART.md) to build a pipeline.
 
 ## A closer look
 

@@ -129,29 +129,23 @@ const values = [
           number back to its source, then run a reviewed version with
           confidence.
         </p>
-        <div class="install-terminal">
-          <div class="terminal-bar">
-            <span class="terminal-lights" aria-hidden="true">
-              <i></i>
-              <i></i>
-              <i></i>
-            </span>
-            <span>Terminal</span>
-          </div>
-          <pre aria-label="Install and start Duckpad"><code>pip install duckpad
-duckpad start</code></pre>
-        </div>
         <div class="hero-actions">
-          <a class="button" href={url("docs/quickstart/")}>
-            Build your first pipeline <span aria-hidden="true">↗</span>
+          <a class="button" href={url("docs/installation/#run-with-docker")}>
+            Run with Docker <span aria-hidden="true">↗</span>
           </a>
-          <a class="text-link" href="#demo">
-            Watch it work <span aria-hidden="true">↓</span>
+          <a
+            class="text-link"
+            href={url("docs/installation/#install-with-python")}
+          >
+            Install with Python
+          </a>
+          <a class="text-link" href={url("docs/installation/#join-your-team")}>
+            Join your team’s instance
           </a>
         </div>
         <p class="hero-note">
-          Powered by DuckDB 2.0 <span>·</span> Local execution <span>·</span>{" "}
-          MIT licensed
+          <a href="#demo">Watch the demo ↓</a> <span>·</span> Local execution
+          <span>·</span> MIT licensed
         </p>
       </div>
       <FlowIllustration />
@@ -361,14 +355,9 @@ duckpad start</code></pre>
         <p class="eyebrow">GET STARTED</p>
         <h2 id="start-heading">Running in two commands.</h2>
         <p>
-          You need Python 3.11+ and Git. Duckpad opens in your browser: choose
-          the administrator password, then start from the example project or an
-          empty one.
-        </p>
-        <p class="start-note">
-          On macOS or Windows, run <code>duckpad start --trusted-local</code>
-          for your own projects on your own machine. The default mode isolates
-          pipelines with Linux Landlock.
+          Duckpad runs on your machine, with no sign-up. Open the setup link
+          from the logs, then run the Northstar example and click any number to
+          trace it to its source orders.
         </p>
       </div>
       <div class="start-actions">
@@ -381,15 +370,17 @@ duckpad start</code></pre>
             </span>
             <span>Terminal</span>
           </div>
-          <pre aria-label="Install and start Duckpad"><code>pip install duckpad
-duckpad start</code></pre>
+          <pre aria-label="Start Duckpad with Docker"><code><span>docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:latest
+</span><span>docker logs duckpad</span></code></pre>
         </div>
-        <a class="button light" href={url("docs/quickstart/")}>
-          Duckpad in 15 minutes ↗
+        <a class="button light" href={url("docs/example/")}>
+          Explore the Northstar example ↗
         </a>
         <div class="start-links">
-          <a href={url("docs/installation/")}>Installation guide ↗</a>
-          <a href="https://github.com/hugues31/duckpad">Source on GitHub ↗</a>
+          <a href={url("docs/your_data/")}>Use your own data ↗</a>
+          <a href={url("docs/quickstart/")}>
+            Build your first pipeline <span aria-hidden="true">↗</span>
+          </a>
         </div>
       </div>
     </section>

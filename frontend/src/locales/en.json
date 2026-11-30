@@ -57,7 +57,7 @@
   "openProject": "Open project",
   "createdOn": "Created",
   "noProjects": "Your first pipeline starts here.",
-  "noProjectsDescription": "Create a project from scratch or explore the example to get started.",
+  "noProjectsDescription": "Open Northstar and choose Run. Select Regional revenue and click a number in its report to trace it to the source orders.",
   "newProject": "New project",
   "projectStartingPoint": "Choose how to start your project",
   "emptyProject": "Empty project",

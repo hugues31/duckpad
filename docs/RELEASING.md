@@ -40,6 +40,34 @@ Keep links in `README.md` relative, as GitHub expects.
 Repository code cannot configure the PyPI account. Complete this setup before
 pushing the first release tag.
 
+## Container registry
+
+A tagged release builds the same wheel into native AMD64 and ARM64 Linux images
+using `Dockerfile.release`, public base images pinned by digest and hashed
+dependencies from `uv.lock`. Each runner starts its image as the default user,
+creates an admin account, runs Northstar, replaces the container on its volume,
+resets the password and restores an offline backup. The release publishes those
+tested images to GHCR and combines them under `ghcr.io/hugues31/duckpad:VERSION`
+(package version, without `v`). Stable releases also update `latest`.
+
+Allow the release workflow to write packages. On the **first publication**, the
+package owner must set the container package visibility to **Public** in GitHub
+Packages. Publication checks the version tag again after logging out, so a new
+user can pull it. If that check fails, correct package visibility and rerun the
+failed jobs. See [GitHub Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+
+To reproduce the build on a supported Docker engine, use the tagged checkout
+and its matching release wheel:
+
+```sh
+bash scripts/build-container.sh duckpad:test dist/duckpad-*.whl
+python3 scripts/smoke_container.py duckpad:test
+```
+
+For a compatible cross-version upgrade, supply `--previous-image` with an
+earlier release image. The smoke test uses disposable volumes and checks that
+the new container can sign in and read the previous run history.
+
 ## Publish a version
 
 Replace `<version>` below with the package version from the approved commit.

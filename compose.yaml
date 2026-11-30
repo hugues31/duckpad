@@ -1,0 +1,10 @@
+services:
+  duckpad:
+    image: ghcr.io/hugues31/duckpad:${DUCKPAD_VERSION:-latest}
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - duckpad-data:/data
+volumes:
+  duckpad-data:
+    name: duckpad-data

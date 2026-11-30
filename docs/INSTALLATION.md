@@ -1,10 +1,103 @@
 # Installation and accounts
 
+## Join your team
+
 If your team already runs Duckpad, open its address in your browser and ask an
 administrator for an account and project access. You do not need to install
 Python, Git or Duckpad on your own computer to use that server.
 
-## Start
+## Run with Docker
+
+Docker supplies Python, Git and Duckpad. Use Docker Engine on Linux or Docker
+Desktop running **Linux containers** on macOS or Windows. The image supports
+native `linux/amd64` (AVX2 and BMI2) and `linux/arm64`. Pipeline execution
+requires Landlock ABI 2+ in the container's Linux kernel. On Docker Desktop this
+is the VM or WSL2 kernel. If a run reports that Landlock is unavailable, update
+or switch the Linux engine. To check the ABI from inside a running container,
+run `docker exec duckpad python -c "import ctypes; print(ctypes.CDLL(None).syscall(444, 0, 0, 1))"`;
+the result must be at least 2. The container always uses isolated execution. For a
+trusted single-user workstation you can explicitly select the Python package's
+[trusted local mode](#trusted-local-mode).
+
+```sh
+docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:latest
+```
+
+Docker pulls the image, binds port 8765 to your computer's loopback interface
+and creates the named volume. Run `docker logs duckpad` privately, open the
+one-time setup link and choose a password for **admin**. On subsequent visits,
+sign in at `http://127.0.0.1:8765`. If you map a different host port, use it in
+the link too. Treat the setup link and generated password in the logs as secrets.
+
+Choose **Open example project → Run** in `dev`. Open **Regional revenue**, select
+its **report** output in **Data**, and click South’s **net_share** cell to see
+the source orders. Then try [uploading your own CSV](YOUR_DATA.md) in an empty
+project. The [Northstar tour](EXAMPLE.md) explains the example results.
+
+`docker ps` shows **healthy** once the web interface responds. To check the SQL
+worker too, run the example. Use `docker stop duckpad` and `docker start duckpad`
+to stop and restart. Accounts, projects, keys and history live in
+`duckpad-data:/data`. Docker initializes a new named volume with the image's
+ownership. A bind mount must be writable by UID/GID **10001:10001**.
+
+### Docker Compose
+
+Save the [Compose example](../compose.yaml) as `compose.yaml` and run
+`docker compose up -d`. Read the setup link with `docker compose logs duckpad`.
+The example uses the same port and named volume as the command above. Stop the
+first container before switching. Use `docker compose stop` and `docker compose
+start` for normal restarts. Set `DUCKPAD_VERSION` in a local `.env` file to pin
+a published version (the package version without the leading `v`).
+
+### Back up, upgrade and recover a container
+
+1. Record the running version with `docker exec duckpad duckpad --version` and
+   read the target release notes. Stop the server and use the **current image**
+   for the backup. Replace `OLD_VERSION` with the recorded package version.
+   Pick a new archive name for each backup.
+
+   ```sh
+   docker stop duckpad
+   docker run --rm -v duckpad-data:/data ghcr.io/hugues31/duckpad:OLD_VERSION duckpad backup /data/before-upgrade.tar.gz --home /data/duckpad
+   docker cp duckpad:/data/before-upgrade.tar.gz ./before-upgrade.tar.gz
+   ```
+
+   Keep the unencrypted archive private, together with any separately supplied
+   master key. For Compose, use `docker compose stop duckpad` and
+   `docker compose cp duckpad:/data/before-upgrade.tar.gz ./before-upgrade.tar.gz`.
+
+2. After backup succeeds, pull the desired version, remove the stopped container,
+   and start the new image on the **same volume**:
+
+   ```sh
+   docker pull ghcr.io/hugues31/duckpad:NEW_VERSION
+   docker rm duckpad
+   docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:NEW_VERSION
+   ```
+
+   With Compose, update `DUCKPAD_VERSION`, run `docker compose pull`, then
+   `docker compose up -d`. Sign in with the existing account and open your
+   project. Rerun it to populate the in-memory results.
+
+3. If the release requires a fresh database, follow its migration notes or roll
+   back. To roll back, stop the new server. Restore with the **old version** into a
+   fresh volume, retaining the original path inside the container:
+
+   ```sh
+   docker run --rm -v duckpad-restored:/data -v duckpad-data:/backup:ro ghcr.io/hugues31/duckpad:OLD_VERSION duckpad restore /backup/before-upgrade.tar.gz --home /data/duckpad
+   ```
+
+   Start the old image with `duckpad-restored:/data`. To restore from the
+   external copy instead, mount its directory read-only at `/backup` and grant
+   UID 10001 read access to the archive. See [backup contents](#upgrades-and-backups).
+
+For a lost password, run `docker exec -it duckpad duckpad reset-password --home /data/duckpad`
+(or `docker compose exec duckpad duckpad reset-password --home /data/duckpad`).
+Sign in with the replacement password and change it in **User settings**.
+
+<a id="start"></a>
+
+## Install with Python
 
 You need **Python 3.11 or later** and **Git**. If you are not on Linux, read the
 [platform requirements](#platform-requirements) first.
@@ -326,13 +419,13 @@ saved password, and so send that password to a server they control.
 Connections can also [read their secrets from the server](CONNECTORS.md#secrets-from-the-server),
 from `DUCKPAD_SECRET_*` environment variables or files in `DUCKPAD_SECRETS_DIR`
 (`/run/secrets` by default), instead of storing them. With Docker Compose and the
-repository's `Dockerfile`, which runs as UID 10001 with its home in `/data`:
+published image, which runs as UID 10001 with its home in `/data`:
 
 ```yaml
 services:
   duckpad:
-    build: .
-    ports: ["8765:8765"]
+    image: ghcr.io/hugues31/duckpad:latest
+    ports: ["127.0.0.1:8765:8765"]
     volumes: ["duckpad-data:/data"]
     environment:
       DUCKPAD_MASTER_KEY_FILE: /run/secrets/duckpad_master_key
