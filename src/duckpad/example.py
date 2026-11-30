@@ -28,8 +28,8 @@ A complete example of a documented, tested and reusable sales pipeline.
    Sales by channel produces four regional rows; Channel rows retains all 12
    region/channel pairs, including null cells. Guided regional totals uses
    column and measure forms. Edit any template to create your own version.
-   Pivot/unpivot, deduplication and BY NAME union previews work; their cell
-   lineage reports incomplete coverage.
+   Explain a channel total in Sales by channel to see the amounts behind it,
+   or an appended order to find the input row that supplied it.
 
 ## Checks
 

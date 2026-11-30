@@ -284,48 +284,45 @@ def test_single_column_choices_keep_dots_inside_identifiers(db):
 
 
 @pytest.mark.parametrize(
-    "query",
+    ("query", "output", "expected"),
     [
-        "SELECT * FROM (SELECT grp, category, value FROM {{ source }}) PIVOT (SUM(value) FOR category IN ('X', 'Y'));",
-        "SELECT * FROM {{ source }} UNPIVOT INCLUDE NULLS (measure FOR field IN (id, value));",
-    ],
-)
-def test_reshape_lineage_reports_coverage_instead_of_inventing_contributions(services, tmp_path, query):
-    worktree, preview, lineage = pipeline(services, tmp_path, query)
-    column = preview["columns"][-1]["name"]
-    result = lineage.explain(worktree, "dev", preview["id"], preview["rows"][0]["id"], column)
-    assert not result["complete"]
-    assert result["warnings"]
-
-
-@pytest.mark.parametrize(
-    ("query", "column", "complete"),
-    [
-        ("SELECT grp, SUM(value) AS total FROM {{ source }} GROUP BY ALL ORDER BY grp", "total", True),
+        (
+            "SELECT * FROM (SELECT grp, category, value FROM {{ source }}) PIVOT (SUM(value) FOR category IN ('X', 'Y')) ORDER BY grp",
+            "X",
+            [(0, "value"), (1, "value")],
+        ),
+        (
+            "SELECT * FROM {{ source }} UNPIVOT INCLUDE NULLS (measure FOR field IN (id, value))",
+            "measure",
+            [(0, "id")],
+        ),
         (
             "SELECT * FROM {{ source }} QUALIFY ROW_NUMBER() OVER (PARTITION BY grp ORDER BY id) = 1",
             "value",
-            False,
+            None,
         ),
-        ("SELECT * FROM {{ source }} UNION ALL BY NAME SELECT * FROM {{ source }}", "value", False),
+        ("SELECT * FROM {{ source }} UNION ALL BY NAME SELECT * FROM {{ source }}", "value", [(0, "value")]),
         (
-            "SELECT *, SUM(value) OVER (PARTITION BY grp ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS total FROM {{ source }}",
+            "SELECT *, SUM(value) OVER (PARTITION BY grp ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS total FROM {{ source }} ORDER BY id",
             "total",
-            True,
+            [(0, "value")],
         ),
         (
-            "SELECT *, RANK() OVER (PARTITION BY grp ORDER BY value DESC) AS ranking FROM {{ source }}",
+            "SELECT *, RANK() OVER (PARTITION BY grp ORDER BY value DESC) AS ranking FROM {{ source }} ORDER BY id",
             "ranking",
-            True,
+            [(0, "value"), (1, "value"), (2, "value")],
         ),
     ],
 )
-def test_palette_sql_reports_its_actual_lineage_coverage(services, tmp_path, query, column, complete):
+def test_palette_sql_traces_source_cells(services, tmp_path, query, output, expected):
     worktree, preview, lineage = pipeline(services, tmp_path, query)
-    result = lineage.explain(worktree, "dev", preview["id"], preview["rows"][0]["id"], column)
-    assert result["complete"] is complete, result
-    if not complete:
-        assert result["warnings"]
+    row = preview["rows"][0]
+    result = lineage.explain(worktree, "dev", preview["id"], row["id"], output)
+    assert result["complete"], result
+    # Either group's winner can be the first row of the unordered QUALIFY output.
+    if expected is None:
+        expected = [(row["values"][0] - 1, "value")]
+    assert [(c["row"], c["column"]) for c in result["contributions"]] == expected
 
 
 @pytest.mark.parametrize(

@@ -37,7 +37,8 @@ class PartitionLineage:
                     data = storage.restore(cursor, artifact)
                     context.datasets[data.id] = data
                     context.partition_cache["generation:" + identity] = data.id
-            replacements[table] = data.id
+            if table != data.id:
+                replacements[table] = data.id
             dependencies[data.id] = data.id
             missing.extend(self.restore_inputs(context, cursor, data, visited))
         if replacements:

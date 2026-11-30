@@ -148,7 +148,7 @@ SELECT * FROM {{ source }};
 """,
     "union": """-- @label Union
 -- @icon union
--- @description Append two inputs. ALL BY NAME aligns column names, fills missing columns with nulls and preserves duplicates. ALL aligns by position; BY NAME removes duplicates. DuckDB resolves compatible types; incompatible types fail. Example: [1,2] plus [2,3] keeps four rows with ALL. BY NAME cell lineage is currently incomplete.
+-- @description Append two inputs. ALL BY NAME aligns column names, fills missing columns with nulls and preserves duplicates. ALL aligns by position; BY NAME removes duplicates. DuckDB resolves compatible types; incompatible types fail. Example: [1,2] plus [2,3] keeps four rows with ALL.
 -- @input left
 -- @input right
 -- @param mode: keyword(ALL BY NAME|BY NAME|ALL|DISTINCT) = "ALL BY NAME"
@@ -165,7 +165,7 @@ SELECT * FROM {{ source }} ORDER BY {{ order }};
 """,
     "deduplicate": """-- @label Deduplicate
 -- @icon deduplicate
--- @description Keep the first row per key combination in the configured order. Null keys form one group. Add a unique final sort key to decide ties. Example: key customer_id, order order_id descending keeps each customer's latest order. QUALIFY cell lineage is currently incomplete.
+-- @description Keep the first row per key combination in the configured order. Null keys form one group. Add a unique final sort key to decide ties. Example: key customer_id, order order_id descending keeps each customer's latest order.
 -- @input source
 -- @param keys: columns(source) = []
 -- @param order: ordering(source) = []
