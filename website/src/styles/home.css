@@ -362,19 +362,24 @@
   border-color: #ffffff38;
   box-shadow: 0 20px 50px #0a1c4d55;
 }
-.start-actions .install-terminal pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.start-note {
+  margin-top: -4px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #dfe8ff;
 }
-.start-actions .install-terminal code span {
-  display: block;
-  padding-left: 2ch;
-  text-indent: -2ch;
+.start-note code {
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #ffffff1f;
+  font-size: 12px;
 }
-.start-actions .install-terminal code span::before {
-  content: "$ ";
-  color: #8b9bb8;
-  user-select: none;
+.start-note a {
+  color: #fff;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .start-links {
   display: flex;
