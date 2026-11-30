@@ -173,7 +173,9 @@ export function ScheduleEditor({
   };
   const valid = !!parseCron(schedule.cron);
   const current = valid ? toCron(parseCron(schedule.cron)!) : null;
-  const both = fields.day.mode !== "every" && fields.weekday.mode !== "every";
+  // As on the server, a day field written with a leading * does not restrict days.
+  const [, , days, , weekdays] = toCron(fields).split(" ");
+  const both = !days.startsWith("*") && !weekdays.startsWith("*");
   return (
     <div
       className="schedule-editor"

@@ -341,11 +341,12 @@ function ProjectJobs({ project }: { project: Project }) {
           onSaved={changed}
         />
       )}
-      {editingScenario && (
+      {/* The form picks its first step from the Jobs, so it waits for them. */}
+      {editingScenario && jobs.data && (
         <ScenarioForm
           project={project}
           scenario={editingScenario === "new" ? null : editingScenario}
-          jobs={jobs.data || []}
+          jobs={jobs.data}
           destinations={destinations.data || []}
           onClose={() => setEditingScenario(null)}
           onSaved={async (saved) => {

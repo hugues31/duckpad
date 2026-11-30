@@ -64,6 +64,9 @@ describe("cron fields", () => {
     // Vixie cron combines restricted day fields with OR: */2 must stay a star.
     expect(toCron(parseCron("0 9 13 * */2")!)).toBe("0 9 13 * */2");
     expect(toCron(parseCron("0 9 */2 * 5")!)).toBe("0 9 */2 * 5");
+    // A number first keeps them restricted, even from the lowest value.
+    expect(toCron(parseCron("0 9 1/2 * 5")!)).toBe("0 9 1/2 * 5");
+    expect(toCron(parseCron("0 9 13 * 0/2")!)).toBe("0 9 13 * 2,4,6,0");
   });
 
   it("writes chosen values compactly, weeks running Monday to Sunday", () => {

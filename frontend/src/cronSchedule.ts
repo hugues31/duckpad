@@ -132,7 +132,13 @@ export function analyse(text: string, key: FieldKey): Field | null {
   if (!values) return null;
   if (text === "*") return { mode: "every" };
   const step = /^(\*|\d+)\/(\d+)$/.exec(text);
-  if (step)
+  // A step always writes its lowest start as */n, which would make a day field
+  // unrestricted: 1/2 on days of the month stays a list of chosen days.
+  const restricts =
+    (key === "day" || key === "weekday") &&
+    step?.[1] !== "*" &&
+    Number(step?.[1]) === FIELDS[key].low;
+  if (step && !restricts)
     return {
       mode: "step",
       every: Number(step[2]),
