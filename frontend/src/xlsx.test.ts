@@ -23,6 +23,19 @@ describe("CSV", () => {
     ]);
   });
 
+  it("reads a quote inside an unquoted field as text, as spreadsheets do", () => {
+    expect(
+      parseCsv('name,description\nx,Size 5" screen\ny,"a ""b"""\n'),
+    ).toEqual({
+      delimiter: ",",
+      rows: [
+        ["name", "description"],
+        ["x", 'Size 5" screen'],
+        ["y", 'a "b"'],
+      ],
+    });
+  });
+
   it("writes text that reads back the same", () => {
     const rows = [
       ["name", "list", "text"],
@@ -186,6 +199,19 @@ describe("XLSX", () => {
         { type: "date", value: "1904-01-02T12:00:00" },
         { type: "date", value: "2026-10-01" },
       ],
+    ]);
+  });
+
+  it("escapes carriage returns, which XML readers turn into line feeds", async () => {
+    const data = await writeXlsx([
+      { name: "Sheet", rows: [[{ value: "a\r\nb" }]] },
+    ]);
+    const strings = new TextDecoder().decode(
+      (await readZip(data)).get("xl/sharedStrings.xml"),
+    );
+    expect(strings).toContain("a_x000D_\nb");
+    expect((await readXlsx(data))[0].rows).toEqual([
+      [{ type: "text", value: "a\r\nb" }],
     ]);
   });
 

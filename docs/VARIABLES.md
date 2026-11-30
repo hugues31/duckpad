@@ -65,7 +65,8 @@ sheets, such as the guide or your own notes, are ignored. Cells can hold
 formulas, including references to other sheets; the import reads the value the
 spreadsheet application calculated, so save the file in that application
 first. CSV files may use commas, semicolons or tabs as separators, and a
-semicolon-separated file may write decimals with a comma, as `2,5`.
+semicolon-separated file may write decimals with a comma, as `2,5`; its number
+lists then take one item per line.
 
 ![The variable button of the status parameter lists compatible variables and creates one from the current value](images/variable-binding.png)
 

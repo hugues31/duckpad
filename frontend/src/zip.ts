@@ -53,7 +53,10 @@ async function pipe(
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(() => {
+      // Corrupt deflate data: the browser's error says little.
+      throw new ZipError("Damaged ZIP archive");
+    });
     if (done) break;
     size += value.length;
     if (size > limit) {

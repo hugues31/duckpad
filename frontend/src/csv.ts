@@ -6,11 +6,17 @@ const DELIMITERS = [",", ";", "\t"];
 function guessDelimiter(text: string) {
   const counts = new Map(DELIMITERS.map((d) => [d, 0]));
   let quoted = false;
+  // Any of the delimiters may end a field: a quote after one opens a quoted field.
+  let fieldStart = true;
   for (const char of text) {
-    if (char === '"') quoted = !quoted;
-    else if (!quoted && (char === "\n" || char === "\r")) break;
-    else if (!quoted && counts.has(char))
-      counts.set(char, counts.get(char)! + 1);
+    if (quoted) {
+      if (char === '"') quoted = false;
+      continue;
+    }
+    if (char === "\n" || char === "\r") break;
+    if (char === '"' && fieldStart) quoted = true;
+    else if (counts.has(char)) counts.set(char, counts.get(char)! + 1);
+    fieldStart = counts.has(char);
   }
   return [...counts].reduce((best, item) =>
     item[1] > best[1] ? item : best,
@@ -25,6 +31,8 @@ export function parseCsv(text: string) {
   let row: string[] = [];
   let field = "";
   let quoted = false;
+  // A quote opens a quoted field only at its start; elsewhere it is text, as spreadsheets read it.
+  let fieldStart = true;
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (quoted) {
@@ -33,17 +41,26 @@ export function parseCsv(text: string) {
         field += '"';
         i++;
       } else quoted = false;
-    } else if (char === '"') quoted = true;
-    else if (char === delimiter) {
+      continue;
+    }
+    if (char === '"' && fieldStart) {
+      quoted = true;
+      fieldStart = false;
+    } else if (char === delimiter) {
       row.push(field);
       field = "";
+      fieldStart = true;
     } else if (char === "\n" || char === "\r") {
       if (char === "\r" && text[i + 1] === "\n") i++;
       row.push(field);
       rows.push(row);
       row = [];
       field = "";
-    } else field += char;
+      fieldStart = true;
+    } else {
+      field += char;
+      fieldStart = false;
+    }
   }
   if (field !== "" || row.length) {
     row.push(field);

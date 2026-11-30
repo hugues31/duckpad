@@ -208,6 +208,7 @@ describe("variable files", () => {
               "tags;list<text>;;a, b;;",
               "flag;boolean;;TRUE;false;",
               "mode;choice(fast, safe);;safe;;",
+              'rates;list<number>;;0,5;"1,5\n2";',
             ].join("\n"),
           ),
         ],
@@ -229,13 +230,51 @@ describe("variable files", () => {
       tags: { type: "list<text>", default: ["a", "b"] },
       flag: { type: "boolean", default: true, environments: { prod: false } },
       mode: { type: "choice(fast|safe)", default: "safe" },
+      // With decimal commas, `0,5` is one number, not two items.
+      rates: {
+        type: "list<number>",
+        default: [0.5],
+        environments: { prod: [1.5, 2] },
+      },
     });
     expect(result.changes.map((item) => item.status)).toEqual([
       "added",
       "added",
       "added",
       "added",
+      "added",
     ]);
+  });
+
+  it("reads boolean cells of text variables as spreadsheets show them", () => {
+    const result = planImport(
+      {},
+      readTables(
+        [
+          {
+            rows: [
+              [
+                { type: "text", value: "name" },
+                { type: "text", value: "type" },
+                { type: "text", value: "default" },
+              ],
+              [
+                { type: "text", value: "answer" },
+                { type: "text", value: "text" },
+                { type: "boolean", value: true },
+              ],
+            ],
+          },
+        ],
+        {},
+        ids,
+        t,
+      ),
+      t,
+    );
+    expect(result.updates).toEqual({
+      answer: { type: "text", default: "TRUE" },
+    });
   });
 
   it("spreads variables over several sheets and ignores the others", () => {

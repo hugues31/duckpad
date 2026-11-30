@@ -89,10 +89,15 @@ export async function downloadProject(worktree: string) {
     { credentials: "same-origin" },
   );
   if (!response.ok) throw await readError(response);
-  const url = URL.createObjectURL(await response.blob());
+  saveBlob(await response.blob(), "duckpad-project.zip");
+}
+
+/** Save a file held in memory through the browser's download. */
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "duckpad-project.zip";
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();

@@ -1,5 +1,6 @@
 /* Project variables: the Variables tab, parameter bindings and value lists. */
-.variables-page {
+.variables-page,
+.variable-import {
   /* Secondary text: descriptions, default values and counts. */
   --variables-muted: color-mix(in srgb, var(--text) 66%, var(--surface));
 }
@@ -172,9 +173,6 @@
   white-space: nowrap;
 }
 /* Importing a CSV or XLSX file: what changes, or what to fix first. */
-.variable-import {
-  --variables-muted: color-mix(in srgb, var(--text) 66%, var(--surface));
-}
 .variable-import .modal-content > p {
   margin: 0 0 14px;
   line-height: 1.5;
@@ -252,14 +250,6 @@
   text-align: right;
   overflow-wrap: anywhere;
   color: var(--variables-muted);
-}
-.badge.added {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.badge.changed {
-  background: #fff0d4;
-  color: #79551d;
 }
 .import-issues {
   margin: 6px 0 0;

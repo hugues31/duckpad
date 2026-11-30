@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { ActionMenu } from "./ActionMenu";
+import { saveBlob } from "./api";
 import { countLabel, useT } from "./i18n";
 import { ModalForm } from "./modals";
 import type { Environment, Json, Snapshot } from "./types";
@@ -27,19 +28,6 @@ const XLSX_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 /** Issues listed in the import dialog; the others are only counted. */
 const SHOWN_ISSUES = 30;
-
-/** Save a file built in the browser. */
-function saveFile(data: BlobPart, name: string, type: string) {
-  const url = URL.createObjectURL(new Blob([data], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  // Leave the object URL alive long enough for the browser to start reading it.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 /** A file name part: lowercase words joined by hyphens. */
 const slug = (text: string) =>
@@ -114,7 +102,10 @@ export function VariableExport({
                   date: new Date(),
                   t,
                 }).then((data) =>
-                  saveFile(data as BlobPart, `${name}.xlsx`, XLSX_TYPE),
+                  saveBlob(
+                    new Blob([data as BlobPart], { type: XLSX_TYPE }),
+                    `${name}.xlsx`,
+                  ),
                 ),
             },
             {
@@ -123,13 +114,17 @@ export function VariableExport({
               label: t("exportVariablesCsv"),
               hint: t("exportVariablesCsvHint"),
               run: () =>
-                saveFile(
-                  variablesCsv(
-                    variables(),
-                    environments.map((item) => item.id),
+                saveBlob(
+                  new Blob(
+                    [
+                      variablesCsv(
+                        variables(),
+                        environments.map((item) => item.id),
+                      ),
+                    ],
+                    { type: "text/csv;charset=utf-8" },
                   ),
                   `${name}.csv`,
-                  "text/csv;charset=utf-8",
                 ),
             },
           ]}

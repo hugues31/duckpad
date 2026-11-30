@@ -364,7 +364,8 @@ function escapeXml(text: string) {
   return Array.from(text.replace(/_(x[0-9A-Fa-f]{4}_)/g, "_x005F_$1"), (c) => {
     const code = c.charCodeAt(0);
     if (
-      (code < 32 && code !== 9 && code !== 10 && code !== 13) ||
+      // XML parsers turn a raw carriage return into a line feed.
+      (code < 32 && code !== 9 && code !== 10) ||
       code === 0xfffe ||
       code === 0xffff
     )

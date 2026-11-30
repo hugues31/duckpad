@@ -95,8 +95,15 @@ function parseList(text: string, type: string, decimalComma = false) {
     } catch {
       // Not JSON: an item that starts with a bracket.
     }
-  const items = text
-    .split(/\r\n|\r|\n/.test(text) ? /\r\n|\r|\n/ : ",")
+  const lines = /\r\n|\r|\n/;
+  // With decimal commas, `1,5` is one number: such lists take one item per line.
+  const items = (
+    lines.test(text)
+      ? text.split(lines)
+      : type === "list<number>" && decimalComma
+        ? [text]
+        : text.split(",")
+  )
     .map((item) => item.trim())
     .filter((item) => item !== "");
   return type === "list<number>"
@@ -521,11 +528,7 @@ export function cellValue(
             : undefined;
   else {
     value =
-      cell.type === "text"
-        ? cell.value === EMPTY_TEXT
-          ? ""
-          : cell.value
-        : String(cell.value);
+      cell.type === "text" && cell.value === EMPTY_TEXT ? "" : textOf(cell);
     if (kind === "choice") value = value.trim();
   }
   return value !== undefined && validValue(type, value)
@@ -770,12 +773,11 @@ export function planImport(
   file: ImportFile,
   t: Translate,
 ): ImportPlan {
+  const listed = new Set(file.variables.map((row) => row.name));
   const plan: ImportPlan = {
     updates: {},
     changes: [],
-    missing: Object.keys(current).filter(
-      (name) => !file.variables.some((row) => row.name === name),
-    ),
+    missing: Object.keys(current).filter((name) => !listed.has(name)),
     errors: [...file.errors],
     warnings: [],
   };
