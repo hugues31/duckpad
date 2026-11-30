@@ -538,6 +538,8 @@ function StepDetails({
     result.complete &&
     (result.kind === "aggregate" ||
       result.kind === "window" ||
+      result.kind === "pivot" ||
+      (result.kind === "union" && result.total > 1) ||
       !!result.groups);
   // A plain sum reads as one equation: its values, then its total.
   const summed =
@@ -605,6 +607,24 @@ function StepDetails({
           </>
         )}
       </div>
+      {result.calculation?.operation === "column" &&
+        entry.children.map(({ id, input }) => {
+          const node = input.node || "";
+          const source = [
+            displayNodeName(worktree.snapshot.node_names?.[node], node, t),
+            input.port,
+            input.column,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <p key={id} className="lineage-source-location muted small">
+              {result.calculation?.passthrough
+                ? t("lineageCarriedFrom").replace("{source}", source)
+                : source}
+            </p>
+          );
+        })}
       {result.calculation && !result.calculation.passthrough && !summed && (
         <div
           className="lineage-equation"
@@ -842,6 +862,11 @@ function Contributions({
   const groups = "groups" in page ? page.groups : undefined;
   const operation =
     "operation" in initial ? initial.operation : initial.calculation?.operation;
+  const rowInputs =
+    group === undefined && "first_inputs" in initial && initial.first_inputs
+      ? initial.first_inputs
+      : items;
+  const datasets = new Map(rowInputs.map((item) => [item.dataset, item]));
   return (
     <div className={`lineage-contributions ${label ? "operand" : ""}`}>
       {label && (
@@ -961,16 +986,23 @@ function Contributions({
                 {t("next")} · {items.length} / {page.total}
               </button>
             )}
-            {[
-              ...new Map(items.map((item) => [item.dataset, item])).values(),
-            ].map((input) => (
+            {[...datasets.values()].map((input) => (
               <button
                 className="text-button"
                 key={input.dataset}
                 disabled={disabled}
                 onClick={() => onRows({ query: { ...query, group }, input })}
               >
-                {countLabel(t, page.total, "lineageOpenRow", "lineageOpenRows")}
+                {datasets.size === 1
+                  ? countLabel(
+                      t,
+                      page.total,
+                      "lineageOpenRow",
+                      "lineageOpenRows",
+                    )
+                  : [t("lineageShowRows"), input.node, input.port]
+                      .filter(Boolean)
+                      .join(" · ")}
                 <ArrowUpRight size={12} />
               </button>
             ))}

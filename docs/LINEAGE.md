@@ -71,7 +71,13 @@ it kept. A duplicated row lists five outputs per page; selecting a different
 output changes the single row followed downstream. Only successful plain full-row
 COPY/INSERT exports from the captured input generation are reported as written.
 
-Python, composed CTE/subquery mappings, set operations, grouped windows, partitions
+For a plain two-table UNION ALL, by position or by name, the captured append
+boundary locates each input occurrence in the result. Appending an input to
+itself gives two output rows. Guided Deduplicate uses the captured winner to
+identify kept and discarded rows, including ties. Direct Unpivot follows its
+input row to each emitted output row.
+
+Python, composed CTE/subquery mappings, other set operations, Pivot, grouped windows, partitions
 and other unsupported forward mappings show **Cannot follow**. After an unknown
 mapping, downstream membership remains unknown rather than being called absent.
 LIMIT/OFFSET rejection is not guessed. These forward coverage limits are separate
@@ -81,8 +87,8 @@ steps, subject to its data-reading permission and row budget.
 
 ### Guided transformation coverage
 
-**14 of 14 (100%)** guided transformations have a verified upstream cell-origin
-case, up from **10 of 14 (71%)**. Each row counts once. The Union case requires
+**Upstream value origin covers 14 of 14 guided transformations (100%)**, up from
+**10 of 14 (71%)**. Each row counts one verified cell-origin case. The Union case requires
 all four form modes. The executable matrix compiles the shipped templates and
 checks the input columns returned by the tracer in
 `tests/test_trace.py::test_guided_value_origin_matrix`.
@@ -109,6 +115,15 @@ exports consume their input, and the SQL editor accepts an open-ended language.
 Advanced SQL expressions can reach the limitations below. Exact coverage for
 every possible query would require execution-time evidence for volatile
 expressions and explicit mappings from opaque code such as Python.
+
+Row Impact and static Column Origin have separate coverage for the four forms added here.
+
+| Transformation | Downstream row Impact | Static Column Origin |
+| --- | --- | --- |
+| Union | ALL and ALL BY NAME with a captured append boundary | Positional modes |
+| Pivot | Unsupported | Unsupported |
+| Unpivot | Direct materialized input | Unsupported |
+| Deduplicate | Retained and discarded occurrences with a captured winner | Carried column and QUALIFY selection |
 
 Pivot runs its native query and looks up the selected group and category on
 request. SUM, AVG and COUNT skip null measures. MIN and MAX retain every tied

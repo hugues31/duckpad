@@ -13,6 +13,8 @@ class SetOperationVisitor(Visitor):
         tracer = self.tracer
         tracer.kind = tree.key
         tracer.expression = tree.key.upper() + " · " + tracer.dataset.columns[index]["name"]
+        if isinstance(tree, exp.Union):
+            tracer.calculation = {"operation": "column"}
         append = tree.args.get("distinct") is False
         inputs = union_inputs(tree, tracer.context.datasets)
         boundary = tracer.dataset.append_boundary

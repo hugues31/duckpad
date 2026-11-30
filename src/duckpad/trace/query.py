@@ -30,16 +30,22 @@ RECORDED = "_dp_recorded"
 
 
 class TraceQuery:
-    def __init__(self, context, cursor, dataset, row):
+    def __init__(self, context, cursor, dataset, row, record=None):
         self.context, self.cursor, self.dataset = context, cursor, dataset
         self.row = row
         self.sources = {}
         self.expression, self.kind = "", "projection"
+        self.calculation = {}
         self.step = None
         self.operands = []
         self.operand_values = {}
         # Stored values read so far: results are immutable while they are explained.
         self.values = {}
+        if record is not None:
+            self.values.update(
+                ((dataset.relation, dataset.stored(c["name"]), row), v)
+                for c, v in zip(dataset.columns, record, strict=True)
+            )
         # The explained row's witnesses and group values, read together.
         self.captured = [w["column"] for w in dataset.witnesses.values()] + list(dataset.groups.values())
 
@@ -48,6 +54,7 @@ class TraceQuery:
 
     def trace(self, tree, column_index, all_context=False, distinct_value=..., operand=None):
         """Contribution and selection cells of one output column, and its distinct value groups."""
+        self.calculation = {}
         if isinstance(tree, exp.SetOperation):
             return SetOperationVisitor(self).visit(tree, column_index)
         reshape = reshape_input(tree)

@@ -216,3 +216,102 @@ it("shows the steps traced so far while the next one is read", async () => {
     expect(document.querySelector(".lineage-loading")).toBe(null),
   );
 });
+
+it("lists both equal pivot inputs and separates bucket selection from the sum", async () => {
+  const input = {
+    node: "orders",
+    dataset: "orders",
+    port: "result",
+    source: true,
+    column: "amount",
+    value: 10,
+  };
+  serve({
+    "total:0": {
+      ...input,
+      node: "total",
+      dataset: "total",
+      source: false,
+      row: 0,
+      kind: "pivot",
+      column: "web",
+      value: 20,
+      complete: true,
+      warnings: [],
+      total: 2,
+      page_size: 5,
+      context_total: 4,
+      contributions: [
+        { ...input, row: 0 },
+        { ...input, row: 1 },
+      ],
+      calculation: {
+        operation: "sum",
+        formula: "SUM(amount)",
+        selection: ["region = 'North'", "lane = 'web'"],
+        passthrough: false,
+      },
+    },
+  });
+  open("total", 0);
+  await screen.findByText("SUM(amount)");
+  expect(
+    document.querySelector(".root .lineage-equation")?.textContent,
+  ).toMatch(/10\s*\+\s*10\s*=\s*20/);
+  expect(
+    screen.getByRole("button", { name: "Open the 2 rows in Data" }),
+  ).toBeTruthy();
+  expect(
+    document.querySelector(".root .lineage-selection")?.textContent,
+  ).toContain("region = 'North' · lane = 'web'");
+});
+
+it.each([
+  ["unpivot", "web"],
+  ["union", "amount"],
+  ["filter", "amount"],
+])("names the source column for a %s passthrough", async (kind, column) => {
+  const input = {
+    node: "orders",
+    dataset: "orders",
+    port: "result",
+    row: 1,
+    column,
+    value: 10,
+    source: true,
+  };
+  const selection =
+    kind === "filter" ? ["QUALIFY ROW_NUMBER() OVER (ORDER BY id) = 1"] : [];
+  serve({
+    "total:0": {
+      dataset: "total",
+      node: "total",
+      row: 0,
+      column: "amount",
+      value: 10,
+      kind,
+      complete: true,
+      warnings: [],
+      total: 1,
+      page_size: 5,
+      contributions: [input],
+      context_total: 0,
+      calculation: {
+        operation: "column",
+        formula: column,
+        passthrough: true,
+        selection,
+      },
+    },
+  });
+  open("total", 0);
+  await screen.findByText(`Carried from orders · result · ${column}`);
+  expect(document.querySelector(".root .lineage-formula")?.textContent).toMatch(
+    /amount\s*=\s*10/,
+  );
+  expect(document.querySelector(".root .lineage-equation")).toBeNull();
+  if (selection.length)
+    expect(
+      document.querySelector(".root .lineage-selection")?.textContent,
+    ).toBe(selection[0]);
+});

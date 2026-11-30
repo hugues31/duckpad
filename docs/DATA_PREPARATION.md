@@ -86,7 +86,7 @@ uses grouping and measure forms. Change the sample percentage to experiment.
 Explain a pivoted measure to see its input amounts, or an appended value to see
 the branch and row that supplied it. Equal values remain distinguishable after
 Unpivot and Deduplicate. The [cell lineage matrix](LINEAGE.md#guided-transformation-coverage)
-covers all 14 guided transformations and describes the limits for custom SQL.
+lists verified upstream value origins for all 14 guided transformations and describes the limits for custom SQL.
 
 ## Reusable forms
 

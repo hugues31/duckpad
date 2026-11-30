@@ -574,16 +574,24 @@ def test_union_aligns_reordered_columns_and_padding_by_name(context, mode, disti
     ).fetchall():
         trace = TraceQuery(context, context.db, out, row)
         tree = trace.normalize(out)
-        origins = cells(trace, trace.trace(tree, 1).contributions)
-        padded = cells(trace, trace.trace(tree, 2).contributions)
+        records = trace.trace(tree, 1).contributions
+        origins = cells(trace, records)
+        code_calculation = trace.describe({"column": "code", **Lineage.page(context.db, records, 0)})
+        records = trace.trace(tree, 2).contributions
+        padded = cells(trace, records)
+        extra_calculation = trace.describe({"column": "extra", **Lineage.page(context.db, records, 0)})
         if code == "01":
             expected = [("lhs", i, "code") for i in ([0, 1] if distinct else [row])]
             assert origins == expected
             assert not padded
+            assert code_calculation["passthrough"]
+            assert extra_calculation == {"operation": "literal", "formula": "NULL", "passthrough": False}
         else:
             pos = int(extra is not None)
             assert origins == [("rhs", pos, "CODE")]
             assert padded == [("rhs", pos, "extra")]
+            assert not code_calculation["passthrough"]
+            assert code_calculation["formula"] == 'CAST("CODE" AS TEXT)'
 
 
 @pytest.mark.parametrize(
@@ -604,7 +612,12 @@ def test_pivot_only_reads_the_selected_bucket_and_tied_measure_cells(context, fn
     assert not out.witnesses and not out.groups
     tracer = TraceQuery(context, context.db, out, 0)
     tree = tracer.normalize(out)
-    assert cells(tracer, tracer.trace(tree, 1).contributions) == [("sales", i, "amount") for i in ids]
+    records = tracer.trace(tree, 1).contributions
+    assert cells(tracer, records) == [("sales", i, "amount") for i in ids]
+    calculation = tracer.describe({"column": "1", **Lineage.page(context.db, records, 0)})
+    assert calculation["operation"] == fn.lower()
+    assert calculation["formula"] == f"{fn}(amount)"
+    assert calculation["selection"] == ['"region" IS NULL', "CAST(channel AS TEXT) = '1'"]
     assert not cells(tracer, tracer.trace(tree, 2).contributions)
     assert cells(tracer, tracer.trace(tree, 0).contributions) == [("sales", i, "region") for i in range(5)]
 

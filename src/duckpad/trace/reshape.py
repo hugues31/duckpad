@@ -6,6 +6,7 @@ from ..reshape import identifier_key, only, plain_table, simple_column
 from ..sqlast import sql
 from . import builders as b
 from .coverage import Coverage
+from .describe import selected_value
 from .step import Cells, Trace
 
 
@@ -33,7 +34,8 @@ def deduplicate(tracer, tree, window, index, all_context):
     data, rows = input_rows(tracer, tree.args["from_"].this)
     names = source_names(data)
     name = tracer.dataset.columns[index]["name"]
-    tracer.kind, tracer.expression = "filter", sql(tree.args["qualify"])
+    tracer.kind, tracer.expression = "filter", sql(b.column(name))
+    tracer.calculation = {"operation": "column", "selection": [sql(tree.args["qualify"])]}
     winner = rows.where(b.rowid("d").eq(b.value(witness_row(tracer, data))))
     contributions = tracer.contributions([b.column(data.stored(name), "d")], winner)
     for key in window.args["partition_by"]:
@@ -94,20 +96,30 @@ def pivot(tracer, source, pivot, index, all_context):
         tracer.dataset.columns
     ):
         raise Coverage(unsupported)
+    selection = []
     for position, group in enumerate(groups):
         output = tracer.dataset.columns[position]["name"]
+        stored = tracer.dataset.stored(output)
+        selection.extend(
+            selected_value(b.column(group), tracer.lookup(tracer.dataset.relation, stored, tracer.row))
+        )
         rows.where(
-            b.same(b.column(data.stored(group), "d"), tracer.recorded(tracer.dataset.stored(output))),
+            b.same(b.column(data.stored(group), "d"), tracer.recorded(stored)),
             copy=False,
         )
     tracer.kind = "pivot"
     if index < len(groups):
         tracer.expression = groups[index]
+        tracer.calculation = {"operation": "column", "selection": selection}
         cells = tracer.contributions([b.column(data.stored(groups[index]), "d")], rows)
         return Trace(cells, Cells())
     bucket = field.expressions[index - len(groups)]
     key, value = b.column(data.stored(category), "d"), b.column(data.stored(measure), "d")
-    tracer.expression = f"{sql(aggregate)} · {sql(field.this)} = {sql(bucket)}"
+    tracer.expression = sql(aggregate)
+    category_type = next(c["type"] for c in data.columns if c["name"] == category)
+    label = field.this if category_type == "VARCHAR" else exp.cast(field.this, "VARCHAR")
+    selection.append(sql(label.eq(bucket if bucket.is_string else exp.cast(bucket, "VARCHAR"))))
+    tracer.calculation = {"operation": aggregate.key, "selection": selection}
     context = tracer.contributions([key, value, *(b.column(data.stored(g), "d") for g in groups)], rows)
     # DuckDB compares pivot labels as text (e.g. integer 1 matches '1', not '01').
     rows.where(
@@ -142,8 +154,10 @@ def unpivot(tracer, table, pivot, index):
         raise Coverage(unsupported)
     tracer.expression = sql(exp.Literal.string(label))
     if index == len(retained):
+        tracer.calculation = {"operation": "literal"}
         return Trace(Cells(), Cells())  # The output label names a column in the SQL definition.
     name = retained[index] if index < len(retained) else names[identifier_key(label)]
     tracer.expression = sql(b.column(name))
+    tracer.calculation = {"operation": "column"}
     rows.where(b.rowid("d").eq(b.value(witness_row(tracer, data))), copy=False)
     return Trace(tracer.contributions([b.column(data.stored(name), "d")], rows), Cells())
