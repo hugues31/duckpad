@@ -5,6 +5,7 @@ an outgoing webhook URL. The SMTP password and webhook URLs are credentials, sea
 settings and never returned. Scenarios reference destinations by identifier.
 """
 
+import logging
 import re
 import smtplib
 import ssl
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from .types import Record
 from .util import Problem, now, uid
 
+logger = logging.getLogger(__name__)
 SETTINGS = "notifications"
 TIMEOUT = 10
 EMAIL = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
@@ -53,7 +55,9 @@ class NotificationSettings(BaseModel):
 
 
 def host(url: str) -> str:
-    return urlsplit(url).netloc
+    """The host and port of a URL, without credentials it may embed."""
+    parts = urlsplit(url)
+    return f"{parts.hostname or ''}{f':{parts.port}' if parts.port else ''}"
 
 
 class Notifications:
@@ -179,6 +183,10 @@ class Notifications:
             self.deliver(destination, message)
         except Problem as error:
             return {**record, "status": "failed", "error": str(error)[:500]}
+        except Exception as error:
+            # Such as a header EmailMessage refuses: the run's other deliveries are still recorded.
+            logger.exception("Notification to %s failed", identity)
+            return {**record, "status": "failed", "error": f"Delivery failed: {type(error).__name__}"}
         return {**record, "status": "sent"}
 
     def test(self, identity: str) -> Record:

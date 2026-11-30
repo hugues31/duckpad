@@ -13,7 +13,9 @@ import pytest
 from fastapi.testclient import TestClient
 from helpers import join_run, wait_until
 
+from duckpad import scenarios as scenarios_module
 from duckpad.app import create_app
+from duckpad.notifications import host
 from duckpad.schedules import Schedule
 from duckpad.util import Problem
 
@@ -76,6 +78,9 @@ def test_schedules_follow_daylight_saving_rules_and_cron_fields():
         ("5-1 * * * *", "Invalid minute range"),
         ("0 0 31 2 *", "never occurs"),
         ("0 0 * * funday", "Invalid day of week value"),
+        # Digits that int() refuses.
+        ("² * * * *", "Invalid minute value"),
+        ("*/² * * * *", "Invalid minute step"),
     ):
         with pytest.raises(Problem, match=message):
             Schedule.parse(expression, "UTC")
@@ -338,8 +343,10 @@ def test_busy_and_disabled_triggers_are_refused_visibly_without_queuing(instance
         "revision": scenario["revision"],
     }
     assert call("PATCH", "/scenarios/nightly", changes).status_code == 200
-    response = webhook(call, "nightly", "delivery-3")
+    response = webhook(call, "nightly", "delivery-3", {"undeclared": "kept out"})
     assert response.status_code == 409 and response.json()["detail"]["code"] == "scenario_disabled"
+    # Values refused before validation are not recorded.
+    assert history(call, "nightly")[0]["parameters"] == {}
     count = len(history(call, "nightly"))
     app.state.scenarios.tick(datetime(2100, 1, 1, tzinfo=UTC))
     assert len(history(call, "nightly")) == count
@@ -409,8 +416,10 @@ def test_protected_environments_need_a_person_to_confirm(instance):
     assert finished(app, response.json()["id"])["status"] == "success"
 
 
-def test_cancellation_stops_the_active_step_and_skips_the_rest(instance, held):
+def test_cancellation_stops_the_active_step_and_skips_the_rest(instance, held, monkeypatch):
     app, _, call, _ = instance
+    # The step's run is canceled right away, not at the scenario's next poll.
+    monkeypatch.setattr(scenarios_module, "POLL", 2)
     create(instance, steps=("load", {"job": "report", "run_if": "always"}))
     run = call("POST", "/scenarios/nightly/runs", {}, actor="operator").json()
     store = app.state.services.store
@@ -459,6 +468,21 @@ def test_schedules_survive_restarts_and_record_missed_occurrences(tmp_path):
         assert store.get("scenario", "nightly")["schedules"][0]["next"] == "2026-01-04T01:00:00+00:00"
         scenarios.tick(at("2026-01-03T01:02:00+00:00"))
         assert len(store.scenario_runs("nightly")) == 2
+
+
+def test_a_long_downtime_still_runs_the_current_occurrence(instance):
+    app, _, _, _ = instance
+    create(instance, schedules=[{"cron": "* * * * *", "timezone": "UTC"}])
+    scenarios, store = app.state.scenarios, app.state.services.store
+    scenario = store.get("scenario", "nightly")
+    scenario["schedules"][0]["next"] = "2026-01-01T00:00:00+00:00"
+    store.put("scenario", "nightly", scenario)
+    # Two days of minutes are more than the occurrences counted at once.
+    scenarios.tick(at("2026-01-03T00:00:30+00:00"))
+    launched, missed = store.scenario_runs("nightly")
+    assert missed["status"] == "missed" and missed["trigger"]["missed"] > 1000
+    assert launched["trigger"]["occurrence"] == "2026-01-03T00:00:00+00:00"
+    assert finished(app, launched["id"])["status"] == "success"
 
 
 def test_restart_interrupts_active_scenario_runs(tmp_path):
@@ -594,3 +618,44 @@ def test_notifications_follow_outcome_rules_and_failures_are_recorded_apart(inst
     assert "HTTP 500" in run["notifications"][1]["error"]
     assert sorted(path for path, _ in received) == ["/error", "/hook"]
     assert len(app.state.services.store.all("run")) == 2
+
+
+def test_a_clean_shutdown_leaves_runs_to_the_restart_that_notifies_them(instance, held, receiver):
+    app, _, call, _ = instance
+    base, received = receiver
+    settings = {"destinations": [{"name": "Ops", "kind": "webhook", "url": base + "/hook"}]}
+    [ops] = call("PUT", "/notification-settings", settings, actor="admin").json()["destinations"]
+    create(instance, notifications=[{"destination": ops["id"], "on": "failure"}])
+    run = call("POST", "/scenarios/nightly/runs", {}, actor="operator").json()
+    scenarios, store = app.state.scenarios, app.state.services.store
+    wait_until(lambda: store.get("scenario_run", run["id"])["steps"][0].get("run"))
+    scenarios.closing = True
+    try:
+        wait_until(lambda: "nightly" not in scenarios.active)
+        assert store.get("scenario_run", run["id"])["status"] == "running"
+        scenarios.recover()
+    finally:
+        scenarios.closing = False
+    wait_until(lambda: store.get("scenario_run", run["id"])["notifications"])
+    stored = store.get("scenario_run", run["id"])
+    assert stored["status"] == "interrupted" and stored["notifications"][0]["status"] == "sent"
+    assert [payload["run"]["status"] for _, payload in received] == ["interrupted"]
+
+
+def test_deliveries_never_raise_and_hide_url_credentials(instance, monkeypatch):
+    assert host("https://bot:s3cret@hooks.example.com:8443/path") == "hooks.example.com:8443"
+    assert host("https://hooks.example.com/path") == "hooks.example.com"
+    app, _, call, _ = instance
+    settings = {
+        "destinations": [{"name": "Ops", "kind": "webhook", "url": "https://bot:s3cret@example.com/x"}]
+    }
+    [ops] = call("PUT", "/notification-settings", settings, actor="admin").json()["destinations"]
+    assert ops["url_host"] == "example.com"
+    notifications = app.state.scenarios.notifications
+
+    def refuse(destination, message):
+        raise ValueError("Header values may not contain linefeed or carriage return characters")
+
+    monkeypatch.setattr(notifications, "deliver", refuse)
+    delivery = notifications.send(ops["id"], {"subject": "Bad\nname", "text": "", "payload": {}})
+    assert delivery["status"] == "failed" and delivery["error"] == "Delivery failed: ValueError"

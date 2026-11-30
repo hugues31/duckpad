@@ -232,8 +232,11 @@ class Scenarios:
             if delivery is not None and (previous := self.store.scenario_delivery(slug, delivery)):
                 return {**previous, "duplicate": True}
             if automatic and not scenario["enabled"]:
+                # Values that were never validated are not recorded.
+                values = {}
                 refusal = Problem("This scenario is disabled", 409, {"code": "scenario_disabled"})
             elif trigger["source"] == "webhook" and not scenario["webhook"]:
+                values = {}
                 refusal = Problem("This scenario does not accept webhooks", 409, {"code": "webhook_disabled"})
             else:
                 values = self.values(scenario, values or {})
@@ -252,9 +255,11 @@ class Scenarios:
                 target=self.execute, args=(scenario, run, token), name=run["id"], daemon=True
             )
             self.threads = [t for t in self.threads if t.is_alive()] + [thread]
+            # The thread updates `run` in place while the response is serialized.
+            admitted = copy.deepcopy(run)
             thread.start()
         self.store.prune_scenario_runs(slug)
-        return run
+        return admitted
 
     def record(self, scenario, trigger, requester, values, delivery=None, status="running"):
         steps = []
@@ -313,6 +318,12 @@ class Scenarios:
             if run["status"] == "running":
                 run["status"] = "canceling"
                 self.store.put("scenario_run", run_id, run)
+        # Cancel the active step now: the step loop only polls its run every POLL seconds, and a
+        # step admitted meanwhile is canceled by that loop.
+        for step in run["steps"]:
+            if step["status"] == "running" and step.get("run"):
+                with suppress(Problem):
+                    self.engine.cancel(step["run"])
         return run
 
     # Execution
@@ -349,11 +360,17 @@ class Scenarios:
             logger.exception("Scenario run %s failed", run["id"])
             run["error"] = str(error)
             outcome = "failed"
+        if outcome == "interrupted":
+            # recover() closes it at the next start and notifies, as after a crash.
+            with self.lock:
+                if self.active.get(scenario["id"]) is token:
+                    del self.active[scenario["id"]]
+            return
         finished = now()
         run.update(status=outcome, finished=finished)
         for step in run["steps"]:
             if step["status"] == "running":
-                step["status"] = "interrupted" if outcome == "interrupted" else "failed"
+                step["status"] = "failed"
             elif step["status"] == "pending":
                 step["status"] = "skipped"
         with self.lock:
@@ -362,8 +379,7 @@ class Scenarios:
             finally:
                 if self.active.get(scenario["id"]) is token:
                     del self.active[scenario["id"]]
-        if outcome != "interrupted":
-            self.notify(run)
+        self.notify(run)
 
     def run_step(self, scenario, run, step, token):
         step.update(status="running", started=now())
@@ -506,16 +522,17 @@ class Scenarios:
                 if not entry.get("next") or parse_instant(entry["next"]) > instant:
                     continue
                 schedule = Schedule.parse(entry["cron"], entry["timezone"])
-                occurrences = schedule.between(parse_instant(entry["next"]), instant + timedelta(seconds=1))
+                start, cutoff = parse_instant(entry["next"]), instant - MISSED_AFTER
+                # Occurrences before the cutoff are late; counting them stops at `between`'s limit.
+                late = schedule.between(start, cutoff) if start < cutoff else []
+                current = schedule.between(max(start, cutoff), instant + timedelta(seconds=1))
                 following = schedule.next_after(instant)
-                due.append((dict(entry), occurrences))
+                due.append((dict(entry), late, current))
                 entry["next"] = iso(following) if following else None
             if not due:
                 return
             self.store.put("scenario", scenario["id"], scenario)
-        for entry, occurrences in due:
-            late = [item for item in occurrences if instant - item > MISSED_AFTER]
-            current = occurrences[len(late) :]
+        for entry, late, current in due:
             if current:
                 # Several occurrences due at once can only run once.
                 late.extend(current[:-1])

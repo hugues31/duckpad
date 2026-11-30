@@ -54,7 +54,8 @@ def parse_value(text: str, name: str, names: tuple[str, ...]) -> int:
     lowered = text.lower()
     if lowered in names:
         return names.index(lowered) + (1 if name == "month" else 0)
-    if not text.isdigit():
+    # isdigit() alone accepts digits such as ² that int() refuses.
+    if not (text.isascii() and text.isdigit()):
         raise Problem(f"Invalid {name} value {text!r}", 422)
     return int(text)
 
@@ -65,7 +66,7 @@ def parse_field(text: str, name: str, low: int, high: int, names: tuple[str, ...
         base, slash, step_text = part.partition("/")
         step = 1
         if slash:
-            if not step_text.isdigit() or int(step_text) == 0:
+            if not (step_text.isascii() and step_text.isdigit()) or int(step_text) == 0:
                 raise Problem(f"Invalid {name} step in {part!r}", 422)
             step = int(step_text)
         if base == "*":
