@@ -13,6 +13,7 @@ import { displayNodeName } from "./nodeNames";
 import { baseType } from "./parameterType";
 import type { Environment, Snapshot, VariableSummary } from "./types";
 import { Declarations, VariableEditor } from "./VariableEditor";
+import { VariableExport, VariableImport } from "./VariableFileActions";
 import {
   computedDiagnostic,
   fill,
@@ -24,6 +25,7 @@ import {
 export default function VariablesPanel({
   readOnly,
   snapshot,
+  project,
   environment,
   environments,
   onSave,
@@ -31,9 +33,12 @@ export default function VariablesPanel({
   onOpenNode,
   onViewFiles,
   onRunSource,
+  onImported,
 }: {
   readOnly: boolean;
   snapshot: Snapshot;
+  /** The project name, for exported file names. */
+  project: string;
   environment: string;
   environments: Environment[];
   /** Change the declarations on top of the given revision, in one save. */
@@ -46,6 +51,8 @@ export default function VariablesPanel({
   onOpenNode: (node: string) => void;
   onViewFiles: () => void;
   onRunSource?: (node: string) => void;
+  /** Report a completed import. */
+  onImported: (message: string) => void;
 }) {
   const t = useT();
   const [params, setParams] = useSearchParams();
@@ -171,7 +178,7 @@ export default function VariablesPanel({
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
-            <span className="muted small">
+            <span className="variables-count">
               {fill(
                 t(
                   declared.length === 1 ? "variableCountOne" : "variablesCount",
@@ -182,6 +189,23 @@ export default function VariablesPanel({
                 },
               )}
             </span>
+            <div className="variables-transfer">
+              {!readOnly && (
+                <VariableImport
+                  snapshot={snapshot}
+                  environments={environments}
+                  disabled={!editable}
+                  onSave={onSave}
+                  onImported={onImported}
+                />
+              )}
+              <VariableExport
+                snapshot={snapshot}
+                environments={environments}
+                project={project}
+                disabled={!!summary?.file_error}
+              />
+            </div>
           </div>
           {declared.length ? (
             <div className="variables-table-scroll">
@@ -189,6 +213,7 @@ export default function VariablesPanel({
                 <thead>
                   <tr>
                     <th>{t("variableName")}</th>
+                    <th>{t("variableDescription")}</th>
                     <th>{t("variableType")}</th>
                     <th>{t("defaultValue")}</th>
                     {environments.map((item) => (
@@ -323,7 +348,12 @@ function VariableRow({
               />
             ))}
         </button>
-        {variable.description && <small>{variable.description}</small>}
+      </td>
+      <td className="variable-description">
+        {variable.description && (
+          // Two lines at most keep rows compact; the editor shows all of it.
+          <span title={variable.description}>{variable.description}</span>
+        )}
       </td>
       <td>
         <span className="badge neutral" title={variable.type}>
@@ -341,9 +371,11 @@ function VariableRow({
             </small>
           </>
         ) : "default" in variable ? (
-          formatVariableValue(variable.default)
+          <span className="variable-literal">
+            {formatVariableValue(variable.default)}
+          </span>
         ) : (
-          "—"
+          <span className="variable-none">—</span>
         )}
       </td>
       {environments.map((item) => {
@@ -355,14 +387,26 @@ function VariableRow({
           >
             {!value || value.error ? (
               <span className="variable-error" title={value?.error}>
-                {computedDiagnostic(value?.code, t) || t("noVariableValue")}
-                {value?.last_error && <small>{value.last_error}</small>}
+                <AlertCircle size={12} aria-hidden="true" />
+                <span>
+                  {computedDiagnostic(value?.code, t) || t("noVariableValue")}
+                  {value?.last_error && <small>{value.last_error}</small>}
+                </span>
               </span>
             ) : value.source === "default" ? (
-              <span className="muted">{t("defaultValueSource")}</span>
+              // The default value, toned down: only overrides stand out.
+              <span className="variable-inherited" title={t("defaultValue")}>
+                {formatVariableValue(value.value)}
+                <span className="visually-hidden">
+                  {" "}
+                  · {t("defaultValueSource")}
+                </span>
+              </span>
             ) : (
               <span title={value.producer_run}>
-                {formatVariableValue(value.value)}
+                <span className="variable-literal">
+                  {formatVariableValue(value.value)}
+                </span>
                 {value.resolution === "retained" && (
                   <small>{t("retainedValue")}</small>
                 )}
@@ -375,7 +419,7 @@ function VariableRow({
           </td>
         );
       })}
-      <td className={count ? "variable-usage" : "muted"}>
+      <td className={count ? "variable-usage" : "variable-unused"}>
         {count
           ? fill(t(count === 1 ? "usedByOne" : "usedByMany"), { count })
           : t("notUsed")}
