@@ -858,3 +858,66 @@ for (const [language, labels] of [
     ).toBeVisible();
   });
 }
+
+test("a composed intersection shows the two paired occurrences", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "Paired set occurrences" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const inputs = ["orders", "returns"];
+  const flow = {
+    nodes: [...inputs, "paired"].map((id) => ({ id, params: {} })),
+    edges: inputs.map((source) => ({
+      id: source,
+      source,
+      sourceHandle: "result",
+      target: "paired",
+      targetHandle: source,
+    })),
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/orders.sql":
+          "-- @label Orders\n-- @output result\nSELECT * FROM (VALUES (10),(10)) t(amount)",
+        "nodes/returns.sql":
+          "-- @label Returns\n-- @output result\nSELECT 10 AS amount",
+        "nodes/paired.sql":
+          "-- @label Paired\n-- @input orders\n-- @input returns\n-- @output result\nWITH eligible AS (SELECT amount FROM {{ orders }} WHERE amount > 0) SELECT * FROM eligible INTERSECT ALL SELECT * FROM {{ returns }} ORDER BY amount",
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  await page.goto(`/worktrees/${project.id}/flow?node=paired`);
+  const panel = await explain(page, "amount");
+  const root = panel.locator(".lineage-step.root");
+  await expect(root.locator(".lineage-formula").first()).toContainText("10");
+  await expect(root.locator(".lineage-selection").first()).toHaveText(
+    "INTERSECT ALL",
+  );
+  const cells = root.getByRole("button", { name: "10", exact: true });
+  await expect(cells).toHaveCount(2);
+  await cells.nth(1).click();
+  await expect(cells.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    root.getByText("Carried from Paired · eligible · amount", { exact: true }),
+  ).toBeVisible();
+});

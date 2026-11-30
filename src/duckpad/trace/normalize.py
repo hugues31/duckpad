@@ -42,7 +42,7 @@ def resolve(tracer, tree, owner):
 
 
 def parse(dataset):
-    tree = sqlglot.parse_one(dataset.query, read="duckdb")
+    tree = sqlglot.parse_one(dataset.set_query or dataset.query, read="duckdb")
     if is_volatile(tree):
         raise Coverage(
             "Volatile expressions have no deterministic replay provenance. The displayed result is unchanged."

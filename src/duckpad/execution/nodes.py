@@ -5,9 +5,11 @@ from __future__ import annotations
 import copy
 import threading
 import time
+from functools import partial
 from typing import TYPE_CHECKING
 
 import duckdb
+from sqlglot import exp
 
 from .. import project_extensions, variables
 from ..catalog import redact
@@ -22,6 +24,7 @@ from ..materialize import (
 )
 from ..partition_filters import filter_statements
 from ..projects import Projects
+from ..set_stages import capture_stages
 from ..sql_errors import SqlSourceError
 from ..store import Store
 from ..types import Record
@@ -329,11 +332,32 @@ class NodeExecutor:
                     origins=copy.deepcopy(collected.origins),
                 )
             executed = "DESCRIBE " + statement["sql"]
-            plan = plan_materialization(cursor, statement, data_inputs, instrument=not statement["source"])
-            statement["materialization_sql"] = [plan["sql"]]
+
+            def compose(tree: exp.Expression, columns: list[dict[str, str]]) -> Record | None:
+                return capture_stages(
+                    cursor,
+                    statement,
+                    tree,
+                    columns,
+                    data_inputs,
+                    partial(staged_dataset, execution, key, started=output_start),
+                    created_tables,
+                )
+
+            plan = plan_materialization(
+                cursor,
+                statement,
+                data_inputs,
+                instrument=not statement["source"],
+                compose=compose if execution.partition is None and not execution.schema_only else None,
+            )
+            stages = plan.get("stages", [])
+            if stages:
+                execution.set_stages[table] = stages
+            statement["materialization_sql"] = [*plan.get("stage_sql", []), plan["sql"]]
             self.journal.persist(run, execution.secrets)
             executed = plan["sql"]
-            cursor.execute(plan["sql"], statement["bindings"])
+            cursor.execute(plan["sql"], plan.get("stage_bindings", statement["bindings"]))
             created_tables.append((table, plan["storage"]))
             columns, column_map, view_sql = publish_view(cursor, table, plan)
             statement["materialization_sql"].extend(view_sql)
@@ -359,7 +383,8 @@ class NodeExecutor:
                 query=statement["sql"],
                 bindings=statement["bindings"],
                 labels=statement.get("variable_bindings", {}),
-                dependencies={data.table: data.id for data in data_inputs.values()},
+                dependencies={data.table: data.id for data in [*data_inputs.values(), *stages]},
+                set_query=plan.get("set_query"),
                 source_columns=source_columns or columns,
                 source=statement["source"],
                 column_map=column_map,

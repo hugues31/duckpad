@@ -25,11 +25,35 @@ def simple_relation(node, *clauses):
     return only(node, "this", "alias", *clauses) and (not alias or not alias.columns)
 
 
+def set_branches(tree):
+    """DuckDB aligns a chain of like UNION ALL operands to one common schema."""
+
+    def leaves(node):
+        if (
+            isinstance(node, exp.Union)
+            and node.args.get("distinct") is False
+            and node.args.get("by_name") == tree.args.get("by_name")
+            and only(node, "this", "expression", "by_name", "distinct")
+        ):
+            yield from leaves(node.this)
+            yield from leaves(node.expression)
+        else:
+            yield node
+
+    if isinstance(tree, exp.Union) and tree.args.get("distinct") is False:
+        branches = [*leaves(tree.this), *leaves(tree.expression)]
+        if len(branches) > 2:
+            return [(f"input_{i + 1}", branch) for i, branch in enumerate(branches)]
+    return [("left", tree.this), ("right", tree.expression)]
+
+
 def set_inputs(tree, datasets):
-    if not isinstance(tree, exp.SetOperation) or not only(tree, "this", "expression", "distinct", "by_name"):
+    if not isinstance(tree, exp.SetOperation) or not only(
+        tree, "this", "expression", "distinct", "by_name", "order", "limit", "offset"
+    ):
         return None
     inputs = {}
-    for side, query in (("left", tree.this), ("right", tree.expression)):
+    for side, query in set_branches(tree):
         if not star_select(query):
             return None
         table = query.args["from_"].this

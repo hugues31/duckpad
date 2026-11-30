@@ -52,10 +52,12 @@ def analyze(query, schema, labels=None, bindings=None):
 
         return sql(expression.transform(readable))
 
-    if isinstance(tree, exp.Union) and tree.args.get("by_name"):
-        tables = set_inputs(tree, {name: name for name in schema})
-        if not tables:
-            raise Incomplete("set_alignment")
+    if (
+        isinstance(tree, exp.Union)
+        and tree.args.get("by_name")
+        and (tables := set_inputs(tree, {name: name for name in schema}))
+        and not any(tree.args.get(key) for key in ("order", "limit", "offset"))
+    ):
         # DuckDB keeps the first spelling and appends right-only columns in order.
         names = {}
         sources = {}
@@ -117,12 +119,19 @@ def analyze(query, schema, labels=None, bindings=None):
             left, right = scope.set_operation_scopes
             names = query.named_selects
             index = next((i for i, n in enumerate(names) if identifier_key(n) == identifier_key(name)), None)
-            if index is None or query.args.get("by_name"):
+            if index is None:
                 raise Incomplete("set_alignment")
-            a = projection(left, left.expression.named_selects[index])
-            b = projection(right, right.expression.named_selects[index])
-            # EXCEPT/INTERSECT's right-hand rows decide membership, not output values.
-            refs = unique(a[0] + b[0]) if isinstance(query, exp.Union) else a[0]
+            refs = []
+            for child in (left, right) if isinstance(query, exp.Union) else (left,):
+                child_names = child.expression.named_selects
+                if query.args.get("by_name"):
+                    found = next((n for n in child_names if identifier_key(n) == identifier_key(name)), None)
+                    if found is None:
+                        continue
+                else:
+                    found = child_names[index]
+                refs.extend(projection(child, found)[0])
+            refs = unique(refs)
             result = (refs, query.copy(), False)
         elif isinstance(query, exp.Select):
             selected = next(
@@ -239,6 +248,22 @@ def analyze(query, schema, labels=None, bindings=None):
                     ]
                 )
                 conditions.append({"kind": query.key, "expression": query.key.upper(), "refs": refs})
+            if order := query.args.get("order"):
+                refs = []
+                for item in order.expressions:
+                    key = item.this
+                    if isinstance(key, exp.Column):
+                        refs.extend(projection(scope, key.name)[0])
+                    elif isinstance(key, exp.Literal) and key.is_int:
+                        refs.extend(projection(scope, query.named_selects[int(key.this) - 1])[0])
+                    else:
+                        raise Incomplete("set_order")
+                conditions.append({"kind": "order", "expression": display(order), "refs": unique(refs)})
+            for kind in ("limit", "offset"):
+                if clause := query.args.get(kind):
+                    if clause.find(exp.Query, exp.Column):
+                        raise Incomplete("set_limit")
+                    conditions.append({"kind": kind, "expression": display(clause), "refs": []})
         elif isinstance(query, exp.Select):
             clauses = [
                 (key, query.args.get(key))
@@ -286,7 +311,7 @@ def analyze(query, schema, labels=None, bindings=None):
         clauses.extend(
             ("order", clause)
             for order in value.find_all(exp.Order)
-            if order.find_ancestor(exp.Window) is None
+            if order.find_ancestor(exp.Window) is None and not isinstance(order.parent, exp.Query)
             for clause in order.expressions
         )
         clauses.extend(

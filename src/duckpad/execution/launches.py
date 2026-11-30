@@ -111,6 +111,7 @@ class Execution:
     partition_plan: Record = field(default_factory=dict)
     partition: Record | None = None
     schema_only: bool = False
+    set_stages: dict[str, list[Dataset]] = field(default_factory=dict)
 
     @property
     def canceled(self) -> bool:

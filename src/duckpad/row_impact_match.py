@@ -27,6 +27,11 @@ class Matcher:
         # external relations and newer generations can never be substituted here.
         dependencies = {name: context.datasets[identity] for name, identity in data.dependencies.items()}
         tree = parse(data)
+        self.composed = data.set_query is not None
+        if self.composed:
+            self.tree = tree
+            self.context = context
+            return
         if isinstance(tree, exp.SetOperation):
             inputs = set_inputs(tree, dependencies)
             if not inputs:
@@ -37,6 +42,7 @@ class Matcher:
             if (
                 isinstance(tree, exp.Union)
                 and tree.args.get("distinct") is False
+                and not data.witnesses
                 and data.append_boundary is None
             ):
                 raise Coverage("This UNION ALL generation has no captured append boundary.")
@@ -89,14 +95,28 @@ class Matcher:
         }
 
     def rejection(self):
+        if self.composed or (
+            isinstance(self.tree, exp.SetOperation)
+            and any(self.tree.args.get(k) for k in ("limit", "offset"))
+        ):
+            return {
+                "kind": "set",
+                "condition": "Set membership",
+                "evaluated": "An occurrence from this input reaches the final set result",
+                "result": False,
+            }
         if isinstance(self.tree, exp.Union):
             raise Coverage("The stored union has no matching output for this input occurrence.")
         if isinstance(self.tree, (exp.Intersect, exp.Except)):
             if isinstance(self.tree, exp.Intersect):
-                condition = "The tuple occurs in both inputs"
+                condition = (
+                    "This input occurrence has a partner in the other input"
+                    if self.tree.args.get("distinct") is False
+                    else "The tuple occurs in both inputs"
+                )
             elif "left" in self.sides:
                 condition = (
-                    "The left tuple occurs more often than the right tuple"
+                    "This left occurrence survives exclusion"
                     if self.tree.args.get("distinct") is False
                     else "The left tuple is absent from the right input"
                 )
@@ -147,6 +167,9 @@ class Matcher:
         raise Coverage("No captured output row matches; this SQL selection is not yet covered.")
 
     def match(self):
+        if self.composed:
+            query = self.stage_rows(self.data)
+            return query or "SELECT NULL::BIGINT AS rowid WHERE FALSE", [], {}
         if isinstance(self.tree, exp.SetOperation):
             return self.set_operation()
         witnesses = [w for w in self.data.witnesses.values() if w["dataset"] == self.parent.id]
@@ -181,8 +204,54 @@ class Matcher:
             )
         raise Coverage("This SQL step has no captured forward row witnesses.")
 
+    def stage_rows(self, data):
+        """Compose row-id relations through the stages executed for this generation."""
+        if data.id == self.parent.id:
+            return f"SELECT {int(self.row)}::BIGINT AS rowid"
+        if data is not self.data and not data.id.startswith("set_stage_"):
+            return None
+        tree = parse(data)
+        inputs = set_inputs(tree, self.context.datasets)
+        predicates = []
+        if data.witnesses:
+            for witness in data.witnesses.values():
+                rows = self.stage_rows(self.context.datasets[witness["dataset"]])
+                if rows:
+                    predicates.append(f"o.{qi(witness['column'])} IN ({rows})")
+        elif inputs:
+            for side, source in inputs.items():
+                if isinstance(tree, exp.Except) and side == "right":
+                    continue
+                rows = self.stage_rows(source)
+                if not rows:
+                    continue
+                if data.append_boundary is not None:
+                    offset = data.append_boundary if side == "right" else 0
+                    predicates.append(f"o.rowid IN (SELECT rowid + {offset} FROM ({rows}) matched)")
+                elif tree.args.get("distinct") is False:
+                    raise Coverage("This set stage has no captured occurrence pairing.")
+                else:
+                    names = aligned_names(source, data, tree.args.get("by_name"))
+                    equal = sql(equal_tuple(source, data, names))
+                    predicates.append(
+                        f"EXISTS (SELECT 1 FROM {qi(source.relation)} d WHERE {equal} AND d.rowid IN ({rows}))"
+                    )
+        else:
+            raise Coverage("This set operand has no captured row mapping.")
+        if predicates:
+            return f"SELECT o.rowid FROM {qi(data.relation)} o WHERE " + " OR ".join(predicates)
+        return None
+
     def set_operation(self):
         bag = self.tree.args.get("distinct") is False
+        if self.data.witnesses:
+            witnesses = [self.data.witnesses[s] for s in self.sides if s in self.data.witnesses]
+            where = " OR ".join(f"{qi(w['column'])}=?" for w in witnesses) or "FALSE"
+            return (
+                f"SELECT rowid FROM {qi(self.data.relation)} WHERE {where}",
+                [self.row] * len(witnesses),
+                {},
+            )
         if bag and isinstance(self.tree, exp.Union):
             rows = [
                 self.row if side == "left" else self.data.append_boundary + self.row for side in self.sides

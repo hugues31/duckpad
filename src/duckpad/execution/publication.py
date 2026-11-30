@@ -47,6 +47,9 @@ class Publication:
                 for dataset in staged.values():
                     if current.get(key) != dataset.fingerprint:
                         dataset.status = "stale"
+                    for stage in execution.set_stages.pop(dataset.id, []):
+                        stage.status = dataset.status
+                        context.datasets[stage.id] = stage
                     context.datasets[dataset.id] = dataset
                 context.outputs[key] = staged
                 context.errors.pop(key, None)
@@ -91,7 +94,12 @@ class Publication:
                 traces = [
                     d
                     for d in context.datasets.values()
-                    if d.id.startswith("trace_") and d.node == dataset.node and d.run != execution.run["id"]
+                    if (d.id.startswith("trace_") and d.node == dataset.node and d.run != execution.run["id"])
+                    or (
+                        d.id.startswith("set_stage_")
+                        and d.id in dataset.dependencies
+                        and d.id not in protected
+                    )
                 ]
                 assert context.db is not None
                 cleanup = context.db.cursor()
