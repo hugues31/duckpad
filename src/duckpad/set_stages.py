@@ -1,0 +1,246 @@
+"""Capture the materialized operands of a composed set query in the same execution as its result."""
+
+import duckdb
+from sqlglot import exp
+
+from .materialize import drop_relations, plan_materialization, public_view_sql, publish_view, set_occurrences
+from .reshape import identifier_key, only, set_branches, set_inputs, star_select
+from .sqlast import is_volatile, sql
+from .util import qi, uid
+
+
+class Unsupported(Exception):
+    """This stage cannot be split without changing DuckDB's binding or row semantics."""
+
+
+def view_identity(query, plan, inputs):
+    """The rowid expression and exclusive upper bound of an immutable stage view."""
+    if (
+        isinstance(query, exp.Union)
+        and query.args.get("distinct") is False
+        and only(query, "this", "expression", "distinct", "by_name")
+    ):
+        branches = set_inputs(query, inputs)
+        if not branches:
+            return None
+        offset = 0
+        cases = []
+        augmented, witnesses = set_occurrences(query, branches, plan["columns"])
+        for side, data in branches.items():
+            witness = qi(witnesses[side]["column"])
+            cases.append(f"WHEN {witness} IS NOT NULL THEN {witness} + {offset}")
+            offset += data.count if data.row_span is None else data.row_span
+        if offset >= 2**63:
+            return None
+        plan.update(query=augmented, witnesses=witnesses, append_boundary=None)
+        return "CASE " + " ".join(cases) + " END", offset
+    if not isinstance(query, exp.Select) or len(plan["witnesses"]) != 1:
+        return None
+    if not only(query, "expressions", "from_", "where"):
+        return None
+    # A view is read again during tracing. Admit only deterministic scalar
+    # expressions, excluding user functions, expansions, subqueries and windows.
+    scalar = (
+        exp.Alias,
+        exp.Identifier,
+        exp.Column,
+        exp.Star,
+        exp.Literal,
+        exp.Null,
+        exp.Boolean,
+        exp.Paren,
+        exp.Neg,
+        exp.Not,
+        exp.And,
+        exp.Or,
+        exp.Is,
+        exp.EQ,
+        exp.NEQ,
+        exp.LT,
+        exp.LTE,
+        exp.GT,
+        exp.GTE,
+        exp.Add,
+        exp.Sub,
+        exp.Mul,
+        exp.Mod,
+        exp.Collate,
+    )
+    expressions = [*query.expressions]
+    if where := query.args.get("where"):
+        expressions.append(where.this)
+    if any(not isinstance(node, scalar) for e in expressions for node in e.walk()):
+        return None
+    (data,) = inputs.values()
+    row_id = next(iter(plan["witnesses"].values()))["column"]
+    return qi(row_id), data.count if data.row_span is None else data.row_span
+
+
+def projection_view(plan, name, identity):
+    public = plan["columns"]
+    mapping = {c["name"]: uid("__dp_user_") for c in public if identifier_key(c["name"]) == "rowid"}
+    fields = [f"{qi(c['name'])} AS {qi(mapping.get(c['name'], c['name']))}" for c in public]
+    fields.extend(qi(w["column"]) for w in plan["witnesses"].values())
+    storage = name + "_projection"
+    private = f"CREATE VIEW {qi(storage)} AS SELECT {', '.join(fields)}, {identity} AS rowid FROM ({plan['query']}) projected"
+    return storage, mapping, private, public_view_sql(name, storage, public, mapping)
+
+
+def capture_stages(cursor, statement, tree, columns, dependencies, create_dataset, created):
+    if is_volatile(tree) or any(d.disk for d in dependencies.values()):
+        return None
+    tables = dict(dependencies)
+    stages, commands = [], []
+    start = len(created)
+
+    def plan_for(query, name):
+        text = sql(query)
+        params = {p.name: statement["bindings"][p.name] for p in query.find_all(exp.Placeholder)}
+        inputs = {t.name: tables[t.name] for t in query.find_all(exp.Table)}
+        plan = plan_materialization(cursor, {"table": name, "sql": text, "bindings": params}, inputs)
+        names = [identifier_key(c["name"]) for c in plan["columns"]]
+        if len(names) != len(set(names)):
+            raise Unsupported
+        return plan, text, params, inputs
+
+    def store(query, label):
+        if star_select(query):
+            return tables[query.args["from_"].this.name]
+        name = uid("set_stage_")
+        plan, text, params, inputs = plan_for(query, name)
+        span = None
+        if not params and (identity := view_identity(query, plan, inputs)):
+            row_id, span = identity
+            storage, mapping, private, public_view = projection_view(plan, name, row_id)
+            public = plan["columns"]
+            cursor.execute(private)
+            created.append((name, storage))
+            cursor.execute(public_view)
+            commands.extend([private, public_view])
+        else:
+            storage = plan["storage"]
+            cursor.execute(plan["sql"], params)
+            created.append((name, storage))
+            public, mapping, views = publish_view(cursor, name, plan)
+            commands.extend([plan["sql"], *views])
+        data = create_dataset(
+            label,
+            name,
+            public,
+            storage,
+            count=cursor.execute(f"SELECT count(*) FROM {qi(name)}").fetchone()[0],
+            query=text,
+            bindings=params,
+            labels=statement.get("variable_bindings", {}),
+            dependencies={key: d.id for key, d in inputs.items()},
+            row_span=span,
+            column_map=mapping,
+            witnesses=plan["witnesses"],
+            groups=plan["groups"],
+            append_boundary=plan.get("append_boundary"),
+        )
+        tables[name] = data
+        stages.append(data)
+        return data
+
+    def read(data):
+        return exp.select("*").from_(exp.to_table(data.table))
+
+    def renamed(data, names, label):
+        if not names:
+            return data
+        if len(names) > len(data.columns):
+            raise Unsupported
+        fields = [
+            exp.column(c["name"], quoted=True).as_(names[i] if i < len(names) else c["name"], quoted=True)
+            for i, c in enumerate(data.columns)
+        ]
+        return store(exp.select(*fields).from_(exp.to_table(data.table)), label)
+
+    def lower(query, scope):
+        if isinstance(query, exp.Subquery):
+            if not only(query, "this", "alias"):
+                raise Unsupported
+            return lower(query.this, scope)
+        scope = dict(scope)
+        if with_ := query.args.get("with_"):
+            if with_.args.get("recursive"):
+                raise Unsupported
+            query.set("with_", None)
+            for cte in with_.expressions:
+                if cte.args.get("materialized") is False:
+                    raise Unsupported
+                # Resolve only referenced CTEs, with the preceding definitions in scope.
+                scope[identifier_key(cte.alias)] = [cte, dict(scope), None]
+        if isinstance(query, exp.SetOperation):
+            if not only(query, "this", "expression", "distinct", "by_name", "order", "limit", "offset"):
+                raise Unsupported
+            children = []
+            for label, operand in set_branches(query):
+                child = lower(operand, scope)
+                data = store(child, label)
+                children.append((child, data))
+                operand.replace(read(data))
+            if isinstance(query, exp.Union):
+                # DuckDB binds a chain of UNIONs together. Freezing an intermediate
+                # cast can turn e.g. TRUE into '1' instead of 'true'.
+                for child, data in children:
+                    if isinstance(child, exp.Union):
+                        parent_plan, _, _, _ = plan_for(query, uid("schema_"))
+                        types = {identifier_key(c["name"]): c["type"] for c in parent_plan["columns"]}
+                        expected = list(types.values())
+                        if query.args.get("by_name"):
+                            expected = [types[identifier_key(c["name"])] for c in data.columns]
+                        if [c["type"] for c in data.columns] != expected:
+                            raise Unsupported
+            return query
+        if not isinstance(query, exp.Select) or not only(
+            query, "expressions", "from_", "where", "order", "limit", "offset"
+        ):
+            raise Unsupported
+        if not query.args.get("from_") or any(e.find(exp.Query) for e in query.expressions):
+            raise Unsupported
+        source = query.args["from_"].this
+        if isinstance(source, exp.Subquery):
+            data = store(lower(source, scope), source.alias_or_name or "subquery")
+        elif (
+            isinstance(source, exp.Table)
+            and isinstance(source.this, exp.Identifier)
+            and only(source, "this", "alias")
+        ):
+            reference = scope.get(identifier_key(source.name))
+            if reference is None:
+                if source.name not in tables:
+                    raise Unsupported
+                if not source.alias_column_names:
+                    return query
+                data = tables[source.name]
+            else:
+                cte, preceding, data = reference
+                if data is None:
+                    data = store(lower(cte.this.copy(), preceding), cte.alias)
+                    data = reference[2] = renamed(data, cte.alias_column_names, cte.alias)
+        else:
+            raise Unsupported
+        data = renamed(data, source.alias_column_names, source.alias_or_name)
+        table = exp.to_table(data.table)
+        if source.alias_or_name:
+            table = exp.alias_(table, source.alias_or_name, table=True, quoted=True)
+        source.replace(table)
+        return query
+
+    try:
+        query = lower(tree.copy(), {})
+        plan, text, params, _ = plan_for(query, statement["table"])
+        if plan["columns"] != columns:
+            raise Unsupported
+        plan.update(set_query=text, stage_bindings=params, stages=stages, stage_sql=commands)
+        return plan
+    except duckdb.InterruptException:
+        raise
+    except (Unsupported, KeyError, duckdb.Error):
+        # Run the original statement when binding the split form changes its contract.
+        for table, storage in reversed(created[start:]):
+            drop_relations(cursor, table, storage)
+        del created[start:]
+        return None

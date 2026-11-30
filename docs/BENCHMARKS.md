@@ -165,8 +165,26 @@ time, the retained DuckDB memory and the witness bytes, then the time to explain
 one cell per consumer. Use `--rows` and `--repeats` for a shorter run, and
 `PYTHONPATH` to compare another revision.
 
-Set-operation lineage stores no witness: the materialized query is the native
-one, so run time and memory do not depend on it. Twelve alternated runs per size
-against the previous revision confirmed this within measurement noise
-(316 MiB retained at 10M on both). The slowest cell explanation measured was
-0.034 s at 100,000 rows, 0.063 s at 1,000,000 and 0.183 s at 10,000,000.
+Pass `--composed` to append the first eighth of the input range to the left
+operand in a CTE, project and filter the right operand in a derived table,
+and sort each result. The benchmark times opening the cell and following
+every value contribution through intermediate stages to the original input
+tables. It reports an incomplete path as `null`.
+
+The following measurements used DuckDB 2.0.1 and eight threads. Three
+alternating main/branch pairs ran at each size, each with a fresh project
+and one warm-up run. Run times and retained memory are medians. Trace times
+are the slowest observed across the three operators and measured runs.
+
+| Input rows | Main run (s) | With capture (s) | Main / capture retained (MiB) | Stored witness bytes | Open cell (s) | Through inputs (s) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 1.496 | 1.605 | 5.04 / 6.30 | 700,000 | 0.036 | 0.157 |
+| 1,000,000 | 2.134 | 2.338 | 33.62 / 41.16 | 7,000,000 | 0.039 | 0.140 |
+| 10,000,000 | 4.622 | 4.615 | 330.40 / 407.44 | 70,000,000 | 0.076 | 0.177 |
+
+In this workload each INTERSECT ALL row carries two 8-byte row IDs, and
+each EXCEPT ALL row carries one. The intermediate append and deterministic
+projections use views over the captured inputs. The retained column payload
+at 10M is 70 MB. DuckDB's total retained allocation grew by 77.03 MiB,
+including allocation overhead. The 100k and 1M runs took 0.11 s and 0.20 s
+longer with capture. The 10M run medians differed by 0.007 s.

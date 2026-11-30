@@ -9,7 +9,7 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 
 from ..materialize import outer_aggregates
-from ..reshape import dedup_window, reshape_input
+from ..reshape import dedup_window, reshape_input, set_inputs
 from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, sql
 from . import builders as b
 from .coverage import Coverage
@@ -24,6 +24,15 @@ def normalize(tracer, dataset):
         raise Coverage("Cell lineage for composed or dynamic pivot and unpivot queries is not yet supported.")
     if dedup_window(tree) is not None:
         return tree
+    if (
+        dataset.set_query is None
+        and any(op.args.get("distinct") is False for op in tree.find_all(exp.SetOperation))
+        and not set_inputs(tree, tracer.context.datasets)
+        and not any(clause.args.get("recursive") for clause in tree.find_all(exp.With))
+    ):
+        raise Coverage(
+            "Set operations with ALL need input occurrences captured during execution of this composed query."
+        )
     tree = materialize_ctes(tracer, tree, dataset)
     materialize_derived_tables(tracer, tree, dataset)
     if isinstance(tree, exp.SetOperation):
@@ -42,7 +51,7 @@ def resolve(tracer, tree, owner):
 
 
 def parse(dataset):
-    tree = sqlglot.parse_one(dataset.query, read="duckdb")
+    tree = sqlglot.parse_one(dataset.set_query or dataset.query, read="duckdb")
     if is_volatile(tree):
         raise Coverage(
             "Volatile expressions have no deterministic replay provenance. The displayed result is unchanged."

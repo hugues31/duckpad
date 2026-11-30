@@ -671,6 +671,9 @@ def test_unordered_append_never_infers_duplicate_occurrences_from_row_numbers(co
     out = materialize(context, "appended", "SELECT * FROM src UNION ALL SELECT * FROM src")
     assert out.append_boundary is None
     tracer = TraceQuery(context, context.db, out, 0)
+    assert len(out.witnesses) == 2
+    assert len(cells(tracer, tracer.trace(tracer.normalize(out), 0).contributions)) == 1
+    out.witnesses = {}  # A generation created before row capture.
     with pytest.raises(Coverage, match="append boundary"):
         tracer.trace(tracer.normalize(out), 0)
 
@@ -716,3 +719,25 @@ def test_collation_does_not_attribute_a_spelling_to_a_different_source_value(con
     with pytest.raises(Coverage, match="selected spelling"):
         tracer.trace(tree, 0)
     assert cells(tracer, tracer.trace(tree, 1).contributions) == [("lhs", 0, "n"), ("rhs", 0, "n")]
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "unique"),
+    [
+        ("(1),(2),(3),(1)", "(2),(3),(4)", True),
+        ("(1),(2),(1)", "(1),(2)", False),
+        ("(1),(2)", "(1),(1)", False),
+        ("(NULL),(NULL),(5)", "(NULL),(6)", False),
+    ],
+)
+def test_bag_pairing_can_skip_numbering_only_for_unique_matching_keys(context, left, right, unique):
+    for name, rows in (("lhs", left), ("rhs", right)):
+        materialize(context, name, f"SELECT * FROM (VALUES {rows}) t(k)", source=True)
+    for mode in ("INTERSECT ALL", "EXCEPT ALL"):
+        query = f"SELECT * FROM lhs {mode} SELECT * FROM rhs"
+        plan = plan_materialization(
+            context.db, {"table": "out", "sql": query, "bindings": {}}, context.datasets
+        )
+        assert ("row_number()" not in plan["query"]) == unique
+        result = context.db.execute(f"SELECT k FROM ({plan['query']}) ORDER BY k").fetchall()
+        assert result == context.db.execute(query + " ORDER BY k").fetchall()

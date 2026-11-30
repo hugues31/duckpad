@@ -1,9 +1,10 @@
-"""Trace append occurrences by captured boundary and distinct membership by the aligned tuple."""
+"""Trace set membership by aligned tuple, append boundary or captured input occurrence."""
 
 from sqlglot import exp
 
-from ..reshape import identifier_key, set_inputs
+from ..reshape import identifier_key, set_branches, set_inputs
 from ..sqlast import sql
+from ..util import qi
 from . import builders as b
 from .coverage import Coverage
 from .step import Branch, Cells, Trace, Visitor
@@ -83,14 +84,19 @@ class SetOperationVisitor(Visitor):
         boundary = tracer.dataset.append_boundary
         if bag and not append and not inputs:
             raise Coverage(f"{tree.key.upper()} ALL lineage requires two complete materialized inputs.")
-        if append and (not inputs or boundary is None):
+        if append and (not inputs or (boundary is None and not tracer.dataset.witnesses)):
             raise Coverage(
-                "Set operations with ALL need a captured append boundary. This is available for insertion-ordered UNION ALL of two complete materialized tables."
+                "Set operations with ALL need a captured append boundary or input row identities. This generation has neither."
             )
         queries, contexts = [], []
-        for side, query in (("left", tree.this), ("right", tree.expression)):
+        for side, query in set_branches(tree):
             data = inputs[side] if inputs else tracer.virtual(query, tracer.dataset, side)
-            if append:
+            witness = tracer.dataset.witnesses.get(side)
+            if witness:
+                row = tracer.lookup(tracer.dataset.relation, witness["column"], tracer.row)
+                if row is None:
+                    continue
+            elif append:
                 if (tracer.row < boundary) != (side == "left"):
                     continue
                 row = tracer.row if side == "left" else tracer.row - boundary
@@ -98,19 +104,37 @@ class SetOperationVisitor(Visitor):
             names = aligned_names(data, tracer.dataset, tree.args.get("by_name"))
             rows = exp.select(b.rowid("d")).from_(b.table(data.relation, "d"))
             compared = isinstance(tree, exp.Except) and side == "right"
-            if append:
+            if witness or append:
                 rows.where(b.rowid("d").eq(b.value(row)), copy=False)
             elif not compared:
                 rows = matching_inputs(data, tracer.dataset, names, tracer.row)
                 if bag:
                     require_unique_input(tracer.cursor, rows, tree)
                 check_text_representative(tracer, rows, data, names[index], tracer.dataset.columns[index])
+            # An intersected row carries the left spelling. The paired right
+            # cell can establish membership under a collation without supplying that spelling.
+            matching_spelling = True
+            if (
+                witness
+                and side == "right"
+                and not append
+                and tracer.dataset.columns[index]["type"] == "VARCHAR"
+            ):
+                source = names[index]
+                matching_spelling = tracer.cursor.execute(
+                    f"SELECT CAST({qi(data.stored(source))} AS VARCHAR) FROM {qi(data.relation)} WHERE rowid=?",
+                    [row],
+                ).fetchone()[0] == tracer.lookup(
+                    tracer.dataset.relation,
+                    tracer.dataset.stored(tracer.dataset.columns[index]["name"]),
+                    tracer.row,
+                )
             # Other fields of the matching tuple determine membership even when
             # the explained field was padded with NULL on this side.
             for position, name in enumerate(names):
                 if name is None:
                     continue
-                value_input = position == index and not compared
+                value_input = position == index and not compared and matching_spelling
                 if append and not value_input:
                     continue
                 records = tracer.contribution(
