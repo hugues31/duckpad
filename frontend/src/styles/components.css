@@ -322,7 +322,8 @@ a.button {
   white-space: nowrap;
 }
 .badge.valid,
-.badge.success {
+.badge.success,
+.badge.added {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -332,7 +333,8 @@ a.button {
 .badge.partial_failure,
 .badge.rejected,
 .badge.missed,
-.badge.refused {
+.badge.refused,
+.badge.changed {
   background: #fff0d4;
   color: #79551d;
 }

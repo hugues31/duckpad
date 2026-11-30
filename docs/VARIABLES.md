@@ -12,9 +12,10 @@ values are recorded with executions and never written back to `variables.json`.
 
 ## Create and edit values
 
-The **Variables** tab lists each variable with its type, default, value in every
-environment and the number of nodes using it. The selected environment's column
-is highlighted, and *default* marks an environment that inherits the default.
+The **Variables** tab lists each variable with its description, type, default,
+value in every environment and the number of nodes using it. The selected
+environment's column is highlighted. Values that an environment inherits from
+the default appear in grey; its own values stand out in bold.
 Select a variable to edit its type, description, default and environment values:
 turn off **Default** for an environment to give it its own value. Before you
 save, a note names the nodes that the change makes stale and in which
@@ -24,6 +25,48 @@ flow. **Rename…** changes the declaration and every reference in one commit,
 including `{{ var.name }}` in expressions, and **Delete** stays disabled while a
 parameter or an expression uses the variable. Readers can browse the tab;
 editors and project administrators change it.
+
+## Import and export
+
+**Export** downloads the variables of the branch as an Excel workbook or a CSV
+file, named after the project and the branch. Both have one row per variable
+and these columns:
+
+| Column | Content |
+| --- | --- |
+| `name` | The variable name; importing matches variables by name. |
+| `type` | One of the types below, such as `number` or `choice(a\|b)`. |
+| `description` | Optional text. |
+| `default` | The default value. |
+| one per environment, such as `dev` and `prod` | The environment's own value; leave it empty to use the default. An environment named like another column is written `env:<id>`. |
+| `source_node`, `source_port`, `source_column` | Only for [computed variables](#calculate-a-value-from-a-node), which take no values. Exported only when the branch has one. |
+
+An empty cell means no value, and `""` stands for an empty text. A list holds
+one item per line, or items separated by commas. Dates are date cells or text
+written `YYYY-MM-DD`. The workbook is formatted for reading and editing: the
+header and the name column stay in view, every column has a filter, environment
+headers take the environment's color, and drop-down lists offer the types, the
+options of each choice and `TRUE` or `FALSE` for booleans. A **Guide** sheet
+explains the columns. CSV files start with a byte order mark, so spreadsheet
+applications read their accents correctly.
+
+**Import** reads a CSV or XLSX file and shows what it changes before anything
+is saved: new and changed variables, with their values before and after, and
+the problems to correct, located by sheet and row. An import with a problem
+changes nothing. It changes only the columns the file has: a file with only
+`name` and `prod` columns sets the production values and keeps the rest.
+Variables that are not in the file are kept, unless you choose to delete them;
+those that nodes use are always kept. The import is saved as one commit, and
+results that depend on a changed value become stale as after any edit.
+
+A workbook can spread variables over several sheets, for instance one per
+topic: every sheet whose first row has a `name` column is imported, and other
+sheets, such as the guide or your own notes, are ignored. Cells can hold
+formulas, including references to other sheets; the import reads the value the
+spreadsheet application calculated, so save the file in that application
+first. CSV files may use commas, semicolons or tabs as separators, and a
+semicolon-separated file may write decimals with a comma, as `2,5`; its number
+lists then take one item per line.
 
 ![The variable button of the status parameter lists compatible variables and creates one from the current value](images/variable-binding.png)
 

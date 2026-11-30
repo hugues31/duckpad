@@ -5,6 +5,7 @@ import {
   withoutExampleVariables,
 } from "./helpers";
 import type { Snapshot } from "../src/types";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const ORDER_STATUS = {
@@ -385,8 +386,9 @@ test("use a production value, confirm its run and explain it in History (workflo
     .click();
   await saved(page);
   const row = table.getByRole("row").filter({ hasText: "order_status" });
-  await expect(row.getByRole("cell").nth(3)).toHaveText("default");
-  await expect(row.getByRole("cell").nth(4)).toHaveText("refunded");
+  // dev uses the default value, shown toned down with a hidden label.
+  await expect(row.getByRole("cell").nth(4)).toHaveText("paid · default");
+  await expect(row.getByRole("cell").nth(5)).toHaveText("refunded");
   expect((await snapshot(page, url)).bundle!.variables).toMatchObject({
     order_status: { environments: { prod: "refunded" } },
   });
@@ -606,7 +608,7 @@ test("rename, delete, diagnostics, the Code file and read-only access", async ({
     .getByRole("row")
     .filter({ hasText: "revenue_status" })
     .getByRole("cell")
-    .nth(4);
+    .nth(5);
   await expect(prodCell).toHaveText("no value");
   await page.getByRole("link", { name: "Flow", exact: true }).click();
   await node(page, "Orphan orders").click();
@@ -1015,4 +1017,89 @@ test("a variable diagnostic asks before replacing the active variable draft", as
   await expect(
     page.getByRole("complementary", { name: "broken", exact: true }),
   ).toBeVisible();
+});
+
+test("export variables as CSV and XLSX, then import an edited spreadsheet", async ({
+  page,
+}, testInfo) => {
+  const { id, url } = await example(
+    page,
+    bindOrderStatus({ prod: "refunded" }),
+  );
+  await update(page, url, (bundle) => {
+    Object.assign(bundle.variables as object, {
+      regions: { type: "list<text>", default: ["EU", "US"] },
+      unused_flag: { type: "boolean", default: false },
+    });
+  });
+  await page.goto(`/worktrees/${id}/variables?environment=dev`);
+  const table = page.locator(".variables-table");
+  const row = (name: string) =>
+    table.getByRole("row").filter({ hasText: name });
+  await expect(row("order_status").getByRole("cell").nth(1)).toHaveText(
+    "Order status counted as revenue.",
+  );
+
+  const download = async (name: RegExp) => {
+    const started = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    await page.getByRole("menuitem", { name }).click();
+    const file = await started;
+    const path = testInfo.outputPath(file.suggestedFilename());
+    await file.saveAs(path);
+    return { name: file.suggestedFilename(), path };
+  };
+  const csv = await download(/CSV file/);
+  expect(csv.name).toBe("northstar-main-variables.csv");
+  const text = readFileSync(csv.path, "utf8");
+  expect(text).toContain(
+    "order_status,choice(paid|refunded|pending),Order status counted as revenue.,paid,,refunded",
+  );
+  expect(text).toContain('regions,list<text>,,"EU\nUS"');
+  const workbook = await download(/Excel workbook/);
+  expect(workbook.name).toBe("northstar-main-variables.xlsx");
+  expect(readFileSync(workbook.path).subarray(0, 2).toString()).toBe("PK");
+
+  // The exported workbook imports back without any change.
+  const input = page.locator('.variables-transfer input[type="file"]');
+  const dialog = page.getByRole("dialog", { name: "Import variables" });
+  const summary = dialog.getByRole("list", { name: "Import summary" });
+  await input.setInputFiles(workbook.path);
+  await expect(summary).toContainText("3 unchanged");
+  await expect(dialog).toContainText(
+    "The file matches the project: there is nothing to import.",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Import", exact: true }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // A semicolon-separated file, as French spreadsheets save it.
+  const edited = testInfo.outputPath("edited.csv");
+  writeFileSync(
+    edited,
+    "name;type;default;prod\norder_status;;paid;pending\nmax_rows;number;1000;2,5\n",
+  );
+  const before = await commits(page, url);
+  await input.setInputFiles(edited);
+  await expect(summary).toContainText("1 new");
+  await expect(summary).toContainText("1 changed");
+  await expect(
+    dialog.getByRole("listitem").filter({ hasText: "order_status" }),
+  ).toContainText("prod: refunded → pending");
+  await dialog
+    .getByLabel("Delete the variables that are not in the file")
+    .check();
+  await expect(summary).toContainText("2 deleted");
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(
+    page.getByText("Variables imported · added: 1, changed: 1, deleted: 2."),
+  ).toBeVisible();
+  await saved(page);
+  expect((await snapshot(page, url)).bundle!.variables).toEqual({
+    order_status: { ...ORDER_STATUS, environments: { prod: "pending" } },
+    max_rows: { type: "number", default: 1000, environments: { prod: 2.5 } },
+  });
+  expect(await commits(page, url)).toBe(before + 1);
+  await expect(row("max_rows").getByRole("cell").nth(5)).toHaveText("2.5");
 });

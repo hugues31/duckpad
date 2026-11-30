@@ -12,7 +12,7 @@ import { InvalidProject } from "./PageStates";
 export default function VariablesPage() {
   const t = useT();
   const navigate = useNavigate();
-  const { openWorktree } = useShell();
+  const { openWorktree, notify } = useShell();
   const workspace = useWorkspace();
   const { id, environment, snapshot, canEdit, save, commit, run } =
     useLoadedWorktree();
@@ -22,6 +22,10 @@ export default function VariablesPage() {
       readOnly={!canEdit}
       onRunSource={canEdit ? (node) => void run(node) : undefined}
       snapshot={snapshot}
+      project={
+        workspace.projects.find((item) => item.id === snapshot.worktree.project)
+          ?.name ?? ""
+      }
       environment={environment}
       environments={workspace.catalog.environment_details}
       onSave={(base, change) =>
@@ -45,6 +49,7 @@ export default function VariablesPage() {
         void navigate(worktreeUrl(id, "flow", environment, { node }))
       }
       onViewFiles={() => openWorktree(id, "code")}
+      onImported={(message) => notify(message)}
     />
   );
 }
