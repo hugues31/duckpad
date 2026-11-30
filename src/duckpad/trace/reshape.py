@@ -101,7 +101,7 @@ def pivot(tracer, source, pivot, index, all_context):
         output = tracer.dataset.columns[position]["name"]
         stored = tracer.dataset.stored(output)
         selection.extend(
-            selected_value(b.column(group), tracer.lookup(tracer.dataset.relation, stored, tracer.row))
+            selected_value(exp.column(group), tracer.lookup(tracer.dataset.relation, stored, tracer.row))
         )
         rows.where(
             b.same(b.column(data.stored(group), "d"), tracer.recorded(stored)),

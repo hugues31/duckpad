@@ -617,7 +617,7 @@ def test_pivot_only_reads_the_selected_bucket_and_tied_measure_cells(context, fn
     calculation = tracer.describe({"column": "1", **Lineage.page(context.db, records, 0)})
     assert calculation["operation"] == fn.lower()
     assert calculation["formula"] == f"{fn}(amount)"
-    assert calculation["selection"] == ['"region" IS NULL', "CAST(channel AS TEXT) = '1'"]
+    assert calculation["selection"] == ["region IS NULL", "CAST(channel AS TEXT) = '1'"]
     assert not cells(tracer, tracer.trace(tree, 2).contributions)
     assert cells(tracer, tracer.trace(tree, 0).contributions) == [("sales", i, "region") for i in range(5)]
 

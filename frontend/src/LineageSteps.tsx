@@ -831,6 +831,7 @@ function Contributions({
   disabled: boolean;
 }) {
   const t = useT();
+  const { snapshot } = useLoadedWorktree();
   const [page, setPage] = useState(initial);
   const [items, setItems] = useState(initial.contributions);
   const [expanded, setExpanded] = useState(false);
@@ -1000,7 +1001,15 @@ function Contributions({
                       "lineageOpenRow",
                       "lineageOpenRows",
                     )
-                  : [t("lineageShowRows"), input.node, input.port]
+                  : [
+                      t("lineageShowRows"),
+                      displayNodeName(
+                        snapshot.node_names?.[input.node || ""],
+                        input.node || "",
+                        t,
+                      ),
+                      input.port,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                 <ArrowUpRight size={12} />
