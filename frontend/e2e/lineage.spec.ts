@@ -921,3 +921,71 @@ test("a composed intersection shows the two paired occurrences", async ({
     root.getByText("Carried from Paired · eligible · amount", { exact: true }),
   ).toBeVisible();
 });
+
+test("SQL reshape cells show the category, calculation and original input", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "Regional sales" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const flow = {
+    nodes: ["sales", "wide", "long"].map((id) => ({ id, params: {} })),
+    edges: ["wide", "long"].map((target) => ({
+      id: target,
+      source: "sales",
+      sourceHandle: "result",
+      target,
+      targetHandle: "sales",
+    })),
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/sales.sql":
+          "-- @label Sales\n-- @output result\nSELECT * FROM (VALUES ('East','Web',2),('East','Web',3)) t(region,channel,amount)",
+        "nodes/wide.sql":
+          "-- @label Wide\n-- @input sales\n-- @output result\nPIVOT {{ sales }} ON channel USING sum(amount*2) AS total, first(amount ORDER BY amount DESC) AS sample GROUP BY region",
+        "nodes/long.sql":
+          "-- @label Long\n-- @input sales\n-- @output result\nUNPIVOT {{ sales }} ON COLUMNS(* EXCLUDE (region,channel)) INTO NAME field VALUE measure",
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  await page.goto(`/worktrees/${project.id}/flow?node=wide`);
+  const root = (await explain(page, "Web_total")).locator(".lineage-step.root");
+  await expect(root.locator(".lineage-formula")).toContainText(
+    "SUM(amount * 2)",
+  );
+  await expect(root.locator(".lineage-equation").first()).toContainText("10");
+  await expect(root.locator(".lineage-selection")).toContainText(
+    "channel = 'Web'",
+  );
+  await expect(root.locator(".lineage-value")).toHaveCount(2);
+  await page.goto(`/worktrees/${project.id}/flow?node=wide`);
+  const winner = (await explain(page, "Web_sample")).locator(
+    ".lineage-step.root",
+  );
+  await expect(winner.locator(".lineage-value")).toHaveText("3");
+  await page.goto(`/worktrees/${project.id}/flow?node=long`);
+  const carried = (await explain(page, "measure")).locator(
+    ".lineage-step.root",
+  );
+  await expect(carried).toContainText("Carried from Sales · result · amount");
+});

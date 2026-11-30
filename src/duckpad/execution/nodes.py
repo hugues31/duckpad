@@ -384,6 +384,7 @@ class NodeExecutor:
                 bindings=statement["bindings"],
                 labels=statement.get("variable_bindings", {}),
                 dependencies={data.table: data.id for data in [*data_inputs.values(), *stages]},
+                pivot_labels=plan.get("pivot_labels"),
                 set_query=plan.get("set_query"),
                 source_columns=source_columns or columns,
                 source=statement["source"],

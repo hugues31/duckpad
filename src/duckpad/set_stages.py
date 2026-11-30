@@ -3,8 +3,15 @@
 import duckdb
 from sqlglot import exp
 
-from .materialize import drop_relations, plan_materialization, public_view_sql, publish_view, set_occurrences
-from .reshape import identifier_key, only, set_branches, set_inputs, star_select
+from .materialize import (
+    direct_reshape,
+    drop_relations,
+    plan_materialization,
+    public_view_sql,
+    publish_view,
+    set_occurrences,
+)
+from .reshape import identifier_key, only, plain_table, reshape_input, set_branches, set_inputs, star_select
 from .sqlast import is_volatile, sql
 from .util import qi, uid
 
@@ -36,7 +43,7 @@ def view_identity(query, plan, inputs):
         return "CASE " + " ".join(cases) + " END", offset
     if not isinstance(query, exp.Select) or len(plan["witnesses"]) != 1:
         return None
-    if not only(query, "expressions", "from_", "where"):
+    if query.find(exp.Pivot) or not only(query, "expressions", "from_", "where"):
         return None
     # A view is read again during tracing. Admit only deterministic scalar
     # expressions, excluding user functions, expansions, subqueries and windows.
@@ -104,7 +111,7 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         return plan, text, params, inputs
 
     def store(query, label):
-        if star_select(query):
+        if star_select(query) and plain_table(query.args["from_"].this):
             return tables[query.args["from_"].this.name]
         name = uid("set_stage_")
         plan, text, params, inputs = plan_for(query, name)
@@ -133,6 +140,7 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             bindings=params,
             labels=statement.get("variable_bindings", {}),
             dependencies={key: d.id for key, d in inputs.items()},
+            pivot_labels=plan.get("pivot_labels"),
             row_span=span,
             column_map=mapping,
             witnesses=plan["witnesses"],
@@ -172,6 +180,35 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
                     raise Unsupported
                 # Resolve only referenced CTEs, with the preceding definitions in scope.
                 scope[identifier_key(cte.alias)] = [cte, dict(scope), None]
+        shape = reshape_input(query)
+        if shape:
+            source, operation = shape
+            if direct_reshape(query, tables) and not any(
+                identifier_key(t.name) in scope for t in source.find_all(exp.Table)
+            ):
+                return query
+            operand = source.copy()
+            operand.set("pivots", None)
+            child = lower(exp.select("*").from_(operand), scope)
+            data = store(child, "reshape input")
+            table = exp.to_table(data.table)
+            if operation is query:
+                operation.set("this", table)
+            else:
+                table.set("pivots", [operation.copy()])
+                source.replace(table)
+            return query
+        if isinstance(query, exp.Select) and query.args.get("from_"):
+            source = query.args["from_"].this
+            if pivots := source.args.get("pivots"):
+                reshaped = exp.select("*").from_(source.copy())
+                if not reshape_input(reshaped):
+                    raise Unsupported
+                data = store(lower(reshaped, scope), "reshape")
+                table = exp.to_table(data.table)
+                if alias := pivots[0].alias or source.alias_or_name:
+                    table = exp.alias_(table, alias, table=True, quoted=True)
+                source.replace(table)
         if isinstance(query, exp.SetOperation):
             if not only(query, "this", "expression", "distinct", "by_name", "order", "limit", "offset"):
                 raise Unsupported

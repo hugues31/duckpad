@@ -16,7 +16,7 @@ from .coverage import Coverage
 from .describe import describe
 from .normalize import normalize
 from .operands import trace_parts, values
-from .reshape import deduplicate, pivot, unpivot
+from .reshape import deduplicate, reshape
 from .rows import DistinctVisitor, FilterVisitor, JoinVisitor, ProjectionVisitor
 from .set_operation import SetOperationVisitor
 from .step import Branch, Cells, Step, Trace
@@ -57,12 +57,8 @@ class TraceQuery:
         self.calculation = {}
         if isinstance(tree, exp.SetOperation):
             return SetOperationVisitor(self).visit(tree, column_index, all_context)
-        reshape = reshape_input(tree)
-        if reshape:
-            source, operation = reshape
-            if operation.args.get("unpivot"):
-                return unpivot(self, source, operation, column_index)
-            return pivot(self, source, operation, column_index, all_context)
+        if shape := reshape_input(tree):
+            return reshape(self, shape, column_index, all_context)
         winner = dedup_window(tree)
         if winner is not None:
             return deduplicate(self, tree, winner, column_index, all_context)
@@ -132,6 +128,7 @@ class TraceQuery:
                 column_map=mapping,
                 witnesses=plan["witnesses"],
                 groups=plan["groups"],
+                pivot_labels=plan.get("pivot_labels"),
                 append_boundary=plan.get("append_boundary"),
             )
             with self.context.lock:

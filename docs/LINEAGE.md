@@ -10,7 +10,7 @@ The **Lineage** side panel replaces the inspector while it is open. The canvas a
 
 The analysis uses compiled saved SQL, with the selected environment's parameters and variables. It reuses the schemas of valid results; without a result, or once the definitions changed, it describes the saved code against empty typed relations in a database with external access disabled. Expressions are shown as written: a column is qualified by its input only when two inputs share its name. Column names keep their written case. A join whose inputs share column names needs one run, since the stored names of the duplicates exist only then. It never reads source files or output rows, runs a node, or changes results. If a schema cannot be determined, the panel names the node to run. Analysis is cached by definitions, environment, computed variable metadata and schemas; configuration edits invalidate it.
 
-Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. UNION BY NAME aligns branch columns by DuckDB identifier spelling and includes right-only columns in composed queries. Correlated or recursive queries, named windows, pivots, expanding UNNEST projections, and table aliases with column lists (`FROM t AS x(a, b)`) are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
+Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. UNION BY NAME aligns branch columns by DuckDB identifier spelling and includes right-only columns in composed queries. Correlated or recursive queries, named windows, expanding UNNEST projections, and table aliases with column lists (`FROM t AS x(a, b)`) are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
 
 **Column Impact** lists references to edit, outputs that carry the name, derived columns and exports. It includes SQL outputs, tests, messages, expression parameters, saved views, chart fields, computed variable sources and partition keys. Unaffected downstream nodes and documentation mentions appear separately. The canvas highlights affected nodes with edit, follows, calculation and file badges. The assistant's `column_impact` tool returns the same groups without reading data, including when assistant data access is disabled.
 
@@ -77,7 +77,7 @@ itself gives two output rows. Guided Deduplicate uses the captured winner to
 identify kept and discarded rows, including ties. Direct Unpivot follows its
 input row to each emitted output row.
 
-Python, CTE/subquery mappings outside the set-operation matrix below, Pivot, grouped windows, partitions
+Python, CTE/subquery mappings outside the set-operation and reshape matrices below, grouped windows, partitions
 and other unsupported forward mappings show **Cannot follow**. After an unknown
 mapping, downstream membership remains unknown rather than being called absent.
 LIMIT/OFFSET rejection is not guessed. These forward coverage limits are separate
@@ -121,8 +121,8 @@ Row Impact and static Column Origin have separate coverage for the four forms ad
 | Transformation | Downstream row Impact | Static Column Origin |
 | --- | --- | --- |
 | Union | All four modes on two complete inputs | All four modes on two complete inputs |
-| Pivot | Unsupported | Unsupported |
-| Unpivot | Direct materialized input | Unsupported |
+| Pivot | Source row to its retained group | Measure, grouping and category inputs |
+| Unpivot | Source row to each emitted row | Carried columns, value inputs and null selection |
 | Deduplicate | Retained and discarded occurrences with a captured winner | Carried column and QUALIFY selection |
 
 Pivot runs its native query and looks up the selected group and category on
@@ -184,6 +184,37 @@ preserve their physical row IDs. An intermediate append assigns disjoint row
 ID ranges to its branches. Other captured stages materialize their rows.
 [Set-operation lineage benchmark](BENCHMARKS.md#set-operation-lineage)
 
+#### PIVOT and UNPIVOT
+
+The matrix in `tests/test_reshape_lineage.py` compares the published names,
+types, values and multiplicities with native DuckDB. It follows cells to their
+source occurrences, follows each source row forward, and checks column inputs
+and selection conditions through the saved-definition API.
+
+| Free SQL construct | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| Standard PIVOT with explicit categories and multiple measures | Yes | Yes | Yes |
+| Simplified PIVOT with dynamic categories and GROUP BY | Yes | Yes | Yes, after category discovery |
+| Standard UNPIVOT with INCLUDE NULLS and aliased expressions | Yes | Yes | Yes |
+| Simplified UNPIVOT with COLUMNS | Yes | Yes | Yes |
+| **Covered forms in these fixtures** | **4/4 (100%)** | **4/4 (100%)** | **4/4 (100%)** |
+
+The fixtures include a CTE and a derived table, a category expression, arithmetic
+inside SUM, and FIRST with tied values and a selected NULL. An input row reaches
+its pivot group even when a particular measure skips its value. FIRST carries
+the winning input row ID alongside its value during aggregation. This distinguishes
+a selected NULL from a missing category. Dynamic category labels belong to the
+executed generation. Static analysis uses that schema metadata to resolve the
+generated columns without reading source rows. Before discovery it requests a run.
+
+UNPIVOT resolves stars, exclusions, regular expressions, lists of column names
+and simple name predicates against the public input columns. A generated label
+is a literal. Its value leads back to the original row and the expression for
+that label. The browser test in `frontend/e2e/lineage.spec.ts` checks the pivot
+formula, category, result and contributing values, and the original unpivoted cell.
+[DuckDB pivot internals](https://duckdb.org/docs/2.0/internals/pivot)
+and [reshape lineage benchmark](BENCHMARKS.md#reshape-lineage).
+
 ### Upstream value origin
 
 | Construct | Status | Behavior |
@@ -215,7 +246,12 @@ These constructs remain executable when they satisfy the template contract, but 
 
 - Older ALL results can lack an append boundary or occurrence witnesses. If several equal inputs could have supplied a surviving occurrence, Origin and Impact report `complete: false`. Distinct operations that collapse different spellings under a collation can also lack evidence for the selected spelling. A new execution captures pairings for supported ALL shapes.
 - Recursive CTEs, grouping sets, `ROLLUP`, `CUBE` and `QUALIFY` outside the guided ordered `ROW_NUMBER() = 1` form.
-- Dynamic or composed pivots, multiple pivot measures and unpivots outside the explicit column-list form.
+- Multiple PIVOT category axes, aggregates outside SUM/AVG/MIN/MAX/COUNT/FIRST,
+  multiple UNPIVOT value fields, duplicate emitted labels, and column selectors
+  without an exact expansion. Older FIRST and UNPIVOT generations can lack the
+  row witness needed to distinguish equal occurrences. Dynamic column lineage
+  needs the captured category layout; multiple dynamic reshapes in one statement
+  can leave the static layout ambiguous.
 - SEMI/ANTI join selection provenance. The built-in join form offers inner/left/right/full joins.
 - Unsupported specialized windows or `IGNORE NULLS` wrappers.
 - Window arguments that combine columns from multiple joined relations without an intermediate projection.

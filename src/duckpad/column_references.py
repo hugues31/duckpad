@@ -35,6 +35,9 @@ def references(text, schema, renamed, *, definition=None, automatic=None):
     not. Scopes keep unrelated same-named columns, CTEs and strings independent.
     """
     tree = query_tree(text)
+    if tree.find(exp.Pivot):
+        # Generated reshape names have no editable identifier span in the original SQL.
+        raise Incomplete("reshape_columns")
     if any(operation.args.get("by_name") for operation in tree.find_all(exp.SetOperation)):
         # Renaming one input can split an aligned output into two columns.
         raise Incomplete("set_alignment")
