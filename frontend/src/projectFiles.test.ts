@@ -1,8 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { projectFileLanguage, nodeFileLabel } from "./projectFiles";
+import {
+  projectFileLanguage,
+  nodeFileLabel,
+  vscodeCloneLink,
+} from "./projectFiles";
 import en from "./locales/en.json";
 import { initialProjectFile } from "./projectFiles";
 import type { Snapshot } from "./types";
+
+it.each([
+  [
+    "ssh://dev@example.invalid:2222/team/repo",
+    "ssh://dev@example.invalid:2222/team/repo",
+  ],
+  ["dev@example.invalid:team/repo", "ssh://dev@example.invalid/~/team/repo"],
+  ["dev@example.invalid:/repos/team", "ssh://dev@example.invalid/repos/team"],
+  ["dev@example.invalid:~team/repo", "ssh://dev@example.invalid/~team/repo"],
+])("opens the SSH repository %s in VS Code", (origin, expected) => {
+  expect(new URL(vscodeCloneLink(origin)).searchParams.get("url")).toBe(
+    expected,
+  );
+});
 
 it("opens the selected node source or the README, including component and linked nodes", () => {
   const snapshot = {

@@ -116,6 +116,10 @@ it.each([["fr", fr]] as const)(
 );
 
 it("preserves unrelated API errors when launching a run", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => json({ url: null, state: "disconnected" })),
+  );
   const error = new ApiError("Resolve the project conflict", 409, {
     id: "conflict",
   });

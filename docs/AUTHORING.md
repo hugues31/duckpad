@@ -14,6 +14,13 @@ Python files get the [completion, hovers and checks](SQL.md#completion-hovers-an
 of the docked editor, and in `flow.json` a `"$var": "` reference suggests the
 project variables.
 
+To edit locally, choose **Open in VS Code** beside **Download project ZIP**
+and select a folder for the clone. If the project has no remote yet, a project
+administrator can connect one through **Git synchronization** in the Code tab.
+In VS Code, check out the mapped remote branch, commit your edits and push.
+In Duckpad, open **Git synchronization → Pull** on the corresponding worktree
+to review and apply those edits. See the [Git guide](GIT.md#clone-the-project-in-vs-code).
+
 **Download project ZIP** exports the saved declarative files below. Save or
 discard pending edits first. Readers can download; editing requires Editor access.
 The archive excludes Git history, source data, results, virtual environments and

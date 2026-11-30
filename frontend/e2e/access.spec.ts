@@ -53,6 +53,16 @@ test("manage instance accounts, project users and live reader access", async ({
   await expect(
     page.getByRole("row").filter({ hasText: username }),
   ).toBeVisible();
+  const remotePath = `/api/worktrees/${worktree.id}/git/remote`;
+  const { config_revision } = await (await page.request.get(remotePath)).json();
+  const configured = await page.request.put(remotePath, {
+    data: {
+      url: "https://example.invalid/e2e/shared.git",
+      remote_branch: "main",
+      config_revision,
+    },
+  });
+  expect(configured.ok()).toBeTruthy();
   const readerContext = await browser.newContext();
   const readerPage = await readerContext.newPage();
   await login(readerPage, username, "reader-browser-password");
@@ -116,6 +126,12 @@ test("manage instance accounts, project users and live reader access", async ({
   await expect(
     files.getByRole("button", { name: "Download project ZIP", exact: true }),
   ).toBeEnabled();
+  await expect(
+    files.getByRole("link", { name: "Open in VS Code" }),
+  ).toHaveAttribute(
+    "href",
+    "vscode://vscode.git/clone?url=https%3A%2F%2Fexample.invalid%2Fe2e%2Fshared.git",
+  );
   await readerPage.getByRole("link", { name: "Flow", exact: true }).click();
   await page
     .getByLabel(`Project role · ${username}`, { exact: true })

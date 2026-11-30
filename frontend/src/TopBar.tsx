@@ -39,7 +39,7 @@ export default function TopBar({
   const { area, tab, projectId, section } = usePageRoute();
   const { workspace, environment, preferences, openModal, openWorktree } =
     useShell();
-  const { id: worktree, snapshot, canEdit, gitVersion } = useWorktree();
+  const { id: worktree, snapshot, canEdit, gitRemote } = useWorktree();
   const instanceAdmin = workspace?.user.role === "admin";
   const projectArea =
     area === "pipelines" || area === "projectSettings" || area === "jobs";
@@ -173,9 +173,7 @@ export default function TopBar({
             </div>
             {!snapshot.worktree.read_only && (
               <GitSyncButton
-                worktree={worktree}
-                commit={snapshot.commit}
-                version={gitVersion}
+                remote={gitRemote}
                 onClick={() =>
                   openModal({ kind: "git", worktree, mode: "sync" })
                 }

@@ -19,6 +19,52 @@ async function openCode(page: Page) {
   };
 }
 
+test("Code links to Git setup or the current HTTPS or SSH origin in VS Code", async ({
+  page,
+}) => {
+  await openCode(page);
+  const code = page.getByRole("region", { name: "Code", exact: true });
+  const clone = code.getByRole("link", { name: "Open in VS Code" });
+  const setup = code.getByRole("button", { name: "Git synchronization" });
+  await expect(setup).toBeVisible();
+  await expect(clone).toHaveCount(0);
+  await setup.click();
+  const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
+  for (const [url, encoded] of [
+    [
+      "https://example.invalid/e2e/code.git",
+      "https%3A%2F%2Fexample.invalid%2Fe2e%2Fcode.git",
+    ],
+    [
+      "git@example.invalid:e2e/code.git",
+      "git%40example.invalid%3Ae2e%2Fcode.git",
+    ],
+  ]) {
+    await dialog.getByLabel("Repository URL").fill(url);
+    await dialog.getByLabel("Remote branch", { exact: true }).fill("main");
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith("/git/remote") && r.request().method() === "PUT",
+    );
+    await dialog.getByRole("button", { name: "Save configuration" }).click();
+    expect((await saved).ok()).toBeTruthy();
+    await page.keyboard.press("Escape");
+    await expect(clone).toBeVisible();
+    await expect(clone).toHaveAttribute(
+      "href",
+      `vscode://vscode.git/clone?url=${encoded}`,
+    );
+    await expect(setup).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Git synchronization", exact: true })
+      .click();
+    await dialog.getByText("Origin configuration", { exact: true }).click();
+  }
+  await dialog.getByRole("button", { name: "Disconnect origin" }).click();
+  await page.keyboard.press("Escape");
+  await expect(setup).toBeVisible();
+  await expect(clone).toHaveCount(0);
+});
+
 test("file filtering reveals nested matches and keeps the current draft", async ({
   page,
 }) => {
