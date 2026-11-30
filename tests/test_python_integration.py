@@ -40,7 +40,7 @@ def test_python_component_import_execution_and_dependency_error(services):
     run = wait_run(store, engine.launch(destination["id"], "dev"), timeout=40)
     assert run["status"] == "success", run["nodes"]
     grouped["pyproject"] = grouped["pyproject"].replace(
-        '"pytz>=2024.1"', '"pytz>=2024.1", "humanize==4.13.0"'
+        '"tzdata>=2025.2"', '"tzdata>=2025.2", "humanize==4.13.0"'
     )
     with pytest.raises(Problem, match=r"requires project dependencies.*humanize"):
         import_definition(target["bundle"], grouped, "components", component, {})
@@ -112,7 +112,7 @@ class Version(dp.Node):
     snapshot = projects.snapshot(tree["id"])
     files = dict(snapshot["files"])
     files["pyproject.toml"] = files["pyproject.toml"].replace(
-        '"pytz>=2024.1"', '"pytz>=2024.1", "humanize==4.13.0"'
+        '"tzdata>=2025.2"', '"tzdata>=2025.2", "humanize==4.13.0"'
     )
     snapshot = projects.write(tree["id"], snapshot["revision"], files)
     if existing_worker:
@@ -183,7 +183,7 @@ def test_offline_missing_dependency_has_actionable_error(services, tmp_path, mon
     tree = projects.create("Offline Python")
     files = projects.snapshot(tree["id"])["files"]
     files["pyproject.toml"] = files["pyproject.toml"].replace(
-        '"pytz>=2024.1"', '"pytz>=2024.1", "humanize==4.13.0"'
+        '"tzdata>=2025.2"', '"tzdata>=2025.2", "humanize==4.13.0"'
     )
     monkeypatch.setenv("UV_OFFLINE", "1")
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "empty-cache"))
@@ -227,7 +227,7 @@ def test_component_import_compares_dependency_names(required, available):
     code = "import duckpad as dp\n\nclass T(dp.Node):\n    def run(self) -> dp.Relation:\n        return self.db.sql('SELECT 1')\n"
 
     def bundle(dependency):
-        manifest = default_pyproject("p").replace('"pytz>=2024.1"]', f'"pytz>=2024.1", {dependency}]')
+        manifest = default_pyproject("p").replace('"tzdata>=2025.2"]', f'"tzdata>=2025.2", {dependency}]')
         return {
             "flow": {"nodes": [], "edges": []},
             "templates": {"t.py": code},

@@ -230,6 +230,19 @@ After a failed attempt, the sign-in page shows these steps too:
 
 ## Upgrades and backups
 
+Duckpad runs DuckDB on the server. When upgrading to DuckDB 2.0.1:
+
+- Import offline extensions built for the new version and the platform shown in
+  **Instance settings → Extensions**.
+- For projects with Python nodes, update the DuckDB pin and runtime wheel path
+  in `pyproject.toml` on an editable branch, then save to regenerate `uv.lock`.
+  A new project on the upgraded server provides the matching values.
+- If a connector defines a host- or bucket-scoped secret, use the full host
+  (including any explicit port) or bucket name. For custom `UPDATE ... FROM`
+  and `MERGE` statements, ensure each target row matches at most one source row
+  when the result must be deterministic. See the
+  [DuckDB 2.0.1 release notes](https://duckdb.org/2026/11/20/announcing-duckdb-201).
+
 Stop Duckpad, then create a private archive:
 
 ```sh

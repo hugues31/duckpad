@@ -58,7 +58,7 @@ def default_pyproject(name):
     return (
         f'[project]\nname = "duckpad-project-{slug}"\n'
         f'version = "0.1.0"\nreadme = "README.md"\nrequires-python = "=={sys.version_info.major}.{sys.version_info.minor}.*"\n'
-        f'dependencies = ["duckdb=={duckdb.__version__}", "pytz>=2024.1"]\n'
+        f'dependencies = ["duckdb=={duckdb.__version__}", "tzdata>=2025.2"]\n'
         "\n[tool.uv]\npackage = false\n" + manifest_settings()
     )
 
