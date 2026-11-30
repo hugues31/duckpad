@@ -154,3 +154,19 @@ relation filter → SQL aggregate and reports elapsed time and API/worker RSS,
 excluding environment installation. Its reference budget, 30 seconds and 512 MiB
 of incremental RSS for this narrow three-column fixture, is a regression check,
 not a limit or promise for arbitrary Python.
+
+## Set-operation lineage
+
+`uv run python scripts/benchmark_set_lineage.py` runs a five-node pipeline with
+eight DuckDB threads at 100,000, 1,000,000 and 10,000,000 total input rows. Two
+equally sized ranges overlap on half their rows; three consumers compute
+UNION BY NAME, INTERSECT ALL and EXCEPT ALL. It prints, per run, the pipeline
+time, the retained DuckDB memory and the witness bytes, then the time to explain
+one cell per consumer. Use `--rows` and `--repeats` for a shorter run, and
+`PYTHONPATH` to compare another revision.
+
+Set-operation lineage stores no witness: the materialized query is the native
+one, so run time and memory do not depend on it. Twelve alternated runs per size
+against the previous revision confirmed this within measurement noise
+(316 MiB retained at 10M on both). The slowest cell explanation measured was
+0.034 s at 100,000 rows, 0.063 s at 1,000,000 and 0.183 s at 10,000,000.

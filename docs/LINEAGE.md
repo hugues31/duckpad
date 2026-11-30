@@ -180,34 +180,8 @@ the selected spelling. Origin reports that limit on the affected text cell.
 Other SQL families still await three-dimensional measurement. The guided
 transformation count above measures a separate set of cases.
 
-#### Binary set-operation performance
-
-`scripts/benchmark_set_lineage.py` runs a five-node pipeline with eight DuckDB
-threads. Two equally sized ranges overlap on half their rows. The three consumers
-compute UNION BY NAME, INTERSECT ALL and EXCEPT ALL. Each input tuple is unique
-within its own branch. The benchmark times each full pipeline run and explains
-one stored cell per consumer after the last run.
-
-The comparison alternated `main` (48679d23) and this change in ABBA order twice
-with project metadata on a memory-backed filesystem. Each revision has twelve
-timed recomputations per size after excluding the first run in each block.
-Memory is the median retained DuckDB allocation before opening lineage.
-The last column is the slowest of the twelve measured cell explanations on
-this change.
-
-| Total input rows | Main median run (s) | Changed median run (s) | Main / changed memory (MiB) | Max cell trace (s) |
-| ---: | ---: | ---: | ---: | ---: |
-| 100,000 | 0.277 | 0.261 | 4.62 / 4.62 | 0.034 |
-| 1,000,000 | 0.473 | 0.464 | 32.62 / 32.40 | 0.063 |
-| 10,000,000 | 2.130 | 2.218 | 316.40 / 315.79 | 0.183 |
-
-All eight matrix cases store zero additional witness columns (0 bytes per row)
-and execute the native set query. At 10M the observed pipeline median increased
-by 4.1%, with ranges of 1.903–2.789 s on main and 1.899–2.644 s on the change.
-A separate shared-disk A/B with traces between recomputations gave 10M medians
-of 4.85 and 5.38 s respectively. Strict wall-time non-regression at 10M remains
-unconfirmed. The largest volumes and cell times here apply to the three
-benchmarked consumers.
+These eight forms run their native SQL unchanged and store no witness column.
+[Set-operation lineage benchmark](BENCHMARKS.md#set-operation-lineage)
 
 ### Upstream value origin
 

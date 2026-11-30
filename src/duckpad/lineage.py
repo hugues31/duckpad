@@ -357,7 +357,7 @@ class Lineage:
             if isinstance(error, Problem):
                 raise
             logging.getLogger(__name__).debug("Cell lineage replay failed", exc_info=True)
-            warning = "Exact cell lineage is unavailable for this SQL step. Its inputs could not be resolved from the stored result."
+            warning = "Exact cell lineage is not yet supported for this SQL step."
             if rows_dataset is not None:
                 raise Problem(warning, 422) from error
             return incomplete(response, warning)
