@@ -231,6 +231,18 @@ and clean up integrated work; they fetch and publish with their own SSH key.
 Configuring/disconnecting origin or changing its mapping requires project
 administrator access.
 
+### Clone the project in VS Code
+
+With origin configured, open **Code → Open in VS Code**, allow the browser to
+launch VS Code, and choose a local folder for the clone. Readers can use the
+link too. Git on your computer authenticates with your own Git-host credentials.
+
+Check out the remote branch mapped to the Duckpad worktree you want to update.
+Edit the project files in VS Code, commit and push to that branch. Back in the
+same worktree, choose **Git synchronization → Pull**, review the incoming
+changes and apply them. If origin is empty, publish the Duckpad branch with
+**Push** before cloning.
+
 ## Network credentials
 
 Network Git never uses the credentials of the server account. Fetch, `ls-remote`

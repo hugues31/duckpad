@@ -107,6 +107,8 @@
   "editPythonTemplate": "Edit shared Python template",
   "flow": "Flow",
   "code": "Code",
+  "openInVsCode": "Open in VS Code",
+  "vsCodeRemoteHint": "To use VS Code, a project administrator must connect a Git repository.",
   "downloadProject": "Download project ZIP",
   "downloadProjectHint": "Download the saved project files from this branch.",
   "saveBeforeDownload": "Save your changes before downloading the project.",

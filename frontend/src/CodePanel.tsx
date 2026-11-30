@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Download, Loader2, Plus, Save } from "lucide-react";
+import { Download, ExternalLink, Loader2, Plus, Save } from "lucide-react";
 import { downloadProject } from "./api";
 import { codeVariables, nodeCodeContext, savedProblems } from "./codeContext";
 import type { CodeContext } from "./codeEditing";
@@ -9,8 +9,13 @@ import { useT } from "./i18n";
 import ProjectFileTree from "./ProjectFileTree";
 import ProjectFileIcon from "./ProjectFileIcon";
 import { CODE_FILE_PARAM } from "./navigation";
-import { initialProjectFile, projectFileLanguage } from "./projectFiles";
+import {
+  initialProjectFile,
+  projectFileLanguage,
+  vscodeCloneLink,
+} from "./projectFiles";
 import { useInputColumns } from "./useInputColumns";
+import { useShell } from "./shell";
 import { useRevisionDraft } from "./useRevisionDraft";
 import type { Snapshot } from "./types";
 import { useWorktree } from "./worktree";
@@ -38,7 +43,8 @@ export default function CodePanel({
   onSave: (files: Files, base: Snapshot) => Promise<Snapshot>;
 }) {
   const t = useT();
-  const { setAssistantFile, statuses, environment } = useWorktree();
+  const { setAssistantFile, statuses, environment, gitRemote } = useWorktree();
+  const { openModal } = useShell();
   // The panel stays mounted across the worktree's tabs.
   const {
     draft: files,
@@ -163,6 +169,23 @@ export default function CodePanel({
           <p className="muted">
             {dirty ? t("saveBeforeDownload") : t("fileHint")}
           </p>
+          {gitRemote.data?.url === null && (
+            <p className="muted">
+              {t("vsCodeRemoteHint")}{" "}
+              <button
+                className="text-button"
+                onClick={() =>
+                  openModal({
+                    kind: "git",
+                    worktree: snapshot.worktree.id,
+                    mode: "sync",
+                  })
+                }
+              >
+                {t("gitSynchronization")}
+              </button>
+            </p>
+          )}
         </div>
         <div className="row gap">
           {dirty && (
@@ -219,6 +242,16 @@ export default function CodePanel({
             )}
             {t("downloadProject")}
           </button>
+          {gitRemote.data?.url && (
+            <a
+              className="button secondary small"
+              href={vscodeCloneLink(gitRemote.data.url)}
+              title={gitRemote.data.url}
+            >
+              <ExternalLink size={14} aria-hidden="true" />
+              {t("openInVsCode")}
+            </a>
+          )}
         </div>
       </header>
       {error && (

@@ -1,27 +1,15 @@
 import { AlertTriangle, GitCompareArrows } from "lucide-react";
 import { useT } from "./i18n";
-import type { RemoteStatus } from "./gitTypes";
-import { useApiResource } from "./useApiResource";
+import type { Worktree } from "./worktree";
 
 export default function GitSyncButton({
-  worktree,
-  commit,
-  version,
+  remote: { data: state, error, reload },
   onClick,
 }: {
-  worktree: string;
-  commit: string;
-  version: number;
+  remote: Worktree["gitRemote"];
   onClick: () => void;
 }) {
   const t = useT();
-  const {
-    data: state,
-    error,
-    reload,
-  } = useApiResource<RemoteStatus>(`/worktrees/${worktree}/git/remote`, {
-    refresh: `${commit}:${version}`,
-  });
   const status = state
     ? t(`sync_${state.state}`)
     : error

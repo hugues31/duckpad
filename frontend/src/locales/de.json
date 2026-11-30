@@ -107,6 +107,8 @@
   "editPythonTemplate": "Gemeinsame Python-Vorlage bearbeiten",
   "flow": "Flow",
   "code": "Code",
+  "openInVsCode": "In VS Code öffnen",
+  "vsCodeRemoteHint": "Um VS Code zu verwenden, muss ein Projektadministrator ein Git-Repository verbinden.",
   "downloadProject": "Projekt-ZIP herunterladen",
   "downloadProjectHint": "Die gespeicherten Projektdateien dieses Branches herunterladen.",
   "saveBeforeDownload": "Speichern Sie Ihre Änderungen, bevor Sie das Projekt herunterladen.",

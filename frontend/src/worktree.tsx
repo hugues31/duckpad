@@ -18,6 +18,7 @@ import {
   withQuery,
 } from "./api";
 import { outputSource } from "./graph";
+import type { RemoteStatus } from "./gitTypes";
 import { useT } from "./i18n";
 import { worktreeUrl } from "./navigation";
 import type {
@@ -68,8 +69,8 @@ export interface Worktree {
   /** A run launched here that failed as a whole, with no node result to show its error. */
   runFailure: Run | null;
   dismissRunFailure(): void;
-  /** Changes after Git operations, so Git indicators reload. */
-  gitVersion: number;
+  /** The configured origin and sync status shared by the toolbar and Code tab. */
+  gitRemote: { data: RemoteStatus | null; error: string; reload: () => void };
   /** Reload the snapshot after a change; a failed read is left to polling. */
   refresh: () => Promise<void>;
   /** Wait for saves already started by the canvas or an editor. */
@@ -178,7 +179,6 @@ export function WorktreeProvider({
   const reverts = useRef<Promise<unknown>>(Promise.resolve());
   const [starting, setStarting] = useState(false);
   const launching = useRef(false);
-  const [gitVersion, setGitVersion] = useState(0);
   const {
     snapshot,
     statuses,
@@ -193,6 +193,16 @@ export function WorktreeProvider({
       return refreshWorkspace();
     },
   });
+  const {
+    data: remote,
+    error: remoteError,
+    reload: reloadRemote,
+  } = useApiResource<RemoteStatus>(
+    snapshot && !snapshot.worktree.read_only
+      ? `/worktrees/${id}/git/remote`
+      : null,
+    { refresh: snapshot?.commit },
+  );
   const {
     runFailure,
     trackRun,
@@ -279,10 +289,10 @@ export function WorktreeProvider({
   );
   // Stable, because the Git dialog reloads its repository when it changes.
   const gitChanged = useCallback(async () => {
-    setGitVersion((version) => version + 1);
+    reloadRemote();
     await refreshWorkspace();
     await refresh();
-  }, [refreshWorkspace, refresh]);
+  }, [refreshWorkspace, refresh, reloadRemote]);
 
   const value = useMemo<Worktree>(() => {
     async function write<T extends Snapshot>(
@@ -496,7 +506,7 @@ export function WorktreeProvider({
       canEdit,
       saving: saves > 0,
       starting,
-      gitVersion,
+      gitRemote: { data: remote, error: remoteError, reload: reloadRemote },
       refresh: () => refresh(),
       flush,
       settle,
@@ -580,7 +590,9 @@ export function WorktreeProvider({
     runFailure,
     trackRun,
     saves,
-    gitVersion,
+    remote,
+    remoteError,
+    reloadRemote,
     gitChanged,
     partition,
   ]);

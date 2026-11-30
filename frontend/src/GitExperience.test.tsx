@@ -5,7 +5,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -178,30 +177,31 @@ it("returns to the flow when a refreshed report no longer has the chosen compone
   expect(screen.getByTestId("graph").textContent).toBe("2");
 });
 
-it("hides disconnected synchronization and displays a single incoming/outgoing status when connected", async () => {
-  const fetch = vi
-    .fn()
-    .mockResolvedValue(json({ url: null, state: "disconnected" }));
-  vi.stubGlobal("fetch", fetch);
-  const view = render(
-    <GitSyncButton worktree="main" commit="a" version={0} onClick={() => {}} />,
-  );
-  await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+it("hides disconnected synchronization and displays a single incoming/outgoing status when connected", () => {
+  const remote = {
+    data: { url: null, state: "disconnected" } as RemoteStatus,
+    error: "",
+    reload: vi.fn(),
+  };
+  const view = render(<GitSyncButton remote={remote} onClick={() => {}} />);
   expect(screen.queryByRole("button")).toBeNull();
-  fetch.mockResolvedValue(
-    json({
-      url: "https://example.invalid/repo.git",
-      state: "diverged",
-      ahead: 1,
-      behind: 2,
-    }),
-  );
   view.rerender(
-    <GitSyncButton worktree="main" commit="b" version={1} onClick={() => {}} />,
+    <GitSyncButton
+      remote={{
+        ...remote,
+        data: {
+          ...remote.data,
+          url: "https://example.invalid/repo.git",
+          state: "diverged",
+          ahead: 1,
+          behind: 2,
+        },
+      }}
+      onClick={() => {}}
+    />,
   );
   expect(
-    (await screen.findByRole("button", { name: "Git synchronization" }))
-      .textContent,
+    screen.getByRole("button", { name: "Git synchronization" }).textContent,
   ).toContain("↓2 ↑1");
 });
 
