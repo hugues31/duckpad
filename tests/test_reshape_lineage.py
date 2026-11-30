@@ -205,3 +205,30 @@ def test_regex_uses_native_column_spelling(services):
     assert rows == [(2, "MeasureA", 1)]
     assert column_refs(engine, worktree, "measure")[0] == {"MeasureA"}
     assert source_cells(engine, worktree, context, output, 0, "measure") == {(0, "MeasureA")}
+
+
+def test_operator_category_in_list_is_not_mapped_to_its_labels(services):
+    source = "SELECT * FROM (VALUES (1,1,10),(1,2,20),(2,10,30)) t(g,k,v)"
+    # DuckDB reads the IN list as part of a boolean category named false/true.
+    worktree, engine, _, _, output, rows = run_query(
+        services, "PIVOT {{ sales }} ON k - 5 IN (-4, 5) USING sum(v) GROUP BY g", source
+    )
+    assert [c["name"] for c in output.columns] == ["g", "false", "true"]
+    result = Lineage(engine).explain(worktree, "dev", output.id, 0, "false")
+    assert not result["complete"] and "parentheses" in result["warnings"][0]
+    worktree, engine, context, _, output, rows = run_query(
+        services, "PIVOT {{ sales }} ON (k - 5) IN (-4, 5) USING sum(v) GROUP BY g", source
+    )
+    row = next(i for i, r in enumerate(rows) if r[0] == 1)
+    assert source_cells(engine, worktree, context, output, row, "-4") == {(0, "v")}
+
+
+def test_dynamic_operator_category_is_frozen_as_one_term(services):
+    worktree, engine, context, _, output, _ = run_query(
+        services,
+        "PIVOT {{ sales }} ON k % 2 USING sum(v) GROUP BY g",
+        "SELECT * FROM (VALUES (1,1,10),(1,2,20),(1,3,5)) t(g,k,v)",
+    )
+    assert [c["name"] for c in output.columns] == ["g", "0", "1"]
+    assert output.pivot_labels == ["0", "1"]
+    assert source_cells(engine, worktree, context, output, 0, "1") == {(0, "v"), (2, "v")}

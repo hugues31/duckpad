@@ -14,6 +14,7 @@ from sqlglot.optimizer.qualify import qualify
 
 from .reshape import dedup_window, identifier_key, reshape_input, set_inputs
 from .reshape_columns import (
+    CATEGORY_TERMS,
     UnpivotColumns,
     UnsupportedReshape,
     columns_in,
@@ -313,7 +314,10 @@ def reshape_plan(cursor, tree, spec, data, plan, bindings):
                 return plan | {"pivot_labels": []}
             buckets = [exp.Literal.string(row[0]) for row in labels]
             fixed = tree.copy()
-            fixed.set("expressions", [exp.In(this=spec.category.copy(), expressions=buckets)])
+            term = spec.category.copy()
+            if not isinstance(term, CATEGORY_TERMS):
+                term = exp.paren(term)
+            fixed.set("expressions", [exp.In(this=term, expressions=buckets)])
             query = sql(fixed)
             if not _binds_columns(cursor, query, bindings, columns, len(columns)):
                 return plan

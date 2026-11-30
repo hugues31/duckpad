@@ -15,6 +15,11 @@ class UnsupportedReshape(ValueError):
     """The input cells or the generated column layout cannot be identified exactly."""
 
 
+# DuckDB binds `ON <term> IN (...)` as a category and its labels only for these
+# terms. `ON k - 5 IN (...)` is a single true/false category.
+CATEGORY_TERMS = (exp.Column, exp.Func, exp.Paren)
+
+
 def unalias(expression):
     return expression.this if isinstance(expression, (exp.Alias, exp.PivotAlias)) else expression
 
@@ -149,6 +154,11 @@ def layout(operation, columns):
         raise UnsupportedReshape("This PIVOT combines several category axes.")
     field = fields[0]
     category, buckets = (field.this, field.expressions) if isinstance(field, exp.In) else (field, [])
+    if simple and buckets and not isinstance(category, CATEGORY_TERMS):
+        raise UnsupportedReshape(
+            "DuckDB reads this PIVOT ON expression and its IN list as one true/false category. "
+            "Put the category expression in parentheses to trace it."
+        )
     if any(not isinstance(unalias(v), (exp.Literal, exp.Null, exp.Boolean, exp.Neg)) for v in buckets):
         raise UnsupportedReshape("The PIVOT categories have no captured labels.")
     measures = (

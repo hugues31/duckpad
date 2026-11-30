@@ -204,8 +204,8 @@ script warms the pipeline once, times its next run and opens a cell halfway
 through each output for each of the three calculations.
 
 Three alternating pairs per size used DuckDB 2.0.1 and separate fresh projects.
-The same script and dependencies ran against main at `f081177d` and the reshape
-implementation, selecting each revision's `src` with `PYTHONPATH`. Times and
+The same script and dependencies ran against the revision before reshape capture
+and the current one, selecting each revision's `src` with `PYTHONPATH`. Times and
 retained allocations are medians. Cell latency is the slowest of the nine
 explanations at each size. The baseline reported incomplete coverage for all three.
 
@@ -215,8 +215,10 @@ explanations at each size. The baseline reported incomplete coverage for all thr
 | 1,000,000 | 1.084 | 1.048 | 62.89 / 71.68 | 8,500,000 | 0.052 |
 | 10,000,000 | 1.779 | 2.122 | 624.05 / 713.40 | 85,000,000 | 0.088 |
 
-At 10M the median run took 0.342 s longer with capture. The unpivoted rows
-carry 80 MB of input identities and the FIRST results carry 5 MB. SUM uses no
-row witness. The identities occupy four bytes when the largest physical input
-row ID fits a signed 32-bit integer, and eight bytes otherwise. DuckDB's
-measured retained allocation includes validity masks and allocation overhead.
+At 10M the median run took 0.342 s longer with capture, but the three pairs
+differed by −0.02, +0.37 and +0.76 s: most of that gap is run-to-run noise.
+The unpivoted rows carry 80 MB of input identities and the FIRST results carry
+5 MB. SUM uses no row witness. The identities occupy four bytes when the
+largest physical input row ID fits a signed 32-bit integer, and eight bytes
+otherwise. DuckDB's measured retained allocation includes validity masks and
+allocation overhead.

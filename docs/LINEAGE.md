@@ -246,6 +246,8 @@ These constructs remain executable when they satisfy the template contract, but 
 
 - Older ALL results can lack an append boundary or occurrence witnesses. If several equal inputs could have supplied a surviving occurrence, Origin and Impact report `complete: false`. Distinct operations that collapse different spellings under a collation can also lack evidence for the selected spelling. A new execution captures pairings for supported ALL shapes.
 - Recursive CTEs, grouping sets, `ROLLUP`, `CUBE` and `QUALIFY` outside the guided ordered `ROW_NUMBER() = 1` form.
+- `PIVOT … ON k - 5 IN (…)`: DuckDB reads an unparenthesized operator expression
+  and its IN list as one true/false category. Write `ON (k - 5) IN (…)` to trace it.
 - Multiple PIVOT category axes, aggregates outside SUM/AVG/MIN/MAX/COUNT/FIRST,
   multiple UNPIVOT value fields, duplicate emitted labels, and column selectors
   without an exact expansion. Older FIRST and UNPIVOT generations can lack the
