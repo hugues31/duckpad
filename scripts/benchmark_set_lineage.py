@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from duckpad.services import Services
+from duckpad.util import qi
 
 OPERATORS = {"united": "UNION BY NAME", "common": "INTERSECT ALL", "remaining": "EXCEPT ALL"}
 
@@ -67,11 +68,12 @@ def benchmark(instance, rows, repeats, composed=False):
         # between runs would warm different pages on the two revisions.
         origins, paths = {}, {}
         memory = context.db.execute("SELECT sum(memory_usage_bytes) FROM duckdb_memory()").fetchone()[0]
-        witness_bytes = sum(
-            8 * d.count * len(d.witnesses)
-            for d in context.datasets.values()
-            if not d.relation.endswith("_projection")
-        )
+        widths = {"INTEGER": 4, "BIGINT": 8}
+        witness_bytes = 0
+        for d in context.datasets.values():
+            if d.witnesses and not d.relation.endswith("_projection"):
+                types = dict(row[:2] for row in context.db.execute(f"DESCRIBE {qi(d.relation)}").fetchall())
+                witness_bytes += d.count * sum(widths[types[w["column"]]] for w in d.witnesses.values())
         for node, operator in OPERATORS.items():
             output = context.outputs[node]["result"]
             expected = 3 * rows // 4 if node == "united" else rows // 4
