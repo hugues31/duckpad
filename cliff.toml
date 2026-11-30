@@ -3,6 +3,7 @@ header = ""
 body = """
 {% set repository = get_env(name="RELEASE_REPOSITORY", default="hugues31/duckpad") %}
 {% set url = "https://github.com/" ~ repository %}
+{% set package_version = version | trim_start_matches(pat="v") %}
 ## Duckpad {{ version }}
 
 {% if version is matching("(a|b|rc)[0-9]+$") %}
@@ -10,7 +11,11 @@ body = """
 
 {% endif %}
 ```sh
-pip install duckpad=={{ version | trim_start_matches(pat="v") }}
+pip install duckpad=={{ package_version }}
+```
+
+```sh
+docker pull ghcr.io/{{ repository | lower }}:{{ package_version }}
 ```
 
 {% for group, changes in commits | group_by(attribute="group") %}

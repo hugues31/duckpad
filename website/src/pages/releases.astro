@@ -215,8 +215,13 @@ const chips = (groups: ReleaseGroup[]) =>
               </p>
             )}
             <footer class="release-foot">
-              {release.notes
-                .install && <pre class="release-install"><code>{release.notes.install}</code></pre>}
+              {release.notes.install && (
+                <div class="release-commands">
+                  <pre class="release-install"><code>{release.notes.install}</code></pre>
+                  {release.notes
+                    .dockerPull && <pre class="release-install"><code>{release.notes.dockerPull}</code></pre>}
+                </div>
+              )}
               <div class="release-links">
                 {release.notes.compare && (
                   <a href={release.notes.compare.href}>
@@ -641,6 +646,12 @@ const chips = (groups: ReleaseGroup[]) =>
     margin-top: 26px;
     padding-top: 20px;
     border-top: 1px solid var(--line);
+  }
+  .release-commands {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    min-width: 0;
   }
   .release-install {
     margin: 0;

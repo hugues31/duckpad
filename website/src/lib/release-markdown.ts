@@ -18,6 +18,7 @@ export interface ReleaseNotes {
   groups: ReleaseGroup[];
   /** The `pip install` command the notes start with. */
   install?: string;
+  dockerPull?: string;
   /** The "Full changelog" comparison link. */
   compare?: { href: string; label: string };
 }
@@ -113,7 +114,7 @@ function decorateItem(item: Element) {
   });
 }
 
-function structure(notes: ReleaseNotes) {
+function structure(notes: ReleaseNotes, dockerPull: string) {
   return () => (tree: Root) => {
     const children: RootContent[] = [];
     let group: { container: Element; summary: ReleaseGroup } | undefined;
@@ -125,6 +126,10 @@ function structure(notes: ReleaseNotes) {
       const text = textOf(node).trim();
       if (isElement(node, "pre") && /^pip install \S+$/.test(text)) {
         notes.install = text;
+        continue;
+      }
+      if (isElement(node, "pre") && notes.install && text === dockerPull) {
+        notes.dockerPull = text;
         continue;
       }
       if (isElement(node, "p") && text.startsWith("Full changelog:")) {
@@ -207,6 +212,8 @@ export async function renderReleaseNotes(
   prefix: string,
 ): Promise<ReleaseNotes> {
   const notes: ReleaseNotes = { html: "", groups: [] };
+  const version = release.tag.replace(/^v/, "");
+  const dockerPull = `docker pull ghcr.io/hugues31/duckpad:${version}`;
   const renderer = await createMarkdownProcessor({
     syntaxHighlight: false,
     // Keep command-line options such as --home as GitHub shows them.
@@ -241,12 +248,18 @@ export async function renderReleaseNotes(
         }
         visit(tree);
       },
-      structure(notes),
+      structure(notes, dockerPull),
     ],
   });
   const lines = release.body.split("\n");
   if ([`# ${release.name}`, `## ${release.name}`].includes(lines[0]))
     lines.shift();
   notes.html = (await renderer.render(lines.join("\n"))).code;
+  // The first GHCR image shipped before the notes included its pull command.
+  if (
+    release.tag === "v0.27.0" &&
+    notes.install === `pip install duckpad==${version}`
+  )
+    notes.dockerPull = dockerPull;
   return notes;
 }
