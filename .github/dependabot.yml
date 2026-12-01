@@ -5,13 +5,17 @@ updates:
     directories: ["/", "/.github/actions/*"]
     schedule:
       interval: monthly
+  # Minor and patch updates arrive grouped. Other major updates get their own
+  # pull requests, so one major that needs code changes or waits for its peers
+  # does not block the rest of the group.
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: monthly
-  # Minor and patch updates arrive grouped. Other major updates get their own
-  # pull requests, so one major that needs code changes or waits for its peers
-  # does not block the rest of the group.
+    groups:
+      python:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: npm
     directory: /frontend
     schedule:
@@ -23,6 +27,10 @@ updates:
       frontend:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # 0.x minors break: 0.56 reorganised the ESM entry points the editor imports.
+      - dependency-name: monaco-editor
+        update-types: ["version-update:semver-minor"]
   - package-ecosystem: npm
     directory: /website
     schedule:
@@ -31,6 +39,13 @@ updates:
       # Node.js type definitions follow the Node.js major the website requires.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # @astrojs/check does not accept TypeScript 7 yet.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Astro 7.4.13 requires @astrojs/compiler-rs 0.5.3, which crashes (SIGILL)
+      # on the deployment server's CPU without AVX2.
+      - dependency-name: astro
+        versions: [">= 7.4.13"]
     groups:
       website:
         patterns: ["*"]
