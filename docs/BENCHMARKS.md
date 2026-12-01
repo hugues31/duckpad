@@ -384,7 +384,8 @@ request took 0.199 s.
 ## Nested SQL lineage
 
 Run `uv run python scripts/benchmark_subquery_lineage.py --case cte --rows 10000000`
-or choose `--case scalar`. Both pipelines keep one row in five. The CTE and
+or choose `--case scalar`, `join` or `window`. The first two pipelines keep one
+row in five. The CTE and
 derived table project duplicate values from 37 buckets. The correlated scalar
 sums the values in each of 100,003 lookup buckets. Origin opens one cell and
 follows the first contributing occurrence through every stage to its source.
@@ -410,3 +411,21 @@ Other work shared the host during the measurements. The CTE stores one four-byte
 identity per output row and the scalar join stores two. Intermediate projection
 views reuse the input identity. DuckDB memory also includes public columns,
 group results and allocation overhead.
+
+A stage that joins or computes a window is stored as a table, because a view
+would compute it again when traced. The `join` CTE joins the input to itself
+before a GROUP BY into 37 rows. The `window` CTE numbers the rows of each of 37
+buckets before a top-three filter. Node CPU sums the user and system time of
+the nested node, DuckDB threads included, and averages the two processes of
+each revision. The other columns follow the conventions above.
+
+| Input rows | Query | Node CPU, main / change (s) | Origin, main / change (s) | Impact (s) | DuckDB memory, main / change (MiB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 10,000,000 | Join | 2.77 / 3.55 | 2.409 / 0.136 | 0.214 | 183.52 / 448.68 |
+| 10,000,000 | Window | 0.26 / 3.41 | 1.243 / 0.047 | 0.037 | 132.52 / 401.39 |
+
+Main traced Origin by recomputing the CTE and returned incomplete Impact. The
+stage retains every joined or numbered row, about 265 MiB here, while the node
+outputs 37 or 111 rows. Once the window is stored apart from its filter, DuckDB
+cannot keep only the first rows of each partition, and the node uses 13 times
+more CPU.
