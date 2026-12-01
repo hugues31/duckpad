@@ -430,3 +430,31 @@ join stage retains every joined row, about 265 MiB here, while the node outputs
 stage, so DuckDB keeps its top-N plan and the stage retains only the 111 output
 rows. Stored before the filter, the same stage retained 10M rows and used 13
 times more CPU.
+
+## Filtering join lineage
+
+Run `uv run python scripts/benchmark_subquery_lineage.py --case semi --rows 10000000`
+or choose `--case anti`. The two sides read the same source. Each even ID matches
+once and each odd ID has no match. Both projections return half the input rows.
+The projected value repeats across IDs, so matching on that value alone would
+leave its origin ambiguous.
+
+Each size runs in fresh processes in main/change/change/main order, with
+eight DuckDB threads and one warmup per process. Pipeline time includes source
+creation. The table gives the median pipeline time and retained DuckDB memory
+per revision and the slower Origin and Impact time on the change. Main
+(`055fd21e`) reported incomplete coverage for both traces.
+
+| Input rows | Join | Pipeline, main / change (s) | Origin (s) | Impact (s) | DuckDB memory, main / change (MiB) | Witness bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | SEMI | 1.070 / 0.918 | 0.037 | 0.054 | 2.26 / 2.52 | 200,000 |
+| 100,000 | ANTI | 1.019 / 0.788 | 0.023 | 0.029 | 2.26 / 2.52 | 200,000 |
+| 1,000,000 | SEMI | 0.879 / 0.934 | 0.040 | 0.107 | 16.52 / 18.54 | 2,000,000 |
+| 1,000,000 | ANTI | 0.811 / 0.794 | 0.037 | 0.073 | 16.52 / 18.54 | 2,000,000 |
+| 10,000,000 | SEMI | 1.272 / 1.300 | 0.036 | 0.861 | 156.91 / 179.45 | 20,000,000 |
+| 10,000,000 | ANTI | 1.380 / 1.323 | 0.039 | 0.342 | 156.79 / 179.07 | 20,000,000 |
+
+At 10M inputs the five million returned occurrences use 20 MB of private
+row IDs. Each ID uses four bytes here and widens to eight if the left input
+requires it. The comparison side adds no stored IDs or pairs. Retained memory
+also includes public data and DuckDB allocation overhead.

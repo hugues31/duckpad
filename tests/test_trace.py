@@ -376,7 +376,7 @@ def test_source_columns_named_with_spaces_stand_for_whole_rows(context, explain)
             "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r",
             "Recursive CTE",
         ),
-        ("SELECT a.id FROM src a SEMI JOIN src b ON a.id = b.id", "SEMI/ANTI join"),
+        ("SELECT DISTINCT a.id FROM src a SEMI JOIN src b ON a.id = b.id", "SEMI/ANTI join"),
         ("SELECT COLUMNS('id|value') FROM src", "expanding into several columns"),
     ],
 )

@@ -5,6 +5,7 @@ from typing import Any, NamedTuple
 
 from sqlglot import exp
 
+from ..reshape import filtering_join
 from ..sql_groups import grouping_keys, mask_bit
 from ..sqlast import has_filtering_join, has_grouping_sets, sql
 from . import builders as b
@@ -84,8 +85,10 @@ def unalias(expression):
 def check_supported(tree):
     if not isinstance(tree, exp.Select):
         raise Coverage("Lineage currently expects SELECT or a set operation at this step.")
-    if has_filtering_join(tree):
-        raise Coverage("SEMI/ANTI join selection provenance is not yet supported; use an explicit join step.")
+    if has_filtering_join(tree) and not filtering_join(tree):
+        raise Coverage(
+            "This SEMI/ANTI join has no exact occurrence mapping. Use a single filtering join with a deterministic comparison in its own projection step."
+        )
     if tree.args.get("group") and has_grouping_sets(tree.args["group"]) and tree.find(exp.Window):
         raise Coverage("A window over grouping sets needs a separately materialized grouped input.")
 

@@ -12,7 +12,7 @@ import duckdb
 import sqlglot
 from sqlglot import exp
 
-from .reshape import dedup_window, identifier_key, reshape_input, set_inputs
+from .reshape import dedup_window, filtering_join, identifier_key, reshape_input, set_inputs
 from .reshape_columns import (
     CATEGORY_TERMS,
     UnpivotColumns,
@@ -90,12 +90,13 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         if _binds_columns(cursor, augmented, bindings, columns, len(columns) + len(witnesses)):
             return _plan(storage, columns, augmented, witnesses)
         return _plan(storage, columns, query)
+    filtering = has_filtering_join(tree)
     eligible = (
         isinstance(tree, exp.Select)
         and not any(tree.args.get(k) for k in ("distinct", "with_"))
         and not tree.find(exp.Subquery, exp.Pivot)
         and not nested_reads(tree, exp.Exists)
-        and not has_filtering_join(tree)
+        and (not filtering or filtering_join(tree))
         and not is_volatile(tree)
     )
     if eligible:
@@ -149,6 +150,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                 witnesses = {
                     alias: {"column": uid("__dp_witness_"), "dataset": data.id}
                     for alias, data in aliases.items()
+                    if not filtering or alias == augmented.args["from_"].this.alias_or_name
                 }
             if witnesses or hidden_groups:
                 # Rewrite original rowid columns before appending physical rowids.

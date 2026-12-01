@@ -1,4 +1,4 @@
-"""Measure nested SQL pipelines and follow one cell through each stage to its source."""
+"""Measure nested SQL and filtering joins, following one output cell back to its source."""
 
 import argparse
 import json
@@ -17,6 +17,11 @@ from duckpad.services import Services
 from duckpad.util import qi
 
 QUERIES = {
+    **{
+        kind: f"SELECT a.k AS v FROM {{{{ input }}}} a {kind.upper()} JOIN {{{{ input }}}} b "
+        "ON a.id=b.id AND b.id%2=0"
+        for kind in ("semi", "anti")
+    },
     "cte": "WITH c AS (SELECT k FROM {{ input }} WHERE id%5=0) SELECT v FROM (SELECT k+1 AS v FROM c) d",
     "scalar": "SELECT (SELECT sum(b.k) FROM {{ input }} b WHERE b.bucket=a.bucket) AS v "
     "FROM {{ input }} a WHERE a.id%5=0",
@@ -27,6 +32,8 @@ QUERIES = {
     "FROM {{ input }}) SELECT id AS v, k FROM r WHERE rn <= 3",
 }
 OUTPUT_ROWS = {
+    "semi": lambda rows: (rows + 1) // 2,
+    "anti": lambda rows: rows // 2,
     "cte": lambda rows: (rows + 4) // 5,
     "scalar": lambda rows: (rows + 4) // 5,
     "join": lambda rows: min(rows, 37),

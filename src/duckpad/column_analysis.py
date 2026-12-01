@@ -334,6 +334,8 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                     else:
                         refs, value = resolve(scope, clause)
                         rendered = display(value)
+                        if kind == "join" and clause.parent.kind in {"SEMI", "ANTI"}:
+                            rendered = f"{clause.parent.kind} JOIN ON {rendered}"
                     conditions.append({"kind": kind, "expression": rendered, "refs": refs})
         for _, source in scope.selected_sources.values():
             if isinstance(source, Scope):

@@ -6,8 +6,10 @@ captured witnesses, or else its unique matching occurrence, identify those rows.
 
 from sqlglot import exp
 
+from ..reshape import filtering_join
 from . import builders as b
 from .coverage import Coverage
+from .filtering_join import FilteringJoin
 from .step import Trace, Visitor
 from .window import current_rows
 
@@ -60,6 +62,13 @@ class DistinctVisitor(RowVisitor):
 
 class JoinVisitor(RowVisitor):
     kind = "join"
+
+    def visit(self, step):
+        if join := filtering_join(step.tree):
+            tracer = self.tracer
+            tracer.kind = join.kind.lower()
+            return FilteringJoin(step.tree, join, tracer.dataset, tracer.sources).origin(tracer, step)
+        return super().visit(step)
 
     @staticmethod
     def accepts(step):
