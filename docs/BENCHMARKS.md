@@ -492,17 +492,22 @@ Origin opens the mixed cell in the middle of the output and follows its input
 occurrence. Impact follows input row zero. Main (`3a5f9127`) returned an
 incomplete explanation in both directions.
 
-Each size ran twice in main/change/change/main order in fresh processes on
-eight DuckDB 2.0.1 threads, with one warmup per process. Pipeline times and
-retained DuckDB memory are medians. Trace times are the slowest of four calls.
+Each size ran four times in alternating main/change order in fresh processes
+on eight DuckDB 2.0.1 threads, with one warmup per process. Pipeline wall
+times varied by up to 60% with machine load, so the table reports the median
+CPU time of the projection node. Retained DuckDB memory is a median. Trace
+times are the slowest of four calls.
 
-| Rows | Pipeline, main / change (s) | Origin (s) | Impact (s) | Retained memory, main / change (MiB) | Private witness bytes |
+| Rows | Projection CPU, main / change (s) | Origin (s) | Impact (s) | Retained memory, main / change (MiB) | Private bytes |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100,000 | 0.866 / 0.708 | 0.028 | 0.031 | 5.77 / 7.53 | 1,200,000 |
-| 1,000,000 | 0.835 / 0.816 | 0.027 | 0.022 | 48.86 / 63.43 | 12,000,000 |
-| 10,000,000 | 1.296 / 1.691 | 0.042 | 0.080 | 479.71 / 623.10 | 120,000,000 |
+| 100,000 | 0.06 / 0.07 | 0.034 | 0.033 | 5.77 / 6.77 | 800,000 |
+| 1,000,000 | 0.19 / 0.19 | 0.030 | 0.028 | 48.86 / 57.15 | 8,000,000 |
+| 10,000,000 | 1.01 / 1.21 | 0.027 | 0.024 | 479.71 / 561.53 | 80,000,000 |
 
-Each row adds an eight-byte DOUBLE for the nested draw and a four-byte input
-identity. A direct UUID or clock reuses its public cell. A larger input row ID
-requires eight bytes. At 10M the median pipeline time increased by 0.396 s
-(30.6%) and median CPU time of the projection rose from 0.980 to 1.360 s.
+Each row adds an eight-byte DOUBLE for the nested draw. A direct UUID or
+clock reuses its public cell. This projection reads one table without a
+filter, join or ordering, so output row i is input row i and its own row ID
+identifies the input occurrence. Other volatile projections store a four-byte
+input identity per row, or eight bytes above the signed 32-bit range. Storing
+that identity here would raise the 10M projection to 1.33 s CPU and 623.10 MiB:
+it costs about 0.1 s of CPU per 10M rows.

@@ -204,6 +204,30 @@ def test_folded_null_does_not_consume_a_draw(factor):
         assert plan["query"] == query and not plan.get("volatile_values")
 
 
+def test_aligned_projection_uses_the_output_rowid_as_witness(services):
+    query = "SELECT s.k + random() AS v, uuid() AS token, s.id FROM items AS s"
+    wt, engine, ctx, data = run_set(services, INPUTS, query)
+    source, output = data["items"], data["result"]
+    assert output.witnesses == {"s": {"column": "rowid", "dataset": source.id}}
+    (draw,) = output.volatile_values[0]
+    stored = [r[0] for r in ctx.db.execute(f"DESCRIBE {qi(output.relation)}").fetchall()]
+    assert stored == ["v", "token", "id", draw]
+    rows = ctx.db.execute(f"SELECT v, {qi(draw)}, id FROM {qi(output.relation)} ORDER BY rowid").fetchall()
+    keys = dict(ctx.db.execute(f"SELECT id, k FROM {qi(source.table)}").fetchall())
+    # Output row i holds input row i, whose key and draw give the published value.
+    assert [(i, v) for v, _, i in rows] == [(i, keys[i] + d) for _, d, i in rows]
+    assert [i for _, _, i in rows] == [1, 2, 3]
+    lineage = Lineage(engine)
+    for row, (_, value, identifier) in enumerate(rows):
+        result = lineage.explain(wt, "dev", output.id, row, "v")
+        assert result["complete"], result
+        assert [(c["row"], c["column"]) for c in result["contributions"]] == [(row, "k")]
+        assert result["calculation"]["evaluated"] == f"{keys[identifier]} + {value}"
+        impact = trace(engine, wt, "dev", source.id, row)
+        assert impact["complete"], impact
+        assert [r["row"] for r in impact["steps"][0]["rows"]] == [row]
+
+
 def plan_over(db, query, relation="inp", rows=3):
     """The materialization plan of a query reading one input relation."""
     from duckpad.datasets import Dataset
@@ -212,6 +236,25 @@ def plan_over(db, query, relation="inp", rows=3):
     columns = [{"name": "id", "type": "BIGINT"}, {"name": "k", "type": "BIGINT"}]
     data = Dataset(relation, "source", "result", columns, rows, "run", "", {}, {}, "f", relation)
     return plan_materialization(db, {"table": "out", "bindings": {}, "sql": query}, {relation: data})
+
+
+@pytest.mark.parametrize(
+    ("setup", "relation", "rows"),
+    [
+        ("DELETE FROM inp WHERE id = 0", "inp", 2),
+        ("SET preserve_insertion_order = false", "inp", 3),
+        ("CREATE VIEW shown AS SELECT *, rowid AS rowid FROM inp", "shown", 3),
+    ],
+)
+def test_unaligned_rows_keep_a_stored_witness(setup, relation, rows):
+    import duckdb
+
+    with duckdb.connect() as db:
+        db.execute("CREATE TABLE inp AS SELECT i AS id, i % 2 AS k FROM range(3) t(i)")
+        db.execute(setup)
+        plan = plan_over(db, f"SELECT k + random() AS v FROM {relation}", relation, rows)
+        (witness,) = plan["witnesses"].values()
+        assert witness["column"].startswith("__dp_witness_")
 
 
 @pytest.mark.parametrize("expansion", ["generate_subscripts([1, 2], 1)", "regexp_split_to_table('a,b', ',')"])

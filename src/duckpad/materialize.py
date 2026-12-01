@@ -187,7 +187,12 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                 # One scan per input, even when a self-join reads it under two aliases.
                 types = {}
                 kinds = {}
+                aligned = volatile and aligned_rows(cursor, augmented, aliases)
                 for alias, witness in witnesses.items():
+                    if aligned:
+                        # Output row i is input row i: its own rowid is the witness, with no stored column.
+                        witness["column"] = "rowid"
+                        continue
                     data = aliases[alias]
                     types[data.id] = types.get(data.id) or identity_type(cursor, data)
                     kinds[alias] = types[data.id]
@@ -214,6 +219,38 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         except (sqlglot.errors.SqlglotError, KeyError, IndexError, ValueError):
             witnesses, groups = {}, {}
     return _plan(storage, columns, query, witnesses, groups)
+
+
+def aligned_rows(cursor, select, aliases):
+    """Whether the CTAS of `select` stores input row i at output rowid i.
+
+    An insertion-ordered CTAS writes the rows of one base table, read without
+    filters, joins, ordering, sampling or expansion, in their scan (rowid) order.
+    The input's rowids must be exactly 0..count-1, as for any committed CTAS.
+    """
+    if (
+        len(aliases) != 1
+        or any(select.args.get(k) for k in ("joins", "where", "order", "limit", "offset", "sample"))
+        or select.find(exp.TableSample, exp.Explode, exp.Unnest)
+    ):
+        return False
+    (data,) = aliases.values()
+    if data.disk or data.row_span is not None:
+        return False
+    try:
+        relation = qi(data.relation)
+        return bool(
+            cursor.execute(
+                "SELECT current_setting('preserve_insertion_order') "
+                "AND EXISTS (SELECT 1 FROM duckdb_tables() WHERE table_name = ?) "
+                f"AND (SELECT coalesce(max(rowid), -1) + 1 FROM {relation}) = ?",
+                [data.relation, data.count],
+            ).fetchone()[0]
+        )
+    except duckdb.InterruptException:
+        raise
+    except duckdb.Error:
+        return False
 
 
 def set_occurrences(cursor, tree, inputs, columns):

@@ -467,6 +467,9 @@ each call occupies a separate slot during execution. The public calculation
 and its private operand columns read those same slots. The panel substitutes
 the stored draws and the actual input cell into the formula on every visit.
 Duplicate values and public columns named `rowid` keep their occurrence IDs.
+A projection that reads one table without a filter, join, ordering or limit
+stores input row i at output row i. Its own row ID then identifies the input
+occurrence, and only nested draws occupy private columns.
 
 | Fixture family | Value Origin | Row Impact | Static Column Origin |
 | --- | --- | --- | --- |

@@ -101,7 +101,8 @@ def benchmark(instance, rows, case):
     retained = db.execute("SELECT sum(memory_usage_bytes) FROM duckdb_memory()").fetchone()[0]
     witness_bytes = 0
     for data in context.datasets.values():
-        private = [w["column"] for w in data.witnesses.values()]
+        # An aligned projection reads its witness from its own rowid and stores none.
+        private = [w["column"] for w in data.witnesses.values() if w["column"] != "rowid"]
         private.extend(name for fields in getattr(data, "volatile_values", ()) for name in fields if name)
         if private and data.row_span is None:
             types = dict(r[:2] for r in db.execute(f"DESCRIBE {qi(data.relation)}").fetchall())
