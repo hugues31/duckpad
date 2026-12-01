@@ -34,6 +34,9 @@ EAGER_TERMS = (
     exp.Interval,
     exp.Var,
 )
+# Scalar macros that DuckDB expands into UNNEST: their rows are produced above
+# the input row, so a draw hoisted below them would repeat on every expanded row.
+EXPANDING_MACROS = {"generate_subscripts", "regexp_split_to_table"}
 
 
 def scalar_projection(tree):
@@ -50,6 +53,7 @@ def scalar_projection(tree):
         )
         or any(j.kind in ("ANTI", "SEMI") for j in tree.args.get("joins", []))
         or any(is_volatile(clause) for clause in tree.iter_expressions() if clause.arg_key != "expressions")
+        or any(f.name.lower() in EXPANDING_MACROS for f in tree.find_all(exp.Anonymous))
     ):
         return False
     aliases = {identifier_key(table.alias_or_name) for table in tree.find_all(exp.Table)}

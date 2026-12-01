@@ -202,3 +202,27 @@ def test_folded_null_does_not_consume_a_draw(factor):
     with duckdb.connect() as db:
         plan = plan_materialization(db, {"table": "sample", "bindings": {}, "sql": query}, {})
         assert plan["query"] == query and not plan.get("volatile_values")
+
+
+def plan_over(db, query, relation="inp", rows=3):
+    """The materialization plan of a query reading one input relation."""
+    from duckpad.datasets import Dataset
+    from duckpad.materialize import plan_materialization
+
+    columns = [{"name": "id", "type": "BIGINT"}, {"name": "k", "type": "BIGINT"}]
+    data = Dataset(relation, "source", "result", columns, rows, "run", "", {}, {}, "f", relation)
+    return plan_materialization(db, {"table": "out", "bindings": {}, "sql": query}, {relation: data})
+
+
+@pytest.mark.parametrize("expansion", ["generate_subscripts([1, 2], 1)", "regexp_split_to_table('a,b', ',')"])
+def test_expanding_macro_keeps_one_native_draw_per_row(expansion):
+    import duckdb
+
+    query = f"SELECT {expansion} AS i, k + random() AS v FROM inp"
+    with duckdb.connect() as db:
+        db.execute("CREATE TABLE inp AS SELECT i AS id, i % 2 AS k FROM range(3) t(i)")
+        plan = plan_over(db, query)
+        assert plan["query"] == query and not plan.get("volatile_values")
+        db.execute(plan["sql"])
+        # As in native DuckDB, each expanded row draws its own value.
+        assert db.execute("SELECT count(DISTINCT v) FROM out_storage").fetchone() == (6,)

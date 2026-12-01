@@ -557,7 +557,8 @@ These constructs remain executable when they satisfy the template contract, but 
 - Volatile predicates lack execution-time decisions for discarded rows. Conditional
   branches can skip a call. Hoisting such a call could change evaluation.
   Nested queries, aggregates, windows and expanding projections over an input
-  can require a draw per intermediate occurrence. Capture covers standalone
+  can require a draw per intermediate occurrence, as can the expanding
+  `generate_subscripts` and `regexp_split_to_table` macros. Capture covers standalone
   calls, simple scalar arithmetic, casts and concatenation over materialized
   inputs, plus temporal extraction, truncation and formatting. A constant NULL
   can eliminate a draw during optimization and needs the native query.
