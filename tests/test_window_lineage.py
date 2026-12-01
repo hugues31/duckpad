@@ -67,6 +67,17 @@ def test_qualify_input_shadows_output_alias(services):
     assert origin(engine, worktree, output, 0, "seq")[0] == {(2, "seq")}
 
 
+@pytest.mark.parametrize(
+    "inputs",
+    ["{{ sales }} a JOIN {{ sales }} b USING (seq)", "(SELECT * FROM {{ sales }}) a"],
+)
+def test_qualify_name_without_a_single_known_input_keeps_native_rows(services, inputs):
+    # The alias must not stand in for the USING key or an unexpanded star column.
+    query = f"SELECT a.amount AS seq, a.seq AS s2 FROM {inputs} QUALIFY seq > 2 AND row_number() OVER () > 0"
+    _, _, _, _, _, rows = run_query(services, query, SOURCE)
+    assert sorted(s2 for _, s2 in rows) == [3, 4, 5]
+
+
 def test_unordered_ties_keep_the_materialized_occurrence(services):
     query = "SELECT amount FROM {{ sales }} QUALIFY row_number() OVER (PARTITION BY score)=1"
     worktree, engine, _, data, output, rows = run_query(
@@ -82,7 +93,7 @@ def test_unordered_ties_keep_the_materialized_occurrence(services):
         assert result["complete"] and result["steps"][0]["state"] == ("kept" if i == winner else "discarded")
     output.witnesses.clear()
     result = Lineage(engine).explain(worktree, "dev", output.id, 0, "amount")
-    assert not result["complete"] and "captured input occurrence" in result["warnings"][0]
+    assert not result["complete"] and "Several input occurrences" in result["warnings"][0]
 
 
 @pytest.mark.parametrize(

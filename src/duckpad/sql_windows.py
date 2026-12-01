@@ -27,22 +27,32 @@ def bind_qualify_inputs(tree, schema):
         if not predicate:
             continue
         aliases = {identifier_key(e.alias) for e in select.expressions if e.alias}
-        owners = {}
+        owners, unknown = {}, False
         for alias, (_, source) in scope.selected_sources.items():
-            names = (
-                schema.get(source.name, {})
-                if isinstance(source, exp.Table)
-                else source.expression.named_selects
-            )
+            if isinstance(source, exp.Table):
+                names = schema.get(source.name)
+            elif isinstance(source.expression, exp.Selectable):
+                names = source.expression.named_selects
+            else:
+                names = None
+            if names is None or "*" in names:
+                unknown = True
+                continue
             for name in names:
                 owners.setdefault(identifier_key(name), []).append(alias)
         for column in predicate.find_all(exp.Column):
             if column.table or column.find_ancestor(exp.Select) is not select:
                 continue
             key = identifier_key(column.name)
+            if key not in aliases:
+                continue
             candidates = owners.get(key, [])
-            if key in aliases and len(candidates) == 1:
+            if len(candidates) == 1 and not unknown:
                 column.set("table", exp.to_identifier(candidates[0], quoted=True))
+            elif candidates or unknown:
+                # USING/NATURAL keys, ambiguous names or unexpanded stars: binding the
+                # SELECT alias instead would change the rows the query keeps.
+                raise ValueError("A QUALIFY name shadowed by a SELECT alias could not be resolved.")
     return tree
 
 

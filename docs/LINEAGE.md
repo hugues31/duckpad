@@ -289,9 +289,12 @@ These constructs remain executable when they satisfy the template contract, but 
   rule. Older generations can lack the retained input or navigation witness.
   Tied ROWS frames that depend on peer order and lack a captured frame order
   report incomplete coverage. Use a unique ordering key to resolve those ties.
+  A QUALIFY name that is also a SELECT alias runs without lineage when it may
+  name a USING or NATURAL join key or a column of a `SELECT *` input.
 - Specialized window functions, navigation with a row-dependent offset or
-  default, argument-level ordering, and navigation embedded in a mixed
-  projection can lack an exact value rule.
+  default, argument-level ordering, and navigation inside an expression over a
+  tied ordering can lack an exact value rule. Project such a navigation as its
+  own column to capture its neighbor.
 - Multi-expression distinct aggregates/windows.
 - Volatile expressions such as random values, UUIDs or current timestamps: replay must not invent an explanation from a new evaluation.
 - Projections that expand into several columns, such as `COLUMNS(...)`, `struct.*` or `UNNEST` of a struct: the step runs its native query without captured row witnesses, and lineage reports this limitation for its cells.

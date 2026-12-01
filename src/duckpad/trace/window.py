@@ -20,9 +20,11 @@ def current_rows(tracer, step):
                     for key, hidden in tracer.grouped_keys[source.table]
                 )
             )
+    witnesses = tracer.dataset.witnesses
+    if tracer.sources and not any(alias in witnesses for alias in tracer.sources):
+        return unique_occurrence(tracer, step)
     if not tracer.sources or not all(
-        tracer.dataset.witnesses.get(alias, {}).get("dataset") == data.id
-        for alias, data in tracer.sources.items()
+        witnesses.get(alias, {}).get("dataset") == data.id for alias, data in tracer.sources.items()
     ):
         raise Coverage("This window result has no captured input occurrence. Run the node again to trace it.")
     conditions = [
@@ -35,6 +37,34 @@ def current_rows(tracer, step):
         for alias in tracer.sources
     ]
     return step.base.where(*conditions)
+
+
+def unique_occurrence(tracer, step):
+    """Without witnesses (composed steps, older results), the values must identify one occurrence."""
+    names = {alias: f"_dp_current_{i}" for i, alias in enumerate(tracer.sources)}
+    identities = [b.rowid(alias).as_(name, quoted=True) for alias, name in names.items()]
+    matched = tracer.matched(step, identities, names)
+    if tracer.count(matched) != 1:
+        raise Coverage(
+            "Several input occurrences produce this window result and none was captured. "
+            "Use separate pipeline nodes for these stages."
+        )
+    return step.base.where(
+        *(
+            b.rowid(alias).isin(query=b.select_from(matched.copy(), "matched", b.column(name)))
+            for alias, name in names.items()
+        )
+    )
+
+
+def current_conditions(tracer, step, names):
+    """Pin each relation's row identity column to the explained occurrence."""
+    if conditions := tracer.witnesses(names):
+        return conditions
+    current = current_rows(tracer, step)
+    return [
+        b.column(name).eq(b.project(current, [b.rowid(alias)]).subquery()) for alias, name in names.items()
+    ]
 
 
 def partition_rows(step, current, window):
@@ -144,24 +174,32 @@ class WindowVisitor(Visitor):
         return step.base.where(partition.isin(query=selected))
 
     def neighbor(self, step, window, function, columns, partition):
-        if not simple_navigation(function) or window not in step.expressions:
-            raise Coverage(
-                "This navigation expression needs a separately captured window value and input occurrence."
-            )
-        index = str(step.expressions.index(window))
+        if not simple_navigation(function):
+            raise Coverage("Navigation with a row-dependent offset or default has no exact provenance rule.")
+        # Only a projected navigation captures its neighbor; one inside an expression
+        # (value - LAG(value)) is replayed, which needs an ordering without peers.
+        index = str(step.expressions.index(window)) if window in step.expressions else None
+        unique = None
         branches = []
         for column in self.tracer.referenced(columns):
             data = self.tracer.sources[column.table]
             witness = self.tracer.dataset.witnesses.get(column.table, {})
             hidden = witness.get("navigation", {}).get(index)
+            if not hidden and unique is None:
+                unique = index in witness.get("ordered_navigation", []) or not self.has_peers(
+                    partition, window
+                )
             if hidden:
                 selected = self.tracer.lookup(self.tracer.dataset.relation, hidden, self.tracer.row)
                 condition = b.rowid(column.table).eq(b.value(selected))
-            elif witness and (
-                index in witness.get("ordered_navigation", []) or not self.has_peers(partition, window)
-            ):
-                selected = self.ordered_neighbor(window, partition, column.table)
+            elif unique:
+                selected = self.ordered_neighbor(step, window, partition, column.table)
                 condition = b.rowid(column.table).isin(query=selected)
+            elif index is None:
+                raise Coverage(
+                    "Tied rows make this navigation ambiguous inside an expression. "
+                    "Project the navigation as its own column or add a unique ordering key."
+                )
             else:
                 raise Coverage(
                     "This navigation value has no captured neighboring row. Run the node again to distinguish tied occurrences."
@@ -173,7 +211,7 @@ class WindowVisitor(Visitor):
         context = Cells((*branches, *self.tracer.contributions(keys + step.conditions, partition).branches))
         return Trace(context if step.all_context else contributions, context)
 
-    def ordered_neighbor(self, window, partition, alias):
+    def ordered_neighbor(self, step, window, partition, alias):
         """Replay the navigation on row IDs only when the captured ordering was unique."""
         neighbor = window.copy()
         nav = navigation(neighbor)
@@ -189,7 +227,7 @@ class WindowVisitor(Visitor):
             [neighbor.as_("neighbor"), *(b.rowid(source).as_(name) for source, name in names.items())],
         )
         return b.select_from(candidates, "candidates", b.column("neighbor")).where(
-            *self.tracer.witnesses(names)
+            *current_conditions(self.tracer, step, names)
         )
 
     def has_peers(self, partition, window):
@@ -233,12 +271,5 @@ class WindowVisitor(Visitor):
             ],
         )
         selected = b.select_from(rows, "frames", exp.Unnest(expressions=[b.column("_dp_frame")]))
-        conditions = self.tracer.witnesses(row_names)
-        if not conditions:
-            current = current_rows(self.tracer, step)
-            conditions = [
-                b.column(name).eq(b.project(current, [b.rowid(alias)]).subquery())
-                for alias, name in row_names.items()
-            ]
-        selected.where(*conditions, copy=False)
+        selected.where(*current_conditions(self.tracer, step, row_names), copy=False)
         return partition.where(identity.isin(query=selected, copy=False))
