@@ -276,7 +276,7 @@ def test_unreadable_gateway_reply_has_its_own_error_and_warning(instance, remote
     warnings = [r for r in caplog.records if r.name == "duckpad.assistant"]
     assert len(warnings) == 1
     assert warnings[0].getMessage() == (
-        "Assistant turn failed: provider=primary model=test error=UnexpectedModelBehavior <- ValidationError"
+        "Assistant turn failed: provider=primary model=test error=ModelInvalidResponseError <- ValidationError"
     )
     assert warnings[0].exc_info is None
 
