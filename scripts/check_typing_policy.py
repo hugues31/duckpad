@@ -9,6 +9,14 @@ import tomllib
 from pathlib import Path
 
 
+# ty rules renamed upstream; the base may still use the old names.
+RENAMED = {
+    "unresolved-attribute": "missing-attribute",
+    "unsound-return-statement": "unsound-return",
+    "invalid-method-override": "incompatible-method-override",
+}
+
+
 def exceptions(document: dict) -> set[tuple[str, str]]:
     config = document["tool"]["ty"]
     if config.get("baseline") or config.get("src") != {
@@ -38,7 +46,7 @@ def exceptions(document: dict) -> set[tuple[str, str]]:
             for path in override["include"]:
                 if not re.fullmatch(r"src/duckpad/(?:[a-z_]+/)*[a-z_]+\.py", path):
                     raise ValueError(f"Use an exact backend file for {rule}: {path}")
-                result.add((path, rule))
+                result.add((path, RENAMED.get(rule, rule)))
     return result
 
 

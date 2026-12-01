@@ -841,11 +841,13 @@ class GitWorkspace:
         path = target["path"]
         with command.session(path, "update-ref", "--stdin", identity=self.projects.identity()) as transaction:
             installed = False
+            stdin, stdout = transaction.stdin, transaction.stdout
+            assert stdin is not None and stdout is not None
 
             def request(commands, acknowledgement):
-                transaction.stdin.write(commands)
-                transaction.stdin.flush()
-                if transaction.stdout.readline().strip() != acknowledgement:
+                stdin.write(commands)
+                stdin.flush()
+                if stdout.readline().strip() != acknowledgement:
                     raise Problem("Git heads changed or are locked. Reload and review again.", 409)
 
             try:

@@ -4,6 +4,7 @@ import json
 import math
 import re
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 import sqlglot
@@ -71,7 +72,7 @@ def directives(sql):
 def parse_template(sql, language="sql"):
     if language == "python":
         return parse_python(sql)
-    template = {
+    template: dict[str, Any] = {
         "label": "SQL template",
         "description": "",
         "inputs": [],

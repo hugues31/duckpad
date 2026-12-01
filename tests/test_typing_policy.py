@@ -23,6 +23,16 @@ def test_initial_adoption_and_removing_exceptions():
     POLICY["check"](current, original)
 
 
+def test_rule_renames_are_not_new_exceptions():
+    current = configuration()
+    previous = copy.deepcopy(current)
+    for override in previous["tool"]["ty"]["overrides"]:
+        rules = override.get("rules", {})
+        if "missing-attribute" in rules:
+            rules["unresolved-attribute"] = rules.pop("missing-attribute")
+    POLICY["check"](current, previous)
+
+
 @pytest.mark.parametrize("path", ["src/duckpad/new.py", "src/duckpad/*.py", "**", "../other.py"])
 def test_new_or_broader_exceptions_are_rejected(path):
     original = configuration()
