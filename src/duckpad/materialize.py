@@ -2,7 +2,8 @@
 
 Only deterministic SELECTs with a proven cardinality-preserving augmentation
 receive hidden witnesses, and only when DuckDB binds the augmented query to the
-original columns. DISTINCT set operations keep their native query.
+original columns. A witness is an INTEGER when every identity it can hold fits in
+32 bits. Set operations other than an append keep their native query.
 Public views expose exactly the original columns, including a user column named
 rowid. Hidden storage identities never become inputs to SELECT *.
 """
@@ -46,19 +47,25 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     if isinstance(tree, exp.SetOperation):
         plan = _plan(storage, columns, query)
         inputs = set_inputs(tree, dependencies)
-        if tree.args.get("distinct") is not False or not inputs or any(d.disk for d in inputs.values()):
+        # Distinct operations compare whole tuples, and INTERSECT ALL and EXCEPT ALL pair
+        # equal occurrences by their order when they are traced: only an append records
+        # which input occurrence supplied each row.
+        if (
+            not isinstance(tree, exp.Union)
+            or tree.args.get("distinct") is not False
+            or not inputs
+            or any(d.disk for d in inputs.values())
+        ):
             return plan
         if (
-            isinstance(tree, exp.Union)
-            and len(inputs) == 2
+            len(inputs) == 2
             and all(d.row_span is None for d in inputs.values())
             and not any(tree.args.get(k) for k in ("order", "limit", "offset"))
             and cursor.execute("SELECT current_setting('preserve_insertion_order')").fetchone()[0]
         ):
             plan["append_boundary"] = inputs["left"].count
             return plan
-        unique = not isinstance(tree, exp.Union) and unique_matching_keys(cursor, inputs)
-        augmented, witnesses = set_occurrences(tree, inputs, columns, unique=unique)
+        augmented, witnesses = set_occurrences(cursor, tree, inputs, columns)
         if _binds_columns(cursor, augmented, bindings, columns, len(columns) + len(witnesses)):
             return _plan(storage, columns, augmented, witnesses)
         return plan
@@ -73,7 +80,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
             except (UnsupportedReshape, KeyError, duckdb.Error):
                 pass
         return plan
-    occurrence = winner_query(tree, dependencies)
+    occurrence = winner_query(cursor, tree, dependencies)
     if occurrence:
         augmented, witnesses = occurrence
         if _binds_columns(cursor, augmented, bindings, columns, len(columns) + len(witnesses)):
@@ -117,12 +124,17 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                 to_physical(augmented, dependencies)
                 for expression, hidden in keys:
                     augmented.append("expressions", expression.copy().as_(hidden, quoted=True))
+                # One scan per input, even when a self-join reads it under two aliases.
+                types = {}
+                kinds = {}
                 for alias, witness in witnesses.items():
-                    augmented.append(
-                        "expressions", exp.column("rowid", table=alias).as_(witness["column"], quoted=True)
-                    )
+                    data = aliases[alias]
+                    types[data.id] = types.get(data.id) or identity_type(cursor, data)
+                    kinds[alias] = types[data.id]
+                    rowid = stored_identity(kinds[alias], exp.column("rowid", table=alias))
+                    augmented.append("expressions", rowid.as_(witness["column"], quoted=True))
                 if witnesses and augmented.find(*NAVIGATION):
-                    augmented = capture_navigation(cursor, augmented, aliases, witnesses)
+                    augmented = capture_navigation(cursor, augmented, aliases, witnesses, kinds)
                 instrumented = sql(augmented)
                 if _binds_columns(cursor, instrumented, bindings, columns, len(augmented.expressions)):
                     query = instrumented
@@ -134,81 +146,25 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     return _plan(storage, columns, query, witnesses, groups)
 
 
-def unique_matching_keys(cursor, inputs):
-    """Prove that matching tuples cannot repeat on either side using one ordered integer key."""
-    left, right = inputs["left"], inputs["right"]
-    integers = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"}
-    for a, b in zip(left.columns, right.columns, strict=True):
-        if a["type"] == b["type"] and a["type"] in integers:
-            break
-    else:
-        return False
-    # Values outside the overlapping range cannot pair. A strictly increasing
-    # sequence inside it proves uniqueness regardless of the scan order chosen.
-    bounds, checks = [], []
-    for side, data, column in (("l", left, a), ("r", right, b)):
-        key, relation = qi(data.stored(column["name"])), qi(data.relation)
-        bounds.append(
-            f"(SELECT min({key}) lo, max({key}) hi, count(*) > count({key}) has_null FROM {relation}) {side}"
-        )
-        checks.append(
-            f"NOT EXISTS (SELECT 1 FROM (SELECT {key} AS k, lag({key}) OVER () AS previous "
-            f"FROM {relation} WHERE {key} BETWEEN (SELECT lo FROM bounds) AND (SELECT hi FROM bounds)) s "
-            "WHERE k <= previous)"
-        )
-    query = (
-        "WITH bounds AS (SELECT greatest(l.lo,r.lo) lo, least(l.hi,r.hi) hi, "
-        f"l.has_null AND r.has_null shared_null FROM {bounds[0]} CROSS JOIN {bounds[1]}) "
-        f"SELECT NOT shared_null AND {checks[0]} AND {checks[1]} FROM bounds"
-    )
-    return cursor.execute(query).fetchone()[0]
+def set_occurrences(cursor, tree, inputs, columns):
+    """Carry the input occurrence of each appended row, after DuckDB aligns the operands.
 
-
-def set_occurrences(tree, inputs, columns, *, unique=False):
-    """Pair occurrences in the query that produces the result, after DuckDB aligns the operands."""
-    append = isinstance(tree, exp.Union)
-    witnesses = {
-        side: {"dataset": data.id, "column": uid("__dp_witness_")}
-        for side, data in inputs.items()
-        if side == "left" or not isinstance(tree, exp.Except)
-    }
-    marker, rid, occurrence = (qi(uid("__dp_")) for _ in range(3))
+    Each input has its own identity column, NULL in the rows of the other inputs.
+    """
+    witnesses = {side: {"dataset": data.id, "column": uid("__dp_witness_")} for side, data in inputs.items()}
+    kinds = {side: identity_type(cursor, data) for side, data in inputs.items()}
     branches = []
     for side, data in inputs.items():
         fields = [f"{qi(data.stored(c['name']))} AS {qi(c['name'])}" for c in data.columns]
-        if append:
-            fields.extend(
-                f"{'rowid' if side == key else 'NULL::BIGINT'} AS {qi(w['column'])}"
-                for key, w in witnesses.items()
-            )
-        else:
-            fields.extend([f"rowid AS {rid}", f"{str(side == 'right').upper()} AS {marker}"])
+        fields.extend(
+            f"{stored_identity(kinds[key]) if side == key else 'NULL::' + kinds[key]} AS {qi(w['column'])}"
+            for key, w in witnesses.items()
+        )
         branches.append(f"SELECT {', '.join(fields)} FROM {qi(data.relation)}")
     union = " UNION ALL BY NAME " if tree.args.get("by_name") else " UNION ALL "
-    aligned = union.join(branches)
-    if append:
-        # BY NAME appends right-only fields after the left witness columns.
-        fields = [qi(c["name"]) for c in columns] + [qi(w["column"]) for w in witnesses.values()]
-        query = f"SELECT {', '.join(fields)} FROM ({aligned}) u"
-    else:
-        names = [qi(c["name"]) for c in columns]
-        keys = ", ".join(names)
-        fields = [f"l.{n}" for n in names]
-        fields += [
-            f"{'l' if side == 'left' else 'r'}.{rid} AS {qi(w['column'])}" for side, w in witnesses.items()
-        ]
-        equal = " AND ".join(f"l.{n} IS NOT DISTINCT FROM r.{n}" for n in names)
-        join = "ANTI JOIN" if isinstance(tree, exp.Except) else "JOIN"
-        number = "" if unique else f", row_number() OVER (PARTITION BY {keys}) AS {occurrence}"
-        if not unique:
-            equal += f" AND l.{occurrence} = r.{occurrence}"
-        query = (
-            f"WITH aligned AS NOT MATERIALIZED ({aligned}) "
-            f"SELECT {', '.join(fields)} FROM (SELECT *{number} FROM aligned WHERE NOT {marker}) l "
-            f"{join} (SELECT *{number} FROM aligned WHERE {marker}) r ON {equal}"
-        )
-    if tree.args.get("order") and not append:
-        query = f"SELECT * FROM ({query}) paired"
+    # BY NAME appends right-only fields after the left witness columns.
+    fields = [qi(c["name"]) for c in columns] + [qi(w["column"]) for w in witnesses.values()]
+    query = f"SELECT {', '.join(fields)} FROM ({union.join(branches)}) u"
     for clause in ("order", "limit", "offset"):
         if tree.args.get(clause):
             query += " " + sql(tree.args[clause])
@@ -232,13 +188,38 @@ def witness_source(data, names, hidden, rowid="rowid"):
     return f"(SELECT {', '.join(public)} FROM {qi(data.relation)})"
 
 
-def reshape_rowid(cursor, data):
-    # A sparse stage or a transaction-local table can have large rowids even
-    # when it has few rows. Check the stored identities before narrowing them.
-    small = cursor.execute(
-        f"SELECT coalesce(max(rowid), 0) <= 2147483647 FROM {qi(data.relation)}"
-    ).fetchone()[0]
-    return "rowid::INTEGER" if small else "rowid"
+# Row identities below this bound fit in an INTEGER.
+INTEGER_IDENTITIES = 2**31
+
+
+def identity_type(cursor, data):
+    """INTEGER when every row identity of `data` fits in 32 bits, BIGINT otherwise."""
+    if data.row_span is not None:
+        bound = data.row_span
+    else:
+        # A transaction-local table can have large rowids even when it has few rows.
+        # Check the stored identities rather than the row count.
+        try:
+            bound = cursor.execute(
+                f"SELECT coalesce(max(rowid), -1) + 1 FROM {qi(data.relation)}"
+            ).fetchone()[0]
+        except duckdb.InterruptException:
+            raise
+        except duckdb.Error:
+            return "BIGINT"
+    return narrowest_identity(bound)
+
+
+def narrowest_identity(bound):
+    """The type of row identities below an exclusive upper bound: 4 bytes per row instead of 8 when possible."""
+    return "INTEGER" if bound <= INTEGER_IDENTITIES else "BIGINT"
+
+
+def stored_identity(kind, rowid="rowid"):
+    """A row identity narrowed to `kind`, as SQL text or as an expression."""
+    if kind == "BIGINT":
+        return rowid
+    return exp.cast(rowid, kind) if isinstance(rowid, exp.Expression) else f"CAST({rowid} AS {kind})"
 
 
 def first_pivot_query(cursor, spec, buckets, data, columns):
@@ -254,7 +235,7 @@ def first_pivot_query(cursor, spec, buckets, data, columns):
         data,
         [c["name"] for c in data.columns if identifier_key(c["name"]) in used],
         hidden,
-        reshape_rowid(cursor, data),
+        stored_identity(identity_type(cursor, data)),
     )
     measures = []
     for i, measure in enumerate(spec.measures):
@@ -293,7 +274,7 @@ def reshape_plan(cursor, tree, spec, data, plan, bindings):
         hidden = uid("__dp_row_")
         used = {identifier_key(n) for e in spec.entries.values() for n in columns_in(e)}
         names = [*spec.retained, *(c["name"] for c in data.columns if identifier_key(c["name"]) in used)]
-        source = witness_source(data, names, hidden, reshape_rowid(cursor, data))
+        source = witness_source(data, names, hidden, stored_identity(identity_type(cursor, data)))
         entries = ", ".join(f"{sql(e)} AS {qi(label)}" for label, e in spec.entries.items())
         nulls = "INCLUDE NULLS" if spec.include_nulls else ""
         clause = f"UNPIVOT {nulls} ({qi(spec.value)} FOR {qi(spec.label)} IN ({entries}))"
@@ -337,7 +318,7 @@ def reshape_plan(cursor, tree, spec, data, plan, bindings):
     return plan
 
 
-def winner_query(tree, dependencies):
+def winner_query(cursor, tree, dependencies):
     """Carry the winning source row alongside the public values."""
     if dedup_window(tree) is None:
         return None
@@ -347,7 +328,9 @@ def winner_query(tree, dependencies):
     clause = sql(tree.args["qualify"])
     data = dependencies[table.name]
     hidden = uid("__dp_witness_")
-    source = witness_source(data, [c["name"] for c in data.columns], hidden)
+    source = witness_source(
+        data, [c["name"] for c in data.columns], hidden, stored_identity(identity_type(cursor, data))
+    )
     query = f"SELECT * EXCLUDE ({qi(hidden)}), {qi(hidden)} FROM {source} {clause}"
     return query, {"input": {"column": hidden, "dataset": data.id}}
 
