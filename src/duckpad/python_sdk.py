@@ -14,11 +14,13 @@ SDK_CONTRACT = 1
 
 __all__ = [
     "SDK_CONTRACT",
+    "Color",
     "Column",
     "Connection",
     "Date",
     "Destination",
     "File",
+    "Icon",
     "Node",
     "Outputs",
     "Relation",
@@ -54,6 +56,124 @@ class TableName(str):
 
 Date = date
 _MISSING = object()
+
+# The icons and colors a node can declare, as `class Split(dp.Node, icon="split", color="purple")`.
+# The interface draws them (frontend/src/nodeIcons.ts and nodeAppearance.ts), listed in the same order.
+Icon = Literal[
+    "table",
+    "database",
+    "file",
+    "spreadsheet",
+    "json",
+    "import",
+    "export",
+    "download",
+    "upload",
+    "folder",
+    "cloud",
+    "api",
+    "filter",
+    "sort",
+    "sample",
+    "deduplicate",
+    "columns",
+    "rename",
+    "convert",
+    "clean",
+    "replace",
+    "fill",
+    "split",
+    "unnest",
+    "search",
+    "text",
+    "number",
+    "date",
+    "time",
+    "regex",
+    "key",
+    "join",
+    "inner-join",
+    "left-join",
+    "right-join",
+    "full-join",
+    "anti-join",
+    "union",
+    "aggregate",
+    "group",
+    "count",
+    "formula",
+    "variable",
+    "calculator",
+    "percent",
+    "compare",
+    "window",
+    "pivot",
+    "unpivot",
+    "sql",
+    "python",
+    "test",
+    "check",
+    "warning",
+    "shield",
+    "mask",
+    "chart-bar",
+    "chart-line",
+    "chart-pie",
+    "chart-scatter",
+    "trend",
+    "gauge",
+    "target",
+    "brain",
+    "network",
+    "map",
+    "history",
+    "schedule",
+    "refresh",
+    "layers",
+    "house",
+    "building",
+    "factory",
+    "store",
+    "warehouse",
+    "bank",
+    "euro",
+    "dollar",
+    "coins",
+    "wallet",
+    "receipt",
+    "cart",
+    "computer",
+    "phone",
+    "hard-drive",
+    "server",
+    "cpu",
+    "sensor",
+    "thermometer",
+    "antenna",
+    "plug",
+    "energy",
+    "user",
+    "users",
+    "briefcase",
+    "handshake",
+    "mail",
+    "bell",
+    "package",
+    "truck",
+    "plane",
+    "ship",
+    "leaf",
+    "health",
+    "book",
+    "settings",
+    "rocket",
+    "flag",
+    "star",
+    "tag",
+    "globe",
+    "lock",
+]
+Color = Literal["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"]
 
 
 @dataclass
@@ -110,6 +230,18 @@ class Outputs:
 
 class Node:
     """Fresh configuration per execution; override run and optionally write."""
+
+    def __init_subclass__(
+        cls, *, label: str | None = None, icon: Icon | None = None, color: Color | None = None
+    ) -> None:
+        """Name and style the node: `class Split(dp.Node, label="Split orders", icon="split")`.
+
+        Duckpad reads these keywords and the class docstring from the code without running it.
+        Neither is kept on the class, so run() never depends on how the node is presented, and
+        renaming, restyling or describing a node keeps its results.
+        """
+        super().__init_subclass__()
+        cls.__doc__ = None
 
     def __init__(self, **values):
         annotations = get_type_hints(type(self))

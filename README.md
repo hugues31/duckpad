@@ -63,7 +63,7 @@ docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.i
 ```
 
 Open the one-time setup link from `docker logs duckpad` and choose your admin password.
-See [Docker requirements, Compose and upgrades](docs/INSTALLATION.md#run-with-docker).
+See [Docker requirements, Compose, Coolify and upgrades](docs/INSTALLATION.md#run-with-docker).
 
 **Python.** With Python 3.11+ and Git, run `pip install duckpad`, then `duckpad start`.
 The default mode requires Linux with Landlock. For your own trusted projects on a
@@ -155,18 +155,16 @@ ORDER BY revenue DESC;
 SELECT * FROM {{ result }} WHERE revenue <= 0;
 ```
 
-A Python node is a class with typed attributes. It receives and returns DuckDB
-relations, and can use the packages your project declares:
+A Python node is a class with typed attributes, and typed keywords for its
+label, icon and color. It receives and returns DuckDB relations, and can use
+the packages your project declares:
 
 ```python
 import duckpad as dp
 from duckdb import col
 
 
-# @label Split orders
-# @icon split
-# @color purple
-class Split(dp.Node):
+class Split(dp.Node, label="Split orders", icon="split", color="purple"):
     minimum: int = dp.param(default=300, ge=0)
     column: dp.Column = dp.param(default="amount", input="orders")
 

@@ -11,7 +11,6 @@ rowid. Hidden storage identities never become inputs to SELECT *.
 import duckdb
 import sqlglot
 from sqlglot import exp
-from sqlglot.optimizer.qualify import qualify
 
 from .reshape import dedup_window, identifier_key, reshape_input, set_inputs
 from .reshape_columns import (
@@ -23,6 +22,7 @@ from .reshape_columns import (
     resolve_layout,
     unalias,
 )
+from .sql_windows import NAVIGATION, capture_navigation, qualify_query
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, sql
 from .util import qi, uid
 
@@ -88,7 +88,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         return _plan(storage, columns, query)
     eligible = (
         isinstance(tree, exp.Select)
-        and not any(tree.args.get(k) for k in ("distinct", "with_", "qualify"))
+        and not any(tree.args.get(k) for k in ("distinct", "with_"))
         and not tree.find(exp.Subquery, exp.Pivot)
         and not has_filtering_join(tree)
         and not is_volatile(tree)
@@ -99,7 +99,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     if eligible:
         schema = {name: {c["name"]: c["type"] for c in data.columns} for name, data in dependencies.items()}
         try:
-            augmented = expand_group_by_all(qualify(tree.copy(), dialect="duckdb", schema=schema))
+            augmented = expand_group_by_all(qualify_query(tree.copy(), schema))
             # Qualification may synthesize aliases; retain DuckDB's own names.
             augmented.set(
                 "expressions",
@@ -124,21 +124,24 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                 to_physical(augmented, dependencies)
                 for expression, hidden in keys:
                     augmented.append("expressions", expression.copy().as_(hidden, quoted=True))
+                # One scan per input, even when a self-join reads it under two aliases.
+                types = {}
                 kinds = {}
                 for alias, witness in witnesses.items():
                     data = aliases[alias]
-                    kinds[data.id] = kinds.get(data.id) or identity_type(cursor, data)
-                    rowid = exp.column("rowid", table=alias)
-                    if kinds[data.id] != "BIGINT":
-                        rowid = exp.cast(rowid, kinds[data.id])
+                    types[data.id] = types.get(data.id) or identity_type(cursor, data)
+                    kinds[alias] = types[data.id]
+                    rowid = stored_identity(kinds[alias], exp.column("rowid", table=alias))
                     augmented.append("expressions", rowid.as_(witness["column"], quoted=True))
+                if witnesses and augmented.find(*NAVIGATION):
+                    augmented = capture_navigation(cursor, augmented, aliases, witnesses, kinds)
                 instrumented = sql(augmented)
                 if _binds_columns(cursor, instrumented, bindings, columns, len(augmented.expressions)):
                     query = instrumented
                 else:
                     # Losing this node's lineage is better than publishing shifted columns.
                     witnesses, groups = {}, {}
-        except (sqlglot.errors.SqlglotError, KeyError, IndexError):
+        except (sqlglot.errors.SqlglotError, KeyError, IndexError, ValueError):
             witnesses, groups = {}, {}
     return _plan(storage, columns, query, witnesses, groups)
 
@@ -213,7 +216,10 @@ def narrowest_identity(bound):
 
 
 def stored_identity(kind, rowid="rowid"):
-    return rowid if kind == "BIGINT" else f"CAST({rowid} AS {kind})"
+    """A row identity narrowed to `kind`, as SQL text or as an expression."""
+    if kind == "BIGINT":
+        return rowid
+    return exp.cast(rowid, kind) if isinstance(rowid, exp.Expression) else f"CAST({rowid} AS {kind})"
 
 
 def first_pivot_query(cursor, spec, buckets, data, columns):

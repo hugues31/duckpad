@@ -67,7 +67,7 @@ export async function verifyPalette(
   await create.click();
   const name = `Reusable ${language} answer`;
   const code = python
-    ? `# @label ${name}\nimport duckpad as dp\n\n\nclass Answer(dp.Node):\n    def run(self) -> dp.Relation:\n        return self.db.sql("SELECT 42 AS answer")\n`
+    ? `import duckpad as dp\n\n\nclass Answer(dp.Node, label="${name}"):\n    def run(self) -> dp.Relation:\n        return self.db.sql("SELECT 42 AS answer")\n`
     : `-- @label ${name}\n-- @output result\nSELECT 42 AS answer;\n`;
   await expect(dialog.locator(".monaco-editor")).toBeVisible();
   await dialog.locator(".monaco-editor textarea").focus();

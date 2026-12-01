@@ -31,6 +31,8 @@ def describe(tracer, response):
         calculation["selection"] = selection
         evaluated_selection = []
         for predicate in step.predicates():
+            if predicate.find(exp.Window):
+                continue
             operands = {
                 (c.table, c.name): captured_operand(tracer, c, response.get("context", []))
                 for c in predicate.find_all(exp.Column)

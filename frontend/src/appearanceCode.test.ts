@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  lintPythonAppearance,
-  pythonDirectiveCursor,
-  readPythonDirective,
-  withAppearance,
-} from "./appearanceCode";
+import { lintPythonAppearance, withAppearance } from "./appearanceCode";
 
 const SQL = `-- @label Paid orders
 -- @description Keep paid orders.
@@ -12,10 +7,9 @@ const SQL = `-- @label Paid orders
 -- @output result
 SELECT * FROM {{ source }};`;
 
-const PYTHON = `# @label Score customers
-import duckpad as dp
+const PYTHON = `import duckpad as dp
 
-class Score(dp.Node):
+class Score(dp.Node, label="Score customers"):
     def run(self, customers: dp.Relation) -> dp.Relation:
         return customers`;
 
@@ -32,21 +26,24 @@ SELECT * FROM {{ source }};`,
     );
   });
 
-  it("adds them as comments under the label of Python", () => {
+  it("adds them as keywords of the Python node class, after its label", () => {
     expect(
       withAppearance(PYTHON, "python", { icon: "brain", color: "purple" }),
-    ).toBe(PYTHON.replace("\n", "\n# @icon brain\n# @color purple\n"));
+    ).toBe(
+      PYTHON.replace(
+        'label="Score customers"',
+        'label="Score customers", icon="brain", color="purple"',
+      ),
+    );
+    expect(
+      withAppearance(PYTHON, "python", { icon: undefined, color: "Teal " }),
+    ).toBe(PYTHON.replace('customers"', '$&, color="teal"'));
   });
 
-  it("starts code that has no label, after a shebang", () => {
+  it("starts code that has no label", () => {
     expect(withAppearance("SELECT 1;", undefined, { color: "red" })).toBe(
       "-- @color red\nSELECT 1;",
     );
-    expect(
-      withAppearance("#!/usr/bin/env python\nimport duckpad", "python", {
-        icon: "api",
-      }),
-    ).toBe("#!/usr/bin/env python\n# @icon api\nimport duckpad");
     expect(withAppearance("", "sql", { icon: "table" })).toBe(
       "-- @icon table\n",
     );
@@ -86,15 +83,11 @@ SELECT * FROM {{ source }};`,
     expect(withAppearance(code, "sql", {})).toBe(code);
   });
 
-  it("leaves one directive of each kind, so SQL and Python agree on it", () => {
-    // SQL reads the last directive, Python the first.
+  it("leaves one directive of each kind, so the editor and the server agree on it", () => {
+    // SQL reads the last directive.
     const sql = "-- @icon a\n-- @icon b\n-- @output r\nSELECT 1;";
     expect(withAppearance(sql, "sql", { icon: "sort" })).toBe(
       "-- @icon sort\n-- @output r\nSELECT 1;",
-    );
-    const python = "# @icon a\nimport duckpad\n# @icon b";
-    expect(withAppearance(python, "python", { icon: undefined })).toBe(
-      "import duckpad",
     );
   });
 
@@ -125,72 +118,50 @@ SELECT * FROM {{ source }};`,
     expect(withAppearance("# @icon a\nSELECT 1;", "sql", { icon: "b" })).toBe(
       "-- @icon b\n# @icon a\nSELECT 1;",
     );
+    // Comments only comment Python code.
+    const python =
+      "# @icon a\nimport duckpad as dp\n\nclass A(dp.Node):\n    pass\n";
+    expect(withAppearance(python, "python", { icon: "b" })).toBe(
+      python.replace("(dp.Node)", '(dp.Node, icon="b")'),
+    );
+    // Without a node class, nothing tells where the keywords go.
     expect(
       withAppearance("-- @icon a\nimport duckpad", "python", { icon: "b" }),
-    ).toBe("# @icon b\n-- @icon a\nimport duckpad");
+    ).toBe("-- @icon a\nimport duckpad");
   });
 });
 
-describe("Python directives", () => {
-  it("are comments written like the label", () => {
-    expect(readPythonDirective("# @icon filter")).toEqual({
-      key: "icon",
-      value: "filter",
-      keyColumn: 4,
-      valueColumn: 9,
-    });
-    expect(readPythonDirective("    # @color   Teal  ")).toEqual({
-      key: "color",
-      value: "Teal",
-      keyColumn: 8,
-      valueColumn: 16,
-    });
-    // As for the label, the server needs exactly "# @name value".
-    for (const line of ["#@icon filter", "#  @icon filter", "# @icon", "x = 1"])
-      expect(readPythonDirective(line)).toBeNull();
-  });
-
-  it("complete in comments only", () => {
-    expect(pythonDirectiveCursor("# @")).toEqual({
-      kind: "directive",
-      prefix: "",
-    });
-    expect(pythonDirectiveCursor("  # @ic")).toEqual({
-      kind: "directive",
-      prefix: "ic",
-    });
-    expect(pythonDirectiveCursor("# @icon ")).toEqual({
-      kind: "appearance",
-      key: "icon",
-      prefix: "",
-    });
-    expect(pythonDirectiveCursor("# @color pu")).toEqual({
-      kind: "appearance",
-      key: "color",
-      prefix: "pu",
-    });
-    for (const before of ["@", "x = 1  # @", "# @label Na", "#@icon "])
-      expect(pythonDirectiveCursor(before)).toBeNull();
-  });
-
-  it("warn about the names Duckpad cannot show", () => {
+describe("Python node keywords", () => {
+  it("are errors when Duckpad does not know their names, as for the server", () => {
+    const code = (header: string) =>
+      `import duckpad as dp\n\nclass A(${header}):\n    pass\n`;
     expect(
       lintPythonAppearance(
-        "# @label A\n# @icon fitler\n# @color green\n# @icon also-unknown\n",
+        code('dp.Node, label="fitler", icon="fitler", color="green"'),
       ),
     ).toEqual([
       {
         code: "unknownIcon",
         subject: "fitler",
-        severity: "warning",
-        line: 2,
-        column: 9,
-        endColumn: 15,
+        severity: "error",
+        line: 3,
+        column: 40,
+        endColumn: 46,
       },
     ]);
-    expect(lintPythonAppearance("# @color grey")).toMatchObject([
-      { code: "unknownColor", subject: "grey", line: 1 },
+    // Names are exact, as in their Literal type.
+    expect(lintPythonAppearance(code('dp.Node, color="Teal"'))).toMatchObject([
+      { code: "unknownColor", subject: "Teal", line: 3, column: 25 },
+    ]);
+    expect(
+      lintPythonAppearance(code('\n    dp.Node,\n    color="grey",\n')),
+    ).toMatchObject([
+      { code: "unknownColor", line: 5, column: 12, endColumn: 16 },
     ]);
     expect(lintPythonAppearance(PYTHON)).toEqual([]);
+    // Comments and values that are not literals are left to the server.
+    expect(
+      lintPythonAppearance("# @icon fitler\n" + code("dp.Node, icon=ICON")),
+    ).toEqual([]);
   });
 });

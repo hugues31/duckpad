@@ -34,15 +34,12 @@ In SQL, write each directive on its own line, like `-- @label`:
 SELECT * FROM {{ source }} WHERE status = 'paid';
 ```
 
-In Python, write them as comments, like `# @label`:
+In Python, write them as keywords of the node class, like `label`:
 
 ```python
-# @label Score customers
-# @icon brain
-# @color purple
 import duckpad as dp
 
-class Score(dp.Node):
+class Score(dp.Node, label="Score customers", icon="brain", color="purple"):
     def run(self, customers: dp.Relation) -> dp.Relation:
         return customers
 ```
@@ -50,11 +47,14 @@ class Score(dp.Node):
 A template that declares them shows its icon and its color in the palette, and
 on every node created from it.
 
-After `@icon` or `@color`, the code editor suggests the names, each with a
-preview of its icon or its tone; hover a name to see it again. Names ignore
-case. A name Duckpad does not know is underlined, with a quick fix (Ctrl+.)
-for the closest one; the node then keeps its default look, and nothing
-prevents it from running.
+After `@icon` or `@color` in SQL, or inside the quotes of `icon=` or `color=`
+in Python, the code editor suggests the names, each with a preview of its icon
+or its tone; hover a name to see it again. A name Duckpad does not know is
+underlined, with a quick fix (Ctrl+.) for the closest one. In SQL, names ignore
+case, and a node with an unknown name keeps its default look and still runs.
+In Python, the names are typed as `dp.Icon` and `dp.Color`: they are exact, a
+type checker such as Pyright or mypy flags an unknown one, and Duckpad refuses
+to run the node until it is corrected.
 
 ## Colors
 

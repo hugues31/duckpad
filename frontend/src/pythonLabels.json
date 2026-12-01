@@ -1,0 +1,19 @@
+[
+  { "class": "Split", "label": "Split" },
+  { "class": "SplitOrders", "label": "Split orders" },
+  { "class": "score_customers", "label": "Score customers" },
+  { "class": "LoadCSV", "label": "Load CSV" },
+  { "class": "HTTPRequest", "label": "HTTP request" },
+  { "class": "ExportV2", "label": "Export V2" },
+  { "class": "Top10Customers", "label": "Top10 customers" },
+  { "class": "MakeAReport", "label": "Make a report" },
+  { "class": "_PrivateHelper", "label": "Private helper" },
+  { "class": "ÉtapeFinale", "label": "Étape finale" },
+  { "class": "ABĸ", "label": "A bĸ" },
+  { "class": "𐐨Word", "label": "𐐀 word" },
+  { "class": "ﬁlterRows", "label": "Filter rows" },
+  { "class": "ᾈBc", "label": "ἈΙ bc" },
+  { "class": "गणनाReport", "label": "गणना report" },
+  { "class": "StraßeÜberblick", "label": "Straße überblick" },
+  { "class": "_", "label": "_" }
+]

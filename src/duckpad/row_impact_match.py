@@ -166,10 +166,6 @@ class Matcher:
                 "evaluated": condition,
                 "result": False,
             }
-        if qualify := self.tree.args.get("qualify"):
-            # The captured winner rules out this occurrence, even if ordering keys tie.
-            condition = self.display(qualify.this)
-            return {"kind": "qualify", "condition": condition, "evaluated": condition, "result": False}
         before = b.without(self.base, "where").where(self.member)
         if not self.count(before):
             joins = self.tree.args.get("joins") or []
@@ -202,6 +198,11 @@ class Matcher:
         where = self.tree.args.get("where")
         if where and not self.count(self.base.where(self.member)):
             return self.predicate(where.this, before, "where")
+        if qualify := self.tree.args.get("qualify"):
+            if self.tree.args.get("limit") or self.tree.args.get("offset"):
+                raise Coverage("QUALIFY with LIMIT or OFFSET has no captured rejection reason.")
+            condition = self.display(qualify.this)
+            return {"kind": "qualify", "condition": condition, "evaluated": condition, "result": False}
         raise Coverage("No captured output row matches; this SQL selection is not yet covered.")
 
     def match(self):

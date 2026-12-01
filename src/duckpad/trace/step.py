@@ -66,8 +66,6 @@ def unalias(expression):
 def check_supported(tree):
     if not isinstance(tree, exp.Select):
         raise Coverage("Lineage currently expects SELECT or a set operation at this step.")
-    if tree.args.get("qualify"):
-        raise Coverage("QUALIFY lineage is not yet supported; use a nested SELECT for this step.")
     if has_filtering_join(tree):
         raise Coverage("SEMI/ANTI join selection provenance is not yet supported; use an explicit join step.")
     if tree.args.get("group") and has_grouping_sets(tree.args["group"]):
@@ -142,6 +140,8 @@ class Step:
             found.append(self.tree.args["where"].this)
         found.extend(join.args["on"] for join in self.tree.args.get("joins", []) if join.args.get("on"))
         found.extend(filtered.expression.this for filtered in self.target.find_all(exp.Filter))
+        if self.tree.args.get("qualify"):
+            found.append(self.tree.args["qualify"].this)
         return found
 
 

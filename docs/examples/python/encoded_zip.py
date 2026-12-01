@@ -8,7 +8,7 @@ from pathlib import Path
 import duckpad as dp
 
 
-class EncodedZip(dp.Node):
+class EncodedZip(dp.Node, label="Encoded ZIP", icon="download"):
     filename: str = "orders.zip"
 
     def run(self, orders: dp.Relation) -> None:

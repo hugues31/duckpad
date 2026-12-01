@@ -54,11 +54,10 @@ SELECT * FROM {{ source }};
     edit: "editTemplate",
   },
   python: {
-    code: `# @label Custom Python transform
-import duckpad as dp
+    code: `import duckpad as dp
 
 
-class Transform(dp.Node):
+class Transform(dp.Node, label="Custom Python transform"):
     def run(self, source: dp.Relation) -> dp.Relation:
         return source
 `,

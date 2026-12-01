@@ -7,11 +7,17 @@ captured witnesses, or else its unique matching occurrence, identify those rows.
 from . import builders as b
 from .coverage import Coverage
 from .step import Trace, Visitor
+from .window import current_rows
 
 
 class RowVisitor(Visitor):
     def visit(self, step):
         tracer = self.tracer
+        if step.tree.args.get("qualify"):
+            rows = current_rows(tracer, step)
+            return Trace(
+                tracer.contributions(step.columns, rows), tracer.contributions(step.conditions, rows)
+            )
         row_names = {alias: f"_dp_row_{i}" for i, alias in enumerate(tracer.sources)}
         identities = [b.rowid(alias).as_(name, quoted=True, copy=False) for alias, name in row_names.items()]
         matched = tracer.matched(step, identities, row_names)
@@ -46,7 +52,7 @@ class FilterVisitor(RowVisitor):
 
     @staticmethod
     def accepts(step):
-        return bool(step.tree.args.get("where"))
+        return bool(step.tree.args.get("where") or step.tree.args.get("qualify"))
 
 
 class ProjectionVisitor(RowVisitor):
