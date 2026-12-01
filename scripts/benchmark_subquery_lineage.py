@@ -22,6 +22,7 @@ QUERIES = {
         "ON a.id=b.id AND b.id%2=0"
         for kind in ("semi", "anti")
     },
+    "volatile": "SELECT k + random() AS v, uuid() AS token, now() AS stamp FROM {{ input }}",
     "expansion": "SELECT payload.*, r.slot FROM {{ input }} CROSS JOIN range(2) r(slot)",
     "cte": "WITH c AS (SELECT k FROM {{ input }} WHERE id%5=0) SELECT v FROM (SELECT k+1 AS v FROM c) d",
     "scalar": "SELECT (SELECT sum(b.k) FROM {{ input }} b WHERE b.bucket=a.bucket) AS v "
@@ -35,6 +36,7 @@ QUERIES = {
 OUTPUT_ROWS = {
     "semi": lambda rows: (rows + 1) // 2,
     "anti": lambda rows: rows // 2,
+    "volatile": lambda rows: rows,
     "expansion": lambda rows: 2 * rows,
     "cte": lambda rows: (rows + 4) // 5,
     "scalar": lambda rows: (rows + 4) // 5,
@@ -99,11 +101,12 @@ def benchmark(instance, rows, case):
     retained = db.execute("SELECT sum(memory_usage_bytes) FROM duckdb_memory()").fetchone()[0]
     witness_bytes = 0
     for data in context.datasets.values():
-        if data.witnesses and data.row_span is None:
+        private = [w["column"] for w in data.witnesses.values()]
+        private.extend(name for fields in getattr(data, "volatile_values", ()) for name in fields if name)
+        if private and data.row_span is None:
             types = dict(r[:2] for r in db.execute(f"DESCRIBE {qi(data.relation)}").fetchall())
-            witness_bytes += data.count * sum(
-                {"INTEGER": 4, "BIGINT": 8}[types[w["column"]]] for w in data.witnesses.values()
-            )
+            widths = {"INTEGER": 4, "BIGINT": 8, "DOUBLE": 8}
+            witness_bytes += data.count * sum(widths[types[name]] for name in private)
     start = time.perf_counter()
     cell = (output.id, output.count // 2, "v")
     while context.datasets[cell[0]].node != "source":

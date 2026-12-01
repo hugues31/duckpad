@@ -1,6 +1,6 @@
 """Private storage and row witnesses, separate from the public SQL relation.
 
-Only deterministic SELECTs with a proven cardinality-preserving augmentation
+Only SELECTs with a proven cardinality-preserving augmentation
 receive hidden witnesses, and only when DuckDB binds the augmented query to the
 original columns. A witness is an INTEGER when every identity it can hold fits in
 32 bits. Set operations other than an append keep their native query.
@@ -27,6 +27,7 @@ from .sql_groups import grouping_keys, grouping_mask, parse_query
 from .sql_windows import NAVIGATION, capture_navigation, qualify_query
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, nested_reads, sql
 from .util import qi, uid
+from .volatile import capture_values, scalar_projection
 
 MASK_TYPES = ((8, "UTINYINT"), (16, "USMALLINT"), (32, "UINTEGER"), (64, "UBIGINT"))
 
@@ -39,6 +40,9 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     columns = [{"name": c[0], "type": c[1]} for c in cursor.execute("DESCRIBE " + query, bindings).fetchall()]
     witnesses, groups = {}, {}
     tree = parse_query(query)
+    volatile = is_volatile(tree)
+    if volatile and not scalar_projection(tree):
+        return _plan(storage, columns, query)
     if (
         compose
         and (
@@ -123,7 +127,6 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         and not tree.find(exp.Subquery, exp.Pivot)
         and not nested_reads(tree, exp.Exists)
         and (not filtering or filtering_join(tree))
-        and not is_volatile(tree)
     )
     if eligible:
         tables = list(tree.find_all(exp.Table))
@@ -178,7 +181,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                     for alias, data in aliases.items()
                     if not filtering or alias == augmented.args["from_"].this.alias_or_name
                 }
-            if witnesses or hidden_groups:
+            if witnesses or hidden_groups or volatile:
                 # Rewrite original rowid columns before appending physical rowids.
                 to_physical(augmented, dependencies)
                 # One scan per input, even when a self-join reads it under two aliases.
@@ -192,8 +195,18 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                     augmented.append("expressions", rowid.as_(witness["column"], quoted=True))
                 if witnesses and augmented.find(*NAVIGATION):
                     augmented = capture_navigation(cursor, augmented, aliases, witnesses, kinds)
+                if volatile:
+                    if not scalar_projection(augmented) or any(
+                        v.name.upper() == "ALL" for v in augmented.find_all(exp.Var)
+                    ):
+                        return _plan(storage, columns, query)
+                    augmented, captures = capture_values(augmented, columns)
                 instrumented = sql(augmented)
                 if _binds_columns(cursor, instrumented, bindings, columns, len(augmented.expressions)):
+                    if volatile:
+                        return _plan(storage, columns, instrumented, witnesses) | {
+                            "volatile_values": captures
+                        }
                     query = instrumented
                 else:
                     # Losing this node's lineage is better than publishing shifted columns.

@@ -53,6 +53,8 @@ class Dataset:
     incomplete: Record | None = None
     # Native pivot schema. Dynamic categories are stored in order; explicit labels live in the SQL.
     pivot_labels: list[str] | None = None
+    # Per output, physical columns holding individual draws; None denotes the public cell.
+    volatile_values: list[list[str | None]] = field(default_factory=list)
 
     @property
     def table(self) -> str:

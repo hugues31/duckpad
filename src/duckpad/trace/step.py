@@ -85,6 +85,10 @@ def unalias(expression):
 def check_supported(tree):
     if not isinstance(tree, exp.Select):
         raise Coverage("Lineage currently expects SELECT or a set operation at this step.")
+    if tree.find(exp.Lateral):
+        raise Coverage("This LATERAL subquery needs a mapping from each outer row to its inner occurrences.")
+    if tree.args.get("distinct") and tree.args["distinct"].args.get("on"):
+        raise Coverage("DISTINCT ON needs the winning input occurrence when rows share a key.")
     if has_filtering_join(tree) and not filtering_join(tree):
         raise Coverage(
             "This SEMI/ANTI join has no exact occurrence mapping. Use a single filtering join with a deterministic comparison in its own projection step."

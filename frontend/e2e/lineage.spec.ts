@@ -1334,32 +1334,29 @@ test("filtering joins show the returned value, comparison cells and both impact 
   );
 });
 
-test("list occurrences, generated values and padded expansions in the lineage panel", async ({
-  page,
-}) => {
+async function projectionProject(
+  page: Page,
+  name: string,
+  source: string,
+  inputSQL: string,
+  queries: Record<string, string>,
+) {
   await signIn(page);
   const project = await (
     await page.request.post("/api/projects", {
-      data: { name: "List occurrences" },
+      data: { name },
     })
   ).json();
   const path = `/api/worktrees/${project.id}`;
   const snapshot = await (await page.request.get(path)).json();
-  const queries = {
-    elements: "SELECT UNNEST(vals) AS v FROM {{ lists }} ORDER BY id",
-    slots:
-      "SELECT r.v FROM {{ lists }} CROSS JOIN range(2) r(v) ORDER BY id, v",
-    padded:
-      "SELECT UNNEST(vals) AS v, UNNEST([NULL,1]) AS n FROM {{ lists }} ORDER BY id",
-  };
   const flow = {
-    nodes: ["lists", ...Object.keys(queries)].map((id) => ({ id, params: {} })),
+    nodes: [source, ...Object.keys(queries)].map((id) => ({ id, params: {} })),
     edges: Object.keys(queries).map((target) => ({
       id: target,
-      source: "lists",
+      source: source,
       sourceHandle: "result",
       target,
-      targetHandle: "lists",
+      targetHandle: source,
     })),
   };
   const saved = await page.request.put(path, {
@@ -1368,12 +1365,11 @@ test("list occurrences, generated values and padded expansions in the lineage pa
       files: {
         ...snapshot.files,
         "flow.json": JSON.stringify(flow),
-        "nodes/lists.sql":
-          "-- @output result\nSELECT * FROM (VALUES (1,[7,7]),(2,[7])) t(id,vals)",
+        [`nodes/${source}.sql`]: "-- @output result\n" + inputSQL,
         ...Object.fromEntries(
           Object.entries(queries).map(([name, sql]) => [
             `nodes/${name}.sql`,
-            "-- @input lists\n-- @output result\n" + sql,
+            `-- @input ${source}\n-- @output result\n${sql}`,
           ]),
         ),
       },
@@ -1389,6 +1385,25 @@ test("list occurrences, generated values and padded expansions in the lineage pa
         (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
     )
     .toBe("success");
+  return project;
+}
+
+test("list occurrences, generated values and padded expansions in the lineage panel", async ({
+  page,
+}) => {
+  const project = await projectionProject(
+    page,
+    "List occurrences",
+    "lists",
+    "SELECT * FROM (VALUES (1,[7,7]),(2,[7])) t(id,vals)",
+    {
+      elements: "SELECT UNNEST(vals) AS v FROM {{ lists }} ORDER BY id",
+      slots:
+        "SELECT r.v FROM {{ lists }} CROSS JOIN range(2) r(v) ORDER BY id, v",
+      padded:
+        "SELECT UNNEST(vals) AS v, UNNEST([NULL,1]) AS n FROM {{ lists }} ORDER BY id",
+    },
+  );
   await page.goto(`/worktrees/${project.id}/flow?node=elements`);
   let panel = await explain(page, "v", 3);
   await expect(panel.locator(".root .lineage-equation")).toContainText(
@@ -1406,4 +1421,42 @@ test("list occurrences, generated values and padded expansions in the lineage pa
   await page.goto(`/worktrees/${project.id}/flow?node=padded`);
   panel = await explain(page, "n");
   await expect(panel).toContainText("element positions");
+});
+
+test("volatile formulas retain the evaluated draw and the selected input row", async ({
+  page,
+}) => {
+  const project = await projectionProject(
+    page,
+    "Recorded draws",
+    "items",
+    "SELECT * FROM (VALUES (1),(2)) t(id)",
+    {
+      draws:
+        "SELECT id + random() AS v, uuid() AS token FROM {{ items }} WHERE id=2",
+      skipped: "SELECT id AS v FROM {{ items }} WHERE random() >= 0",
+    },
+  );
+  await page.goto(`/worktrees/${project.id}/flow?node=draws`);
+  let panel = await explain(page, "v");
+  const root = panel.locator(".lineage-step.root");
+  await expect(root.locator(".lineage-formula")).toContainText("RANDOM()");
+  const equation = root.locator(".lineage-equation");
+  await expect(equation).toHaveAttribute("title", /^2 \+ [\d.e-]+ = /);
+  const title = await equation.getAttribute("title");
+  await expect(root.locator(".lineage-selection")).toContainText("id");
+  await expect(panel.locator(".is-source").last()).toContainText("Row 2");
+  panel = await explain(page, "token");
+  await expect(panel.locator(".root .lineage-formula")).toContainText("UUID()");
+  await expect(panel.locator(".root .lineage-equation")).toContainText(
+    /[0-9a-f]{8}-/,
+  );
+  panel = await explain(page, "v");
+  await expect(panel.locator(".root .lineage-equation")).toHaveAttribute(
+    "title",
+    title!,
+  );
+  await page.goto(`/worktrees/${project.id}/flow?node=skipped`);
+  panel = await explain(page, "v");
+  await expect(panel).toContainText("original values and input rows");
 });

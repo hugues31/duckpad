@@ -82,6 +82,11 @@ class Matcher:
         tree = qualify_columns(tree, dependencies)
         self.sources = to_physical(tree, dependencies)
         self.tree = tree
+        if data.volatile_values and not all(
+            data.witnesses.get(alias, {}).get("dataset") == source.id
+            for alias, source in self.sources.items()
+        ):
+            raise Coverage("This volatile projection has no captured input row for every relation.")
         if join := filtering_join(tree):
             self.filtering = FilteringJoin(tree, join, data, self.sources)
         self.aliases = [alias for alias, source in self.sources.items() if source.id == parent.id]
@@ -228,6 +233,20 @@ class Matcher:
                 "evaluated": condition,
                 "result": False,
             }
+        sample = self.tree.find(exp.TableSample)
+        page = self.tree.args.get("limit") or self.tree.args.get("offset")
+        if (
+            (sample or page)
+            and self.data.witnesses
+            and len(self.sources) == 1
+            and not any(self.tree.args.get(k) for k in ("where", "joins", "qualify"))
+        ):
+            reason = "The input row is outside the retained " + (
+                "sample" if sample and not page else "output rows"
+            )
+            return {"kind": "selection", "condition": reason, "evaluated": reason, "result": False}
+        if sample:
+            raise Coverage("The sample and its other conditions have no separate rejection witnesses.")
         before = b.without(self.base, "where").where(self.member)
         if not self.count(before):
             joins = self.tree.args.get("joins") or []

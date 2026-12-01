@@ -7,7 +7,7 @@ explainable relations. The remaining SELECT is qualified and reads physical stor
 from sqlglot import exp
 
 from ..materialize import outer_aggregates
-from ..projection import expanding
+from ..projection import expanding, generated_draws
 from ..reshape import dedup_window, reshape_input
 from ..sql_groups import parse_query
 from ..sql_windows import qualify_query
@@ -46,9 +46,9 @@ def resolve(tracer, tree, owner):
 
 def parse(dataset):
     tree = parse_query(dataset.set_query or dataset.query)
-    if is_volatile(tree):
+    if is_volatile(tree) and not (dataset.volatile_values or generated_draws(tree)):
         raise Coverage(
-            "Volatile expressions have no deterministic replay provenance. The displayed result is unchanged."
+            "Volatile expressions need their original values and input rows. This execution did not capture them."
         )
     tree = tree.transform(lambda e: bound_value(e, dataset))
     for literal in list(tree.find_all(exp.Literal)):

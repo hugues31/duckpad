@@ -6,8 +6,23 @@ from sqlglot import exp
 
 from .sql_groups import LineageDuckDB, grouping_terms
 
-# Functions whose results differ between evaluations; their rows have no replayable witnesses.
-VOLATILE_FUNCTIONS = (exp.Rand, exp.Uuid, exp.CurrentTimestamp, exp.CurrentDate)
+VOLATILE_FUNCTIONS = (
+    exp.Rand,
+    exp.Uuid,
+    exp.CurrentTimestamp,
+    exp.CurrentDate,
+    exp.CurrentTime,
+    exp.Localtime,
+    exp.Localtimestamp,
+)
+VOLATILE_NAMES = {
+    "now",
+    "transaction_timestamp",
+    "get_current_timestamp",
+    "current_localtime",
+    "uuidv4",
+    "uuidv7",
+}
 # A comment on a literal that holds a project variable's bound value, naming the variable.
 VARIABLE_LABEL = "duckpad-variable:"
 LABEL_COMMENT = re.compile(r"\s*/\* " + re.escape(VARIABLE_LABEL) + r"(\w+(?:\.\w+)*) \*/")
@@ -33,8 +48,14 @@ def explained(expression):
     return LABEL_COMMENT.sub(r" (\1)", sql(expression))
 
 
+def volatile_call(node):
+    return isinstance(node, VOLATILE_FUNCTIONS) or (
+        isinstance(node, exp.Anonymous) and node.name.lower() in VOLATILE_NAMES
+    )
+
+
 def is_volatile(tree):
-    return any(isinstance(node, VOLATILE_FUNCTIONS) for node in tree.walk())
+    return any(map(volatile_call, tree.walk()))
 
 
 def has_filtering_join(tree):
