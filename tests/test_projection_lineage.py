@@ -5,7 +5,9 @@ from test_set_lineage import run_set
 
 from duckpad.column_analysis import Incomplete, analyze
 from duckpad.lineage import Lineage
+from duckpad.projection import expanding, generated_query
 from duckpad.row_impact import trace
+from duckpad.sql_groups import parse_query
 from duckpad.util import qi
 
 INPUTS = {
@@ -123,10 +125,38 @@ def test_generated_row_feeds_a_materialized_input(services, function):
         assert impact["complete"] and impact["steps"][0]["state"] == ("kept" if row == 2 else "discarded")
 
 
-def test_earlier_mixed_range_generation_requests_missing_witness(services):
+@pytest.mark.parametrize(
+    ("fields", "column"),
+    [
+        ("id, UNNEST(vals) AS v, to_json(t) AS j", "j"),
+        ("id, r.v, t::VARCHAR AS j", "j"),
+        ("* LIKE 'v%', UNNEST(vals) AS u", "vals"),
+    ],
+)
+def test_row_references_and_star_patterns_keep_native_output(services, fields, column):
+    join = " CROSS JOIN range(2) r(v)" if "r.v" in fields else ""
+    query = f"SELECT {fields} FROM items t{join}"
+    wt, engine, ctx, data = run_set(services, INPUTS, query)
+    native = ctx.db.execute(query.replace("FROM items", f"FROM {qi(data['items'].table)}")).fetchall()
+    rows = ctx.db.execute(f"SELECT * FROM {qi(data['result'].table)}").fetchall()
+    assert sorted(map(repr, rows)) == sorted(map(repr, native))
+    with pytest.raises(Incomplete, match="Whole-row"):
+        analyze(query, SCHEMA)
+    assert not Lineage(engine).explain(wt, "dev", data["result"].id, 0, column)["complete"]
+
+
+def test_expansion_detection_and_generated_sources():
+    assert not expanding(parse_query("SELECT T.* FROM items t JOIN other o ON t.id = o.id"))
+    assert not expanding(parse_query("SELECT id, (SELECT COLUMNS('^x$') FROM other LIMIT 1) FROM items"))
+    assert generated_query("SELECT v FROM range(3) r(v)")
+    assert not generated_query("SELECT * FROM range(3) r(v) WHERE v IN (SELECT a FROM read_csv('f.csv'))")
+    assert not generated_query("SELECT unnest((SELECT list(a) FROM read_csv('f.csv'))) AS v")
+
+
+def test_expansion_without_witness_is_incomplete(services):
     wt, engine, _, data = run_set(services, INPUTS, "SELECT id, v FROM items CROSS JOIN range(2) r(v)")
     output = data["result"]
-    output.source, output.witnesses = True, {}
+    output.witnesses = {}
     origin = Lineage(engine).explain(wt, "dev", output.id, 0, "id")
     assert not origin["complete"] and "no captured input row" in origin["warnings"][0]
     impact = trace(engine, wt, "dev", data["items"].id, 0)

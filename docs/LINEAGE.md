@@ -392,7 +392,7 @@ into a downstream filter.
 | COLUMNS with a pattern, name predicate or EXCLUDE | Selected cell | Yes | Selected column |
 | Struct star, UNNEST of a struct, field access and struct_extract | Struct cell | Yes | Struct column |
 | Side-by-side list expansions with possible NULL padding | Incomplete | Incomplete | Incomplete |
-| Earlier mixed range result missing its input witness | Incomplete | Incomplete | Yes |
+| Whole-row reference, star pattern, or result stored without its input witness | Incomplete | Incomplete | Incomplete, except a missing witness |
 
 For a materialized input, each emitted row carries its input occurrence ID.
 A constant range supplies its own values. A correlated range identifies the

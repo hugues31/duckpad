@@ -468,7 +468,9 @@ def test_preview_limit_lineage_and_connection_revocation(instance):
     with pytest.raises(Problem, match=r"groups\[\].key"):
         explain_value(ctx, preview["id"], 0, "value", group="South")
     explanation = explain_value(ctx, preview["id"], preview["rows"][0]["id"], "value")
-    assert explanation["value"] == 0 and len(explanation["contributions"]) == 1
+    # range() generates the value: its formula is the origin, not a source cell.
+    assert explanation["value"] == 0 and explanation["expression"] == "RANGE(0, 100)"
+    assert explanation["complete"] and explanation["contributions"] == []
     schema = read_schemas(ctx, "source")
     assert schema["items"][0]["columns"] == [{"name": "value", "type": "BIGINT"}]
     app.state.access.grant_connections(worktree["project"], [])

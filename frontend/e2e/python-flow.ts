@@ -161,9 +161,8 @@ class Filter(dp.Node):
   await parent
     .getByRole("button", { name: "Trace x, row 1", exact: true })
     .click();
-  await expect(
-    page.locator(".lineage-panel .lineage-step.is-source"),
-  ).toBeVisible();
+  // range() generates the value: the parent step shows its formula.
+  await expect(page.locator(".lineage-panel")).toContainText("RANGE(0, 5)");
   await page
     .locator(".lineage-panel")
     .getByRole("button", { name: "Back to Python step", exact: true })

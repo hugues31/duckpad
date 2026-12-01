@@ -26,9 +26,10 @@ def expanding(tree):
         return False
     source = tree.args.get("from_")
     relations = [item.this for item in [source, *tree.args.get("joins", [])] if item]
+    aliases = {identifier_key(r.alias_or_name) for r in relations}
     return any(generator(rel) for rel in relations) or any(
-        p.find(exp.Explode, exp.Columns)
-        or (isinstance(p, exp.Column) and p.is_star and p.table not in {r.alias_or_name for r in relations})
+        any(node.find_ancestor(exp.Select) is tree for node in p.find_all(exp.Explode, exp.Columns))
+        or (isinstance(p, exp.Column) and p.is_star and identifier_key(p.table) not in aliases)
         for p in tree.expressions
     )
 
@@ -188,6 +189,15 @@ def resolve_projection(tree, schema, output_names=None):
         raise UnsupportedReshape("The expansion needs the materialized input schema.")
     columns = schema[source.name] if source else {}
     names = {identifier_key(n): n for n in columns}
+    # The captured input relation carries a private witness: a whole-row reference
+    # or a star nested in an expression would publish it or hide its fields.
+    row = identifier_key(source.alias_or_name) if source else None
+    if any(
+        not c.table and identifier_key(c.name) == row and row not in names for c in tree.find_all(exp.Column)
+    ) or any(
+        not isinstance(s.parent, (exp.Select, exp.Column, exp.Columns)) for s in tree.find_all(exp.Star)
+    ):
+        raise UnsupportedReshape("Whole-row references and star patterns need their own projection step.")
     query = tree.copy()
     inputs = {source.name: columns} if source else {}
     generated, formula = bind_generator(query, function, source, inputs)
@@ -267,30 +277,23 @@ def dataset_projection(tree, datasets, output):
 
 
 def generated_source(tree):
-    """A SELECT over a standalone generator has no materialized input cell."""
+    """A SELECT over a standalone generator, without nested reads, has no materialized input cell."""
     source = tree.args.get("from_")
-    return expanding(tree) and not tree.args.get("joins") and (not source or generator(source.this))
-
-
-@lru_cache(maxsize=256)
-def source_projection(query, dependencies):
-    if not query:
-        return False
-    try:
-        tree = parse_query(query)
-    except sqlglot.errors.SqlglotError:
-        return False
-    if generated_source(tree):
-        return True
-    # Earlier mixed range queries were marked as sources. They need a new run
-    # to capture a witness for the materialized side.
     return (
         expanding(tree)
-        and tree.args.get("from_") is not None
-        and tree.args["from_"].this.name in dependencies
-        and any(generator(j.this) for j in tree.args.get("joins", []))
+        and not tree.args.get("joins")
+        and (not source or generator(source.this))
+        and all(select is tree for select in tree.find_all(exp.Select))
     )
 
 
+@lru_cache(maxsize=256)
+def generated_query(query):
+    try:
+        return bool(query) and generated_source(parse_query(query))
+    except sqlglot.errors.SqlglotError:
+        return False
+
+
 def lineage_source(data):
-    return data.source and not source_projection(data.query, tuple(data.dependencies))
+    return data.source and not generated_query(data.query)
