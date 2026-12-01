@@ -192,7 +192,12 @@ def test_registry_round_trip_and_merge_cover_python_modules_and_generated_locks(
 
 def test_python_label_changes_are_documentation_in_comparison_and_history():
     before = bundle_to_files(mixed_bundle())
-    after = {**before, "nodes/python.py": "# @label New report\n" + PYTHON}
+    after = {
+        **before,
+        "nodes/python.py": PYTHON.replace(
+            "class Report(dp.Node):", 'class Report(dp.Node, label="New report"):\n    """Monthly revenue."""'
+        ),
+    }
     report = compare_files(before, after)
     assert report["categories"] == {"processing": 0, "documentation": 1, "layout": 0}
     assert report["impact"]["direct"] == []

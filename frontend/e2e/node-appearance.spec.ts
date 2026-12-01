@@ -186,7 +186,7 @@ test("the SQL editor suggests icon and color names with previews, and fixes an u
   );
 });
 
-test("a Python node declares its icon and its color in comments", async ({
+test("a Python node declares its icon and its color as keywords of its class", async ({
   page,
 }) => {
   const { id, endpoint, read } = await createFilterProject(page);
@@ -207,9 +207,12 @@ test("a Python node declares its icon and its color in comments", async ({
     position: { x: 350, y: 0 },
   };
   bundle.node_sql = {
-    "nodes/filtered.py": `# @label Score
-import duckpad as dp
-class Score(dp.Node):
+    // One keyword per line keeps each line short: the editor wraps long ones.
+    "nodes/filtered.py": `import duckpad as dp
+class Score(
+    dp.Node,
+    label="Score",
+):
     def run(self, source: dp.Relation) -> dp.Relation:
         return source
 `,
@@ -225,7 +228,7 @@ class Score(dp.Node):
     "python",
   );
 
-  // The library writes Python comments under the label.
+  // The library writes a keyword of the node class, after the label.
   const inspector = page.locator(".inspector");
   await inspector.getByRole("button", { name: /^Icon and color/ }).click();
   await autosaved(page, () =>
@@ -235,30 +238,31 @@ class Score(dp.Node):
     "data-icon",
     "brain",
   );
-  expect((await read()).files["nodes/filtered.py"]).toMatch(
-    /^# @label Score\n# @icon brain\nimport duckpad as dp\n/,
+  expect((await read()).files["nodes/filtered.py"]).toContain(
+    'class Score(\n    dp.Node,\n    label="Score",\n    icon="brain",\n):\n',
   );
 
-  // The editor completes the same comments.
+  // The editor completes the keywords that are missing, then the names.
   const panel = await openCode(page);
   const editor = panel.locator(".monaco-editor");
-  await expect(editor).toContainText("@icon brain");
+  await expect(editor).toContainText('icon="brain"');
   await editor.locator("textarea").focus();
   await page.keyboard.press("ControlOrMeta+Home");
-  await page.keyboard.press("ArrowDown");
+  for (let line = 1; line < 5; line++) await page.keyboard.press("ArrowDown");
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
-  await page.keyboard.type("# @");
-  await expect(suggestions(page)).toHaveText(["@label", "@icon", "@color"]);
   await page.keyboard.type("co");
+  await expect(suggestions(page)).toHaveText([/^color=/]);
   await page.keyboard.press("Tab");
   await expect(suggestions(page).first()).toHaveText(/^red/);
   await page.keyboard.type("pur");
   await codeSaved(page, () => page.keyboard.press("Tab"));
   await expect(score).toHaveClass(/node-color-purple/);
-  // Comments suggest nothing by themselves: a hyphen keeps the list of names open.
+  // Inside a string, a hyphen keeps the list of names open.
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("End");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
   for (let step = 0; step < "brain".length; step++)
     await page.keyboard.press("Backspace");
   await page.keyboard.type("chart-b");
@@ -268,17 +272,17 @@ class Score(dp.Node):
     "data-icon",
     "chart-bar",
   );
-  await expect(codePanel(page).locator(".squiggly-warning")).toHaveCount(0);
-  // An unknown name is underlined and fixed as in SQL.
+  await expect(codePanel(page).locator(".squiggly-error")).toHaveCount(0);
+  // An unknown name is an error, as for a type checker, and fixed as in SQL.
   await codeSaved(page, () => page.keyboard.type("s"));
-  await expect(codePanel(page).locator(".squiggly-warning")).not.toHaveCount(0);
+  await expect(codePanel(page).locator(".squiggly-error")).not.toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+.");
   await expect(page.locator(".action-widget")).toContainText(
     "Change to chart-bar",
   );
   await codeSaved(page, () => page.keyboard.press("Enter"));
-  await expect(codePanel(page).locator(".squiggly-warning")).toHaveCount(0);
-  expect((await read()).files["nodes/filtered.py"]).toMatch(
-    /^# @label Score\n# @icon chart-bar\n# @color purple\nimport duckpad as dp\n/,
+  await expect(codePanel(page).locator(".squiggly-error")).toHaveCount(0);
+  expect((await read()).files["nodes/filtered.py"]).toContain(
+    'class Score(\n    dp.Node,\n    label="Score",\n    icon="chart-bar",\n    color="purple"\n):\n',
   );
 });

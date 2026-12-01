@@ -2,11 +2,14 @@
 
 import ast
 import copy
+import difflib
 import math
 import re
+import tokenize
 from functools import lru_cache
-from typing import NoReturn
+from typing import NoReturn, get_args
 
+from .python_sdk import Color, Icon
 from .util import Problem
 
 TYPES = {
@@ -56,20 +59,146 @@ def constant(node):
     return value
 
 
-# What a node looks like on the canvas and in the palette: an icon and a color name.
+# How a node is named and looks in the palette and on the canvas, declared as class keywords:
+# `class Split(dp.Node, label="Split orders", icon="split", color="purple")`.
+PRESENTATION = ("label", "icon", "color")
 APPEARANCE = ("icon", "color")
-DESCRIPTIVE_COMMENT = re.compile(r"# @(label|icon|color) (.*)")
+NAMES = {"icon": get_args(Icon), "color": get_args(Color)}
+LINE = re.compile(r".*?(?:\r\n|\r|\n)|.+", re.DOTALL)
 
 
-def descriptive(line):
-    """`# @icon filter` -> ("icon", "filter"); None for any other line."""
-    match = DESCRIPTIVE_COMMENT.fullmatch(line.strip())
-    return (match[1], match[2].strip()) if match else None
+def default_label(name):
+    """The label of a node without one, from its class name: `SplitOrders` -> "Split orders"."""
+    words = []
+    for part in name.split("_"):
+        for index, char in enumerate(part):
+            # A capital starts a word after a lowercase letter or a digit, and the last capital of
+            # an acronym starts the next word: LoadCSV, HTTPRequest.
+            if not index or (
+                char.isupper() and (not part[index - 1].isupper() or part[index + 1 : index + 2].islower())
+            ):
+                words.append("")
+            words[-1] += char
+    if not words:
+        return name
+    first, *rest = words
+    # The label reads as a sentence; acronyms keep their capitals.
+    return " ".join(
+        [first[0].upper() + first[1:], *(w if w.isupper() and len(w) > 1 else w.lower() for w in rest)]
+    )
+
+
+def presentation(cls):
+    """The label, icon and color a node class declares, validated like their types in the SDK."""
+    declared = {}
+    for keyword in cls.keywords:
+        key = keyword.arg
+        if key not in PRESENTATION:
+            fail(keyword, f"Unsupported node keyword: {key or '**'}; use label, icon or color")
+        value = keyword.value
+        # None is the default of each keyword in the SDK: the same as leaving it out.
+        if isinstance(value, ast.Constant) and value.value is None:
+            continue
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+            fail(keyword, f"Write {key} as a literal string")
+        text = value.value
+        if key == "label":
+            text = text.strip()
+            if len(text.splitlines()) != 1:
+                fail(keyword, "A node label is a nonempty line of text")
+        elif text not in NAMES[key]:
+            close = difflib.get_close_matches(text.lower(), NAMES[key], n=1)
+            hint = f"; did you mean {close[0]!r}?" if close else f"; see the {key} names in docs/ICONS.md"
+            fail(keyword, f"Unknown {key} {text!r}{hint}")
+        declared[key] = text
+    return declared
+
+
+def node_class(tree):
+    """The single direct dp.Node subclass of a module, or None."""
+    nodes = [
+        n for n in tree.body if isinstance(n, ast.ClassDef) and any(spelling(b) == "dp.Node" for b in n.bases)
+    ]
+    return nodes[0] if len(nodes) == 1 else None
 
 
 def executable_python(source):
-    """Node code without its label, icon and color comments, so restyling never invalidates results."""
-    return "\n".join(line for line in (source or "").splitlines() if not descriptive(line))
+    """Node code without what only presents it: its class keywords and docstring.
+
+    Renaming, restyling or describing a node then never invalidates its results. The SDK drops
+    both at run time, so run() cannot read them either.
+    """
+    source = source or ""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return source
+    cls = node_class(tree)
+    if cls is None or len(cls.bases) != 1:
+        return source
+    # Lines as Python counts them: a form feed or U+2028 inside a string ends none.
+    lines = LINE.findall(source)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+
+    def offset(line, column):
+        # ast counts columns in UTF-8 bytes.
+        return starts[line - 1] + len(lines[line - 1].encode()[:column].decode())
+
+    cuts = []
+    body = cls.body[0]
+    if (
+        isinstance(body, ast.Expr)
+        and isinstance(body.value, ast.Constant)
+        and isinstance(body.value.value, str)
+        and not reads_docstring(tree)
+    ):
+        start, end = offset(body.lineno, body.col_offset), offset(body.end_lineno, body.end_col_offset)
+        # A docstring on lines of its own leaves no blank line behind.
+        if (
+            not source[starts[body.lineno - 1] : start].strip()
+            and not source[end : starts[body.end_lineno]].strip()
+        ):
+            start, end = starts[body.lineno - 1], starts[body.end_lineno]
+        cuts.append((start, end, ""))
+    # The parentheses of the header become `(dp.Node)`, whatever they hold and however laid out.
+    first = offset(cls.lineno, cls.col_offset)
+    rest = iter([source[first : starts[cls.lineno]], *lines[cls.lineno :]])
+
+    def located(position):
+        # tokenize counts columns in characters, from where it started reading.
+        line, column = position
+        return (first if line == 1 else starts[cls.lineno + line - 2]) + column
+
+    depth, opened = 0, None
+    try:
+        for token in tokenize.generate_tokens(lambda: next(rest, "")):
+            if token.type != tokenize.OP or token.string not in "()[]{}":
+                continue
+            # Type parameters, as in `class Split[T](dp.Node)`, come before the parentheses.
+            if not depth and token.string == "(":
+                opened = located(token.start)
+            depth += 1 if token.string in "([{" else -1
+            if not depth and opened is not None:
+                cuts.append((opened, located(token.end), f"({spelling(cls.bases[0])})"))
+                break
+    except (tokenize.TokenError, SyntaxError):
+        # Code ast reads is tokenized the same way; this only keeps a fingerprint from failing.
+        return source
+    for start, end, text in sorted(cuts, reverse=True):
+        source = source[:start] + text + source[end:]
+    return source
+
+
+def reads_docstring(tree):
+    """Whether the code names `__doc__`, as a class body can to keep its docstring for run()."""
+    return any(
+        (isinstance(node, ast.Name) and node.id == "__doc__")
+        or (isinstance(node, ast.Attribute) and node.attr == "__doc__")
+        or (isinstance(node, ast.Constant) and node.value == "__doc__")
+        for node in ast.walk(tree)
+    )
 
 
 def parse_python(source):
@@ -83,14 +212,12 @@ def parsed_contract(source):
         tree = ast.parse(source)
     except SyntaxError as error:
         raise Problem(f"Python line {error.lineno}: {error.msg}", 422) from None
-    nodes = [
-        n for n in tree.body if isinstance(n, ast.ClassDef) and any(spelling(b) == "dp.Node" for b in n.bases)
-    ]
-    if len(nodes) != 1:
+    cls = node_class(tree)
+    if cls is None:
         raise Problem("Declare exactly one direct dp.Node subclass and import duckpad as dp", 422)
-    cls = nodes[0]
-    if len(cls.bases) != 1 or cls.keywords or cls.decorator_list:
+    if len(cls.bases) != 1 or cls.decorator_list:
         fail(cls, "Node inheritance and decorators must not change the static contract")
+    presented = presentation(cls)
     methods = {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     if "__init__" in methods or "__new__" in methods:
         fail(cls, "Use the supplied Node constructor; custom constructors are unsupported")
@@ -217,15 +344,9 @@ def parsed_contract(source):
         parameters.append({"name": name, "type": kind, "python_type": annotation, **metadata})
     if len({p["name"] for p in parameters}) != len(parameters):
         fail(cls, "Parameter names must be unique")
-    described: dict[str, str] = {}
-    for line in source.splitlines():
-        found = descriptive(line)
-        # The first comment of each kind counts, as it always did for the label.
-        if found and found[0] not in described:
-            described[found[0]] = found[1]
     return {
-        "label": described.get("label", cls.name),
-        **{key: described[key].lower() for key in APPEARANCE if key in described},
+        "label": presented.get("label", default_label(cls.name)),
+        **{key: presented[key] for key in APPEARANCE if key in presented},
         "description": ast.get_docstring(cls) or "",
         "class": cls.name,
         "language": "python",

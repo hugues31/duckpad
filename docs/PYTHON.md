@@ -8,14 +8,13 @@ an independent copy of the code; **Add linked** (right-click the
 palette entry) creates instances that share the template. Results, parameters, messages and downloads use the same panels.
 Operators run reviewed jobs; they cannot activate Python or edit its code.
 
-Use a `# @label My transform` comment to name the template's palette entry, and
-`# @icon` and `# @color` comments to choose its [icon and color](ICONS.md).
-
 The editor completes the SDK after `dp.`, the node's parameters and methods after
 `self.`, `dp.param` options, and the DuckDB relation API after an input name,
 such as `orders.filter`, or after `self.db.`, with their descriptions. Inside a
 string it suggests the inputs for `input=`, the connection or schema parameters
 for `connection=` and `schema=`, message levels, and otherwise the input columns.
+In the class header it suggests the `label`, `icon` and `color` keywords, then
+the icon and color names.
 Press **Tab** or **Enter** to insert a suggestion; **Enter** starts a new line
 once the name is typed in full. Hover a name for its documentation. A saved
 problem, such as an unsupported annotation, is underlined on its line.
@@ -26,7 +25,9 @@ problem, such as an unsupported annotation, is underlined on its line.
 import duckpad as dp
 from duckdb import col
 
-class Split(dp.Node):
+class Split(dp.Node, label="Split orders", icon="split", color="purple"):
+    """Route each order to accepted or rejected by its amount."""
+
     minimum: int = dp.param(default=100, ge=0)
     column: dp.Column = dp.param(default="amount", input="orders")
 
@@ -42,7 +43,17 @@ class Split(dp.Node):
         )
 ```
 
-Declare exactly one direct `dp.Node` subclass, imported as `dp`. Annotated
+Declare exactly one direct `dp.Node` subclass, imported as `dp`. Its keywords
+name the node and choose its [icon and color](ICONS.md): `label`, `icon` and
+`color`, each a literal string, all optional. Without a label, the palette names
+the node after its class, so `SplitOrders` reads "Split orders". The class
+docstring is the node's description. `dp.Icon` and `dp.Color` type the names:
+Pyright, mypy and editors such as VS Code flag a misspelled one and suggest the
+others, and Duckpad refuses it with the closest name. `run()` can read neither
+the keywords nor the docstring, so renaming, restyling or describing a node
+keeps its results **Valid**.
+
+Annotated
 attributes are instance parameters; `typing.ClassVar` constants are excluded.
 Use `str`, `int`, `float`, `bool`, `dp.Date`, `typing.Literal["one", "two"]`,
 `dp.Column`, `dp.Connection`, `dp.File`, `dp.Destination`, `dp.SchemaName` or

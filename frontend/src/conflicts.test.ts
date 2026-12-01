@@ -165,7 +165,7 @@ describe("conflict content", () => {
     });
   });
 
-  it("names Python nodes by their label comment or class", () => {
+  it("names Python nodes by their label keyword or class", () => {
     const files = {
       "flow.json": JSON.stringify({
         nodes: [
@@ -176,7 +176,7 @@ describe("conflict content", () => {
       "nodes/split.py":
         "import duckpad as dp\n\n\nclass Split(dp.Node):\n    pass\n",
       "nodes/labeled.py":
-        "# @label Revenue split\nimport duckpad as dp\n\n\nclass Split(dp.Node):\n    pass\n",
+        'import duckpad as dp\n\n\nclass Split(dp.Node, label="Revenue split"):\n    pass\n',
       "modules/helpers.py": "class Helper(Base):\n    pass\n",
     };
     expect(conflictTitle("nodes/split.py", t, [files])).toBe("Split · Code");

@@ -55,6 +55,22 @@ describe("the icon library", () => {
     );
   });
 
+  it("are the names the Python SDK types, in the same order", () => {
+    // A type checker reads dp.Icon and dp.Color, and the server refuses other names.
+    const sdk = readFileSync(
+      new URL("../../src/duckpad/python_sdk.py", import.meta.url),
+      "utf8",
+    );
+    const literal = (name: string) =>
+      [
+        ...new RegExp(String.raw`^${name} = Literal\[([^\]]*)\]`, "m")
+          .exec(sdk)![1]
+          .matchAll(/"([^"]+)"/g),
+      ].map(([, value]) => value);
+    expect(literal("Icon")).toEqual(NODE_ICONS.map((choice) => choice.name));
+    expect(literal("Color")).toEqual([...NODE_COLORS]);
+  });
+
   it("reads names as the server keeps them, whatever their case", () => {
     expect(nodeIcon(" Left-Join ")?.name).toBe("left-join");
     expect(nodeIcon("fitler")).toBeUndefined();
