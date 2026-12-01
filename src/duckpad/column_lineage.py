@@ -13,6 +13,7 @@ from .column_analysis import Incomplete, analyze
 from .components import expand_for
 from .execution.statements import compile_node, statement_kind
 from .graph import connection_references, topological
+from .projection import generated_source
 from .reshape import identifier_key
 from .sql_groups import parse_query
 from .types import Record
@@ -282,7 +283,7 @@ class ColumnLineage:
                             raise Problem("An output must be a query", 422)
                         # A block reading an earlier output remains a link, even on a source node.
                         reads = [t for t in query.find_all(exp.Table) if t.name in dependencies]
-                        source = bool(statement["source"] and not reads)
+                        source = bool(statement["source"] and not reads and not generated_source(query))
                         native = known if (key, port) not in stale else None
                         describe_failed = False
                         # Columns retained from other definitions describe an older query: the

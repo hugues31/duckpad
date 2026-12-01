@@ -82,9 +82,8 @@ def test_unknown_semantics_are_incomplete():
         analyze("SELECT x.id AS amount FROM (SELECT * FROM a) x QUALIFY amount > 1", SCHEMA)
     with pytest.raises(Incomplete):
         analyze("WITH RECURSIVE t(x) AS (SELECT 1 UNION SELECT x+1 FROM t WHERE x<5) SELECT x FROM t", {})
-    for projection in ("COLUMNS('amount')", "COLUMNS(c -> c LIKE 'a%')", "UNNEST([amount, 1])"):
-        with pytest.raises(Incomplete):
-            analyze(f"SELECT {projection} FROM a", SCHEMA)
+    with pytest.raises(Incomplete, match="element position"):
+        analyze("SELECT UNNEST([amount, 1]) FROM a", SCHEMA)
     # A table alias column list renames by position: `x.amount` below is `a.id`.
     with pytest.raises(Incomplete):
         analyze("SELECT x.amount AS y FROM a AS x(amount)", SCHEMA)

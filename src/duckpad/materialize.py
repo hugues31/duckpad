@@ -12,6 +12,7 @@ import duckdb
 import sqlglot
 from sqlglot import exp
 
+from .projection import capture_projection, dataset_projection, expanding
 from .reshape import dedup_window, filtering_join, identifier_key, reshape_input, set_inputs
 from .reshape_columns import (
     CATEGORY_TERMS,
@@ -83,6 +84,31 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                 raise
             except (UnsupportedReshape, KeyError, duckdb.Error):
                 pass
+        return plan
+    if expanding(tree):
+        plan = _plan(storage, columns, query)
+        try:
+            layout = dataset_projection(tree, dependencies, columns)
+            if layout.table is None:
+                return plan
+            data = dependencies[layout.table]
+            hidden = uid("__dp_witness_")
+            original = tree.args["from_"].this
+            inputs = witness_source(
+                data, [c["name"] for c in data.columns], hidden, stored_identity(identity_type(cursor, data))
+            )
+            augmented = tree.copy().from_(f"{inputs} AS {qi(original.alias_or_name)}", dialect="duckdb")
+            augmented.set(
+                "expressions", capture_projection(tree.copy(), [c["name"] for c in data.columns], hidden)
+            )
+            augmented.append("expressions", exp.column(hidden, table=original.alias_or_name, quoted=True))
+            statement_sql = sql(augmented)
+            if _binds_columns(cursor, statement_sql, bindings, columns, len(columns) + 1):
+                return _plan(
+                    storage, columns, statement_sql, {"input": {"column": hidden, "dataset": data.id}}
+                )
+        except (UnsupportedReshape, sqlglot.errors.SqlglotError, ValueError):
+            pass
         return plan
     occurrence = winner_query(cursor, tree, dependencies)
     if occurrence:

@@ -458,3 +458,27 @@ At 10M inputs the five million returned occurrences use 20 MB of private
 row IDs. Each ID uses four bytes here and widens to eight if the left input
 requires it. The comparison side adds no stored IDs or pairs. Retained memory
 also includes public data and DuckDB allocation overhead.
+
+## Table functions and expanding projections
+
+Run `uv run python scripts/benchmark_subquery_lineage.py --case expansion --rows 10000000`.
+The source contains a struct with a repeating integer. A struct star projects
+its field and a cross join with `range(2)` emits two output rows per source.
+Origin follows the struct field of the middle output row to its input cell.
+Impact finds both outputs of the first source occurrence.
+
+Each size ran in fresh processes in main/change/change/main order on eight
+DuckDB threads, with one warmup per process. Pipeline and retained DuckDB
+memory figures are medians. Trace figures give the slower of the two measured
+calls on the change. Main (`ecd78a1b`) treated this mixed range query as a
+source and could not follow either direction to the other dataset.
+
+| Input rows | Pipeline, main / change (s) | Origin (s) | Impact (s) | DuckDB memory, main / change (MiB) | Witness bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 1.312 / 1.244 | 0.024 | 0.026 | 4.01 / 5.02 | 800,000 |
+| 1,000,000 | 1.185 / 1.335 | 0.019 | 0.029 | 34.08 / 42.36 | 8,000,000 |
+| 10,000,000 | 1.516 / 1.895 | 0.020 | 0.025 | 333.39 / 415.21 | 80,000,000 |
+
+At 10M inputs each of the 20M outputs stores a four-byte occurrence ID. The
+generator requires no private column of its own. Larger input identities use
+eight bytes when they exceed the signed 32-bit range.

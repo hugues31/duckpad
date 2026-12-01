@@ -10,7 +10,7 @@ The **Lineage** side panel replaces the inspector while it is open. The canvas a
 
 The analysis uses compiled saved SQL, with the selected environment's parameters and variables. It reuses the schemas of valid results; without a result, or once the definitions changed, it describes the saved code against empty typed relations in a database with external access disabled. Expressions are shown as written: a column is qualified by its input only when two inputs share its name. Column names keep their written case. A join whose inputs share column names needs one run, since the stored names of the duplicates exist only then. It never reads source files or output rows, runs a node, or changes results. If a schema cannot be determined, the panel names the node to run. Analysis is cached by definitions, environment, computed variable metadata and schemas; configuration edits invalidate it.
 
-Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. UNION BY NAME aligns branch columns by DuckDB identifier spelling and includes right-only columns in composed queries. Correlation resolves references in the enclosing SELECT. Linear recursion follows column dependencies across iterations. Other recursive forms, named windows, expanding UNNEST projections, and table aliases with column lists (`FROM t AS x(a, b)`) are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
+Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. UNION BY NAME aligns branch columns by DuckDB identifier spelling and includes right-only columns in composed queries. Correlation resolves references in the enclosing SELECT. Linear recursion follows column dependencies across iterations. Other recursive forms, named windows, side-by-side UNNEST projections, and materialized table aliases with column lists (`FROM t AS x(a, b)`) are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
 
 **Column Impact** lists references to edit, outputs that carry the name, derived columns and exports. It includes SQL outputs, tests, messages, expression parameters, saved views, chart fields, computed variable sources and partition keys. Unaffected downstream nodes and documentation mentions appear separately. The canvas highlights affected nodes with edit, follows, calculation and file badges. The assistant's `column_impact` tool returns the same groups without reading data, including when assistant data access is disabled.
 
@@ -48,7 +48,7 @@ The canvas highlights the path, dims unrelated nodes and shows captured values. 
 
 ![Northstar value lineage through nested components and a channel-fee branch](images/lineage.png)
 
-An output whose query reads an external resource, or no flow data at all, is a lineage source: explanations stop at its rows and never reread the resource. To trace a calculation through external rows joined with an input, load them into an earlier output first.
+An output that reads an external resource is a lineage source. Explanations stop at its captured rows. A standalone range or list expansion shows the function that generated the value. To trace a calculation through external rows joined with an input, load them into an earlier output first.
 
 ## Validated baseline
 
@@ -376,6 +376,33 @@ left rows or matched none. Conditions use DuckDB's native three-valued logic.
 WHERE, ORDER BY and LIMIT can further narrow the surviving left rows.
 [Filtering join benchmark](BENCHMARKS.md#filtering-join-lineage)
 
+### Table functions and expanding projections
+
+The executable matrix in `tests/test_projection_lineage.py` compares schemas
+and rows with DuckDB. Its inputs include equal list elements from separate
+occurrences, empty and NULL lists, a NULL element, and a NULL struct.
+For standalone generators, Impact starts at a generated row and follows it
+into a downstream filter.
+
+| Fixture family | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| Standalone range and literal UNNEST | Generator formula | Yes | Generator formula |
+| CROSS JOIN range with constant or input-dependent bounds | Yes | Yes | Yes |
+| UNNEST of a list column in SELECT or CROSS JOIN | List cell | Yes | List column |
+| COLUMNS with a pattern, name predicate or EXCLUDE | Selected cell | Yes | Selected column |
+| Struct star, UNNEST of a struct, field access and struct_extract | Struct cell | Yes | Struct column |
+| Side-by-side list expansions with possible NULL padding | Incomplete | Incomplete | Incomplete |
+| Whole-row reference, star pattern, or result stored without its input witness | Incomplete | Incomplete | Incomplete, except a missing witness |
+
+For a materialized input, each emitted row carries its input occurrence ID.
+A constant range supplies its own values. A correlated range identifies the
+cells used for its bounds. Expanding one list identifies the whole list cell,
+including for a NULL member. Impact can return zero, one or several output
+rows for the same input. A standalone generator stores no private witness.
+The browser test in `frontend/e2e/lineage.spec.ts` checks the list cell,
+the independent range formula and the warning for padded expansions.
+[Expansion benchmark](BENCHMARKS.md#table-functions-and-expanding-projections)
+
 ### Upstream value origin
 
 | Construct | Status | Behavior |
@@ -442,7 +469,10 @@ These constructs remain executable when they satisfy the template contract, but 
   own column to capture its neighbor.
 - Specialized multi-argument DISTINCT windows outside the validated window matrix.
 - Volatile expressions such as random values, UUIDs or current timestamps: replay must not invent an explanation from a new evaluation.
-- Projections that expand into several columns, such as `COLUMNS(...)`, `struct.*` or `UNNEST` of a struct: the step runs its native query without captured row witnesses, and lineage reports this limitation for its cells.
+- Side-by-side or recursive list expansions and lists assembled from several
+  value cells can require element positions. Multiple table functions and
+  expansions combined with grouping need separate projection steps. Rerun an
+  older materialized expansion if its input occurrence witness is missing.
 - Indistinguishable duplicate occurrences in a composed CTE/derived projection when no original row witness was captured. Rerunning a supported shape captures its witnesses.
 
 The response sets `complete: false` and identifies the unsupported step. The UI shows a coverage warning instead of presenting a partial search as complete. An unsupported construct does not modify the computed query values.

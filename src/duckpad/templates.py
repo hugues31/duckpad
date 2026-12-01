@@ -637,7 +637,9 @@ def check_access(block, tree, allowed, connections, resources):
                 raise Problem(f"Undeclared data access or destination: {table.sql(dialect='duckdb')}")
         elif table is destination:
             raise Problem("INSERT requires a declared connection destination")
-        elif not isinstance(table.this, (exp.GenerateSeries, exp.ExplodingGenerateSeries)):
+        elif isinstance(table.this, (exp.GenerateSeries, exp.ExplodingGenerateSeries)):
+            continue
+        else:
             # Readers name declared resources; query() and other table functions are rejected.
             check_reader(table.this, resources)
         reads_external = reads_external or table is not destination

@@ -1333,3 +1333,77 @@ test("filtering joins show the returned value, comparison cells and both impact 
     "SEMI JOIN ON",
   );
 });
+
+test("list occurrences, generated values and padded expansions in the lineage panel", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "List occurrences" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const queries = {
+    elements: "SELECT UNNEST(vals) AS v FROM {{ lists }} ORDER BY id",
+    slots:
+      "SELECT r.v FROM {{ lists }} CROSS JOIN range(2) r(v) ORDER BY id, v",
+    padded:
+      "SELECT UNNEST(vals) AS v, UNNEST([NULL,1]) AS n FROM {{ lists }} ORDER BY id",
+  };
+  const flow = {
+    nodes: ["lists", ...Object.keys(queries)].map((id) => ({ id, params: {} })),
+    edges: Object.keys(queries).map((target) => ({
+      id: target,
+      source: "lists",
+      sourceHandle: "result",
+      target,
+      targetHandle: "lists",
+    })),
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/lists.sql":
+          "-- @output result\nSELECT * FROM (VALUES (1,[7,7]),(2,[7])) t(id,vals)",
+        ...Object.fromEntries(
+          Object.entries(queries).map(([name, sql]) => [
+            `nodes/${name}.sql`,
+            "-- @input lists\n-- @output result\n" + sql,
+          ]),
+        ),
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  await page.goto(`/worktrees/${project.id}/flow?node=elements`);
+  let panel = await explain(page, "v", 3);
+  await expect(panel.locator(".root .lineage-equation")).toContainText(
+    "UNNEST",
+  );
+  await expect(panel.locator(".is-source").last()).toContainText("Row 2");
+  await page.goto(`/worktrees/${project.id}/flow?node=slots`);
+  panel = await explain(page, "v", 2);
+  await expect(panel.locator(".root .lineage-equation")).toContainText("RANGE");
+  await expect(panel.locator(".lineage-step")).toHaveCount(1);
+  await page.goto(`/worktrees/${project.id}/flow?node=lists`);
+  panel = await explain(page, "id");
+  await panel.getByRole("button", { name: "Impact", exact: true }).click();
+  await expect(panel.locator(".row-impact-duplicated")).toHaveCount(2);
+  await page.goto(`/worktrees/${project.id}/flow?node=padded`);
+  panel = await explain(page, "n");
+  await expect(panel).toContainText("element positions");
+});

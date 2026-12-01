@@ -3,6 +3,7 @@
 from sqlglot import exp
 
 from .materialize import outer_aggregates, to_physical
+from .projection import dataset_projection, expanding, lineage_source
 from .reshape import dedup_window, filtering_join, reshape_input, set_inputs
 from .reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout
 from .sql_groups import mask_bit, parse_query
@@ -22,7 +23,7 @@ class Matcher:
         self.cursor, self.data, self.parent, self.row = cursor, data, parent, row
         if data.opaque_python:
             raise Coverage("Python does not provide an input-row mapping.")
-        if data.source:
+        if lineage_source(data):
             raise Coverage("This output reads external data and has no captured input-row mapping.")
         if data.partition or data.partition_context or data.origins or data.disk:
             raise Coverage("Downstream row tracing across partitions is not yet supported.")
@@ -36,6 +37,17 @@ class Matcher:
         if self.composed:
             self.tree = tree
             self.context = context
+            return
+        if expanding(tree):
+            try:
+                layout = dataset_projection(tree, dependencies, data.columns)
+            except UnsupportedReshape as error:
+                raise Coverage(str(error)) from error
+            if dependencies.get(layout.table) is not parent or not any(
+                w["dataset"] == parent.id for w in data.witnesses.values()
+            ):
+                raise Coverage("This expansion has no captured input row for the selected occurrence.")
+            self.tree = tree
             return
         if shape := reshape_input(tree):
             self.context, self.tree = context, tree
@@ -172,6 +184,9 @@ class Matcher:
         }
 
     def rejection(self):
+        if expanding(self.tree):
+            condition = "The input occurrence produces a retained row of the projection"
+            return {"kind": "expansion", "condition": condition, "evaluated": condition, "result": False}
         if self.filtering:
             return self.filtering_rejection(self.filtering)
         if reshape_input(self.tree) or (self.composed and parse_query(self.data.query).find(exp.Pivot)):

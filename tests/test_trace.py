@@ -377,7 +377,7 @@ def test_source_columns_named_with_spaces_stand_for_whole_rows(context, explain)
             "Recursive CTE",
         ),
         ("SELECT DISTINCT a.id FROM src a SEMI JOIN src b ON a.id = b.id", "SEMI/ANTI join"),
-        ("SELECT COLUMNS('id|value') FROM src", "expanding into several columns"),
+        ("SELECT UNNEST([id, value]) AS v FROM src", "element position"),
     ],
 )
 def test_steps_without_exact_provenance_are_refused(explain, query, message):

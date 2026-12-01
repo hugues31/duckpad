@@ -7,6 +7,7 @@ from sqlglot.optimizer.scope import Scope, build_scope
 from sqlglot.tokens import TokenType
 
 from .column_analysis import Incomplete, analyze
+from .projection import expanding
 
 
 def query_tree(text):
@@ -35,8 +36,8 @@ def references(text, schema, renamed, *, definition=None, automatic=None):
     not. Scopes keep unrelated same-named columns, CTEs and strings independent.
     """
     tree = query_tree(text)
-    if tree.find(exp.Pivot):
-        # Generated reshape names have no editable identifier span in the original SQL.
+    if tree.find(exp.Pivot) or expanding(tree):
+        # Expanded field names need a separate mapping to editable tokens.
         raise Incomplete("reshape_columns")
     if any(operation.args.get("by_name") for operation in tree.find_all(exp.SetOperation)):
         # Renaming one input can split an aligned output into two columns.

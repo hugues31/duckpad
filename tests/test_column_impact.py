@@ -172,16 +172,18 @@ def test_shared_definitions_keep_other_branches_and_metadata(services, monkeypat
     assert {c["name"] for c in right["outputs"][0]["columns"]} == {"amount", "total"}
 
 
-def test_unsupported_sql_is_reported_and_not_rewritten(services):
+def test_column_selector_is_manual_and_a_broken_selector_cannot_be_applied(services):
     _, projects, _, engine = services
     worktree = literal_project(projects)
     snapshot = projects.snapshot(worktree)
     sql = "-- @input source\n-- @output result\nSELECT COLUMNS('amount') FROM {{ source }};"
     snapshot["bundle"]["templates"]["calc"] = sql
     projects.write(worktree, snapshot["revision"], bundle_to_files(snapshot["bundle"]))
-    plan, updated = inspect(engine, worktree, "dev", "a", "result", "amount", new_name="value")
+    plan, updated = inspect(engine, worktree, "dev", "a", "result", "amount")
     assert any(e["node"] == "left::inner" for e in plan["manual"])
     assert updated["templates"]["calc"] == sql
+    with pytest.raises(Problem, match="would no longer compute the same columns"):
+        inspect(engine, worktree, "dev", "a", "result", "amount", new_name="value")
 
 
 @pytest.mark.parametrize("projection", ["amount", "*"])

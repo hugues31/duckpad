@@ -4,6 +4,7 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from .column_reshape import MissingPivotSchema, project_reshape
+from .projection import expanding, resolve_projection
 from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
 from .sql_groups import parse_query, selection_key
@@ -27,6 +28,11 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
     References are resolved through scopes, never by matching unqualified column names.
     """
     tree = parse_query(query)
+    if expanding(tree):
+        try:
+            return resolve_projection(tree, schema, output_names).definitions()
+        except UnsupportedReshape as error:
+            raise Incomplete(str(error)) from error
     if tree.find(exp.Pivot):
         try:
             tree = project_reshape(tree, schema, analyze, output_names, pivot_schema)

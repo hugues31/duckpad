@@ -37,11 +37,11 @@ def upstream():
 @pytest.mark.parametrize(
     ("query", "instrumented"),
     [
-        ("SELECT COLUMNS('a|b'), c FROM up ORDER BY a", False),
-        ("SELECT COLUMNS(*) FROM up ORDER BY a", False),
-        ("SELECT COLUMNS('b|c') + 1, a FROM up ORDER BY a", False),
-        ("SELECT s.*, a FROM up ORDER BY a", False),
-        ("SELECT UNNEST(s), a FROM up ORDER BY a", False),
+        ("SELECT COLUMNS('a|b'), c FROM up ORDER BY a", True),
+        ("SELECT COLUMNS(*) FROM up ORDER BY a", True),
+        ("SELECT COLUMNS('b|c') + 1, a FROM up ORDER BY a", True),
+        ("SELECT s.*, a FROM up ORDER BY a", True),
+        ("SELECT UNNEST(s), a FROM up ORDER BY a", True),
         ("SELECT * EXCLUDE (b), c * 2 AS d FROM up ORDER BY a", True),
         ("SELECT * REPLACE (a + 10 AS a), b AS e FROM up ORDER BY a", True),
         ("SELECT a, b + c AS total FROM up ORDER BY a", True),

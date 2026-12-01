@@ -11,6 +11,7 @@ import threading
 from sqlglot import exp
 
 from .partition_lineage import PartitionLineage
+from .projection import lineage_source
 from .sqlast import explained, sql
 from .trace import Coverage, TraceQuery
 from .trace.describe import Display, aggregate_operation
@@ -233,7 +234,7 @@ class Lineage:
                     context=[],
                 )
                 return response
-            if dataset.source:
+            if lineage_source(dataset):
                 response.update(
                     kind="source",
                     expression=column,

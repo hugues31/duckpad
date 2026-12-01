@@ -22,6 +22,7 @@ QUERIES = {
         "ON a.id=b.id AND b.id%2=0"
         for kind in ("semi", "anti")
     },
+    "expansion": "SELECT payload.*, r.slot FROM {{ input }} CROSS JOIN range(2) r(slot)",
     "cte": "WITH c AS (SELECT k FROM {{ input }} WHERE id%5=0) SELECT v FROM (SELECT k+1 AS v FROM c) d",
     "scalar": "SELECT (SELECT sum(b.k) FROM {{ input }} b WHERE b.bucket=a.bucket) AS v "
     "FROM {{ input }} a WHERE a.id%5=0",
@@ -34,6 +35,7 @@ QUERIES = {
 OUTPUT_ROWS = {
     "semi": lambda rows: (rows + 1) // 2,
     "anti": lambda rows: rows // 2,
+    "expansion": lambda rows: 2 * rows,
     "cte": lambda rows: (rows + 4) // 5,
     "scalar": lambda rows: (rows + 4) // 5,
     "join": lambda rows: min(rows, 37),
@@ -45,6 +47,8 @@ def benchmark(instance, rows, case):
     engine = instance.engine
     engine.configure_sql_resources({"threads": 8})
     fields = "i AS id, (i%37)::INT AS k"
+    if case == "expansion":
+        fields = "{'v': (i%37)::INT} AS payload"
     if case in {"scalar", "join"}:
         fields += ", (i%100003)::INT AS bucket"
     worktree = instance.projects.create(
@@ -104,12 +108,12 @@ def benchmark(instance, rows, case):
     cell = (output.id, output.count // 2, "v")
     while context.datasets[cell[0]].node != "source":
         result = instance.lineage.explain(worktree, "dev", *cell)
-        if not result["complete"]:
+        if not result["complete"] or result["kind"] == "source":
             break
         assert result["total"] >= 1
         ref = result["contributions"][0]
         cell = (ref["dataset"], ref["row"], ref["column"])
-    origin = time.perf_counter() - start if result["complete"] else None
+    origin = time.perf_counter() - start if context.datasets[cell[0]].node == "source" else None
     start = time.perf_counter()
     impact = trace(engine, worktree, "dev", context.outputs["source"]["result"].id, 0)
     return {
