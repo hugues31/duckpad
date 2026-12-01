@@ -4,7 +4,7 @@ Bug reports, documentation fixes and pull requests are welcome.
 
 ## Set up a development environment
 
-You need Python 3.11+, Git, [uv](https://docs.astral.sh/uv/) and Node.js 20+.
+You need Python 3.11+, Git, [uv](https://docs.astral.sh/uv/) and Node.js 22.22.2+.
 
 ```sh
 bash scripts/setup.sh
