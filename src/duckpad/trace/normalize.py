@@ -7,6 +7,7 @@ explainable relations. The remaining SELECT is qualified and reads physical stor
 from sqlglot import exp
 
 from ..materialize import outer_aggregates
+from ..projection import expanding
 from ..reshape import dedup_window, reshape_input
 from ..sql_groups import parse_query
 from ..sql_windows import qualify_query
@@ -22,7 +23,7 @@ def normalize(tracer, dataset):
         if reshape_input(tree):
             return tree
         raise Coverage("Cell lineage for composed or dynamic pivot and unpivot queries is not yet supported.")
-    if dedup_window(tree) is not None:
+    if expanding(tree) or dedup_window(tree) is not None:
         return tree
     tree = materialize_ctes(tracer, tree, dataset)
     materialize_derived_tables(tracer, tree, dataset)

@@ -284,6 +284,7 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
             force = column if output == target else None
             try:
                 carried = set()
+                needs_alias = not statement["source"]
                 if statement["source"] and output == target:
                     tree = sqlglot.parse_one(text, read="duckdb")
                     if not isinstance(tree, exp.Query):
@@ -292,13 +293,14 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
                     alias = selected.args.get("alias") if isinstance(selected, exp.Alias) else None
                     spans = [(alias.meta["start"], alias.meta["end"] + 1)] if alias is not None else []
                     follows = {column}
-                    result["source"] = alias is None
+                    needs_alias = steps[root]["kind"] == "computed"
+                    result["source"] = alias is None and not needs_alias
                 else:
                     spans, follows = references(text, schema, active, definition=force, automatic=carried)
                 insertion = None
                 # A column the last SELECT reads from an input, a CTE or a subquery without
                 # naming it takes its new name there, whatever computes it.
-                if force and not statement["source"]:
+                if force and needs_alias:
                     insertion = local_alias(text, column, new_name or "__impact_column__")
                     if insertion:
                         position, addition = insertion

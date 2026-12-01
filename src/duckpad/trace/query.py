@@ -7,7 +7,9 @@ from sqlglot import exp
 
 from ..datasets import Dataset
 from ..materialize import drop_relations, plan_materialization, publish_view, to_physical
+from ..projection import dataset_projection, expanding, lineage_source
 from ..reshape import dedup_window, reshape_input
+from ..reshape_columns import UnsupportedReshape
 from ..sqlast import explained, sql
 from ..util import digest, qi
 from . import builders as b
@@ -16,7 +18,7 @@ from .coverage import Coverage
 from .describe import describe
 from .normalize import normalize
 from .operands import trace_parts, values
-from .reshape import deduplicate, reshape
+from .reshape import deduplicate, reshape, witness_row
 from .rows import DistinctVisitor, FilterVisitor, JoinVisitor, ProjectionVisitor
 from .set_operation import SetOperationVisitor
 from .step import Branch, Cells, Step, Trace
@@ -60,6 +62,8 @@ class TraceQuery:
             return SetOperationVisitor(self).visit(tree, column_index, all_context)
         if shape := reshape_input(tree):
             return reshape(self, shape, column_index, all_context)
+        if expanding(tree):
+            return self.projection(tree, column_index, all_context)
         winner = dedup_window(tree)
         if winner is not None:
             return deduplicate(self, tree, winner, column_index, all_context)
@@ -78,6 +82,34 @@ class TraceQuery:
             context = Cells(result.context.branches + selection.branches)
             return Trace(context if all_context else result.contributions, context, result.distinct)
         return result
+
+    def projection(self, tree, index, all_context):
+        inputs = {name: self.context.datasets[key] for name, key in self.dataset.dependencies.items()}
+        try:
+            layout = dataset_projection(tree, inputs, self.dataset.columns)
+        except UnsupportedReshape as error:
+            raise Coverage(str(error)) from error
+        definition = layout.definitions()[index]
+        self.expression = definition["expression"]
+        self.calculation = {
+            "operation": "column" if definition["passthrough"] else "expression",
+            "selection": [item["expression"] for item in definition["selection"]],
+        }
+        if not layout.table:
+            return Trace(Cells(), Cells())
+        data = inputs[layout.table]
+        self.sources["d"] = data
+        rows = (
+            exp.select("*")
+            .from_(b.table(data.relation, "d"))
+            .where(b.rowid("d").eq(b.value(witness_row(self, data))))
+        )
+
+        def cells(refs):
+            return self.contributions([b.column(data.stored(n), "d") for _, n in dict.fromkeys(refs)], rows)
+
+        context = cells(ref for item in definition["selection"] for ref in item["refs"])
+        return Trace(context if all_context else cells(definition["refs"]), context)
 
     def split(self, operand):
         """Operands and their captured values, or none: the whole expression is then traced as on a plain step."""
@@ -237,7 +269,7 @@ class TraceQuery:
         return next((original for original, stored in data.column_map.items() if stored == name), name)
 
     @staticmethod
-    def contribution(data, row_id, name, value, source):
+    def contribution(data, row_id, name, value):
         """Projections yielding contribution records, in the column order Lineage.page reads."""
         records = {
             "dataset": b.value(data.id),
@@ -246,7 +278,7 @@ class TraceQuery:
             "row_id": row_id,
             "column_name": b.value(name),
             "value": exp.Anonymous(this="to_json", expressions=[value]),
-            "source": b.value(source),
+            "source": b.value(lineage_source(data)),
         }
         return [expression.as_(alias, copy=False) for alias, expression in records.items()]
 
@@ -264,7 +296,7 @@ class TraceQuery:
         for column in self.referenced(columns):
             data = self.sources[column.table]
             name = self.original_column(data, column.name)
-            records = self.contribution(data, b.rowid(column.table), name, column.copy(), data.source)
+            records = self.contribution(data, b.rowid(column.table), name, column.copy())
             rows = b.project(query, records).where(b.not_null(b.rowid(column.table)), copy=False)
             branches.append(Branch(rows, data.id, name, once))
         return Cells(tuple(branches))
@@ -283,7 +315,7 @@ class TraceQuery:
             if predicate:
                 conditions.append(predicate(alias))
             original = self.original_column(data, name)
-            records = self.contribution(data, b.rowid("d"), original, b.column(name, "d"), data.source)
+            records = self.contribution(data, b.rowid("d"), original, b.column(name, "d"))
             rows = exp.select(*records).from_(b.table(data.relation, "d"), copy=False)
             # Stored rows are selected by identity: each yields one record.
             branches.append(Branch(rows.where(*conditions, copy=False), data.id, original, True))

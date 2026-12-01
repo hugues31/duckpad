@@ -81,6 +81,7 @@ def expand_columns(entry, columns):
         exp.StartsWith,
         exp.EndsWith,
         exp.RegexpLike,
+        exp.Like,
         exp.Lower,
         exp.Upper,
         exp.And,

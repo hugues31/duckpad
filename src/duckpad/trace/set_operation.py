@@ -226,9 +226,7 @@ class SetOperationVisitor(Visitor):
                 value_input = position == index and not compared and matching_spelling
                 if append and not value_input:
                     continue
-                records = tracer.contribution(
-                    data, b.rowid("d"), name, b.column(data.stored(name), "d"), data.source
-                )
+                records = tracer.contribution(data, b.rowid("d"), name, b.column(data.stored(name), "d"))
                 branch = Branch(b.project(rows, records), data.id, name, True)
                 (queries if value_input else contexts).append(branch)
         context = Cells(tuple(contexts))
