@@ -14,6 +14,7 @@ from .materialize import (
 )
 from .reshape import identifier_key, only, plain_table, reshape_input, set_branches, set_inputs, star_select
 from .sql_subqueries import Unsupported, capture_subqueries, recursive_member
+from .sql_windows import RANKING
 from .sqlast import is_volatile, sql
 from .util import qi, uid
 
@@ -230,6 +231,78 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             combined = combined.union(read(level), distinct=False, copy=False)
         return store(combined, cte.alias)
 
+    def push_window_filter(query, scope):
+        """Evaluate an outer filter on a ranking output as QUALIFY of its stage.
+
+        Stored before the filter, a "first rows per key" window keeps every input
+        row and loses DuckDB's top-N plan. WHERE and QUALIFY both keep TRUE rows,
+        so the stage only needs a single reference and no LIMIT after the window.
+        The outer filter stays in place and keeps every retained row.
+        """
+        where = query.args.get("where")
+        if not where or query.args.get("joins") or not query.args.get("from_"):
+            return
+        source = query.args["from_"].this
+        if isinstance(source, exp.Subquery) and only(source, "this", "alias"):
+            inner = source.this
+        elif isinstance(source, exp.Table) and (reference := scope.get(identifier_key(source.name))):
+            cte, _, recursive, data = reference
+            name = identifier_key(cte.alias)
+            if (
+                recursive
+                or data is not None
+                or sum(identifier_key(t.name) == name for t in tree.find_all(exp.Table)) != 1
+            ):
+                return
+            inner = cte.this
+        else:
+            return
+        if (
+            source.alias_column_names
+            or not isinstance(inner, exp.Select)
+            or not only(inner, "expressions", "from_", "joins", "where", "group", "having", "qualify")
+        ):
+            return
+        outputs = {}
+        for field in inner.expressions:
+            outputs.setdefault(identifier_key(field.alias_or_name), []).append(field)
+        windows = {
+            name: fields[0].unalias()
+            for name, fields in outputs.items()
+            if len(fields) == 1
+            and isinstance(fields[0], exp.Alias)
+            and fields[0].find(exp.Window)
+            # QUALIFY selection is traced for ranking functions only.
+            and all(isinstance(w.this, RANKING) for w in fields[0].find_all(exp.Window))
+        }
+        owner = identifier_key(source.alias_or_name)
+        pushed = []
+        for part in where.this.flatten() if isinstance(where.this, exp.And) else [where.this]:
+            columns = list(part.find_all(exp.Column))
+            if (
+                not columns
+                or part.find(exp.Query, exp.Window, exp.AggFunc)
+                or any(
+                    identifier_key(c.name) not in windows or (c.table and identifier_key(c.table) != owner)
+                    for c in columns
+                )
+            ):
+                continue
+            # Repeat the window rather than its alias: an input column of the
+            # same name would take precedence over the alias in QUALIFY.
+            pushed.append(
+                part.copy().transform(
+                    lambda n: (
+                        exp.Paren(this=windows[identifier_key(n.name)].copy())
+                        if isinstance(n, exp.Column)
+                        else n
+                    )
+                )
+            )
+        if pushed:
+            existing = inner.args.get("qualify")
+            inner.set("qualify", exp.Qualify(this=exp.and_(*([existing.this] if existing else []), *pushed)))
+
     def lower(query, scope):
         if isinstance(query, exp.Subquery):
             if not only(query, "this", "alias"):
@@ -313,6 +386,7 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             "qualify",
         ):
             raise Unsupported
+        push_window_filter(query, scope)
         sources = [node.this for node in [query.args.get("from_"), *query.args.get("joins", [])] if node]
         for source in sources:
             lower_source(source, scope)

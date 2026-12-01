@@ -252,3 +252,58 @@ def test_tied_scalar_limit_does_not_guess_an_occurrence(services):
     assert result["value"] == 7 and not result["complete"] and "subquery" in str(result["warnings"])
     assert not trace(engine, worktree, "dev", data["rhs"].id, 0)["complete"]
     assert analyze(query, SCHEMA)[0]["refs"] == [("rhs", "k")]
+
+
+@pytest.mark.parametrize(
+    ("query", "stage_rows"),
+    [
+        # The input column rn must not capture the pushed filter.
+        (
+            "WITH c AS (SELECT id, k, row_number() OVER (PARTITION BY k ORDER BY id DESC) AS rn FROM lhs ) "
+            "SELECT id, k FROM c WHERE rn = 1 ORDER BY id",
+            3,
+        ),
+        (
+            "SELECT d.id, d.k FROM (SELECT id, k, rank() OVER (PARTITION BY k ORDER BY id) AS r FROM lhs ) d "
+            "WHERE d.r <= 1 AND d.id > 1 ORDER BY id",
+            3,
+        ),
+        # A second reference, a LIMIT or a navigation window keep the unfiltered stage.
+        (
+            "WITH c AS (SELECT id, k, row_number() OVER (PARTITION BY k ORDER BY id) AS r FROM lhs ) "
+            "SELECT id, k FROM c WHERE r = 1 AND id IN (SELECT id FROM c WHERE r = 1) ORDER BY id",
+            None,
+        ),
+        (
+            "SELECT id, k FROM (SELECT id, k, row_number() OVER (PARTITION BY k ORDER BY id) AS r FROM lhs "
+            "ORDER BY id LIMIT 3) d WHERE r = 1 ORDER BY id",
+            3,
+        ),
+        (
+            "WITH c AS (SELECT id, k, k - lag(k) OVER (ORDER BY id) AS r FROM lhs ) "
+            "SELECT id, k FROM c WHERE r = 0 ORDER BY id",
+            4,
+        ),
+    ],
+)
+def test_ranking_filter_runs_as_qualify_of_its_stage(services, query, stage_rows):
+    lhs = "SELECT * FROM (VALUES (1,7,5),(2,7,6),(3,NULL,7),(4,9,8)) t(id,k,rn)"
+    worktree, engine, context, data = run_set(services, {"lhs": lhs}, query)
+    output = data["result"]
+    native = query.replace("FROM lhs ", f"FROM {qi(data['lhs'].table)} ")
+    expected = context.db.execute(native).fetchall()
+    assert (
+        context.db.execute(f"SELECT id, k FROM {qi(output.relation)} ORDER BY rowid").fetchall() == expected
+    )
+    if stage_rows is None:
+        return
+    assert output.set_query
+    (stage,) = [d for d in context.datasets.values() if d.id.startswith("set_stage_")]
+    assert stage.count == stage_rows
+    for row, (id_, _) in enumerate(expected):
+        assert source_cells(engine, worktree, context, output, row, "id") == {("lhs", id_ - 1, "id")}
+    for i in range(4):
+        result = trace(engine, worktree, "dev", data["lhs"].id, i, page_size=100)
+        assert result["complete"], result
+        kept = [row for row, (id_, _) in enumerate(expected) if id_ - 1 == i]
+        assert [r["row"] for r in result["steps"][0].get("rows", [])] == kept

@@ -321,8 +321,10 @@ limits. “Incomplete” means the native query executes and lineage reports
 
 Each retained stage belongs to the output generation. A deterministic scalar
 projection can expose the previous row ID through a view. Joins record an ID
-per participating input. Positive IN and EXISTS filters group the matching
-inner occurrences so repeated keys keep one outer row. Membership evidence
+per participating input. When the outer WHERE filters a ranking output of a
+CTE or derived table read once, such as `rn <= 3`, the stage also evaluates
+that filter as QUALIFY and keeps only the selected rows. Positive IN and
+EXISTS filters group the matching inner occurrences so repeated keys keep one outer row. Membership evidence
 opens as selection context. A scalar aggregate opens its own group of inputs,
 including duplicate cells. The browser test in `frontend/e2e/lineage.spec.ts`
 opens both source rows of a correlated SUM, follows the second equal occurrence

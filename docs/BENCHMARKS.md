@@ -422,10 +422,11 @@ each revision. The other columns follow the conventions above.
 | Input rows | Query | Node CPU, main / change (s) | Origin, main / change (s) | Impact (s) | DuckDB memory, main / change (MiB) |
 | ---: | --- | ---: | ---: | ---: | ---: |
 | 10,000,000 | Join | 2.77 / 3.55 | 2.409 / 0.136 | 0.214 | 183.52 / 448.68 |
-| 10,000,000 | Window | 0.26 / 3.41 | 1.243 / 0.047 | 0.037 | 132.52 / 401.39 |
+| 10,000,000 | Window | 0.27 / 0.36 | 1.105 / 0.103 | 0.027 | 132.52 / 132.54 |
 
 Main traced Origin by recomputing the CTE and returned incomplete Impact. The
-stage retains every joined or numbered row, about 265 MiB here, while the node
-outputs 37 or 111 rows. Once the window is stored apart from its filter, DuckDB
-cannot keep only the first rows of each partition, and the node uses 13 times
-more CPU.
+join stage retains every joined row, about 265 MiB here, while the node outputs
+37 rows. The outer `rn <= 3` filter is also evaluated as QUALIFY in the window
+stage, so DuckDB keeps its top-N plan and the stage retains only the 111 output
+rows. Stored before the filter, the same stage retained 10M rows and used 13
+times more CPU.
