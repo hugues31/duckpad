@@ -147,6 +147,32 @@ def test_recursive_columns_reach_across_iterations():
     assert "rec_step_" not in definition["expression"]
 
 
+def test_recursive_iterations_carry_the_cte_names_without_renaming_stages(services):
+    query = (
+        "WITH RECURSIVE c(id,v,n) AS (SELECT id,k,0 FROM lhs a UNION ALL "
+        "SELECT id,v,n+1 FROM c WHERE n<2) SELECT v FROM c ORDER BY id,n "
+    )
+    _, _, context, _ = run_set(services, {"lhs": INPUTS["lhs"]}, query)
+    stages = [d for d in context.datasets.values() if d.id.startswith("set_stage_")]
+    assert [d.port for d in stages] == ["c seed", "c iteration 1", "c iteration 2", "c iteration 3", "c"]
+    assert all([c["name"] for c in d.columns] == ["id", "v", "n"] for d in stages)
+
+
+def test_recursive_seed_filter_on_its_own_alias_keeps_native_rows(services):
+    # DuckDB binds x in WHERE to the seed's alias for k. Naming the seed's
+    # outputs after the CTE columns in place would bind it to id instead.
+    query = (
+        "WITH RECURSIVE c(x,y) AS (SELECT id AS y,k AS x FROM lhs a WHERE x>7 UNION ALL "
+        "SELECT y,x FROM c WHERE x<0) SELECT x AS v FROM c ORDER BY v "
+    )
+    _, _, context, data = run_set(services, {"lhs": INPUTS["lhs"]}, query)
+    output = data["result"]
+    native = query.replace("FROM lhs ", f"FROM {qi(data['lhs'].table)} ")
+    assert context.db.execute(native).fetchall() == [(4,)]
+    assert context.db.execute(f"SELECT v FROM {qi(output.relation)} ORDER BY rowid").fetchall() == [(4,)]
+    assert output.set_query
+
+
 def test_recursive_distinct_keeps_native_rows_with_a_readable_limit(services):
     inputs = {"lhs": INPUTS["lhs"]}
     query = "WITH RECURSIVE c(v) AS (SELECT k FROM lhs a UNION SELECT v FROM c) SELECT v FROM c ORDER BY v"

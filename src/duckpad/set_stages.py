@@ -169,12 +169,41 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         ]
         return store(exp.select(*fields).from_(exp.to_table(data.table)), label)
 
+    def named(query, names):
+        """Name a filter's outputs in place rather than in a separate renaming stage.
+
+        DuckDB binds an unqualified name to an input column before a SELECT alias.
+        When every unqualified reference names an input column, the new aliases
+        cannot capture a reference.
+        """
+        if (
+            not names
+            or not isinstance(query, exp.Select)
+            or not only(query, "expressions", "from_", "joins", "where")
+            or len(query.expressions) != len(names)
+            or any(e.is_star or e.find(exp.Columns, exp.Unnest, exp.Explode) for e in query.expressions)
+            or any(isinstance(n, exp.Query) and n is not query for n in query.walk())
+        ):
+            return query
+        sources = [node.this for node in [query.args.get("from_"), *query.args.get("joins", [])] if node]
+        if not all(plain_table(s) and s.name in tables for s in sources):
+            return query
+        known = {identifier_key(c["name"]) for s in sources for c in tables[s.name].columns}
+        if any(not c.table and identifier_key(c.name) not in known for c in query.find_all(exp.Column)):
+            return query
+        query.set(
+            "expressions",
+            [e.unalias().as_(n, quoted=True) for e, n in zip(query.expressions, names, strict=True)],
+        )
+        return query
+
     def recursion(cte, scope):
         if tree.find(exp.Limit):
             # DuckDB may stop consuming the recursion before its working table is empty.
             raise Unsupported
         seed, term, reference = recursive_member(cte)
-        current = store(lower(seed.copy(), scope), cte.alias + " seed", materialized=True)
+        seed = named(lower(seed.copy(), scope), cte.alias_column_names)
+        current = store(seed, cte.alias + " seed", materialized=True)
         current = renamed(current, cte.alias_column_names, cte.alias)
         levels = [current]
         # Bound speculative stage capture. Deeper queries run natively.
@@ -185,12 +214,14 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             source = next(t for t in step.find_all(exp.Table) if identifier_key(t.name) == reference)
             table = exp.alias_(exp.to_table(current.table), source.alias_or_name, table=True, quoted=True)
             source.replace(table)
-            following = store(lower(step, scope), f"{cte.alias} iteration {depth}", materialized=True)
+            names = [c["name"] for c in current.columns]
+            step = named(lower(step, scope), names)
+            following = store(step, f"{cte.alias} iteration {depth}", materialized=True)
             if [c["type"] for c in following.columns] != [c["type"] for c in current.columns]:
                 raise Unsupported
             if not following.count:
                 break
-            current = renamed(following, [c["name"] for c in current.columns], cte.alias)
+            current = renamed(following, names, cte.alias)
             levels.append(current)
         else:
             raise Unsupported
