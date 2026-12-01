@@ -1144,3 +1144,90 @@ test("grouped lineage distinguishes a subtotal and opens distinct tuple occurren
   await samples.getByRole("button", { name: /NaN.*\(2\)/ }).click();
   await expect(samples.locator(".lineage-value")).toHaveText(["NaN", "NaN"]);
 });
+
+test("nested SQL follows equal occurrences through scalar, membership and recursive stages", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "Nested totals" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const queries = {
+    total:
+      "SELECT (SELECT sum(b.amount) FROM {{ sales }} b WHERE b.k=a.k) AS total FROM {{ sales }} a ORDER BY a.seq",
+    derived:
+      "WITH c AS (SELECT seq,amount FROM {{ sales }}) SELECT v FROM (SELECT seq,amount AS v FROM c) d ORDER BY seq",
+    recursive:
+      "WITH RECURSIVE r(seq,v,n) AS (SELECT seq,amount,0 FROM {{ sales }} UNION ALL SELECT seq,v,n+1 FROM r WHERE n<1) SELECT v FROM r WHERE n=1 ORDER BY seq",
+    member:
+      "SELECT amount AS v FROM {{ sales }} a WHERE a.k IN (SELECT k FROM {{ sales }} WHERE amount=7) AND EXISTS (SELECT 1 FROM {{ sales }} b WHERE b.k=a.k) ORDER BY a.seq",
+    tied: "SELECT (SELECT b.amount FROM {{ sales }} b ORDER BY amount DESC LIMIT 1) AS v FROM {{ sales }} a",
+  };
+  const flow = {
+    nodes: ["sales", ...Object.keys(queries)].map((id) => ({ id, params: {} })),
+    edges: Object.keys(queries).map((target) => ({
+      id: target,
+      source: "sales",
+      sourceHandle: "result",
+      target,
+      targetHandle: "sales",
+    })),
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/sales.sql":
+          "-- @label Sales\n-- @output result\nSELECT * FROM (VALUES (1,1,7),(2,1,7),(3,2,5)) t(seq,k,amount)",
+        ...Object.fromEntries(
+          Object.entries(queries).map(([name, sql]) => [
+            `nodes/${name}.sql`,
+            "-- @input sales\n-- @output result\n" + sql,
+          ]),
+        ),
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+      { timeout: 60000 },
+    )
+    .toBe("success");
+  await page.goto(`/worktrees/${project.id}/flow?node=total`);
+  const panel = await explain(page, "total");
+  const sum = panel.locator(".lineage-step.root");
+  await expect(sum.locator(".lineage-equation").last()).toContainText("14");
+  await expect(sum.locator(".lineage-value")).toHaveText(["7", "7"]);
+  await expect(sum.locator(".lineage-selection").last()).toContainText("k = 1");
+  await sum.locator(".lineage-value").last().click();
+  await expect(panel.locator(".is-source")).toContainText("Row 2");
+  await sum.getByRole("button", { name: "Open the 2 rows in Data" }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "Results", exact: true })
+      .locator("tbody tr"),
+  ).toHaveCount(2);
+  for (const node of ["derived", "recursive", "member"]) {
+    await page.goto(`/worktrees/${project.id}/flow?node=${node}`);
+    const value = await explain(page, "v", 2);
+    await expect(
+      value.getByRole("button", { name: "Row 2 = 7" }),
+    ).toBeVisible();
+    await expect(value.locator(".is-source").last()).toContainText("Row 2");
+    await expect(value).not.toContainText("Coverage limitation");
+  }
+  await page.goto(`/worktrees/${project.id}/flow?node=tied`);
+  await expect(await explain(page, "v")).toContainText("no captured mapping");
+});

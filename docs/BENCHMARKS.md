@@ -380,3 +380,53 @@ FIRST and a top-three arg_max, over all sales or four category groups.
 Origin in the table traces the detail sum or the top-three selection. Across
 all seven workloads at 10M, the slowest individual revised Origin or Impact
 request took 0.199 s.
+
+## Nested SQL lineage
+
+Run `uv run python scripts/benchmark_subquery_lineage.py --case cte --rows 10000000`
+or choose `--case scalar`, `join` or `window`. The first two pipelines keep one
+row in five. The CTE and
+derived table project duplicate values from 37 buckets. The correlated scalar
+sums the values in each of 100,003 lookup buckets. Origin opens one cell and
+follows the first contributing occurrence through every stage to its source.
+Impact starts from source row zero.
+
+Each size ran in fresh processes in main/change/change/main order, with
+DuckDB 2.0.1 and eight threads. Each process warmed the pipeline once. Run time
+is the median of two recomputations per revision, including source creation.
+Origin and Impact are the slower of the two changed-revision measurements.
+Main (`434b2803`) returned incomplete traces for both workloads.
+
+| Input rows | Query | Pipeline, main / change (s) | Origin (s) | Impact (s) | DuckDB memory, main / change (MiB) | Private row IDs (bytes) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | CTE | 1.261 / 1.339 | 0.136 | 0.055 | 2.01 / 2.02 | 80,000 |
+| 100,000 | Scalar | 2.096 / 2.216 | 0.154 | 0.099 | 2.77 / 5.78 | 160,000 |
+| 1,000,000 | CTE | 5.411 / 3.275 | 0.255 | 0.159 | 14.76 / 15.77 | 800,000 |
+| 1,000,000 | Scalar | 2.451 / 3.493 | 0.103 | 0.062 | 22.64 / 27.28 | 1,600,000 |
+| 10,000,000 | CTE | 2.185 / 2.386 | 0.659 | 0.410 | 144.31 / 152.61 | 8,000,000 |
+| 10,000,000 | Scalar | 3.160 / 3.306 | 0.293 | 0.139 | 218.42 / 239.53 | 16,000,000 |
+
+At 10M inputs the measured pipeline medians increased by 0.201 s and 0.146 s.
+Other work shared the host during the measurements. The CTE stores one four-byte
+identity per output row and the scalar join stores two. Intermediate projection
+views reuse the input identity. DuckDB memory also includes public columns,
+group results and allocation overhead.
+
+A stage that joins or computes a window is stored as a table, because a view
+would compute it again when traced. The `join` CTE joins the input to itself
+before a GROUP BY into 37 rows. The `window` CTE numbers the rows of each of 37
+buckets before a top-three filter. Node CPU sums the user and system time of
+the nested node, DuckDB threads included, and averages the two processes of
+each revision. The other columns follow the conventions above.
+
+| Input rows | Query | Node CPU, main / change (s) | Origin, main / change (s) | Impact (s) | DuckDB memory, main / change (MiB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 10,000,000 | Join | 2.77 / 3.55 | 2.409 / 0.136 | 0.214 | 183.52 / 448.68 |
+| 10,000,000 | Window | 0.27 / 0.36 | 1.105 / 0.103 | 0.027 | 132.52 / 132.54 |
+
+Main traced Origin by recomputing the CTE and returned incomplete Impact. The
+join stage retains every joined row, about 265 MiB here, while the node outputs
+37 rows. The outer `rn <= 3` filter is also evaluated as QUALIFY in the window
+stage, so DuckDB keeps its top-N plan and the stage retains only the 111 output
+rows. Stored before the filter, the same stage retained 10M rows and used 13
+times more CPU.

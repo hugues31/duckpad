@@ -16,7 +16,9 @@ RUN WEBSITE_BASE_PATH=/site/ npm run build
 # Prepared once on the preview server by scripts/provision-runtime.sh.
 FROM duckpad-python:3.12-duckdb2.0.1 AS backend
 WORKDIR /app
-ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+# The runtime user cannot write __pycache__ in the venv. Without bytecode, every
+# start compiles all imported modules again and can outlast the health check.
+ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1
 COPY pyproject.toml uv.lock README.md LICENSE .gitignore ./
 RUN uv sync --locked --no-dev --no-install-project --no-build-package duckdb \
     && .venv/bin/python -c "import duckdb; assert duckdb.__version__ == '2.0.1'"

@@ -1,6 +1,7 @@
 """Capture the materialized operands of a composed set query in the same execution as its result."""
 
 import duckdb
+import sqlglot
 from sqlglot import exp
 
 from .materialize import (
@@ -12,12 +13,10 @@ from .materialize import (
     set_occurrences,
 )
 from .reshape import identifier_key, only, plain_table, reshape_input, set_branches, set_inputs, star_select
+from .sql_subqueries import Unsupported, capture_subqueries, recursive_member
+from .sql_windows import RANKING
 from .sqlast import is_volatile, sql
 from .util import qi, uid
-
-
-class Unsupported(Exception):
-    """This stage cannot be split without changing DuckDB's binding or row semantics."""
 
 
 def view_identity(cursor, query, plan, inputs):
@@ -111,13 +110,13 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             raise Unsupported
         return plan, text, params, inputs
 
-    def store(query, label):
+    def store(query, label, *, materialized=False):
         if star_select(query) and plain_table(query.args["from_"].this):
             return tables[query.args["from_"].this.name]
         name = uid("set_stage_")
         plan, text, params, inputs = plan_for(query, name)
         span = None
-        if not params and (identity := view_identity(cursor, query, plan, inputs)):
+        if not materialized and not params and (identity := view_identity(cursor, query, plan, inputs)):
             row_id, span = identity
             storage, mapping, private, public_view = projection_view(plan, name, row_id)
             public = plan["columns"]
@@ -131,12 +130,17 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             created.append((name, storage))
             public, mapping, views = publish_view(cursor, name, plan)
             commands.extend([plan["sql"], *views])
+        # A scalar projection over one retained input preserves its exact count.
+        if span is not None and isinstance(query, exp.Select) and not query.args.get("where"):
+            count = next(iter(inputs.values())).count
+        else:
+            count = cursor.execute(f"SELECT count(*) FROM {qi(name)}").fetchone()[0]
         data = create_dataset(
             label,
             name,
             public,
             storage,
-            count=cursor.execute(f"SELECT count(*) FROM {qi(name)}").fetchone()[0],
+            count=count,
             query=text,
             bindings=params,
             labels=statement.get("variable_bindings", {}),
@@ -156,7 +160,7 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         return exp.select("*").from_(exp.to_table(data.table))
 
     def renamed(data, names, label):
-        if not names:
+        if not names or names == [c["name"] for c in data.columns][: len(names)]:
             return data
         if len(names) > len(data.columns):
             raise Unsupported
@@ -166,6 +170,139 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         ]
         return store(exp.select(*fields).from_(exp.to_table(data.table)), label)
 
+    def named(query, names):
+        """Name a filter's outputs in place rather than in a separate renaming stage.
+
+        DuckDB binds an unqualified name to an input column before a SELECT alias.
+        When every unqualified reference names an input column, the new aliases
+        cannot capture a reference.
+        """
+        if (
+            not names
+            or not isinstance(query, exp.Select)
+            or not only(query, "expressions", "from_", "joins", "where")
+            or len(query.expressions) != len(names)
+            or any(e.is_star or e.find(exp.Columns, exp.Unnest, exp.Explode) for e in query.expressions)
+            or any(isinstance(n, exp.Query) and n is not query for n in query.walk())
+        ):
+            return query
+        sources = [node.this for node in [query.args.get("from_"), *query.args.get("joins", [])] if node]
+        if not all(plain_table(s) and s.name in tables for s in sources):
+            return query
+        known = {identifier_key(c["name"]) for s in sources for c in tables[s.name].columns}
+        if any(not c.table and identifier_key(c.name) not in known for c in query.find_all(exp.Column)):
+            return query
+        query.set(
+            "expressions",
+            [e.unalias().as_(n, quoted=True) for e, n in zip(query.expressions, names, strict=True)],
+        )
+        return query
+
+    def recursion(cte, scope):
+        if tree.find(exp.Limit):
+            # DuckDB may stop consuming the recursion before its working table is empty.
+            raise Unsupported
+        seed, term, reference = recursive_member(cte)
+        seed = named(lower(seed.copy(), scope), cte.alias_column_names)
+        current = store(seed, cte.alias + " seed", materialized=True)
+        current = renamed(current, cte.alias_column_names, cte.alias)
+        levels = [current]
+        # Bound speculative stage capture. Deeper queries run natively.
+        for depth in range(1, 33):
+            if not current.count:
+                break
+            step = term.copy()
+            source = next(t for t in step.find_all(exp.Table) if identifier_key(t.name) == reference)
+            table = exp.alias_(exp.to_table(current.table), source.alias_or_name, table=True, quoted=True)
+            source.replace(table)
+            names = [c["name"] for c in current.columns]
+            step = named(lower(step, scope), names)
+            following = store(step, f"{cte.alias} iteration {depth}", materialized=True)
+            if [c["type"] for c in following.columns] != [c["type"] for c in current.columns]:
+                raise Unsupported
+            if not following.count:
+                break
+            current = renamed(following, names, cte.alias)
+            levels.append(current)
+        else:
+            raise Unsupported
+        combined = read(levels[0])
+        for level in levels[1:]:
+            combined = combined.union(read(level), distinct=False, copy=False)
+        return store(combined, cte.alias)
+
+    def push_window_filter(query, scope):
+        """Evaluate an outer filter on a ranking output as QUALIFY of its stage.
+
+        Stored before the filter, a "first rows per key" window keeps every input
+        row and loses DuckDB's top-N plan. WHERE and QUALIFY both keep TRUE rows,
+        so the stage only needs a single reference and no LIMIT after the window.
+        The outer filter stays in place and keeps every retained row.
+        """
+        where = query.args.get("where")
+        if not where or query.args.get("joins") or not query.args.get("from_"):
+            return
+        source = query.args["from_"].this
+        if isinstance(source, exp.Subquery) and only(source, "this", "alias"):
+            inner = source.this
+        elif isinstance(source, exp.Table) and (reference := scope.get(identifier_key(source.name))):
+            cte, _, recursive, data = reference
+            name = identifier_key(cte.alias)
+            if (
+                recursive
+                or data is not None
+                or sum(identifier_key(t.name) == name for t in tree.find_all(exp.Table)) != 1
+            ):
+                return
+            inner = cte.this
+        else:
+            return
+        if (
+            source.alias_column_names
+            or not isinstance(inner, exp.Select)
+            or not only(inner, "expressions", "from_", "joins", "where", "group", "having", "qualify")
+        ):
+            return
+        outputs = {}
+        for field in inner.expressions:
+            outputs.setdefault(identifier_key(field.alias_or_name), []).append(field)
+        windows = {
+            name: fields[0].unalias()
+            for name, fields in outputs.items()
+            if len(fields) == 1
+            and isinstance(fields[0], exp.Alias)
+            and fields[0].find(exp.Window)
+            # QUALIFY selection is traced for ranking functions only.
+            and all(isinstance(w.this, RANKING) for w in fields[0].find_all(exp.Window))
+        }
+        owner = identifier_key(source.alias_or_name)
+        pushed = []
+        for part in where.this.flatten() if isinstance(where.this, exp.And) else [where.this]:
+            columns = list(part.find_all(exp.Column))
+            if (
+                not columns
+                or part.find(exp.Query, exp.Window, exp.AggFunc)
+                or any(
+                    identifier_key(c.name) not in windows or (c.table and identifier_key(c.table) != owner)
+                    for c in columns
+                )
+            ):
+                continue
+            # Repeat the window rather than its alias: an input column of the
+            # same name would take precedence over the alias in QUALIFY.
+            pushed.append(
+                part.copy().transform(
+                    lambda n: (
+                        exp.Paren(this=windows[identifier_key(n.name)].copy())
+                        if isinstance(n, exp.Column)
+                        else n
+                    )
+                )
+            )
+        if pushed:
+            existing = inner.args.get("qualify")
+            inner.set("qualify", exp.Qualify(this=exp.and_(*([existing.this] if existing else []), *pushed)))
+
     def lower(query, scope):
         if isinstance(query, exp.Subquery):
             if not only(query, "this", "alias"):
@@ -173,14 +310,16 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             return lower(query.this, scope)
         scope = dict(scope)
         if with_ := query.args.get("with_"):
-            if with_.args.get("recursive"):
-                raise Unsupported
             query.set("with_", None)
             for cte in with_.expressions:
                 if cte.args.get("materialized") is False:
                     raise Unsupported
                 # Resolve only referenced CTEs, with the preceding definitions in scope.
-                scope[identifier_key(cte.alias)] = [cte, dict(scope), None]
+                name = identifier_key(cte.alias)
+                recursive = with_.args.get("recursive") and any(
+                    identifier_key(t.name) == name for t in cte.this.find_all(exp.Table)
+                )
+                scope[name] = [cte, dict(scope), recursive, None]
         shape = reshape_input(query)
         if shape:
             source, operation = shape
@@ -233,12 +372,34 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
                             raise Unsupported
             return query
         if not isinstance(query, exp.Select) or not only(
-            query, "expressions", "from_", "where", "order", "limit", "offset"
+            query,
+            "expressions",
+            "from_",
+            "joins",
+            "where",
+            "order",
+            "limit",
+            "offset",
+            "group",
+            "having",
+            "distinct",
+            "qualify",
         ):
             raise Unsupported
-        if not query.args.get("from_") or any(e.find(exp.Query) for e in query.expressions):
-            raise Unsupported
-        source = query.args["from_"].this
+        push_window_filter(query, scope)
+        sources = [node.this for node in [query.args.get("from_"), *query.args.get("joins", [])] if node]
+        for source in sources:
+            lower_source(source, scope)
+        if any(isinstance(n, exp.Query) and n is not query for n in query.walk()):
+            for inner in query.find_all(exp.Select):
+                if inner is not query and (source := inner.args.get("from_")):
+                    if inner.args.get("with_"):
+                        raise Unsupported
+                    lower_source(source.this, scope)
+            return capture_subqueries(query, tables, store, cursor)
+        return query
+
+    def lower_source(source, scope):
         if isinstance(source, exp.Subquery):
             data = store(lower(source, scope), source.alias_or_name or "subquery")
         elif (
@@ -251,13 +412,17 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
                 if source.name not in tables:
                     raise Unsupported
                 if not source.alias_column_names:
-                    return query
+                    return
                 data = tables[source.name]
             else:
-                cte, preceding, data = reference
+                cte, preceding, recursive, data = reference
                 if data is None:
-                    data = store(lower(cte.this.copy(), preceding), cte.alias)
-                    data = reference[2] = renamed(data, cte.alias_column_names, cte.alias)
+                    if recursive:
+                        data = recursion(cte, preceding)
+                    else:
+                        data = store(lower(cte.this.copy(), preceding), cte.alias)
+                        data = renamed(data, cte.alias_column_names, cte.alias)
+                    reference[3] = data
         else:
             raise Unsupported
         data = renamed(data, source.alias_column_names, source.alias_or_name)
@@ -265,10 +430,15 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         if source.alias_or_name:
             table = exp.alias_(table, source.alias_or_name, table=True, quoted=True)
         source.replace(table)
-        return query
 
     try:
         query = lower(tree.copy(), {})
+        if isinstance(query, exp.Select) and len(tree.expressions) == len(query.expressions) == len(columns):
+            # Qualification invents a label for a scalar subquery without AS.
+            # DuckDB exposes the original expression text as its public column.
+            for original, field, column in zip(tree.expressions, query.expressions, columns, strict=True):
+                if not original.alias and original.find(exp.Subquery):
+                    field.replace(field.unalias().copy().as_(column["name"], quoted=True))
         plan, text, params, _ = plan_for(query, statement["table"])
         if plan["columns"] != columns:
             raise Unsupported
@@ -276,7 +446,7 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         return plan
     except duckdb.InterruptException:
         raise
-    except (Unsupported, KeyError, duckdb.Error):
+    except (Unsupported, KeyError, ValueError, sqlglot.errors.SqlglotError, duckdb.Error):
         # Run the original statement when binding the split form changes its contract.
         for table, storage in reversed(created[start:]):
             drop_relations(cursor, table, storage)

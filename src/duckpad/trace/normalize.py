@@ -10,7 +10,7 @@ from ..materialize import outer_aggregates
 from ..reshape import dedup_window, reshape_input
 from ..sql_groups import parse_query
 from ..sql_windows import qualify_query
-from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, sql
+from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, nested_reads, sql
 from . import builders as b
 from .coverage import Coverage
 from .step import check_supported
@@ -28,6 +28,8 @@ def normalize(tracer, dataset):
     materialize_derived_tables(tracer, tree, dataset)
     if isinstance(tree, exp.SetOperation):
         return tree
+    if nested_reads(tree, exp.Subquery, exp.Exists):
+        raise Coverage("This subquery has no captured mapping between its inner and outer occurrences.")
     check_supported(tree)
     return resolve(tracer, tree, dataset)
 
@@ -86,9 +88,13 @@ def materialize_ctes(tracer, tree, owner):
     if not with_:
         return tree
     if with_.args.get("recursive"):
-        raise Coverage("Recursive CTE lineage is not yet supported.")
+        raise Coverage(
+            "Recursive CTE lineage requires the captured occurrences of each iteration. This generation has no exact mapping."
+        )
     tables = {}
     for cte in with_.expressions:
+        if cte.alias_column_names:
+            raise Coverage("This CTE has no captured mapping for its renamed columns.")
         data = tracer.virtual(rename_tables(cte.this.copy(), tables), owner, cte.alias)
         tables[cte.alias] = data.table
     tree.set("with_", None)
@@ -99,6 +105,8 @@ def materialize_derived_tables(tracer, tree, owner):
     """Materialize derived tables separately, preserving their own explainable query."""
     for subquery in list(tree.find_all(exp.Subquery)):
         if isinstance(subquery.parent, (exp.From, exp.Join)):
+            if subquery.alias_column_names:
+                raise Coverage("This derived table has no captured mapping for its renamed columns.")
             data = tracer.virtual(subquery.this, owner, subquery.alias_or_name or "subquery")
             subquery.replace(
                 exp.alias_(exp.to_table(data.table), subquery.alias_or_name or data.table, table=True)

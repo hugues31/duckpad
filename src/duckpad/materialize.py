@@ -24,7 +24,7 @@ from .reshape_columns import (
 )
 from .sql_groups import grouping_keys, grouping_mask, parse_query
 from .sql_windows import NAVIGATION, capture_navigation, qualify_query
-from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, sql
+from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, nested_reads, sql
 from .util import qi, uid
 
 MASK_TYPES = ((8, "UTINYINT"), (16, "USMALLINT"), (32, "UINTEGER"), (64, "UBIGINT"))
@@ -43,6 +43,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         and (
             (tree.find(exp.SetOperation) and not set_inputs(tree, dependencies))
             or (tree.find(exp.Pivot) and not direct_reshape(tree, dependencies))
+            or (dependencies and tree.find(exp.With, exp.Subquery, exp.Exists))
         )
         and (composed := compose(tree, columns))
     ):
@@ -93,6 +94,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         isinstance(tree, exp.Select)
         and not any(tree.args.get(k) for k in ("distinct", "with_"))
         and not tree.find(exp.Subquery, exp.Pivot)
+        and not nested_reads(tree, exp.Exists)
         and not has_filtering_join(tree)
         and not is_volatile(tree)
     )
