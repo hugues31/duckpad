@@ -64,7 +64,7 @@ dev = [
     "httpx>=0.28",
     "ruff>=0.11",
     "git-cliff==2.14.2",
-    "ty==0.0.95",
+    "ty==0.0.112",
     "types-psutil>=7.2",
 ]
 integration = ["oracledb>=3", "boto3>=1.38", "moto[server]>=5"]
@@ -145,7 +145,7 @@ include = [
 dynamic-function-decorator-return = "error"
 missing-type-argument = "error"
 possibly-unresolved-reference = "error"
-unsound-return-statement = "error"
+unsound-return = "error"
 [tool.ty.overrides.analysis]
 strict-equality-semantics = true
 strict-generic-narrowing = true
@@ -156,20 +156,20 @@ strict-generic-narrowing = true
 [[tool.ty.overrides]]
 include = ["src/duckpad/comparison.py"]
 [tool.ty.overrides.rules]
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 not-subscriptable = "ignore"
 unsupported-operator = "ignore"
 
 [[tool.ty.overrides]]
 include = ["src/duckpad/components.py"]
 [tool.ty.overrides.rules]
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 invalid-assignment = "ignore"
 
 [[tool.ty.overrides]]
 include = ["src/duckpad/git/workspace.py"]
 [tool.ty.overrides.rules]
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 
 [[tool.ty.overrides]]
 include = ["src/duckpad/materialize.py"]
@@ -180,24 +180,24 @@ invalid-argument-type = "ignore"
 include = ["src/duckpad/search.py"]
 [tool.ty.overrides.rules]
 invalid-argument-type = "ignore"
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 
 [[tool.ty.overrides]]
 include = ["src/duckpad/sql_worker.py"]
 [tool.ty.overrides.rules]
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 invalid-argument-type = "ignore"
 
 [[tool.ty.overrides]]
 include = ["src/duckpad/store.py"]
 [tool.ty.overrides.rules]
 invalid-argument-type = "ignore"
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 
 [[tool.ty.overrides]]
 include = ["src/duckpad/templates.py"]
 [tool.ty.overrides.rules]
-unresolved-attribute = "ignore"
+missing-attribute = "ignore"
 
 [[tool.ty.overrides]]
 include = ["src/duckpad/trace/normalize.py"]
@@ -207,4 +207,4 @@ invalid-argument-type = "ignore"
 [[tool.ty.overrides]]
 include = ["src/duckpad/trace/set_operation.py"]
 [tool.ty.overrides.rules]
-invalid-method-override = "ignore"
+incompatible-method-override = "ignore"

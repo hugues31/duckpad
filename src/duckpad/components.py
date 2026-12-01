@@ -2,6 +2,7 @@
 
 import copy
 import tomllib
+from typing import Any
 
 from . import named_documents, partitions, project_files, value_sources, variables
 from .graph import output_ports
@@ -229,7 +230,7 @@ def group(bundle, selection, label, exposed=None, parent=None):
             "Grouping would hide an all-partitions boundary; keep its collector outside the component"
         )
     component_id, instance_id = uid("component_"), uid("node_")
-    definition = {
+    definition: dict[str, Any] = {
         "id": component_id,
         "name": label,
         "description": "",

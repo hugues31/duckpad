@@ -31,6 +31,7 @@ def serve(stream, channel, message):
         try:
             operation = message["operation"]
             if operation == "cursor":
+                assert db is not None, "The connection opens before any operation is read"
                 identity = str(message["id"])
                 cursors[identity] = Cursor(db.cursor())
                 reply(message, identity)

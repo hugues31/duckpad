@@ -1,5 +1,7 @@
 """Permission-scoped discovery of projects, open branches and placed nodes."""
 
+from typing import Any
+
 from .bundle import files_to_bundle
 from .node_code import code_path
 from .templates import parse_templates
@@ -52,7 +54,7 @@ def node_entries(bundle):
 
 def search_instance(projects, user, query, limit):
     terms = query.casefold().split()
-    response = {"results": [], "has_more": False, "incomplete": False}
+    response: dict[str, Any] = {"results": [], "has_more": False, "incomplete": False}
     if not terms:
         return response
 
