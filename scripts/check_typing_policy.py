@@ -8,7 +8,6 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-
 # ty rules renamed upstream; the base may still use the old names.
 RENAMED = {
     "unresolved-attribute": "missing-attribute",
