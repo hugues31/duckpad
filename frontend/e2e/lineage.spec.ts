@@ -1145,7 +1145,7 @@ test("grouped lineage distinguishes a subtotal and opens distinct tuple occurren
   await expect(samples.locator(".lineage-value")).toHaveText(["NaN", "NaN"]);
 });
 
-test("a correlated scalar opens both equal occurrences supplying its total", async ({
+test("nested SQL follows equal occurrences through scalar, membership and recursive stages", async ({
   page,
 }) => {
   await signIn(page);
@@ -1156,17 +1156,26 @@ test("a correlated scalar opens both equal occurrences supplying its total", asy
   ).json();
   const path = `/api/worktrees/${project.id}`;
   const snapshot = await (await page.request.get(path)).json();
+  const queries = {
+    total:
+      "SELECT (SELECT sum(b.amount) FROM {{ sales }} b WHERE b.k=a.k) AS total FROM {{ sales }} a ORDER BY a.seq",
+    derived:
+      "WITH c AS (SELECT seq,amount FROM {{ sales }}) SELECT v FROM (SELECT seq,amount AS v FROM c) d ORDER BY seq",
+    recursive:
+      "WITH RECURSIVE r(seq,v,n) AS (SELECT seq,amount,0 FROM {{ sales }} UNION ALL SELECT seq,v,n+1 FROM r WHERE n<1) SELECT v FROM r WHERE n=1 ORDER BY seq",
+    member:
+      "SELECT amount AS v FROM {{ sales }} a WHERE a.k IN (SELECT k FROM {{ sales }} WHERE amount=7) AND EXISTS (SELECT 1 FROM {{ sales }} b WHERE b.k=a.k) ORDER BY a.seq",
+    tied: "SELECT (SELECT b.amount FROM {{ sales }} b ORDER BY amount DESC LIMIT 1) AS v FROM {{ sales }} a",
+  };
   const flow = {
-    nodes: ["sales", "total"].map((id) => ({ id, params: {} })),
-    edges: [
-      {
-        id: "input",
-        source: "sales",
-        sourceHandle: "result",
-        target: "total",
-        targetHandle: "sales",
-      },
-    ],
+    nodes: ["sales", ...Object.keys(queries)].map((id) => ({ id, params: {} })),
+    edges: Object.keys(queries).map((target) => ({
+      id: target,
+      source: "sales",
+      sourceHandle: "result",
+      target,
+      targetHandle: "sales",
+    })),
   };
   const saved = await page.request.put(path, {
     data: {
@@ -1175,9 +1184,13 @@ test("a correlated scalar opens both equal occurrences supplying its total", asy
         ...snapshot.files,
         "flow.json": JSON.stringify(flow),
         "nodes/sales.sql":
-          "-- @label Sales\n-- @output result\nSELECT * FROM (VALUES (1,7),(1,7),(2,5)) t(k,amount)",
-        "nodes/total.sql":
-          "-- @label Total\n-- @input sales\n-- @output result\nSELECT (SELECT sum(b.amount) FROM {{ sales }} b WHERE b.k=a.k) AS total FROM {{ sales }} a ORDER BY a.k",
+          "-- @label Sales\n-- @output result\nSELECT * FROM (VALUES (1,1,7),(2,1,7),(3,2,5)) t(seq,k,amount)",
+        ...Object.fromEntries(
+          Object.entries(queries).map(([name, sql]) => [
+            `nodes/${name}.sql`,
+            "-- @input sales\n-- @output result\n" + sql,
+          ]),
+        ),
       },
     },
   });
@@ -1189,6 +1202,7 @@ test("a correlated scalar opens both equal occurrences supplying its total", asy
     .poll(
       async () =>
         (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+      { timeout: 60000 },
     )
     .toBe("success");
   await page.goto(`/worktrees/${project.id}/flow?node=total`);
@@ -1205,4 +1219,15 @@ test("a correlated scalar opens both equal occurrences supplying its total", asy
       .getByRole("region", { name: "Results", exact: true })
       .locator("tbody tr"),
   ).toHaveCount(2);
+  for (const node of ["derived", "recursive", "member"]) {
+    await page.goto(`/worktrees/${project.id}/flow?node=${node}`);
+    const value = await explain(page, "v", 2);
+    await expect(
+      value.getByRole("button", { name: "Row 2 = 7" }),
+    ).toBeVisible();
+    await expect(value.locator(".is-source").last()).toContainText("Row 2");
+    await expect(value).not.toContainText("Coverage limitation");
+  }
+  await page.goto(`/worktrees/${project.id}/flow?node=tied`);
+  await expect(await explain(page, "v")).toContainText("no captured mapping");
 });

@@ -325,7 +325,8 @@ per participating input. Positive IN and EXISTS filters group the matching
 inner occurrences so repeated keys keep one outer row. Membership evidence
 opens as selection context. A scalar aggregate opens its own group of inputs,
 including duplicate cells. The browser test in `frontend/e2e/lineage.spec.ts`
-opens both source rows of a correlated SUM.
+opens both source rows of a correlated SUM, follows the second equal occurrence
+through derived, recursive and membership stages, and displays a tied lookup warning.
 
 Equality lookups currently accept matching integral, date or boolean key types.
 Other comparisons, negated membership, nested correlations and ordered scalar
