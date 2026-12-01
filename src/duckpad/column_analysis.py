@@ -7,6 +7,7 @@ from .column_reshape import MissingPivotSchema, project_reshape
 from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
 from .sql_groups import parse_query, selection_key
+from .sql_subqueries import Unsupported, static_recursion
 from .sql_windows import qualify_query
 from .sqlast import expand_group_by_all, sql
 
@@ -91,6 +92,10 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
             for key, name in names.items()
         ]
 
+    try:
+        static_recursion(tree)
+    except Unsupported as error:
+        raise Incomplete("recursive_reference") from error
     if any(
         isinstance(item, (exp.Pivot, exp.Unnest, exp.Explode, exp.Columns))
         or (isinstance(item, exp.CTE) and item.args.get("recursive"))
@@ -108,8 +113,6 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
         raise Incomplete("scope")
     scopes = {id(scope.expression): scope for scope in root.traverse()}
     for scope in scopes.values():
-        if scope.is_correlated_subquery:
-            raise Incomplete("correlated_subquery")
         for source in scope.sources.values():
             if isinstance(source, exp.Table) and source.name not in schema:
                 raise Incomplete("external_relation")
@@ -162,6 +165,9 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
         refs = []
 
         def replace(item, collect):
+            if isinstance(item, exp.Exists):
+                # Presence depends on the inner row conditions, not its SELECT list.
+                return item.copy()
             if isinstance(item, exp.Subquery):
                 nested = scopes.get(id(item.this))
                 if (
@@ -178,7 +184,11 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                 return item.copy()
             if not isinstance(item, exp.Column):
                 return item
-            source = scope.sources.get(item.table)
+            owner = scope
+            source = owner.sources.get(item.table)
+            while source is None and owner.can_be_correlated and owner.parent:
+                owner = owner.parent
+                source = owner.sources.get(item.table)
             if not item.table and isinstance(scope.expression, exp.Select):
                 # Qualification leaves ORDER BY output aliases (and ordinals) unqualified.
                 alias = next(
@@ -198,6 +208,8 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                 found, value, _ = projection(source, item.name)
                 if collect:
                     refs.extend(found)
+                if recursive := source.expression.meta.get("recursive_origin"):
+                    return exp.Paren(this=exp.column(item.name, table=recursive, quoted=True))
                 return value.copy() if isinstance(value, exp.Column) else exp.Paren(this=value.copy())
             if isinstance(source, exp.Table) and source.name in schema:
                 column = next(
@@ -330,6 +342,8 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
             selection(child)
 
     selection(root)
+    # A recursive predicate can be reached through several column paths.
+    conditions = list({(c["kind"], c["expression"], tuple(c["refs"])): c for c in conditions}.values())
 
     def window_conditions(value):
         result = []

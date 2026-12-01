@@ -1,0 +1,182 @@
+"""Nested SQL fixtures compare native DuckDB, value origins, row impact and static columns."""
+
+import pytest
+from test_set_lineage import run_set, source_cells
+
+from duckpad.column_analysis import Incomplete, analyze
+from duckpad.lineage import Lineage
+from duckpad.row_impact import trace
+from duckpad.util import qi
+
+INPUTS = {
+    "lhs": "SELECT * FROM (VALUES (1,7),(2,7),(3,NULL),(4,9)) t(id,k)",
+    "rhs": "SELECT * FROM (VALUES (7,2),(7,3),(NULL,4),(8,6)) t(k,v)",
+}
+SCHEMA = {"lhs": {"id": "INTEGER", "k": "INTEGER"}, "rhs": {"k": "INTEGER", "v": "INTEGER"}}
+ALL = [0, 1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("case", "query", "left", "right", "value_input"),
+    [
+        ("cte", "WITH c AS (SELECT id,k FROM lhs a) SELECT k AS v FROM c ORDER BY id", ALL, [], "lhs"),
+        ("derived", "SELECT k AS v FROM (SELECT id,k FROM lhs a) c ORDER BY id", ALL, [], "lhs"),
+        (
+            "recursive",
+            "WITH RECURSIVE c(id,v,n) AS (SELECT id,k,0 FROM lhs a UNION ALL "
+            "SELECT id,v,n+1 FROM c WHERE n<2) SELECT v FROM c ORDER BY id,n",
+            [i for i in ALL for _ in range(3)],
+            [],
+            "lhs",
+        ),
+        (
+            "in",
+            "SELECT k AS v FROM lhs a WHERE a.k IN (SELECT k FROM rhs b) ORDER BY id",
+            [0, 1],
+            [[0, 1], [0, 1]],
+            "lhs",
+        ),
+        (
+            "exists",
+            "SELECT k AS v FROM lhs a WHERE EXISTS (SELECT 1 FROM rhs b WHERE b.k=a.k) ORDER BY id",
+            [0, 1],
+            [[0, 1], [0, 1]],
+            "lhs",
+        ),
+        ("scalar", "SELECT (SELECT sum(b.v) FROM rhs b) AS v FROM lhs a ORDER BY id", ALL, [ALL] * 4, "rhs"),
+        (
+            "correlated",
+            "SELECT (SELECT sum(b.v) FROM rhs b WHERE b.k=a.k) AS v FROM lhs a ORDER BY id",
+            ALL,
+            [[0, 1], [0, 1], [], []],
+            "rhs",
+        ),
+    ],
+)
+def test_subquery_matrix(services, case, query, left, right, value_input):
+    inputs = INPUTS if right else {"lhs": INPUTS["lhs"]}
+    worktree, engine, context, data = run_set(services, inputs, query + " ")
+    output = data["result"]
+    db = context.db
+    for name in inputs:
+        db.execute(f"CREATE VIEW {name} AS SELECT * FROM {qi(data[name].table)}")
+    assert output.columns == [
+        {"name": r[0], "type": r[1]} for r in db.execute("DESCRIBE " + query).fetchall()
+    ]
+    assert (
+        db.execute(f"SELECT v FROM {qi(output.relation)} ORDER BY rowid").fetchall()
+        == db.execute(query).fetchall()
+    )
+    assert output.set_query
+    (definition,) = analyze(query, {k: SCHEMA[k] for k in inputs})
+    field = "k" if value_input == "lhs" else "v"
+    assert definition["refs"] == [(value_input, field)]
+    if case in {"in", "exists", "correlated"}:
+        assert {(n, "k") for n in inputs} <= {ref for s in definition["selection"] for ref in s["refs"]}
+    for row, origin in enumerate(left):
+        expected = [origin] if value_input == "lhs" else right[row]
+        assert source_cells(engine, worktree, context, output, row, "v") == {
+            (value_input, index, field) for index in expected
+        }
+        if case in {"in", "exists"}:
+            explained = Lineage(engine).explain(worktree, "dev", output.id, row, "v")
+            assert any(c["port"] == "membership" for c in explained["context"])
+    for name in inputs:
+        for i in range(data[name].count):
+            result = trace(engine, worktree, "dev", data[name].id, i, page_size=100)
+            assert result["complete"], result
+            (step,) = result["steps"]
+            expected = (
+                [j for j, index in enumerate(left) if index == i]
+                if name == "lhs"
+                else [j for j, indices in enumerate(right) if i in indices]
+            )
+            assert [r["row"] for r in step.get("rows", [])] == expected
+
+
+def test_unretained_correlation_keeps_native_values_and_reports_coverage(services):
+    query = "SELECT (SELECT sum(b.v) FROM rhs b WHERE b.k<a.k) AS v FROM lhs a ORDER BY id"
+    worktree, engine, context, data = run_set(services, INPUTS, query)
+    output = data["result"]
+    native = query.replace("FROM rhs ", f"FROM {qi(data['rhs'].table)} ").replace(
+        "FROM lhs ", f"FROM {qi(data['lhs'].table)} "
+    )
+    assert (
+        context.db.execute(f"SELECT v FROM {qi(output.relation)} ORDER BY rowid").fetchall()
+        == context.db.execute(native).fetchall()
+    )
+    assert analyze(query, SCHEMA)[0]["refs"] == [("rhs", "v")]
+    origin = Lineage(engine).explain(worktree, "dev", output.id, 0, "v")
+    assert not origin["complete"] and "subquery" in str(origin["warnings"])
+    assert not trace(engine, worktree, "dev", data["rhs"].id, 0)["complete"]
+
+
+def test_correlated_lookup_through_a_renamed_cte(services):
+    query = (
+        "WITH prices(code,amount) AS (SELECT k,v FROM rhs b WHERE v<>3) "
+        "SELECT (SELECT amount FROM prices p WHERE p.code=a.k) AS v FROM lhs a ORDER BY id"
+    )
+    worktree, engine, context, data = run_set(services, INPUTS, query)
+    output = data["result"]
+    native = query.replace("FROM rhs ", f"FROM {qi(data['rhs'].table)} ").replace(
+        "FROM lhs ", f"FROM {qi(data['lhs'].table)} "
+    )
+    assert (
+        context.db.execute(f"SELECT v FROM {qi(output.relation)} ORDER BY rowid").fetchall()
+        == context.db.execute(native).fetchall()
+    )
+    assert output.set_query
+    assert analyze(query, SCHEMA)[0]["refs"] == [("rhs", "v")]
+    for row in range(4):
+        assert source_cells(engine, worktree, context, output, row, "v") == (
+            {("rhs", 0, "v")} if row < 2 else set()
+        )
+    for row in range(2):
+        result = trace(engine, worktree, "dev", data["rhs"].id, row)
+        assert result["complete"]
+        assert [r["row"] for r in result["steps"][0].get("rows", [])] == ([0, 1] if row == 0 else [])
+
+
+def test_recursive_columns_reach_across_iterations():
+    query = (
+        "WITH RECURSIVE t(x,y,z,n) AS (SELECT id,k,0,0 FROM lhs "
+        "UNION ALL SELECT y,z,x,n+1 FROM t WHERE n<4) SELECT z FROM t"
+    )
+    (definition,) = analyze(query, SCHEMA)
+    assert set(definition["refs"]) == {("lhs", "id"), ("lhs", "k")}
+    assert "rec_step_" not in definition["expression"]
+
+
+def test_recursive_distinct_keeps_native_rows_with_a_readable_limit(services):
+    inputs = {"lhs": INPUTS["lhs"]}
+    query = "WITH RECURSIVE c(v) AS (SELECT k FROM lhs a UNION SELECT v FROM c) SELECT v FROM c ORDER BY v"
+    worktree, engine, context, data = run_set(services, inputs, query)
+    output = data["result"]
+    native = query.replace("FROM lhs ", f"FROM {qi(data['lhs'].table)} ")
+    assert (
+        context.db.execute(f"SELECT v FROM {qi(output.relation)} ORDER BY rowid").fetchall()
+        == context.db.execute(native).fetchall()
+    )
+    with pytest.raises(Incomplete):
+        analyze(query, SCHEMA)
+    origin = Lineage(engine).explain(worktree, "dev", output.id, 0, "v")
+    assert not origin["complete"] and "recursive" in str(origin["warnings"]).lower()
+    assert not trace(engine, worktree, "dev", data["lhs"].id, 0)["complete"]
+
+
+def test_tied_scalar_limit_does_not_guess_an_occurrence(services):
+    query = "SELECT (SELECT k FROM rhs b ORDER BY v%2,k LIMIT 1) AS v FROM lhs a"
+    inputs = {"lhs": INPUTS["lhs"], "rhs": "SELECT * FROM (VALUES (7,2),(7,4)) t(k,v)"}
+    worktree, engine, context, data = run_set(services, inputs, query)
+    output = data["result"]
+    native = query.replace("FROM rhs ", f"FROM {qi(data['rhs'].table)} ").replace(
+        "FROM lhs ", f"FROM {qi(data['lhs'].table)} "
+    )
+    assert (
+        context.db.execute(f"SELECT v FROM {qi(output.relation)}").fetchall()
+        == context.db.execute(native).fetchall()
+    )
+    result = Lineage(engine).explain(worktree, "dev", output.id, 0, "v")
+    assert result["value"] == 7 and not result["complete"] and "subquery" in str(result["warnings"])
+    assert not trace(engine, worktree, "dev", data["rhs"].id, 0)["complete"]
+    assert analyze(query, SCHEMA)[0]["refs"] == [("rhs", "k")]

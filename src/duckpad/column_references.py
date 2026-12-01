@@ -48,7 +48,11 @@ def references(text, schema, renamed, *, definition=None, automatic=None):
         for identifier in star.find_all(exp.Identifier)
     ):
         raise Incomplete("star_modifiers")
-    # Reuse the origin analysis' coverage boundary, including correlated queries.
+    # Correlated references and recursive names need editable bindings in outer
+    # scopes. The column-origin graph alone cannot identify those token spans.
+    if any(w.args.get("recursive") for w in tree.find_all(exp.With)):
+        raise Incomplete("recursive_reference")
+    # Reuse the origin analysis' other coverage boundaries.
     analyze(tree.sql(dialect="duckdb"), schema)
     if any(j.args.get("using") or j.args.get("method") == "NATURAL" for j in tree.find_all(exp.Join)):
         raise Incomplete("join_using")
@@ -87,6 +91,8 @@ def references(text, schema, renamed, *, definition=None, automatic=None):
         raise Incomplete("scope")
 
     for scope in root.traverse():
+        if scope.is_correlated_subquery:
+            raise Incomplete("correlated_subquery")
 
         def follows(column, scope=scope):
             if not isinstance(column, exp.Column):

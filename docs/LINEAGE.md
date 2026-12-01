@@ -10,7 +10,7 @@ The **Lineage** side panel replaces the inspector while it is open. The canvas a
 
 The analysis uses compiled saved SQL, with the selected environment's parameters and variables. It reuses the schemas of valid results; without a result, or once the definitions changed, it describes the saved code against empty typed relations in a database with external access disabled. Expressions are shown as written: a column is qualified by its input only when two inputs share its name. Column names keep their written case. A join whose inputs share column names needs one run, since the stored names of the duplicates exist only then. It never reads source files or output rows, runs a node, or changes results. If a schema cannot be determined, the panel names the node to run. Analysis is cached by definitions, environment, computed variable metadata and schemas; configuration edits invalidate it.
 
-Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. UNION BY NAME aligns branch columns by DuckDB identifier spelling and includes right-only columns in composed queries. Correlated or recursive queries, named windows, expanding UNNEST projections, and table aliases with column lists (`FROM t AS x(a, b)`) are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
+Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. UNION BY NAME aligns branch columns by DuckDB identifier spelling and includes right-only columns in composed queries. Correlation resolves references in the enclosing SELECT. Linear recursion follows column dependencies across iterations. Other recursive forms, named windows, expanding UNNEST projections, and table aliases with column lists (`FROM t AS x(a, b)`) are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
 
 **Column Impact** lists references to edit, outputs that carry the name, derived columns and exports. It includes SQL outputs, tests, messages, expression parameters, saved views, chart fields, computed variable sources and partition keys. Unaffected downstream nodes and documentation mentions appear separately. The canvas highlights affected nodes with edit, follows, calculation and file badges. The assistant's `column_impact` tool returns the same groups without reading data, including when assistant data access is disabled.
 
@@ -77,7 +77,7 @@ itself gives two output rows. Guided Deduplicate uses the captured winner to
 identify kept and discarded rows, including ties. Direct Unpivot follows its
 input row to each emitted output row.
 
-Python, CTE/subquery mappings outside the set-operation and reshape matrices below, grouped windows, partitions
+Python, nested query mappings outside the validated matrices below, grouped windows, partitions
 and other unsupported forward mappings show **Cannot follow**. After an unknown
 mapping, downstream membership remains unknown rather than being called absent.
 LIMIT/OFFSET rejection is not guessed. These forward coverage limits are separate
@@ -296,6 +296,51 @@ the nested year subtotal and tuple and NaN drilldown.
 [aggregate functions](https://duckdb.org/docs/2.0/sql/functions/aggregates)
 and [group lineage benchmark](BENCHMARKS.md#group-lineage).
 
+### CTE and subquery lineage
+
+The executable fixtures in `tests/test_subquery_lineage.py` compare the public
+result with DuckDB, walk value cells to their input occurrences, and trace
+each input row forward. The denominator includes the three explicit coverage
+limits. “Incomplete” means the native query executes and lineage reports
+`complete: false`.
+
+| Fixture | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| CTE projection with equal values | Yes | Yes | Yes |
+| Derived projection with equal values | Yes | Yes | Yes |
+| Linear recursive UNION ALL with duplicate seeds | Yes | Yes | Yes |
+| WHERE IN with duplicate and NULL keys | Yes | Yes | Yes |
+| Correlated WHERE EXISTS with multiple matches | Yes | Yes | Yes |
+| Uncorrelated scalar aggregate | Yes | Yes | Yes |
+| Correlated scalar SUM with missing and NULL keys | Yes | Yes | Yes |
+| Single-row scalar lookup through a renamed CTE | Yes | Yes | Yes |
+| Scalar with a non-equality correlation | Incomplete | Incomplete | Yes |
+| Scalar LIMIT with tied ordering | Incomplete | Incomplete | Yes |
+| Recursive UNION DISTINCT | Incomplete | Incomplete | Incomplete |
+| **Covered fixtures** | **8/11 (73%)** | **8/11 (73%)** | **10/11 (91%)** |
+
+Each retained stage belongs to the output generation. A deterministic scalar
+projection can expose the previous row ID through a view. Joins record an ID
+per participating input. Positive IN and EXISTS filters group the matching
+inner occurrences so repeated keys keep one outer row. Membership evidence
+opens as selection context. A scalar aggregate opens its own group of inputs,
+including duplicate cells. The browser test in `frontend/e2e/lineage.spec.ts`
+opens both source rows of a correlated SUM.
+
+Equality lookups currently accept matching integral, date or boolean key types.
+Other comparisons, negated membership, nested correlations and ordered scalar
+limits can require additional evidence. For an ordinary scalar lookup, capture
+checks uniqueness before replacing the subquery with a join. An empty lookup
+returns NULL and an empty correlated COUNT returns zero.
+
+Recursive capture retains the seed and linear UNION ALL iterations separately.
+The step must read the preceding iteration once and preserve its column types.
+Capture falls back to native recursion for short-circuit LIMIT queries or when
+the working table still has rows after 32 iterations. Recursive DISTINCT and
+USING KEY need evidence of which paths survived elimination or replacement.
+Static analysis computes the transitive column dependencies for up to 32
+explicit recursive output columns. [Nested SQL benchmark](BENCHMARKS.md#nested-sql-lineage)
+
 ### Upstream value origin
 
 | Construct | Status | Behavior |
@@ -316,7 +361,7 @@ and [group lineage benchmark](BENCHMARKS.md#group-lineage).
 | `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE`, `NTH_VALUE` | Supported | The selected neighboring/frame cell is traced |
 | Aggregate followed by a window | Supported | Grouping becomes an explainable intermediate relation before window evaluation |
 | Ordered outputs and nested component compositions | Supported | Each step links to the actual earlier output from the same execution |
-| Nonrecursive CTEs and derived tables | Supported with the duplicate-occurrence limitation below | Composed set queries retain operand identities during execution. Other deterministic intermediate steps are reconstructed on demand. |
+| CTEs and derived tables | See the nested SQL matrix | Captured stages preserve equal occurrences and link to inputs from the same execution. |
 
 Native-equivalence tests compare values, types and multiplicities with
 uninstrumented DuckDB. The matrix describes verified coverage, not all SQL.
@@ -332,7 +377,7 @@ its row ID bound; other inputs are checked by reading their largest row ID.
 These constructs remain executable when they satisfy the template contract, but exact lineage is not claimed:
 
 - Older UNION ALL results can lack an append boundary or occurrence witnesses: Origin and Impact then report `complete: false`, and a new execution captures them. Distinct operations that collapse different spellings under a collation can lack evidence for the selected spelling.
-- Recursive CTEs. A window over grouping sets needs a separate grouped step.
+- Recursive forms outside the nested SQL matrix. A window over grouping sets needs a separate grouped step.
   Older grouping-set generations may lack the mask that identifies subtotal
   keys. Rerunning the node captures it.
 - A tied selector or top-N cutoff can leave the chosen occurrence ambiguous.
@@ -360,7 +405,7 @@ These constructs remain executable when they satisfy the template contract, but 
 - Specialized multi-argument DISTINCT windows outside the validated window matrix.
 - Volatile expressions such as random values, UUIDs or current timestamps: replay must not invent an explanation from a new evaluation.
 - Projections that expand into several columns, such as `COLUMNS(...)`, `struct.*` or `UNNEST` of a struct: the step runs its native query without captured row witnesses, and lineage reports this limitation for its cells.
-- Indistinguishable duplicate occurrences in a composed CTE/derived projection when no original row witness was captured. Use separate pipeline nodes to capture each stage's witnesses.
+- Indistinguishable duplicate occurrences in a composed CTE/derived projection when no original row witness was captured. Rerunning a supported shape captures its witnesses.
 
 The response sets `complete: false` and identifies the unsupported step. The UI shows a coverage warning instead of presenting a partial search as complete. An unsupported construct does not modify the computed query values.
 

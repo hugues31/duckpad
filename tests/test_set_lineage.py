@@ -424,12 +424,13 @@ def test_mixed_bags_with_an_input_on_both_sides(services):
             assert impact["steps"][0].get("row") == survived.get((name, idx))
 
 
-def test_uncaptured_composed_append_keeps_the_grouping_step(services):
-    # Grouping is outside the captured shapes: the aggregate step stays traceable
-    # over the reconstructed derived table, as before occurrence capture existed.
+def test_composed_append_keeps_the_grouping_step(services):
     inputs = {"lhs": "SELECT * FROM (VALUES (1),(1),(2)) t(k)", "rhs": "SELECT 1 AS k"}
     query = "SELECT k, count(*) AS n FROM (SELECT k FROM lhs UNION ALL SELECT k FROM rhs ) u GROUP BY k ORDER BY k"
     worktree, engine, _, data = run_set(services, inputs, query)
-    assert data["result"].set_query is None
+    assert data["result"].set_query
     origin = Lineage(engine).explain(worktree, "dev", data["result"].id, 0, "n")
     assert origin["complete"] and origin["total"] == 3, origin
+    for name in inputs:
+        impact = trace(engine, worktree, "dev", data[name].id, 0)
+        assert impact["complete"] and impact["steps"][0]["row"] == 0

@@ -1144,3 +1144,65 @@ test("grouped lineage distinguishes a subtotal and opens distinct tuple occurren
   await samples.getByRole("button", { name: /NaN.*\(2\)/ }).click();
   await expect(samples.locator(".lineage-value")).toHaveText(["NaN", "NaN"]);
 });
+
+test("a correlated scalar opens both equal occurrences supplying its total", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "Nested totals" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const flow = {
+    nodes: ["sales", "total"].map((id) => ({ id, params: {} })),
+    edges: [
+      {
+        id: "input",
+        source: "sales",
+        sourceHandle: "result",
+        target: "total",
+        targetHandle: "sales",
+      },
+    ],
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/sales.sql":
+          "-- @label Sales\n-- @output result\nSELECT * FROM (VALUES (1,7),(1,7),(2,5)) t(k,amount)",
+        "nodes/total.sql":
+          "-- @label Total\n-- @input sales\n-- @output result\nSELECT (SELECT sum(b.amount) FROM {{ sales }} b WHERE b.k=a.k) AS total FROM {{ sales }} a ORDER BY a.k",
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  await page.goto(`/worktrees/${project.id}/flow?node=total`);
+  const panel = await explain(page, "total");
+  const sum = panel.locator(".lineage-step.root");
+  await expect(sum.locator(".lineage-equation").last()).toContainText("14");
+  await expect(sum.locator(".lineage-value")).toHaveText(["7", "7"]);
+  await expect(sum.locator(".lineage-selection").last()).toContainText("k = 1");
+  await sum.locator(".lineage-value").last().click();
+  await expect(panel.locator(".is-source")).toContainText("Row 2");
+  await sum.getByRole("button", { name: "Open the 2 rows in Data" }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "Results", exact: true })
+      .locator("tbody tr"),
+  ).toHaveCount(2);
+});

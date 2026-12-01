@@ -17,7 +17,7 @@ from .util import clean, qi, uid
 
 
 class Matcher:
-    def __init__(self, context, cursor, data, parent, row):
+    def __init__(self, context, cursor, data, parent, row, *, stage=False):
         self.cursor, self.data, self.parent, self.row = cursor, data, parent, row
         if data.opaque_python:
             raise Coverage("Python does not provide an input-row mapping.")
@@ -29,7 +29,8 @@ class Matcher:
         # external relations and newer generations can never be substituted here.
         dependencies = {name: context.datasets[identity] for name, identity in data.dependencies.items()}
         tree = parse(data)
-        self.composed = data.set_query is not None
+        self.composed = data.set_query is not None and not stage
+        self.stage = stage
         if self.composed:
             self.tree = tree
             self.context = context
@@ -62,7 +63,7 @@ class Matcher:
                 raise Coverage("This deduplicated result has no captured winning row identity.")
         else:
             check_supported(tree)
-        if tree.args.get("with_") or tree.find(exp.Subquery):
+        if tree.args.get("with_") or tree.find(exp.Subquery, exp.Exists):
             raise Coverage("This composed SQL step has no captured forward row mapping.")
         tree = qualify_columns(tree, dependencies)
         self.sources = to_physical(tree, dependencies)
@@ -131,6 +132,9 @@ class Matcher:
         if reshape_input(self.tree) or (self.composed and parse_query(self.data.query).find(exp.Pivot)):
             condition = "The input row reaches a retained reshape output"
             return {"kind": "reshape", "condition": condition, "evaluated": condition, "result": False}
+        if self.composed and not parse_query(self.data.query).find(exp.SetOperation):
+            condition = "The input occurrence reaches a retained row of the nested query"
+            return {"kind": "where", "condition": condition, "evaluated": condition, "result": False}
         if self.composed or (
             isinstance(self.tree, exp.SetOperation)
             and any(self.tree.args.get(k) for k in ("limit", "offset"))
@@ -282,8 +286,20 @@ class Matcher:
                     predicates.append(
                         f"EXISTS (SELECT 1 FROM {qi(source.relation)} d WHERE {equal} AND d.rowid IN ({rows}))"
                     )
+        elif tree.args.get("group") or tree.args.get("distinct") or outer_aggregates(tree):
+            for name in dict.fromkeys(t.name for t in tree.find_all(exp.Table)):
+                source = self.context.datasets[name]
+                rows = self.stage_rows(source)
+                if rows:
+                    stage = Matcher(self.context, self.cursor, data, source, self.row, stage=True)
+                    probe = exp.maybe_parse(rows, dialect="duckdb")
+                    stage.member = exp.or_(*(b.rowid(alias).isin(query=probe) for alias in stage.aliases))
+                    matched, _, _ = stage.match()
+                    predicates.append(f"o.rowid IN ({matched})")
+        elif not tree.find(exp.Table):
+            return None
         else:
-            raise Coverage("This set operand has no captured row mapping.")
+            raise Coverage("This nested query has no captured row mapping.")
         if predicates:
             return f"SELECT o.rowid FROM {qi(data.relation)} o WHERE " + " OR ".join(predicates)
         return None
@@ -376,7 +392,7 @@ class Matcher:
         query = sql(output)
         metadata = {"grouped": True}
         having = self.tree.args.get("having")
-        if having and not self.cursor.execute(query).fetchone():
+        if having and not self.stage and not self.cursor.execute(query).fetchone():
             groups = self.cursor.execute(
                 sql(b.project(selected, [k for k, _ in keys] or [b.value(1)]).distinct().limit(2))
             ).fetchall()
@@ -436,6 +452,8 @@ class Matcher:
         }
 
     def join_details(self, row):
+        if self.composed:
+            return {}
         conditions = []
         for join in self.tree.args.get("joins") or []:
             predicate = join.args.get("on")

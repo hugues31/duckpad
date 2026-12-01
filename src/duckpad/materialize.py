@@ -43,6 +43,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         and (
             (tree.find(exp.SetOperation) and not set_inputs(tree, dependencies))
             or (tree.find(exp.Pivot) and not direct_reshape(tree, dependencies))
+            or (dependencies and tree.find(exp.With, exp.Subquery, exp.Exists))
         )
         and (composed := compose(tree, columns))
     ):
@@ -92,7 +93,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     eligible = (
         isinstance(tree, exp.Select)
         and not any(tree.args.get(k) for k in ("distinct", "with_"))
-        and not tree.find(exp.Subquery, exp.Pivot)
+        and not tree.find(exp.Subquery, exp.Exists, exp.Pivot)
         and not has_filtering_join(tree)
         and not is_volatile(tree)
     )
