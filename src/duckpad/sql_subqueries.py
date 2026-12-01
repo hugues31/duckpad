@@ -4,6 +4,7 @@ from sqlglot import exp
 
 from .reshape import identifier_key, only, plain_table
 from .sql_windows import qualify_query
+from .sqlast import sql
 from .util import qi, uid
 
 
@@ -170,8 +171,15 @@ def capture_lookup(tree, inner, schema, store, cursor):
     if exists or membership:
         predicate.replace(result > 0)
     else:
-        if keys and isinstance(value, exp.Count):
-            result = exp.Coalesce(this=result, expressions=[exp.Literal.number(0)])
+        if keys and aggregate:
+            # An unmatched key reads the aggregate of an empty input. Only count-like
+            # aggregates return 0 there, and they never return NULL for a group.
+            empty = exp.select(value.copy()).from_(relation.copy()).where(exp.false())
+            (empty,) = cursor.execute(sql(empty)).fetchone()
+            if empty is not None:
+                if type(empty) is not int or empty != 0:
+                    raise Unsupported
+                result = exp.Coalesce(this=result, expressions=[exp.Literal.number(0)])
         if tree.args.get("group"):
             # The scalar is constant per outer group only for an uncorrelated lookup.
             if keys or not only(tree.args["group"], "expressions"):

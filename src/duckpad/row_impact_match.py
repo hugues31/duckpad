@@ -6,7 +6,7 @@ from .materialize import outer_aggregates, to_physical
 from .reshape import dedup_window, reshape_input, set_inputs
 from .reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout
 from .sql_groups import mask_bit, parse_query
-from .sqlast import explained, sql
+from .sqlast import explained, nested_reads, sql
 from .trace import Coverage
 from .trace import builders as b
 from .trace.describe import Display
@@ -63,7 +63,7 @@ class Matcher:
                 raise Coverage("This deduplicated result has no captured winning row identity.")
         else:
             check_supported(tree)
-        if tree.args.get("with_") or tree.find(exp.Subquery, exp.Exists):
+        if tree.args.get("with_") or tree.find(exp.Subquery) or nested_reads(tree, exp.Exists):
             raise Coverage("This composed SQL step has no captured forward row mapping.")
         tree = qualify_columns(tree, dependencies)
         self.sources = to_physical(tree, dependencies)

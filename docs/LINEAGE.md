@@ -332,7 +332,10 @@ Equality lookups currently accept matching integral, date or boolean key types.
 Other comparisons, negated membership, nested correlations and ordered scalar
 limits can require additional evidence. For an ordinary scalar lookup, capture
 checks uniqueness before replacing the subquery with a join. An empty lookup
-returns NULL and an empty correlated COUNT returns zero.
+returns NULL. A correlated aggregate without a matching row returns its value
+over an empty input: zero for count-like aggregates such as COUNT,
+approx_count_distinct and regr_count, and NULL otherwise. A subquery without a
+FROM clause, such as `IN (SELECT 7)`, is a constant and keeps its direct lineage.
 
 Recursive capture retains the seed and linear UNION ALL iterations separately.
 The step must read the preceding iteration once and preserve its column types.

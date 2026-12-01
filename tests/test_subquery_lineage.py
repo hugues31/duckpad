@@ -111,6 +111,52 @@ def test_unretained_correlation_keeps_native_values_and_reports_coverage(service
     assert not trace(engine, worktree, "dev", data["rhs"].id, 0)["complete"]
 
 
+@pytest.mark.parametrize(
+    ("aggregate", "unmatched"),
+    [
+        ("count(v)", 0),
+        ("approx_count_distinct(v)", 0),
+        ("regr_count(v, v)", 0),
+        ("count_if(v > 2)", None),
+        ("sum(v)", None),
+    ],
+)
+def test_unmatched_correlated_aggregate_reads_its_empty_input_value(services, aggregate, unmatched):
+    query = f"SELECT id, (SELECT {aggregate} FROM rhs b WHERE b.k=a.k) AS v FROM lhs a ORDER BY id "
+    _, _, context, data = run_set(services, INPUTS, query)
+    output = data["result"]
+    native = query.replace("FROM rhs ", f"FROM {qi(data['rhs'].table)} ").replace(
+        "FROM lhs ", f"FROM {qi(data['lhs'].table)} "
+    )
+    expected = context.db.execute(native).fetchall()
+    assert [row[1] for row in expected[2:]] == [unmatched, unmatched]
+    assert (
+        context.db.execute(f"SELECT id, v FROM {qi(output.relation)} ORDER BY rowid").fetchall() == expected
+    )
+    assert output.set_query
+
+
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        ("SELECT id, k FROM lhs a WHERE a.k IN (SELECT 7) ORDER BY id", [0, 1]),
+        ("SELECT id, k FROM lhs a WHERE a.k < (SELECT 9) ORDER BY id", [0, 1]),
+        ("SELECT id, k FROM lhs a WHERE EXISTS (SELECT 1) ORDER BY id", ALL),
+        ("SELECT id, (SELECT a.k + 1) AS k FROM lhs a ORDER BY id", ALL),
+    ],
+)
+def test_constant_subqueries_keep_their_direct_lineage(services, query, rows):
+    worktree, engine, context, data = run_set(services, {"lhs": INPUTS["lhs"]}, query)
+    output = data["result"]
+    assert output.count == len(rows)
+    for row, origin in enumerate(rows):
+        assert source_cells(engine, worktree, context, output, row, "k") == {("lhs", origin, "k")}
+    if "EXISTS" in query:
+        result = trace(engine, worktree, "dev", data["lhs"].id, 0)
+        assert result["complete"]
+        assert [r["row"] for r in result["steps"][0]["rows"]] == [0]
+
+
 def test_correlated_lookup_through_a_renamed_cte(services):
     query = (
         "WITH prices(code,amount) AS (SELECT k,v FROM rhs b WHERE v<>3) "

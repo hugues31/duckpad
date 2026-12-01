@@ -10,7 +10,7 @@ from ..materialize import outer_aggregates
 from ..reshape import dedup_window, reshape_input
 from ..sql_groups import parse_query
 from ..sql_windows import qualify_query
-from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, sql
+from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, nested_reads, sql
 from . import builders as b
 from .coverage import Coverage
 from .step import check_supported
@@ -28,7 +28,7 @@ def normalize(tracer, dataset):
     materialize_derived_tables(tracer, tree, dataset)
     if isinstance(tree, exp.SetOperation):
         return tree
-    if tree.find(exp.Subquery, exp.Exists):
+    if nested_reads(tree, exp.Subquery, exp.Exists):
         raise Coverage("This subquery has no captured mapping between its inner and outer occurrences.")
     check_supported(tree)
     return resolve(tracer, tree, dataset)

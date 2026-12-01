@@ -17,6 +17,11 @@ def sql(expression):
     return expression.sql(dialect=LineageDuckDB)
 
 
+def nested_reads(tree, *kinds):
+    """Nested queries of the given kinds that read a relation, unlike `(SELECT 7)`."""
+    return [node for node in tree.find_all(*kinds) if node.find(exp.Table)]
+
+
 def labeled(expression, name):
     """Mark an expression as the value of a project variable; `explained` shows the name."""
     expression.add_comments([VARIABLE_LABEL + name])
