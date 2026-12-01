@@ -372,7 +372,7 @@ def test_python_label_icon_and_color_are_typed_class_keywords():
 
 
 LABELS_FILE = Path(__file__).parents[1] / "frontend" / "src" / "pythonLabels.json"
-LABELS = json.loads(LABELS_FILE.read_text()) if LABELS_FILE.exists() else []
+LABELS = json.loads(LABELS_FILE.read_text(encoding="utf-8")) if LABELS_FILE.exists() else []
 
 
 @pytest.mark.skipif(not LABELS_FILE.exists(), reason="The sdist has no frontend sources")
@@ -397,7 +397,8 @@ def test_presentation_is_not_part_of_the_executable_python():
         assert executable_python(code) == plain
         assert executable_python(code.replace("\n", "\r\n")) == plain.replace("\n", "\r\n")
     # The header is read from its parentheses, whatever the class name or its type parameters.
-    for name in ("s", "lass", "ﬁlter", "Split[T]"):
+    # Type parameters are Python 3.12 syntax.
+    for name in ("s", "lass", "ﬁlter", *(["Split[T]"] if sys.version_info >= (3, 12) else [])):
         renamed = SPLIT.replace("class Split(dp.Node):", f"class {name}(dp.Node):")
         styled = renamed.replace("(dp.Node):", '(\n    dp.Node,\n    label="Splitter",\n):')
         assert executable_python(styled) == executable_python(renamed) != executable_python(SPLIT)
