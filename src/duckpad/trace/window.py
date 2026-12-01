@@ -5,7 +5,7 @@ from sqlglot import exp
 from ..sql_windows import NAVIGATION, RANKING, navigation, simple_navigation
 from . import builders as b
 from .coverage import Coverage
-from .step import Cells, Trace, Visitor, distinct_values
+from .step import Cells, Trace, Visitor, distinct_match, distinct_values
 
 AGGREGATES = (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)
 
@@ -158,7 +158,7 @@ class WindowVisitor(Visitor):
                 chosen = b.project(rows, [type(function)(this=argument.copy())]).subquery(copy=False)
                 rows.where(b.same(argument.copy(), chosen), copy=False)
             if step.distinct_value is not ...:
-                rows.where(b.same(argument.copy(), b.value(step.distinct_value)), copy=False)
+                rows.where(distinct_match(argument, step.distinct_value), copy=False)
         return Trace(self.tracer.contributions(columns, rows), context, distinct)
 
     def distinct_partitions(self, step, window):

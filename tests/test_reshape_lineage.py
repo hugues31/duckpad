@@ -68,7 +68,7 @@ def run_query(services, query, source=SALES):
     ]
     columns = ",".join(qi(output.stored(c["name"])) for c in output.columns)
     records = context.db.execute(f"SELECT {columns} FROM {qi(output.relation)} ORDER BY rowid").fetchall()
-    assert Counter(records) == Counter(context.db.execute(native).fetchall())
+    assert Counter(map(repr, records)) == Counter(map(repr, context.db.execute(native).fetchall()))
     return worktree, engine, context, data, output, records
 
 

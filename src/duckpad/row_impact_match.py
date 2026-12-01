@@ -1,19 +1,19 @@
 """Forward row correspondence over captured storage, never external source queries."""
 
-import sqlglot
 from sqlglot import exp
 
 from .materialize import outer_aggregates, to_physical
 from .reshape import dedup_window, reshape_input, set_inputs
 from .reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout
+from .sql_groups import mask_bit, parse_query
 from .sqlast import explained, sql
 from .trace import Coverage
 from .trace import builders as b
 from .trace.describe import Display
 from .trace.normalize import parse, qualify_columns
 from .trace.set_operation import aligned_names, equal_tuple, matching_inputs, require_unique_input
-from .trace.step import check_supported
-from .util import clean, qi
+from .trace.step import captured_keys, check_supported, group_storage
+from .util import clean, qi, uid
 
 
 class Matcher:
@@ -127,9 +127,7 @@ class Matcher:
         }
 
     def rejection(self):
-        if reshape_input(self.tree) or (
-            self.composed and sqlglot.parse_one(self.data.query, read="duckdb").find(exp.Pivot)
-        ):
+        if reshape_input(self.tree) or (self.composed and parse_query(self.data.query).find(exp.Pivot)):
             condition = "The input row reaches a retained reshape output"
             return {"kind": "reshape", "condition": condition, "evaluated": condition, "result": False}
         if self.composed or (
@@ -323,36 +321,38 @@ class Matcher:
 
     def grouped(self):
         group = self.tree.args.get("group")
-        keys = group.expressions if group else []
-        # GROUP BY ALL and grouping sets capture no keys: an empty key list would match every group.
-        if (group and not keys) or len(keys) != len(self.data.groups):
-            raise Coverage("The group keys have no exact captured mapping.")
+        keys, mask = group_storage(group, self.data.groups)
         if self.tree.find(exp.Window):
             raise Coverage("Combined grouping and windows have no exact forward row mapping.")
-        selected = b.project(self.base.where(self.member), keys or [b.value(1)]).distinct()
-        groups = self.cursor.execute(sql(selected)).fetchall()
-        if not groups:
-            return "SELECT NULL::BIGINT WHERE FALSE", [], {}
-        # A join can place the selected row into several groups; all matching output rows
-        # remain selectable. Group details are computed for the followed row below.
-        conditions = [
-            b.every(
-                b.same(b.column(hidden), b.value(v))
-                for hidden, v in zip(self.data.groups.values(), values[: len(keys)], strict=True)
-            )
-            for values in groups
-        ]
-        query = f"SELECT rowid FROM {qi(self.data.relation)} WHERE {sql(exp.or_(*conditions))}"
+        # Keep key values in DuckDB, including collations and nested types. A joined
+        # input occurrence may supply several key tuples or no tuple at all.
+        selected = self.base.where(self.member)
+        output_alias = uid("_dp_output_")
+        equal = []
+        for i, (key, column) in enumerate(keys):
+            match = b.same(key.copy(), b.column(column, output_alias))
+            if mask:
+                bit = exp.BitwiseAnd(
+                    this=b.column(mask, output_alias), expression=b.value(mask_bit(len(keys), i))
+                )
+                match = exp.or_(bit.neq(0), match)
+            equal.append(match)
+        members = b.project(selected, [b.value(1)]).where(b.every(equal))
+        output = exp.select(b.rowid(output_alias)).from_(b.table(self.data.relation, output_alias))
+        query = sql(output.where(b.exists(members)))
         metadata = {"grouped": True}
-        if not self.cursor.execute(query).fetchone():
-            having = self.tree.args.get("having")
-            if having:
-                if len(groups) > 1:
+        having = self.tree.args.get("having")
+        if having and not self.cursor.execute(query).fetchone():
+            groups = self.cursor.execute(
+                sql(b.project(selected, [k for k, _ in keys] or [b.value(1)]).distinct().limit(2))
+            ).fetchall()
+            if groups:
+                if len(groups) > 1 or mask:
                     raise Coverage(
                         "This row enters several rejected groups; their rejection reasons are not yet covered."
                     )
                 condition = b.every(
-                    b.same(k.copy(), b.value(v)) for k, v in zip(keys, groups[0], strict=False)
+                    b.same(k.copy(), exp.convert(v)) for (k, _), v in zip(keys, groups[0], strict=False)
                 )
                 evaluation = b.without(self.tree, "having", "order", "limit", "offset").where(condition)
                 reason = self.predicate(having.this, evaluation, "having")
@@ -376,24 +376,29 @@ class Matcher:
                 f"SELECT count(*) FROM {qi(source.relation)} WHERE " + (" AND ".join(predicates) or "TRUE")
             ).fetchone()[0]
             return {"group": group, "other_rows": max(0, count - 1)}
-        keys = self.tree.args["group"].expressions if self.tree.args.get("group") else []
-        values = (
+        group = self.tree.args.get("group")
+        columns = list(self.data.groups.values())
+        record = (
             self.cursor.execute(
-                f"SELECT {', '.join(qi(c) for c in self.data.groups.values())} "
-                f"FROM {qi(self.data.relation)} WHERE rowid=?",
+                f"SELECT {', '.join(qi(c) for c in columns)} FROM {qi(self.data.relation)} WHERE rowid=?",
                 [row],
             ).fetchone()
-            if keys
+            if columns
             else []
         )
+        stored = dict(zip(columns, record, strict=True))
+        active = [
+            (key, name)
+            for key, name, omitted in captured_keys(group, self.data.groups, stored.__getitem__)
+            if not omitted
+        ]
+        output = exp.select().from_(b.table(self.data.relation)).where(b.rowid().eq(row))
         selected = self.base.where(
-            b.every(b.same(k.copy(), b.value(v)) for k, v in zip(keys, values, strict=True))
+            b.every(b.same(k.copy(), b.project(output, [b.column(name)]).subquery()) for k, name in active)
         )
         return {
             "other_rows": max(0, self.count(selected) - 1),
-            "group": [
-                {"expression": self.display(k), "value": clean(v)} for k, v in zip(keys, values, strict=True)
-            ],
+            "group": [{"expression": self.display(k), "value": clean(stored[name])} for k, name in active],
         }
 
     def join_details(self, row):

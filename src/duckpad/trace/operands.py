@@ -5,7 +5,8 @@ from dataclasses import replace
 from sqlglot import exp
 
 from ..materialize import outer_aggregates
-from ..sqlast import sql
+from ..sql_groups import grouping_keys, grouping_mask
+from ..sqlast import has_grouping_sets, sql
 from . import builders as b
 from .coverage import Coverage
 from .step import cell_columns
@@ -20,7 +21,8 @@ def parts(target, keys=()):
         if isinstance(node, (exp.Subquery, exp.Query)):
             return
         if (
-            isinstance(node, (exp.Window, exp.AggFunc, exp.Column))
+            isinstance(node, (exp.Window, exp.AggFunc, exp.WithinGroup, exp.Column))
+            or (isinstance(node, exp.IgnoreNulls) and isinstance(node.this, exp.AggFunc))
             or (isinstance(node, exp.Filter) and node.find(exp.AggFunc))
             or node in keys
         ):
@@ -41,7 +43,7 @@ def trace_parts(tracer, step, visitors, operand=None):
     """Trace each operand; a chosen distinct value applies only to the requested operand."""
     group = step.tree.args.get("group")
     result = []
-    for index, expression in enumerate(parts(step.target, group.expressions if group else ())):
+    for index, expression in enumerate(parts(step.target, grouping_keys(group))):
         columns, conditions = cell_columns(tracer, step.tree, expression)
         part = replace(step, target=expression, columns=columns, conditions=conditions)
         if operand is not None and str(index) != operand:
@@ -57,9 +59,11 @@ def values(tracer, step, expressions):
     extra = [e.as_(name, quoted=True) for e, name in zip(expressions, names, strict=True)]
     conditions = [tracer.matches(step.names)]
     if step.tree.args.get("group"):
-        for index, (key, stored) in enumerate(
-            zip(step.tree.args["group"].expressions, tracer.dataset.groups.values(), strict=True)
-        ):
+        group = step.tree.args["group"]
+        keys = grouping_keys(group)
+        if keys and has_grouping_sets(group):
+            keys.append(grouping_mask(keys))
+        for index, (key, stored) in enumerate(zip(keys, tracer.dataset.groups.values(), strict=True)):
             name = f"_dp_key_{index}"
             extra.append(key.as_(name, quoted=True))
             conditions.append(b.same(b.column(name), tracer.recorded(stored)))

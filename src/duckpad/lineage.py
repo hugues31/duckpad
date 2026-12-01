@@ -7,6 +7,7 @@ they never reopen a source resource or change result values or cardinalities.
 import json
 import logging
 import threading
+from decimal import Decimal
 
 from sqlglot import exp
 
@@ -267,7 +268,9 @@ class Lineage:
                 grouped = bool(distinct) and not context_values
                 chosen = contributions
                 if grouped and group is not None:
-                    trace = tracer.trace(tree, columns.index(column), False, json.loads(group), operand)
+                    trace = tracer.trace(
+                        tree, columns.index(column), False, json.loads(group, parse_float=Decimal), operand
+                    )
                     if operand is not None:
                         trace = selected_operand(tracer, operand)
                     chosen, selection, _ = trace

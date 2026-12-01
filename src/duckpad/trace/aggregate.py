@@ -8,9 +8,11 @@ for MIN and MAX, the rows holding the extreme value.
 from sqlglot import exp
 
 from ..materialize import outer_aggregates
+from ..sql_groups import PAIRED, grouping_keys
+from ..sqlast import has_grouping_sets
 from . import builders as b
 from .coverage import Coverage
-from .step import Trace, Visitor, distinct_values
+from .step import Cells, Trace, Visitor, captured_keys, distinct_match, distinct_values
 
 EXTREMA = (exp.Min, exp.Max)
 
@@ -36,38 +38,156 @@ class AggregateVisitor(Visitor):
 
     def visit(self, step):
         group = step.tree.args.get("group")
-        keys = group.expressions if group else []
-        names = [f"_dp_group_{i}" for i in range(len(keys))]
+        keys = grouping_keys(group)
         rows = step.base.copy()
-        if keys:
-            rows.where(self.group(step, keys, names), copy=False)
-        context = self.tracer.contributions(step.columns + step.conditions, rows)
-        aggregates = outer_aggregates(step.target)
-        if len(aggregates) != 1:
-            # Every referenced input cell participates; individual aggregate
-            # extrema need separate explanation to distinguish ties precisely.
-            if any(isinstance(a, EXTREMA) for a in aggregates):
-                raise Coverage(
-                    "Split expressions combining multiple extrema into separate output columns for exact tie explanations."
-                )
-            return Trace(self.tracer.contributions(step.columns, rows), context)
-        aggregate = aggregates[0]
-        argument = self.argument(aggregate)
-        predicates = self.predicates(step, aggregate, argument, keys, names)
-        if predicates:
-            rows.where(*predicates, copy=False)
-        distinct = None
-        if isinstance(aggregate, exp.Count) and isinstance(aggregate.this, exp.Distinct):
-            distinct = distinct_values(rows, argument)
-        return Trace(self.tracer.contributions(step.columns, rows), context, distinct)
+        omitted = set()
+        if group and has_grouping_sets(group):
 
-    def group(self, step, keys, names):
+            def lookup(name):
+                return self.tracer.lookup(self.tracer.dataset.relation, name, self.tracer.row)
+
+            captured = captured_keys(group, self.tracer.dataset.groups, lookup)
+            omitted = {key for key, _, missing in captured if missing}
+            rows.where(
+                b.every(
+                    b.same(key.copy(), self.tracer.recorded(name))
+                    for key, name, missing in captured
+                    if not missing
+                ),
+                copy=False,
+            )
+        elif keys:
+            rows.where(self.group(step, keys), copy=False)
+
+        aggregates = [a for a in outer_aggregates(step.target) if not a.find_ancestor(exp.Subquery)]
+        if not aggregates:
+            target = step.target.transform(lambda e: exp.Null() if e in omitted else e)
+            columns = list(target.find_all(exp.Column))
+            context = self.tracer.contributions(columns + step.conditions, rows)
+            return Trace(self.tracer.contributions(columns, rows), context)
+        if len(aggregates) > 1:
+            raise Coverage("The operands of this grouped calculation could not be separated.")
+        aggregate = aggregates[0]
+        if isinstance(aggregate, (exp.Grouping, exp.GroupingId)):
+            return Trace(Cells(), Cells())
+
+        args = list(aggregate.iter_expressions())
+        within = aggregate.parent if isinstance(aggregate.parent, exp.WithinGroup) else None
+        if within:
+            order_key = within.expression.expressions[0].this
+            args.insert(0, order_key)
+        order = next((arg for arg in args if isinstance(arg, exp.Order)), None)
+        args = [arg.this if isinstance(arg, exp.Order) else arg for arg in args]
+        distinct = bool(args and isinstance(args[0], exp.Distinct))
+        if distinct:
+            args = [*args[0].expressions, *args[1:]]
+        argument = args[0] if args else None
+        name = aggregate.name.lower() if isinstance(aggregate, exp.AnonymousAggFunc) else aggregate.key
+        selector = isinstance(
+            aggregate, (exp.First, exp.Last, exp.AnyValue, exp.ArgMin, exp.ArgMax)
+        ) or name in {"arbitrary", "arg_min_null", "arg_max_null", "arg_min_nulls_last", "arg_max_nulls_last"}
+        top_n = (
+            args[-1]
+            if (selector and len(args) == 3) or (isinstance(aggregate, EXTREMA) and len(args) == 2)
+            else None
+        )
+        value_args = args[:1] if selector or top_n else args
+        columns = [c for arg in value_args for c in arg.find_all(exp.Column)]
+        if isinstance(aggregate, exp.Count) and (not args or isinstance(argument, exp.Star)):
+            columns = self.tracer.first_columns()
+        context = self.tracer.contributions(step.columns + step.conditions, rows)
+        if step.all_context:
+            return Trace(context, context)
+        filtered = aggregate.find_ancestor(exp.Filter)
+        if filtered:
+            rows.where(filtered.expression.this.copy(), copy=False)
+        if name in {"reservoir_quantile", "lttb"}:
+            raise Coverage(f"{name.upper()} needs the selected input occurrences from execution.")
+        if selector or top_n:
+            if top_n and (distinct or not isinstance(top_n, exp.Literal) or not top_n.is_int):
+                raise Coverage("Top-N lineage needs a fixed count and the original ranked occurrences.")
+            return self.selected(step, aggregate, name, args, order, columns, rows, context, top_n)
+        if argument is not None and not isinstance(argument, exp.Star):
+            if not isinstance(aggregate, exp.ArrayAgg):
+                required = args[:2] if name in PAIRED else args[:1]
+                rows.where(*(b.not_null(arg.copy()) for arg in required), copy=False)
+            if isinstance(aggregate, exp.CountIf):
+                rows.where(argument.copy(), copy=False)
+            if isinstance(aggregate, EXTREMA):
+                extreme = b.project(rows, [type(aggregate)(this=argument.copy())]).subquery()
+                rows.where(b.same(argument.copy(), extreme), copy=False)
+        if isinstance(aggregate, exp.Mode) and argument is not None:
+            if (stored := self.projected_value(step, aggregate)) is None:
+                raise Coverage("Project MODE separately to identify the selected value when frequencies tie.")
+            rows.where(b.same(argument.copy(), stored), copy=False)
+        groups = None
+        if distinct and isinstance(aggregate, exp.Count) and argument is not None:
+            groups = distinct_values(rows, argument)
+            if step.distinct_value is not ...:
+                rows.where(distinct_match(argument, step.distinct_value), copy=False)
+        return Trace(self.tracer.contributions(columns, rows), context, groups)
+
+    def projected_value(self, step, aggregate):
+        expression = aggregate
+        while isinstance(expression.parent, (exp.WithinGroup, exp.Filter, exp.IgnoreNulls)):
+            expression = expression.parent
+        if expression in step.expressions:
+            name = self.tracer.dataset.columns[step.expressions.index(expression)]["name"]
+            return self.tracer.recorded(self.tracer.dataset.stored(name))
+        return None
+
+    def selected(self, step, aggregate, name, args, order, columns, rows, context, top_n):
+        """Rank eligible rows. A tie across the selection boundary needs occurrence evidence."""
+        argument = args[0]
+        ordering = [e.copy() for e in order.expressions] if order else []
+        if isinstance(aggregate, EXTREMA) or len(args) >= 2:
+            key = argument if isinstance(aggregate, EXTREMA) else args[1]
+            if not name.endswith("_nulls_last"):
+                rows.where(b.not_null(key.copy()), copy=False)
+            ordering.insert(0, exp.Ordered(this=key.copy(), desc="max" in name, nulls_first=False))
+        if isinstance(aggregate, (exp.AnyValue, exp.ArgMax, exp.ArgMin)):
+            rows.where(b.not_null(argument.copy()), copy=False)
+        if isinstance(aggregate, exp.Last):
+            for item in ordering:
+                item.set("desc", not item.args.get("desc"))
+                item.set("nulls_first", not item.args.get("nulls_first"))
+        row_names = {alias: f"_dp_row_{i}" for i, alias in enumerate(self.tracer.sources)}
+        value = "_dp_selected_value"
+        matched = b.project(rows, [argument.as_(value), *(b.rowid(a).as_(n) for a, n in row_names.items())])
+        if top_n:
+            rank = exp.Window(this=exp.Rank(), order=exp.Order(expressions=ordering))
+            peers = exp.Window(
+                this=exp.Count(this=exp.Star()), partition_by=[e.this.copy() for e in ordering]
+            )
+            matched.append("expressions", rank.as_("position"))
+            matched.append("expressions", peers.as_("peers"))
+            matched = b.select_from(matched, "ranked").where(b.column("position") <= top_n.copy())
+            cutoff = matched.where(b.column("position") + b.column("peers") - 1 > top_n.copy()).limit(1)
+            if self.tracer.count(cutoff):
+                raise Coverage(
+                    "Tied input occurrences straddle the top-N cutoff. Add a unique aggregate ORDER BY key."
+                )
+        else:
+            if ordering:
+                rank = exp.Window(this=exp.DenseRank(), order=exp.Order(expressions=ordering))
+                matched.set("qualify", exp.Qualify(this=rank.eq(1)))
+            matched = b.select_from(matched, "candidates")
+            if (stored := self.projected_value(step, aggregate)) is not None:
+                matched.where(b.same(b.column(value), stored), copy=False)
+            if self.tracer.count(matched.limit(2)) > 1:
+                raise Coverage(
+                    "Several input occurrences could supply this aggregate value. Add a unique aggregate ORDER BY key."
+                )
+        return Trace(self.tracer.from_matched(columns, matched, row_names), context)
+
+    def group(self, step, keys):
         """Rows of the explained row's group, from captured group values or matching output rows."""
         if self.tracer.dataset.groups:
             hidden = self.tracer.dataset.groups.values()
             return b.every(
                 b.same(key.copy(), self.tracer.recorded(name)) for key, name in zip(keys, hidden, strict=True)
             )
+        names = [f"_dp_group_{i}" for i in range(len(keys))]
         aliased = [key.as_(name, quoted=True) for key, name in zip(keys, names, strict=True)]
         projections = [*(p.copy() for p in step.projections), *aliased]
         groups = b.select_from(grouped(step.tree, projections), "matched_groups")
@@ -76,38 +196,3 @@ class AggregateVisitor(Visitor):
             b.same(key.copy(), b.column(name, "g")) for key, name in zip(keys, names, strict=True)
         )
         return b.exists(one_where(groups.subquery("g", copy=False), equal))
-
-    @staticmethod
-    def argument(aggregate):
-        argument = aggregate.this
-        if not isinstance(argument, exp.Distinct):
-            return argument
-        if len(argument.expressions) != 1:
-            raise Coverage("Multi-expression distinct aggregates are not yet supported.")
-        return argument.expressions[0]
-
-    def predicates(self, step, aggregate, argument, keys, names):
-        """Conditions keeping the input rows that determine the aggregate value."""
-        found = []
-        filtered = aggregate.parent if isinstance(aggregate.parent, exp.Filter) else None
-        if filtered and not step.all_context:
-            found.append(filtered.expression.this.copy())
-        if argument is None or isinstance(argument, exp.Star):
-            return found
-        if not step.all_context:
-            found.append(b.not_null(argument.copy()))
-            if isinstance(aggregate, EXTREMA):
-                # The aggregate's value can be part of a larger expression.
-                found.append(self.extreme(step, filtered or aggregate, argument, keys, names))
-        if step.distinct_value is not ...:
-            found.append(b.same(argument.copy(), b.value(step.distinct_value)))
-        return found
-
-    @staticmethod
-    def extreme(step, aggregate, argument, keys, names):
-        """Rows whose argument equals the MIN or MAX of the explained row's group."""
-        aliased = [key.as_(name, quoted=True) for key, name in zip(keys, names, strict=True)]
-        extremes = grouped(step.tree, [aggregate.as_("_dp_extreme"), *aliased]).subquery("x", copy=False)
-        equal = [b.same(argument.copy(), b.column("_dp_extreme", "x"))]
-        equal.extend(b.same(key.copy(), b.column(name, "x")) for key, name in zip(keys, names, strict=True))
-        return b.exists(one_where(extremes, b.every(equal)))

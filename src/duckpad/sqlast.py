@@ -4,6 +4,8 @@ import re
 
 from sqlglot import exp
 
+from .sql_groups import LineageDuckDB, grouping_terms
+
 # Functions whose results differ between evaluations; their rows have no replayable witnesses.
 VOLATILE_FUNCTIONS = (exp.Rand, exp.Uuid, exp.CurrentTimestamp, exp.CurrentDate)
 # A comment on a literal that holds a project variable's bound value, naming the variable.
@@ -12,7 +14,7 @@ LABEL_COMMENT = re.compile(r"\s*/\* " + re.escape(VARIABLE_LABEL) + r"(\w+(?:\.\
 
 
 def sql(expression):
-    return expression.sql(dialect="duckdb")
+    return expression.sql(dialect=LineageDuckDB)
 
 
 def labeled(expression, name):
@@ -48,6 +50,15 @@ def expand_group_by_all(tree):
     """
     for select in tree.find_all(exp.Select):
         group = select.args.get("group")
+        if group and has_grouping_sets(group):
+            for term in grouping_terms(group):
+                if (
+                    isinstance(term, exp.Literal)
+                    and term.is_int
+                    and 1 <= int(term.this) <= len(select.expressions)
+                ):
+                    value = select.expressions[int(term.this) - 1]
+                    term.replace((value.this if isinstance(value, exp.Alias) else value).copy())
         if group is None or not group.args.get("all"):
             continue
         keys = []

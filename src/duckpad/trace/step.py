@@ -5,6 +5,7 @@ from typing import Any, NamedTuple
 
 from sqlglot import exp
 
+from ..sql_groups import grouping_keys, mask_bit
 from ..sqlast import has_filtering_join, has_grouping_sets, sql
 from . import builders as b
 from .coverage import Coverage
@@ -59,6 +60,16 @@ def distinct_values(rows, argument):
     return sql(exp.From(this=values.subquery("_dp_distinct", copy=False))), "_dp_distinct_value"
 
 
+def distinct_match(argument, chosen):
+    # JSON transports both lists and unnamed DuckDB structs as arrays.
+    if isinstance(chosen, list) and (
+        isinstance(argument, exp.Tuple)
+        or (isinstance(argument, exp.Anonymous) and argument.name.lower() == "row")
+    ):
+        chosen = tuple(chosen)
+    return b.same(argument.copy(), exp.convert(chosen))
+
+
 def unalias(expression):
     return expression.this if isinstance(expression, exp.Alias) else expression
 
@@ -68,8 +79,8 @@ def check_supported(tree):
         raise Coverage("Lineage currently expects SELECT or a set operation at this step.")
     if has_filtering_join(tree):
         raise Coverage("SEMI/ANTI join selection provenance is not yet supported; use an explicit join step.")
-    if tree.args.get("group") and has_grouping_sets(tree.args["group"]):
-        raise Coverage("Grouping sets, ROLLUP and CUBE provenance is not yet supported.")
+    if tree.args.get("group") and has_grouping_sets(tree.args["group"]) and tree.find(exp.Window):
+        raise Coverage("A window over grouping sets needs a separately materialized grouped input.")
 
 
 def cell_columns(tracer, tree, target):
@@ -159,3 +170,26 @@ class Visitor:
 
     def visit(self, step):
         raise NotImplementedError
+
+
+def group_storage(group, stored):
+    """The columns holding the grouping expressions, plus the optional grouping mask."""
+    keys = grouping_keys(group)
+    columns = list(stored.values())
+    mask = None
+    if group and has_grouping_sets(group) and keys:
+        if len(columns) != len(keys) + 1:
+            raise Coverage(
+                "This result has no captured GROUPING_ID to distinguish subtotals from data NULLs."
+            )
+        mask = columns.pop()
+    if len(keys) != len(columns):
+        raise Coverage("The group keys have no exact captured mapping.")
+    return list(zip(keys, columns, strict=True)), mask
+
+
+def captured_keys(group, stored, lookup):
+    """Pair active keys with their storage columns; subtotal placeholders have no input key."""
+    keys, name = group_storage(group, stored)
+    mask = lookup(name) if name else 0
+    return [(key, column, bool(mask & mask_bit(len(keys), i))) for i, (key, column) in enumerate(keys)]

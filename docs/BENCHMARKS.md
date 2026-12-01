@@ -256,3 +256,31 @@ witness payload. The measured allocation also includes DuckDB's storage overhead
 
 At 10M inputs the median run took 0.39 s longer with unique ordering and
 0.34 s longer with ties. The slowest measured cell trace took 0.31 s.
+
+## Group lineage
+
+`uv run python scripts/benchmark_group_lineage.py --rows 10000000` groups 1,024
+rows per region into four categories with ROLLUP, SUM and COUNT of a distinct
+tuple. Add `--project-mask` to include GROUPING_ID in the public output. Each
+fresh project warms the pipeline once and times the next run. It then traces
+a distinct tuple count in the middle region, a regional subtotal and the
+grand total over every input row.
+
+Three alternating baseline/candidate pairs per size and query used the same
+script and DuckDB 2.0.1 with eight threads. Pipeline time and retained DuckDB
+memory are medians. Cell time is the slowest of the nine explanations in each
+row. The baseline returned incomplete coverage for all three cells.
+
+| Input rows | Mask | Baseline run (s) | With lineage (s) | Retained baseline / with lineage (MiB) | Private witness bytes | Slowest cell (s) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | Private | 0.707 | 0.627 | 2.03 / 2.03 | 3,928 | 0.060 |
+| 100,000 | Projected | 0.690 | 0.734 | 2.03 / 2.03 | 0 | 0.057 |
+| 1,000,000 | Private | 0.803 | 1.125 | 14.78 / 15.03 | 39,088 | 0.048 |
+| 1,000,000 | Projected | 0.845 | 0.799 | 15.03 / 15.03 | 0 | 0.056 |
+| 10,000,000 | Private | 1.535 | 1.519 | 144.78 / 145.28 | 390,648 | 0.058 |
+| 10,000,000 | Projected | 1.644 | 1.577 | 145.28 / 145.28 | 0 | 0.057 |
+
+At 10M inputs ROLLUP produces 48,831 output rows. Both queries reuse the
+projected integer dimensions. A private BIGINT mask costs eight bytes per
+output row, or 390,648 bytes before allocation overhead. Projecting the mask
+also removes that private column. Neither case stores input-row lists.
