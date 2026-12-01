@@ -1,5 +1,7 @@
 """Grouped outputs, occurrence membership and static inputs against native DuckDB."""
 
+import json
+
 import pytest
 from test_reshape_lineage import column_refs, run_query
 from test_window_lineage import origin
@@ -178,3 +180,77 @@ def test_tuple_drilldown_preserves_decimal_precision(services):
     for i, group in enumerate(groups):
         response = lineage.explain(worktree, "dev", out.id, 0, "n", group=group["key"])
         assert response["complete"] and {c["row"] for c in response["contributions"]} == {i}
+
+
+def test_nested_group_key_reads_active_expression_on_subtotal(services):
+    worktree, engine, _, _, out, rows = run_query(
+        services,
+        "SELECT year(d) AS y,d,sum(v) AS total FROM {{ sales }} GROUP BY ROLLUP(year(d), d)",
+        "SELECT * FROM (VALUES (DATE '2024-01-01',3),(DATE '2024-02-01',4)) t(d,v)",
+    )
+    row = rows.index((2024, None, 7))
+    assert origin(engine, worktree, out, row, "y")[0] == {(0, "d"), (1, "d")}
+    assert not origin(engine, worktree, out, row, "d")[0]
+
+
+@pytest.mark.parametrize("window", ["", " OVER ()"])
+def test_distinct_nan_group_keeps_both_occurrences(services, window):
+    worktree, engine, _, _, out, _ = run_query(
+        services,
+        f"SELECT count(DISTINCT v){window} AS n FROM {{{{ sales }}}}",
+        "SELECT * FROM (VALUES ('NaN'::DOUBLE),(NULL),(1.0),('NaN'::DOUBLE)) t(v)",
+    )
+    lineage = Lineage(engine)
+    groups = lineage.explain(worktree, "dev", out.id, 0, "n")["groups"]
+    group = next(g for g in groups if g["key"] == "NaN")
+    assert group == {"value": "NaN", "rows": 2, "key": "NaN"}
+    response = lineage.explain(worktree, "dev", out.id, 0, "n", group=group["key"])
+    assert response["complete"] and {c["row"] for c in response["contributions"]} == {0, 3}
+    json.dumps(response, allow_nan=False)
+
+
+def test_mixed_aggregates_on_distinct_groups_without_captured_keys(services):
+    worktree, engine, _, _, out, rows = run_query(
+        services,
+        "SELECT DISTINCT region,sum(amount)/count(*) AS r,sum(amount)-sum(weight) AS d FROM {{ sales }} GROUP BY region",
+        SOURCE,
+    )
+    assert not out.groups
+    for i, (region, _, _) in enumerate(rows):
+        members = [j for j, row in enumerate(DATA) if row[0] == region]
+        amounts = {(j, "amount") for j in members if DATA[j][2] is not None}
+        assert origin(engine, worktree, out, i, "d")[0] == amounts | {
+            (j, "weight") for j in members if DATA[j][3] is not None
+        }
+        assert origin(engine, worktree, out, i, "r")[0] == amounts | {(j, "region") for j in members}
+
+
+@pytest.mark.parametrize("function", ["count", "list"])
+def test_existing_multi_argument_distinct_shorthand(services, function):
+    query = "SELECT " + function + "(DISTINCT a,b) AS v FROM {{ sales }}"
+    worktree, engine, _, _, out, _ = run_query(
+        services,
+        query,
+        "SELECT * FROM (VALUES (1,1),(1,1),(NULL,2)) t(a,b)",
+        native_query=query.replace(
+            "DISTINCT a,b", "DISTINCT CASE WHEN a IS NULL OR b IS NULL THEN NULL ELSE (a,b) END"
+        ),
+    )
+    result = Lineage(engine).explain(worktree, "dev", out.id, 0, "v")
+    assert result["complete"], result
+    if function == "count":
+        assert result["value"] == 1 and result["groups"][0]["rows"] == 2
+        result = Lineage(engine).explain(worktree, "dev", out.id, 0, "v", group=result["groups"][0]["key"])
+        assert result["complete"] and {c["row"] for c in result["contributions"]} == {0, 1}
+
+
+def test_rollup_positional_integer_literal(services):
+    worktree, engine, _, data, out, rows = run_query(
+        services, "SELECT 5 AS k, region, sum(weight) AS s FROM {{ sales }} GROUP BY ROLLUP(1,2)", SOURCE
+    )
+    grand = rows.index((None, None, 4))
+    assert origin(engine, worktree, out, grand, "s")[0] == {(0, "weight"), (1, "weight"), (2, "weight")}
+    impact = trace(engine, worktree, "dev", data.id, 0)
+    assert impact["complete"] and {r["row"] for r in impact["steps"][0]["rows"]} == {
+        i for i, (k, region, _) in enumerate(rows) if k is None or region is None
+    }

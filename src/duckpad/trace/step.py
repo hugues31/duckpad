@@ -60,14 +60,14 @@ def distinct_values(rows, argument):
     return sql(exp.From(this=values.subquery("_dp_distinct", copy=False))), "_dp_distinct_value"
 
 
-def distinct_match(argument, chosen):
-    # JSON transports both lists and unnamed DuckDB structs as arrays.
-    if isinstance(chosen, list) and (
-        isinstance(argument, exp.Tuple)
-        or (isinstance(argument, exp.Anonymous) and argument.name.lower() == "row")
-    ):
-        chosen = tuple(chosen)
-    return b.same(argument.copy(), exp.convert(chosen))
+def distinct_match(rows, argument, key):
+    """Match the native value represented by the opaque JSON key from the group page."""
+    value = b.column("_dp_value")
+    candidates = b.project(rows, [argument.as_("_dp_value", quoted=True)])
+    representative = b.select_from(candidates, "_dp_distinct", value.copy())
+    encoded = exp.cast(exp.Anonymous(this="to_json", expressions=[value.copy()]), "VARCHAR")
+    representative.where(encoded.eq(exp.Literal.string(key)), copy=False).limit(1, copy=False)
+    return b.same(argument.copy(), representative.subquery(copy=False))
 
 
 def unalias(expression):
@@ -117,10 +117,10 @@ class Step:
     # Columns of WHERE, join and FILTER conditions, which select contributing rows.
     conditions: list
     all_context: bool
-    distinct_value: Any
+    distinct_key: Any
 
     @classmethod
-    def analyze(cls, tracer, tree, column_index, all_context=False, distinct_value=...):
+    def analyze(cls, tracer, tree, column_index, all_context=False, distinct_key=...):
         check_supported(tree)
         expressions = [unalias(e) for e in tree.expressions]
         if len(expressions) != len(tracer.dataset.columns):
@@ -141,7 +141,7 @@ class Step:
             columns=columns,
             conditions=conditions,
             all_context=all_context,
-            distinct_value=distinct_value,
+            distinct_key=distinct_key,
         )
 
     def predicates(self):

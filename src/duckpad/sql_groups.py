@@ -66,8 +66,6 @@ class LineageDuckDB(DuckDB):
         }
 
     class Generator(DuckDB.Generator):
-        MULTI_ARG_DISTINCT = True
-
         def withingroup_sql(self, expression):
             # DuckDB accepts these ordered-set forms directly. Keep direction,
             # null ordering and fraction lists intact when compiling the node.
@@ -116,7 +114,17 @@ def grouping_keys(group):
         return []
     if not group.find(exp.GroupingSets, exp.Rollup, exp.Cube):
         return group.expressions.copy()
-    return list(dict.fromkeys(grouping_terms(group)))
+    keys = []
+    for term in grouping_terms(group):
+        if (
+            isinstance(term, exp.Literal)
+            and term.is_int
+            and 1 <= int(term.this) <= len(group.parent.expressions)
+        ):
+            key = group.parent.expressions[int(term.this) - 1]
+            term = key.this if isinstance(key, exp.Alias) else key
+        keys.append(term)
+    return list(dict.fromkeys(keys))
 
 
 def grouping_mask(keys):

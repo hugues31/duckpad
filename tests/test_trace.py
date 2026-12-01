@@ -194,7 +194,7 @@ def test_aggregate_keeps_alternative_conditions_inside_the_group(explain):
 def test_count_distinct_groups_values_and_selects_one_value(explain):
     query = "SELECT grp, COUNT(DISTINCT category) AS n FROM src GROUP BY grp ORDER BY grp"
     assert explain(query, column=1).groups() == [("X", 2), ("Y", 1)]
-    result = explain(query, column=1, distinct_value="X")
+    result = explain(query, column=1, distinct_key='"X"')
     assert result.contributions == [("src", 0, "category"), ("src", 1, "category")]
 
 
@@ -243,7 +243,7 @@ def test_window_filter_keeps_alternative_conditions_inside_the_frame(explain):
 def test_distinct_window_groups_frame_values(explain):
     query = "SELECT id, COUNT(DISTINCT category) OVER (PARTITION BY grp) FROM src ORDER BY id"
     assert explain(query, column=1).groups() == [("X", 2), ("Y", 1)]
-    result = explain(query, column=1, distinct_value="Y")
+    result = explain(query, column=1, distinct_key='"Y"')
     assert result.contributions == [("src", 2, "category")]
 
 
@@ -425,7 +425,7 @@ def test_tracing_leaves_the_normalized_step_unchanged(context, query):
     first = tracer.trace(tree, len(tree.selects) - 1)
     tracer.trace(tree, len(tree.selects) - 1, all_context=True)
     if first[2]:
-        tracer.trace(tree, len(tree.selects) - 1, distinct_value="X")
+        tracer.trace(tree, len(tree.selects) - 1, distinct_key='"X"')
     assert tree.sql(dialect="duckdb") == normalized
     assert tracer.trace(tree, len(tree.selects) - 1) == first
 

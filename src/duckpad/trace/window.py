@@ -157,8 +157,8 @@ class WindowVisitor(Visitor):
             if isinstance(function, (exp.Min, exp.Max)):
                 chosen = b.project(rows, [type(function)(this=argument.copy())]).subquery(copy=False)
                 rows.where(b.same(argument.copy(), chosen), copy=False)
-            if step.distinct_value is not ...:
-                rows.where(distinct_match(argument, step.distinct_value), copy=False)
+            if step.distinct_key is not ...:
+                rows.where(distinct_match(rows, argument, step.distinct_key), copy=False)
         return Trace(self.tracer.contributions(columns, rows), context, distinct)
 
     def distinct_partitions(self, step, window):

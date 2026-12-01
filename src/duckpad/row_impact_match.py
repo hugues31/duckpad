@@ -327,19 +327,45 @@ class Matcher:
         # Keep key values in DuckDB, including collations and nested types. A joined
         # input occurrence may supply several key tuples or no tuple at all.
         selected = self.base.where(self.member)
-        output_alias = uid("_dp_output_")
-        equal = []
-        for i, (key, column) in enumerate(keys):
-            match = b.same(key.copy(), b.column(column, output_alias))
-            if mask:
-                bit = exp.BitwiseAnd(
-                    this=b.column(mask, output_alias), expression=b.value(mask_bit(len(keys), i))
-                )
-                match = exp.or_(bit.neq(0), match)
-            equal.append(match)
-        members = b.project(selected, [b.value(1)]).where(b.every(equal))
+        output_alias, probe_alias = uid("_dp_output_"), uid("_dp_probe_")
         output = exp.select(b.rowid(output_alias)).from_(b.table(self.data.relation, output_alias))
-        query = sql(output.where(b.exists(members)))
+        if keys:
+            # The followed occurrence reaches few distinct key tuples: hash them and probe
+            # the output once. For grouping sets, each tuple is expanded to every stored
+            # mask with its rolled-up keys nulled, as DuckDB stores them, so the match
+            # stays an equi-join instead of comparing every output row to every tuple.
+            names = [f"_dp_key_{i}" for i in range(len(keys))]
+            probe = b.project(
+                selected, [k.copy().as_(n, quoted=True) for (k, _), n in zip(keys, names, strict=True)]
+            )
+            equal = []
+            if mask:
+                masks = exp.select(b.column(mask)).from_(b.table(self.data.relation)).distinct()
+                expanded = [b.column(mask, "_dp_masks").as_("_dp_mask", quoted=True)]
+                for i, name in enumerate(names):
+                    bit = exp.BitwiseAnd(
+                        this=b.column(mask, "_dp_masks"), expression=b.value(mask_bit(len(keys), i))
+                    )
+                    rolled = exp.Case(
+                        ifs=[exp.If(this=bit.neq(0), true=exp.Null())], default=b.column(name, "_dp_tuples")
+                    )
+                    expanded.append(rolled.as_(name, quoted=True))
+                probe = (
+                    exp.select(*expanded)
+                    .from_(probe.subquery("_dp_tuples", copy=False))
+                    .join(masks.subquery("_dp_masks", copy=False), join_type="cross")
+                )
+                equal.append(b.column(mask, output_alias).eq(b.column("_dp_mask", probe_alias)))
+            equal.extend(
+                b.same(b.column(column, output_alias), b.column(name, probe_alias))
+                for (_, column), name in zip(keys, names, strict=True)
+            )
+            output = output.join(
+                probe.distinct().subquery(probe_alias, copy=False), on=b.every(equal), join_type="semi"
+            )
+        else:
+            output = output.where(b.exists(b.project(selected, [b.value(1)])))
+        query = sql(output)
         metadata = {"grouped": True}
         having = self.tree.args.get("having")
         if having and not self.cursor.execute(query).fetchone():

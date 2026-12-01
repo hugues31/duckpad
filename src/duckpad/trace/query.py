@@ -53,7 +53,7 @@ class TraceQuery:
     def normalize(self, dataset):
         return normalize(self, dataset)
 
-    def trace(self, tree, column_index, all_context=False, distinct_value=..., operand=None):
+    def trace(self, tree, column_index, all_context=False, distinct_key=..., operand=None):
         """Contribution and selection cells of one output column, and its distinct value groups."""
         self.calculation = {}
         if isinstance(tree, exp.SetOperation):
@@ -63,7 +63,7 @@ class TraceQuery:
         winner = dedup_window(tree)
         if winner is not None:
             return deduplicate(self, tree, winner, column_index, all_context)
-        self.step = Step.analyze(self, tree, column_index, all_context, distinct_value)
+        self.step = Step.analyze(self, tree, column_index, all_context, distinct_key)
         self.expression = explained(self.step.target)
         selection = qualify_context(self, self.step) if tree.args.get("qualify") else Cells()
         self.operands, self.operand_values = self.split(operand)

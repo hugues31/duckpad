@@ -10,6 +10,7 @@ from sqlglot import exp
 from ..materialize import outer_aggregates
 from ..sql_groups import PAIRED, grouping_keys
 from ..sqlast import has_grouping_sets
+from ..util import uid
 from . import builders as b
 from .coverage import Coverage
 from .step import Cells, Trace, Visitor, captured_keys, distinct_match, distinct_values
@@ -61,8 +62,14 @@ class AggregateVisitor(Visitor):
 
         aggregates = [a for a in outer_aggregates(step.target) if not a.find_ancestor(exp.Subquery)]
         if not aggregates:
-            target = step.target.transform(lambda e: exp.Null() if e in omitted else e)
-            columns = list(target.find_all(exp.Column))
+            # A grouping expression is atomic. An active YEAR(d) still reads d
+            # even on a subtotal where the separate key d has been rolled up.
+            columns = [
+                column
+                for term in step.target.walk(prune=lambda e: e in keys)
+                if term not in omitted and (term in keys or isinstance(term, exp.Column))
+                for column in term.find_all(exp.Column)
+            ]
             context = self.tracer.contributions(columns + step.conditions, rows)
             return Trace(self.tracer.contributions(columns, rows), context)
         if len(aggregates) > 1:
@@ -123,8 +130,8 @@ class AggregateVisitor(Visitor):
         groups = None
         if distinct and isinstance(aggregate, exp.Count) and argument is not None:
             groups = distinct_values(rows, argument)
-            if step.distinct_value is not ...:
-                rows.where(distinct_match(argument, step.distinct_value), copy=False)
+            if step.distinct_key is not ...:
+                rows.where(distinct_match(rows, argument, step.distinct_key), copy=False)
         return Trace(self.tracer.contributions(columns, rows), context, groups)
 
     def projected_value(self, step, aggregate):
@@ -154,13 +161,29 @@ class AggregateVisitor(Visitor):
         row_names = {alias: f"_dp_row_{i}" for i, alias in enumerate(self.tracer.sources)}
         value = "_dp_selected_value"
         matched = b.project(rows, [argument.as_(value), *(b.rowid(a).as_(n) for a, n in row_names.items())])
+        # ORDER BY ... LIMIT runs DuckDB's one-pass top-N. A window over every eligible
+        # row would sort them all; only the first rows and their peers decide the result.
+        keys = [f"_dp_order_{i}" for i in range(len(ordering))]
+        ranked = []
+        for item, key in zip(ordering, keys, strict=True):
+            outer = item.copy()
+            outer.set("this", b.column(key))
+            ranked.append(outer)
         if top_n:
-            rank = exp.Window(this=exp.Rank(), order=exp.Order(expressions=ordering))
-            peers = exp.Window(
-                this=exp.Count(this=exp.Star()), partition_by=[e.this.copy() for e in ordering]
+            # Ranking the N + 1 first rows shows whether a tie straddles the cutoff.
+            first = b.project(
+                rows,
+                [
+                    *(e.copy() for e in matched.expressions),
+                    *(o.this.copy().as_(k) for o, k in zip(ordering, keys, strict=True)),
+                ],
             )
-            matched.append("expressions", rank.as_("position"))
-            matched.append("expressions", peers.as_("peers"))
+            first = first.order_by(*(o.copy() for o in ordering), copy=False).limit(
+                int(top_n.this) + 1, copy=False
+            )
+            rank = exp.Window(this=exp.Rank(), order=exp.Order(expressions=ranked))
+            peers = exp.Window(this=exp.Count(this=exp.Star()), partition_by=[b.column(k) for k in keys])
+            matched = b.select_from(first, "top", exp.Star(), rank.as_("position"), peers.as_("peers"))
             matched = b.select_from(matched, "ranked").where(b.column("position") <= top_n.copy())
             cutoff = matched.where(b.column("position") + b.column("peers") - 1 > top_n.copy()).limit(1)
             if self.tracer.count(cutoff):
@@ -169,8 +192,18 @@ class AggregateVisitor(Visitor):
                 )
         else:
             if ordering:
-                rank = exp.Window(this=exp.DenseRank(), order=exp.Order(expressions=ordering))
-                matched.set("qualify", exp.Qualify(this=rank.eq(1)))
+                # The peers of the first row are the rows a DENSE_RANK() = 1 would keep.
+                first = b.project(rows, [o.this.copy().as_(k) for o, k in zip(ordering, keys, strict=True)])
+                first = first.order_by(*(o.copy() for o in ordering), copy=False).limit(1, copy=False)
+                first_alias = uid("_dp_first_")
+                matched = matched.join(first.subquery(first_alias, copy=False), join_type="cross", copy=False)
+                matched.where(
+                    *(
+                        b.same(o.this.copy(), b.column(k, first_alias))
+                        for o, k in zip(ordering, keys, strict=True)
+                    ),
+                    copy=False,
+                )
             matched = b.select_from(matched, "candidates")
             if (stored := self.projected_value(step, aggregate)) is not None:
                 matched.where(b.same(b.column(value), stored), copy=False)

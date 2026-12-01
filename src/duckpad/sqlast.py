@@ -58,7 +58,9 @@ def expand_group_by_all(tree):
                     and 1 <= int(term.this) <= len(select.expressions)
                 ):
                     value = select.expressions[int(term.this) - 1]
-                    term.replace((value.this if isinstance(value, exp.Alias) else value).copy())
+                    value = value.this if isinstance(value, exp.Alias) else value
+                    if not (isinstance(value, exp.Literal) and value.is_int):
+                        term.replace(value.copy())
         if group is None or not group.args.get("all"):
             continue
         keys = []

@@ -26,6 +26,8 @@ from .sql_windows import NAVIGATION, capture_navigation, qualify_query
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, sql
 from .util import qi, uid
 
+MASK_TYPES = ((8, "UTINYINT"), (16, "USMALLINT"), (32, "UINTEGER"), (64, "UBIGINT"))
+
 
 def plan_materialization(cursor, statement, dependencies, instrument=True, compose=None):
     query, bindings = statement["sql"], statement["bindings"]
@@ -108,23 +110,31 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
             if grouping:
                 keys = grouping_keys(grouping)
                 projected = {}
+                mask = None
                 if keys and has_grouping_sets(grouping):
-                    keys = [*keys, grouping_mask(keys)]
-                    # A unique public projection already stores this exact key.
-                    # CREATE TABLE can rename duplicate names, and storage renames rowid.
-                    names = [identifier_key(c["name"]) for c in columns]
-                    if len(names) == len(set(names)) == len(augmented.expressions):
-                        projected = {
-                            e.this: e.alias
-                            for e in augmented.expressions
-                            if identifier_key(e.alias) != "rowid"
-                        }
+                    if len(keys) > 63:
+                        # DuckDB limits GROUPING_ID to 63 arguments.
+                        return _plan(storage, columns, query)
+                    mask = grouping_mask(keys)
+                    keys = [*keys, mask]
+                # A unique public projection already stores this exact key.
+                # CREATE TABLE can rename duplicate names, and storage renames rowid.
+                names = [identifier_key(c["name"]) for c in columns]
+                if len(names) == len(set(names)) == len(augmented.expressions):
+                    projected = {
+                        e.this: e.alias for e in augmented.expressions if identifier_key(e.alias) != "rowid"
+                    }
                 for key in keys:
                     name = projected.get(key)
                     if name is None:
                         hidden_groups = True
                         name = uid("__dp_group_")
-                        augmented.append("expressions", key.as_(name, quoted=True))
+                        stored = key
+                        if key is mask:
+                            # GROUPING_ID is a BIGINT; its bits fit the narrowest unsigned integer.
+                            width = next(t for n, t in MASK_TYPES if len(keys) - 1 <= n)
+                            stored = exp.cast(key, exp.DataType.build(width, dialect="duckdb"))
+                        augmented.append("expressions", stored.as_(name, quoted=True))
                     groups[sql(key)] = name
             elif not grouping and not outer_aggregates(augmented):
                 witnesses = {
