@@ -49,6 +49,63 @@ first container before switching. Use `docker compose stop` and `docker compose
 start` for normal restarts. Set `DUCKPAD_VERSION` in a local `.env` file to pin
 a published version (the package version without the leading `v`).
 
+### Coolify
+
+[Coolify](https://coolify.io) runs the published image behind its proxy, which
+provides the domain and HTTPS certificate. Python and Git come with the image.
+Coolify cannot build the repository's `Dockerfile`: it serves development
+previews and needs a locally prepared base image. In a Coolify project, add a
+**Docker Compose** resource, the one without a Git repository, and paste:
+
+```yaml
+services:
+  duckpad:
+    image: ghcr.io/hugues31/duckpad:latest
+    environment:
+      - SERVICE_URL_DUCKPAD_8765
+      - DUCKPAD_MASTER_KEY=${SERVICE_REALBASE64_32_MASTERKEY}
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-10.0.0.0/8}
+    volumes:
+      - duckpad-data:/data
+```
+
+- `SERVICE_URL_DUCKPAD_8765` asks Coolify for a domain routed to port 8765, so no
+  port is published on the server. To use your own domain, edit it in the
+  service's settings before deploying and keep the port, as in
+  `https://duckpad.example.com:8765`. Coolify serves it without the port and, for
+  `https://`, obtains its certificate.
+- `DUCKPAD_MASTER_KEY` receives a key that Coolify generates once and keeps in the
+  service's **Environment Variables**, outside the data volume. Copy the value of
+  `SERVICE_REALBASE64_32_MASTERKEY` and keep it with your backups: without it, the
+  [stored secrets](#secrets-and-the-master-key) cannot be decrypted.
+- `FORWARDED_ALLOW_IPS` trusts Coolify's proxy, which reaches Duckpad through a
+  Docker network. Coolify's installation script creates these networks in
+  `10.0.0.0/8`; if your server uses another address pool, set the variable to it.
+  Duckpad then applies the [sign-in limit](#reverse-proxy) to each user's own
+  address and detects HTTPS: the session cookie is only sent over HTTPS, and
+  [OAuth apps](MCP.md#web-apps-and-oauth) can connect. Plain `http://` domains
+  work too.
+
+Deploy, then open the service's **Logs**. The first-launch link starts with
+`http://127.0.0.1:8765`: replace that part with your domain, as in
+`https://duckpad.example.com/#setup=…`, or sign in as `admin` with the generated
+password printed below it. The server must meet the [Docker requirements](#run-with-docker):
+AVX2 and BMI2 on amd64, and Landlock ABI 2+ in its kernel.
+
+To pin a version, replace `latest` in **Edit Compose file**. **Pull latest and
+restart** moves `latest` to the newest release: read its notes first. To
+[back up](#back-up-upgrade-and-recover-a-container), stop the service and run the
+commands on the server with the volume name shown in **Persistent Storage**.
+
+Coolify's default proxy, Traefik, stops reading a request after 60 seconds, which
+cuts [uploads](YOUR_DATA.md) that take longer. To allow them, add these lines to
+the `command` list in **Servers → your server → Proxy**, then restart the proxy:
+
+```yaml
+- '--entrypoints.http.transport.respondingTimeouts.readTimeout=30m'
+- '--entrypoints.https.transport.respondingTimeouts.readTimeout=30m'
+```
+
 ### Back up, upgrade and recover a container
 
 1. Record the running version with `docker exec duckpad duckpad --version` and
