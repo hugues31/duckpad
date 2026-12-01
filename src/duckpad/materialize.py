@@ -22,9 +22,12 @@ from .reshape_columns import (
     resolve_layout,
     unalias,
 )
+from .sql_groups import grouping_keys, grouping_mask, parse_query
 from .sql_windows import NAVIGATION, capture_navigation, qualify_query
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, sql
 from .util import qi, uid
+
+MASK_TYPES = ((8, "UTINYINT"), (16, "USMALLINT"), (32, "UINTEGER"), (64, "UBIGINT"))
 
 
 def plan_materialization(cursor, statement, dependencies, instrument=True, compose=None):
@@ -34,7 +37,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         return _plan(storage, None, query)
     columns = [{"name": c[0], "type": c[1]} for c in cursor.execute("DESCRIBE " + query, bindings).fetchall()]
     witnesses, groups = {}, {}
-    tree = sqlglot.parse_one(query, read="duckdb")
+    tree = parse_query(query)
     if (
         compose
         and (
@@ -110,20 +113,44 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
             )
             aliases = {t.alias_or_name: dependencies[t.name] for t in augmented.find_all(exp.Table)}
             grouping = augmented.args.get("group")
-            keys = []
-            if grouping and not has_grouping_sets(grouping):
-                keys = [(expression, uid("__dp_group_")) for expression in grouping.expressions]
-                groups = {sql(expression): hidden for expression, hidden in keys}
+            hidden_groups = False
+            if grouping:
+                keys = grouping_keys(grouping)
+                projected = {}
+                mask = None
+                if keys and has_grouping_sets(grouping):
+                    if len(keys) > 63:
+                        # DuckDB limits GROUPING_ID to 63 arguments.
+                        return _plan(storage, columns, query)
+                    mask = grouping_mask(keys)
+                    keys = [*keys, mask]
+                # A unique public projection already stores this exact key.
+                # CREATE TABLE can rename duplicate names, and storage renames rowid.
+                names = [identifier_key(c["name"]) for c in columns]
+                if len(names) == len(set(names)) == len(augmented.expressions):
+                    projected = {
+                        e.this: e.alias for e in augmented.expressions if identifier_key(e.alias) != "rowid"
+                    }
+                for key in keys:
+                    name = projected.get(key)
+                    if name is None:
+                        hidden_groups = True
+                        name = uid("__dp_group_")
+                        stored = key
+                        if key is mask:
+                            # GROUPING_ID is a BIGINT; its bits fit the narrowest unsigned integer.
+                            width = next(t for n, t in MASK_TYPES if len(keys) - 1 <= n)
+                            stored = exp.cast(key, exp.DataType.build(width, dialect="duckdb"))
+                        augmented.append("expressions", stored.as_(name, quoted=True))
+                    groups[sql(key)] = name
             elif not grouping and not outer_aggregates(augmented):
                 witnesses = {
                     alias: {"column": uid("__dp_witness_"), "dataset": data.id}
                     for alias, data in aliases.items()
                 }
-            if witnesses or groups:
+            if witnesses or hidden_groups:
                 # Rewrite original rowid columns before appending physical rowids.
                 to_physical(augmented, dependencies)
-                for expression, hidden in keys:
-                    augmented.append("expressions", expression.copy().as_(hidden, quoted=True))
                 # One scan per input, even when a self-join reads it under two aliases.
                 types = {}
                 kinds = {}
@@ -432,7 +459,7 @@ def drop_relations(cursor, view, storage):
 
 def collected_pass_through(query, inputs):
     """A plain projection of the complete union can stay a disk-backed relation."""
-    tree = sqlglot.parse_one(query, read="duckdb")
+    tree = parse_query(query)
     if (
         not isinstance(tree, exp.Select)
         or len(tree.expressions) != 1

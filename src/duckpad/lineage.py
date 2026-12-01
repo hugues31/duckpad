@@ -41,7 +41,7 @@ def record(row):
         "port": row[2],
         "row": row[3],
         "column": row[4],
-        "value": json.loads(row[5]) if row[5] is not None else None,
+        "value": json.loads(row[5], parse_constant=str) if row[5] is not None else None,
         "source": row[6],
     }
 
@@ -267,7 +267,7 @@ class Lineage:
                 grouped = bool(distinct) and not context_values
                 chosen = contributions
                 if grouped and group is not None:
-                    trace = tracer.trace(tree, columns.index(column), False, json.loads(group), operand)
+                    trace = tracer.trace(tree, columns.index(column), False, group, operand)
                     if operand is not None:
                         trace = selected_operand(tracer, operand)
                     chosen, selection, _ = trace
@@ -291,7 +291,7 @@ class Lineage:
                         page = self.distinct_groups(cursor, distinct, offset, page_size)
                     else:
                         page = self.page(cursor, chosen, offset, page_size)
-                        page["group"] = json.loads(group)
+                        page["group"] = json.loads(group, parse_constant=str)
                     if contributions and summary:
                         columns_read = max(1, sum(len(d.columns) for d in tracer.sources.values()))
                         if not grouped and not offset and page["total"] == len(page["contributions"]):
@@ -378,7 +378,9 @@ class Lineage:
         return {
             "kind": "distinct_groups",
             "total": total,
-            "groups": [{"value": json.loads(v), "rows": count, "key": v} for v, count in rows],
+            "groups": [
+                {"value": json.loads(v, parse_constant=str), "rows": count, "key": v} for v, count in rows
+            ],
             "contributions": [],
         }
 

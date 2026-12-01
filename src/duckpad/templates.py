@@ -14,6 +14,7 @@ from .data_preparation import PREPARATION_TYPES, render_preparation
 from .guided_parameters import GUIDED_TYPES, column, input_ports, render_guided
 from .python_contract import APPEARANCE, parse_python
 from .sql_errors import SqlSourceError, source_context
+from .sql_groups import LineageDuckDB
 from .util import Problem, literal, qi
 from .value_types import base_type, is_date, type_argument
 
@@ -602,7 +603,7 @@ def check_scalar(name, kind, argument, value):
 
 def parse_block(sql):
     try:
-        trees = [x for x in sqlglot.parse(sql, read="duckdb") if x]
+        trees = [x for x in sqlglot.parse(sql, read=LineageDuckDB) if x]
     except sqlglot.errors.ParseError as error:
         raise Problem(str(error)) from error
     if len(trees) != 1:
@@ -740,7 +741,7 @@ def compile_template(
             raise SqlSourceError(error, source_location, rendered, phase="compilation") from error
         message_block = block.get("message_block")
         source = check_access(block, tree, allowed, connections, resources)
-        query = tree.sql(dialect="duckdb")
+        query = tree.sql(dialect=LineageDuckDB)
         used = {
             name: value
             for name, value in bindings.items()

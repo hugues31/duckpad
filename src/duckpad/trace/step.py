@@ -5,6 +5,7 @@ from typing import Any, NamedTuple
 
 from sqlglot import exp
 
+from ..sql_groups import grouping_keys, mask_bit
 from ..sqlast import has_filtering_join, has_grouping_sets, sql
 from . import builders as b
 from .coverage import Coverage
@@ -52,11 +53,28 @@ class Trace(NamedTuple):
     context: Cells
     distinct: tuple[str, str] | None = None
 
+    @classmethod
+    def combine(cls, parts):
+        return cls(
+            Cells(tuple(branch for part in parts for branch in part.contributions.branches)),
+            Cells(tuple(branch for part in parts for branch in part.context.branches)),
+        )
+
 
 def distinct_values(rows, argument):
     """The Trace.distinct clauses: argument values over the rows a query selects."""
     values = b.project(rows, [argument.as_("_dp_distinct_value", quoted=True)])
     return sql(exp.From(this=values.subquery("_dp_distinct", copy=False))), "_dp_distinct_value"
+
+
+def distinct_match(rows, argument, key):
+    """Match the native value represented by the opaque JSON key from the group page."""
+    value = b.column("_dp_value")
+    candidates = b.project(rows, [argument.as_("_dp_value", quoted=True)])
+    representative = b.select_from(candidates, "_dp_distinct", value.copy())
+    encoded = exp.cast(exp.Anonymous(this="to_json", expressions=[value.copy()]), "VARCHAR")
+    representative.where(encoded.eq(exp.Literal.string(key)), copy=False).limit(1, copy=False)
+    return b.same(argument.copy(), representative.subquery(copy=False))
 
 
 def unalias(expression):
@@ -68,8 +86,8 @@ def check_supported(tree):
         raise Coverage("Lineage currently expects SELECT or a set operation at this step.")
     if has_filtering_join(tree):
         raise Coverage("SEMI/ANTI join selection provenance is not yet supported; use an explicit join step.")
-    if tree.args.get("group") and has_grouping_sets(tree.args["group"]):
-        raise Coverage("Grouping sets, ROLLUP and CUBE provenance is not yet supported.")
+    if tree.args.get("group") and has_grouping_sets(tree.args["group"]) and tree.find(exp.Window):
+        raise Coverage("A window over grouping sets needs a separately materialized grouped input.")
 
 
 def cell_columns(tracer, tree, target):
@@ -106,10 +124,10 @@ class Step:
     # Columns of WHERE, join and FILTER conditions, which select contributing rows.
     conditions: list
     all_context: bool
-    distinct_value: Any
+    distinct_key: Any
 
     @classmethod
-    def analyze(cls, tracer, tree, column_index, all_context=False, distinct_value=...):
+    def analyze(cls, tracer, tree, column_index, all_context=False, distinct_key=...):
         check_supported(tree)
         expressions = [unalias(e) for e in tree.expressions]
         if len(expressions) != len(tracer.dataset.columns):
@@ -130,7 +148,7 @@ class Step:
             columns=columns,
             conditions=conditions,
             all_context=all_context,
-            distinct_value=distinct_value,
+            distinct_key=distinct_key,
         )
 
     def predicates(self):
@@ -159,3 +177,26 @@ class Visitor:
 
     def visit(self, step):
         raise NotImplementedError
+
+
+def group_storage(group, stored):
+    """The columns holding the grouping expressions, plus the optional grouping mask."""
+    keys = grouping_keys(group)
+    columns = list(stored.values())
+    mask = None
+    if group and has_grouping_sets(group) and keys:
+        if len(columns) != len(keys) + 1:
+            raise Coverage(
+                "This result has no captured GROUPING_ID to distinguish subtotals from data NULLs."
+            )
+        mask = columns.pop()
+    if len(keys) != len(columns):
+        raise Coverage("The group keys have no exact captured mapping.")
+    return list(zip(keys, columns, strict=True)), mask
+
+
+def captured_keys(group, stored, lookup):
+    """Pair active keys with their storage columns; subtotal placeholders have no input key."""
+    keys, name = group_storage(group, stored)
+    mask = lookup(name) if name else 0
+    return [(key, column, bool(mask & mask_bit(len(keys), i))) for i, (key, column) in enumerate(keys)]

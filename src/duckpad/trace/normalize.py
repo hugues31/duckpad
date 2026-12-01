@@ -4,11 +4,11 @@ CTEs, derived tables and the grouped stage of a grouped window become their own
 explainable relations. The remaining SELECT is qualified and reads physical storage.
 """
 
-import sqlglot
 from sqlglot import exp
 
 from ..materialize import outer_aggregates
 from ..reshape import dedup_window, reshape_input
+from ..sql_groups import parse_query
 from ..sql_windows import qualify_query
 from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, sql
 from . import builders as b
@@ -42,7 +42,7 @@ def resolve(tracer, tree, owner):
 
 
 def parse(dataset):
-    tree = sqlglot.parse_one(dataset.set_query or dataset.query, read="duckdb")
+    tree = parse_query(dataset.set_query or dataset.query)
     if is_volatile(tree):
         raise Coverage(
             "Volatile expressions have no deterministic replay provenance. The displayed result is unchanged."

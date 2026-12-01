@@ -10,6 +10,7 @@ from sqlglot import exp
 from .components import expand
 from .node_names import node_name
 from .row_impact_match import Matcher
+from .sql_groups import parse_query
 from .trace import Coverage
 from .util import Problem, clean, digest, qi, uid
 
@@ -136,7 +137,7 @@ class Walk:
                 continue
             # dependencies also include earlier, unused outputs of this same node.
             if not data.opaque_python and not any(
-                t.name == parent.id for t in sqlglot.parse_one(data.query, read="duckdb").find_all(exp.Table)
+                t.name == parent.id for t in parse_query(data.query).find_all(exp.Table)
             ):
                 continue
             covered.add(data.node)
@@ -283,7 +284,7 @@ class Walk:
         for statement in state.get("statements", []):
             if statement.get("test_name") or statement.get("message_block") or statement.get("output"):
                 continue
-            tree = sqlglot.parse_one(statement["sql"], read="duckdb")
+            tree = parse_query(statement["sql"])
             if isinstance(tree, exp.Copy) and tree.args.get("kind"):
                 return identity
             if isinstance(tree, exp.Insert) and any(

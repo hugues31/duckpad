@@ -14,6 +14,7 @@ from .components import expand_for
 from .execution.statements import compile_node, statement_kind
 from .graph import connection_references, topological
 from .reshape import identifier_key
+from .sql_groups import parse_query
 from .types import Record
 from .util import Problem, digest, qi
 
@@ -276,7 +277,7 @@ class ColumnLineage:
                         if target in outputs and outputs[target]["columns"]
                     }
                     if statement:
-                        query = sqlglot.parse_one(statement["sql"], read="duckdb")
+                        query = parse_query(statement["sql"])
                         if not isinstance(query, (exp.Query, exp.Pivot)):
                             raise Problem("An output must be a query", 422)
                         # A block reading an earlier output remains a link, even on a source node.

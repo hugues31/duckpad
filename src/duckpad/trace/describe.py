@@ -5,6 +5,7 @@ from sqlglot import exp
 from ..sqlast import explained, sql
 from ..util import Problem
 from . import builders as b
+from .step import captured_keys
 
 OPERATIONS = (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)
 
@@ -113,8 +114,15 @@ def group_selection(tracer, step, display):
     if not group or not tracer.dataset.groups:
         return []
     selection = []
-    for expression, stored in zip(group.expressions, tracer.dataset.groups.values(), strict=True):
-        value = tracer.lookup(tracer.dataset.relation, stored, tracer.row)
+
+    def lookup(name):
+        return tracer.lookup(tracer.dataset.relation, name, tracer.row)
+
+    for expression, stored, omitted in captured_keys(group, tracer.dataset.groups, lookup):
+        if omitted:
+            selection.append(f"GROUPING({sql(display(expression))}) = 1")
+            continue
+        value = lookup(stored)
         selection.extend(selected_value(display(expression), value))
     return selection
 

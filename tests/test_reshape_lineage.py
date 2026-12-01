@@ -55,20 +55,20 @@ def reshape_project(projects, query, source=SALES):
     )["id"]
 
 
-def run_query(services, query, source=SALES):
+def run_query(services, query, source=SALES, *, native_query=None):
     store, projects, _, engine = services
     worktree = reshape_project(projects, query, source)
     run = join_run(store, engine.launch(worktree, "dev")["id"])
     assert run["status"] == "success", run["nodes"]
     context = engine.context(worktree, "dev")
     data, output = (context.outputs[n]["result"] for n in ("sales", "result"))
-    native = query.replace("{{ sales }}", qi(data.table))
+    native = (native_query or query).replace("{{ sales }}", qi(data.table))
     assert [(c["name"], c["type"]) for c in output.columns] == [
         r[:2] for r in context.db.execute("DESCRIBE " + native).fetchall()
     ]
     columns = ",".join(qi(output.stored(c["name"])) for c in output.columns)
     records = context.db.execute(f"SELECT {columns} FROM {qi(output.relation)} ORDER BY rowid").fetchall()
-    assert Counter(records) == Counter(context.db.execute(native).fetchall())
+    assert Counter(map(repr, records)) == Counter(map(repr, context.db.execute(native).fetchall()))
     return worktree, engine, context, data, output, records
 
 

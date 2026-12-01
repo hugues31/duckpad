@@ -326,3 +326,57 @@ witness payload. The measured allocation also includes DuckDB's storage overhead
 
 At 10M inputs the median run took 0.39 s longer with unique ordering and
 0.34 s longer with ties. The slowest measured cell trace took 0.31 s.
+
+## Group lineage
+
+Run `uv run python scripts/benchmark_group_lineage.py --rows 10000000 --case joined-cube`
+to follow one dimension row through a join into a CUBE. The benchmark warms a
+fresh project once, runs the pipeline again and records the grouped node's
+process CPU time, the pipeline's wall time and retained DuckDB memory across
+all materialized inputs and outputs. Origin and Impact time the first page of
+a complete explanation. Each run uses DuckDB 2.0.1 with eight threads.
+
+The same script ran against the baseline (`94eaf9e8`), the first implementation
+(`d7d5856a`) and the revision, in forward and reverse order for each workload
+and size. Triples below are medians in that order. A dash indicates missing coverage.
+Local tests overlapped part of the run. Pipeline wall time includes scheduling
+and source creation. Node CPU measures the work of the grouped node itself.
+
+### ROLLUP with a private or projected mask
+
+The query groups 1,024 sales per region into four categories and calculates SUM
+and COUNT of a distinct tuple. Origin checks a detail, a subtotal and the grand
+total. `--project-mask` includes GROUPING_ID in the public output.
+
+| Sales | Mask | Node CPU, main / first / revised (s) | Pipeline, main / first / revised (s) | Retained, main / first / revised (MiB) | Revised private bytes | Slowest revised Origin or Impact (s) |
+| ---: | --- | --- | --- | --- | ---: | ---: |
+| 100,000 | Private | 0.09 / 0.05 / 0.05 | 0.787 / 0.711 / 1.230 | 2.03 / 2.03 / 2.03 | 491 | 0.054 |
+| 100,000 | Projected | 0.07 / 0.08 / 0.07 | 0.704 / 0.708 / 0.705 | 2.03 / 2.03 / 2.03 | 0 | 0.059 |
+| 1,000,000 | Private | 0.28 / 0.27 / 0.24 | 0.757 / 0.815 / 0.788 | 14.78 / 15.03 / 14.78 | 4,886 | 0.057 |
+| 1,000,000 | Projected | 0.29 / 0.29 / 0.28 | 0.811 / 0.789 / 1.006 | 15.03 / 15.03 / 15.03 | 0 | 0.055 |
+| 10,000,000 | Private | 2.34 / 2.40 / 2.33 | 3.088 / 2.099 / 2.703 | 144.78 / 145.28 / 145.03 | 48,831 | 0.071 |
+| 10,000,000 | Projected | 2.30 / 2.38 / 2.38 | 2.508 / 2.314 / 2.558 | 145.28 / 145.28 / 145.28 | 0 | 0.059 |
+
+At 10M inputs both variants produce 48,831 rows. The private mask now costs
+one byte per row (48,831 bytes, previously 390,648). Projecting it uses zero
+additional bytes. Ordinary GROUP BY also reuses exact public key projections.
+
+### High-cardinality groups and selectors
+
+The customer/day workloads use 5,000 customers and one day per 50,000 sales.
+At 10M sales the ordinary GROUP BY produces 1M groups. The joined CUBE uses
+an active-customer filter and follows one dimension occurrence across its
+matching sales. The selector workloads trace a unique arg_max, an ordered
+FIRST and a top-three arg_max, over all sales or four category groups.
+
+| Workload at 10M sales | Output rows | Node CPU, main / first / revised (s) | Retained, main / first / revised (MiB) | Impact, main / first / revised (s) | Origin, first / revised (s) |
+| --- | ---: | --- | --- | --- | --- |
+| GROUP BY | 1,000,000 | 0.71 / 0.74 / 0.70 | 304.2 / 302.4 / 293.9 | 0.040 / 0.194 / 0.047 | 0.041 / 0.042 |
+| CUBE | 1,005,201 | 0.87 / 0.90 / 0.88 | 294.0 / 301.8 / 294.0 | — / 0.162 / 0.052 | 0.049 / 0.048 |
+| Join → CUBE | 985,101 | 0.96 / 0.96 / 0.96 | 292.6 / 302.9 / 294.3 | — / 10.434 / 0.083 | 0.103 / 0.106 |
+| Grouped selectors | 4 | 1.05 / 1.05 / 1.04 | 265.0 / 265.0 / 265.0 | 0.039 / 0.058 / 0.057 | 0.481 / 0.183 |
+| Global selectors | 1 | 0.98 / 0.98 / 0.96 | 265.0 / 265.0 / 265.0 | 0.026 / 0.034 / 0.027 | 1.079 / 0.063 |
+
+Origin in the table traces the detail sum or the top-three selection. Across
+all seven workloads at 10M, the slowest individual revised Origin or Impact
+request took 0.199 s.

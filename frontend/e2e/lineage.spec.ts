@@ -1051,3 +1051,96 @@ test("QUALIFY shows the retained rank and the original non-null neighbor", async
     page.locator(".lineage-step").filter({ hasText: "Orders" }).last(),
   ).toContainText("Row 1");
 });
+
+test("grouped lineage distinguishes a subtotal and opens distinct tuple occurrences", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "Sales subtotals" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const flow = {
+    nodes: ["sales", "totals", "calendar"].map((id) => ({ id, params: {} })),
+    edges: ["totals", "calendar"].map((target) => ({
+      id: target,
+      source: "sales",
+      sourceHandle: "result",
+      target,
+      targetHandle: "sales",
+    })),
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/sales.sql":
+          "-- @label Sales\n-- @output result\nSELECT *, DATE '2024-01-01' + amount AS day, CASE WHEN amount=2 THEN 'NaN'::DOUBLE ELSE 1.0 END AS score FROM (VALUES (NULL,2),(NULL,2),('East',3)) t(region,amount)",
+        "nodes/calendar.sql":
+          "-- @label Calendar\n-- @input sales\n-- @output result\nSELECT year(day) AS y, day, count(DISTINCT score) AS samples FROM {{ sales }} GROUP BY ROLLUP(year(day),day) ORDER BY grouping_id(year(day),day) DESC, day",
+        "nodes/totals.sql":
+          "-- @label Totals\n-- @input sales\n-- @output result\nSELECT region, sum(amount) AS total, count(DISTINCT (region,amount)) AS pairs, first(amount ORDER BY amount DESC) AS highest, first(amount ORDER BY amount) AS tied FROM {{ sales }} GROUP BY ROLLUP(region) ORDER BY grouping(region) DESC, region NULLS FIRST",
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  const url = `/worktrees/${project.id}/flow?node=totals`;
+  await page.goto(url);
+  const subtotal = (await explain(page, "total")).locator(".lineage-step.root");
+  await expect(subtotal.locator(".lineage-selection")).toContainText(
+    "GROUPING(region) = 1",
+  );
+  await expect(subtotal.locator(".lineage-equation").first()).toContainText(
+    "7",
+  );
+  await expect(subtotal.locator(".lineage-value")).toHaveCount(3);
+  await page.goto(url);
+  const detail = (await explain(page, "pairs", 2)).locator(
+    ".lineage-step.root",
+  );
+  await expect(detail.locator(".lineage-selection")).toContainText(
+    "region IS NULL",
+  );
+  const tuple = detail.getByRole("button", { name: /\[null,2\].*\(2\)/ });
+  await expect(tuple).toBeVisible();
+  await tuple.click();
+  await expect(detail.locator(".lineage-value")).toHaveCount(4);
+  await page.goto(url);
+  const winner = (await explain(page, "highest")).locator(".lineage-step.root");
+  await expect(winner.locator(".lineage-formula")).toContainText(
+    "FIRST(amount ORDER BY amount DESC)",
+  );
+  await expect(winner.locator(".lineage-value")).toHaveText("3");
+  await page.goto(url);
+  await page
+    .getByRole("button", { name: /Explain this value: tied, rows 1,/ })
+    .click();
+  await expect(
+    page.getByRole("complementary", { name: "Lineage", exact: true }),
+  ).toContainText("Several input occurrences");
+  const calendar = `/worktrees/${project.id}/flow?node=calendar`;
+  await page.goto(calendar);
+  const year = (await explain(page, "y", 2)).locator(".lineage-step.root");
+  await expect(year.locator(".lineage-values-label")).toHaveText("day");
+  await expect(year.locator(".lineage-value")).toHaveCount(3);
+  await page.goto(calendar);
+  const samples = (await explain(page, "samples", 2)).locator(
+    ".lineage-step.root",
+  );
+  await samples.getByRole("button", { name: /NaN.*\(2\)/ }).click();
+  await expect(samples.locator(".lineage-value")).toHaveText(["NaN", "NaN"]);
+});

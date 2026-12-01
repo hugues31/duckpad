@@ -1,12 +1,12 @@
 """Static SQL column dependencies. Never execute SQL or inspect row values."""
 
-import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from .column_reshape import MissingPivotSchema, project_reshape
 from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
+from .sql_groups import parse_query, selection_key
 from .sql_windows import qualify_query
 from .sqlast import expand_group_by_all, sql
 
@@ -25,7 +25,7 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
     Qualification expands stars (including EXCLUDE/REPLACE), join aliases and CTE aliases.
     References are resolved through scopes, never by matching unqualified column names.
     """
-    tree = sqlglot.parse_one(query, read="duckdb")
+    tree = parse_query(query)
     if tree.find(exp.Pivot):
         try:
             tree = project_reshape(tree, schema, analyze, output_names, pivot_schema)
@@ -216,6 +216,7 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
             if replacement is not item:
                 return replacement
             result = item.copy()
+            ranking_key = selection_key(item) if value_expression else None
             for key, child in item.args.items():
                 # A projection reports its window frame and aggregate filter as conditions.
                 # Inside a row-selection clause such as QUALIFY, they decide the rows too.
@@ -224,14 +225,28 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                     and (
                         (isinstance(item, exp.Window) and key in {"partition_by", "order", "spec"})
                         or (isinstance(item, exp.Filter) and key == "expression")
-                        or (isinstance(item, exp.Order) and key == "expressions")
+                        or (
+                            isinstance(item, exp.Order)
+                            and key == "expressions"
+                            and not isinstance(item.parent, exp.WithinGroup)
+                        )
+                        or isinstance(item, (exp.Grouping, exp.GroupingId))
                     )
                 )
                 if isinstance(child, exp.Expression):
-                    result.set(key, visit(child, value_input))
+                    result.set(
+                        key,
+                        visit(child, value_input and child is not ranking_key),
+                    )
                 elif isinstance(child, list):
                     result.set(
-                        key, [visit(v, value_input) if isinstance(v, exp.Expression) else v for v in child]
+                        key,
+                        [
+                            visit(v, value_input and v is not ranking_key)
+                            if isinstance(v, exp.Expression)
+                            else v
+                            for v in child
+                        ],
                     )
             return result
 
@@ -319,6 +334,11 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
     def window_conditions(value):
         result = []
         clauses = [("aggregate_filter", item.expression) for item in value.find_all(exp.Filter)]
+        clauses.extend(
+            ("order", key.this if isinstance(key, exp.Order) else key)
+            for agg in value.find_all(exp.AggFunc)
+            if (key := selection_key(agg)) is not None
+        )
         clauses.extend(
             ("order", clause)
             for order in value.find_all(exp.Order)

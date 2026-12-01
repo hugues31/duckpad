@@ -250,6 +250,52 @@ predicate, navigation formula, value and original input row.
 [DuckDB window functions](https://duckdb.org/docs/2.0/sql/functions/window_functions)
 and [window lineage benchmark](BENCHMARKS.md#window-lineage).
 
+#### Grouping sets and aggregates
+
+The matrix in `tests/test_group_lineage.py` compares public names, types, values
+and row multiplicities with native DuckDB, then checks source cells, downstream
+row identities and saved column dependencies. The percentages count the fixture
+families listed here.
+
+| Free SQL construct | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| GROUPING SETS, including a repeated set | Yes | Yes | Yes |
+| ROLLUP with named or positional keys | Yes | Yes | Yes |
+| CUBE with nullable dimensions | Yes | Yes | Yes |
+| DISTINCT tuples in COUNT and DISTINCT pairs in statistical aggregates | Yes | Yes | Yes |
+| Numeric, bitwise, boolean, weighted, list, string and histogram aggregates | Yes | Yes | Yes |
+| Statistical, approximate distinct and approximate quantile aggregates | Yes | Yes | Yes |
+| Ordered-set mode and percentile | Yes | Yes | Yes |
+| FIRST, LAST, arg_max and top-N with identifiable winners | Yes | Yes | Yes |
+| Selection ties crossing a cutoff with indistinguishable winners | Incomplete | Yes | Yes |
+| Reservoir sampling without retained sample identities | Incomplete | Yes | Yes |
+| **Fully covered fixture families** | **8/10 (80%)** | **10/10 (100%)** | **10/10 (100%)** |
+
+Each result group retains its grouping keys and, for grouping sets, the
+`GROUPING_ID` bit mask. An exact public projection supplies its own witness
+for both ordinary groups and grouping sets. A private mask uses one byte for
+up to eight keys, two for up to 16, four for up to 32 and eight for up to 63.
+For a detail row, `region IS NULL` selects input rows with a null region. For
+a subtotal, `GROUPING(region) = 1` removes the region restriction and the
+generated null has no source cell. In `ROLLUP(year(d), d)`, the active year
+still traces its source dates when the finer date key is rolled up. Impact follows each input occurrence to
+all its surviving detail and subtotal rows, including repeated grouping sets.
+
+The unit of value lineage is the entire output cell. LIST includes null members.
+Statistical aggregates show the eligible population and binary statistics skip
+incomplete pairs. Selection aggregates trace the winning value and keep ranking
+inputs as context. COUNT of a distinct tuple opens the original cells for every
+matching occurrence, including tuples containing null fields. Drilldown compares
+typed values in DuckDB and preserves duplicate NaNs and high-precision decimals.
+The existing `COUNT(DISTINCT a,b)` and `LIST(DISTINCT a,b)` shorthand maps
+an incomplete pair to a single null. COUNT skips it and LIST retains it.
+Use `COUNT(DISTINCT (a,b))` to count tuples containing null fields.
+The browser test in `frontend/e2e/lineage.spec.ts` checks both kinds of null,
+the nested year subtotal and tuple and NaN drilldown.
+[DuckDB grouping sets](https://duckdb.org/docs/2.0/sql/query_syntax/grouping_sets),
+[aggregate functions](https://duckdb.org/docs/2.0/sql/functions/aggregates)
+and [group lineage benchmark](BENCHMARKS.md#group-lineage).
+
 ### Upstream value origin
 
 | Construct | Status | Behavior |
@@ -286,7 +332,12 @@ its row ID bound; other inputs are checked by reading their largest row ID.
 These constructs remain executable when they satisfy the template contract, but exact lineage is not claimed:
 
 - Older UNION ALL results can lack an append boundary or occurrence witnesses: Origin and Impact then report `complete: false`, and a new execution captures them. Distinct operations that collapse different spellings under a collation can lack evidence for the selected spelling.
-- Recursive CTEs, grouping sets, `ROLLUP` and `CUBE`.
+- Recursive CTEs. A window over grouping sets needs a separate grouped step.
+  Older grouping-set generations may lack the mask that identifies subtotal
+  keys. Rerunning the node captures it.
+- A tied selector or top-N cutoff can leave the chosen occurrence ambiguous.
+  Add a unique aggregate ordering key. Reservoir samples and LTTB downsampling
+  lack captured sample identities.
 - `PIVOT … ON k - 5 IN (…)`: DuckDB reads an unparenthesized operator expression
   and its IN list as one true/false category. Write `ON (k - 5) IN (…)` to trace it.
 - Multiple PIVOT category axes, aggregates outside SUM/AVG/MIN/MAX/COUNT/FIRST,
@@ -306,7 +357,7 @@ These constructs remain executable when they satisfy the template contract, but 
   default, argument-level ordering, and navigation inside an expression over a
   tied ordering can lack an exact value rule. Project such a navigation as its
   own column to capture its neighbor.
-- Multi-expression distinct aggregates/windows.
+- Specialized multi-argument DISTINCT windows outside the validated window matrix.
 - Volatile expressions such as random values, UUIDs or current timestamps: replay must not invent an explanation from a new evaluation.
 - Projections that expand into several columns, such as `COLUMNS(...)`, `struct.*` or `UNNEST` of a struct: the step runs its native query without captured row witnesses, and lineage reports this limitation for its cells.
 - Indistinguishable duplicate occurrences in a composed CTE/derived projection when no original row witness was captured. Use separate pipeline nodes to capture each stage's witnesses.
