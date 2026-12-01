@@ -27,6 +27,6 @@
     "@types/node": "^22.20.7",
     "prettier": "^3.10.1",
     "prettier-plugin-astro": "^1.1.2",
-    "typescript": "^5.7.0"
+    "typescript": "^7.0.2"
   }
 }
