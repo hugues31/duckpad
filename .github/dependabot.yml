@@ -1,24 +1,37 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # Composite actions pin their own action versions.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: monthly
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: monthly
+  # Minor and patch updates arrive grouped. Other major updates get their own
+  # pull requests, so one major that needs code changes or waits for its peers
+  # does not block the rest of the group.
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: monthly
     groups:
+      # Vite, its React plugin and Vitest require matching majors.
+      vite:
+        patterns: ["vite", "@vitejs/*", "vitest", "@vitest/*"]
       frontend:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: npm
     directory: /website
     schedule:
       interval: monthly
+    ignore:
+      # Node.js type definitions follow the Node.js major the website requires.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       website:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
