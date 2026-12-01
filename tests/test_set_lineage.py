@@ -58,13 +58,11 @@ def test_sql_set_operation_matrix(services, mode):
     data = {node: ports["result"] for node, ports in context.outputs.items()}
     output = data["result"]
     (statement,) = run["nodes"]["result"]["statements"]
-    if not bag:
-        assert (
-            statement["materialization_sql"][0] == f"CREATE TABLE {qi(output.relation)} AS {statement['sql']}"
-        )
+    # Every mode stores its native result: ALL bags are paired when traced.
+    assert statement["materialization_sql"][0] == f"CREATE TABLE {qi(output.relation)} AS {statement['sql']}"
     native = f"WITH lhs AS ({left}), rhs AS ({right}) {query}"
     columns = [c["name"] for c in output.columns]
-    assert len(output.witnesses) == (2 if mode == "INTERSECT ALL" else 1 if bag else 0)
+    assert not output.witnesses
     assert not output.groups
     assert len(db.execute(f"DESCRIBE {qi(output.relation)}").fetchall()) == len(columns) + len(
         output.witnesses
@@ -114,14 +112,15 @@ def test_sql_set_operation_matrix(services, mode):
             and (not append or row == i + (len(inputs["lhs"]) if n == "rhs" else 0))
         ]
         if bag:
-            # Read the pair actually used by this execution. Each side can supply an
-            # occurrence only once, and both original tuples must align to this value.
+            # The k-th output occurrence of a tuple is its k-th left occurrence and, for
+            # INTERSECT ALL, its k-th right one. EXCEPT ALL keeps the last left occurrences.
+            # Each side supplies an occurrence only once.
+            k = output_rows[: row + 1].count(values)
             paired = []
-            for side, witness in output.witnesses.items():
-                node = "lhs" if side == "left" else "rhs"
-                (identity,) = db.execute(
-                    f"SELECT {qi(witness['column'])} FROM {qi(output.relation)} WHERE rowid=?", [row]
-                ).fetchone()
+            for node in ("lhs", "rhs") if mode == "INTERSECT ALL" else ("lhs",):
+                equal = [i for i, record in enumerate(inputs[node]) if record == values]
+                cancelled = len(equal) - output_rows.count(values) if mode == "EXCEPT ALL" else 0
+                identity = equal[cancelled + k - 1]
                 assert (node, identity) in matches
                 assert (node, identity) not in matched_rows
                 matched_rows[node, identity] = row
@@ -259,6 +258,12 @@ def test_composed_set_matrix(services, mode):
         {"name": r[0], "type": r[1]} for r in db.execute("DESCRIBE " + native).fetchall()
     ]
     assert output.set_query
+    # Captured stage identities fit in four bytes.
+    witnessed = [d for d in context.datasets.values() if d.id.startswith("set_stage_") and d.witnesses]
+    assert witnessed
+    for stage in witnessed:
+        types = {r[0]: r[1] for r in db.execute(f"DESCRIBE {qi(stage.relation)}").fetchall()}
+        assert {types[w["column"]] for w in stage.witnesses.values()} == {"INTEGER"}
     static = analyze(query, {n: {"k": "INTEGER", "keep": "INTEGER"} for n in inputs})
     assert static[0]["refs"] == [(n, "k") for n in (inputs if mode.startswith("UNION") else ["lhs"])]
     assert {ref for cond in static[0]["selection"] for ref in cond["refs"]} >= {(n, "keep") for n in inputs}
@@ -312,18 +317,18 @@ def test_pairing_after_duckdb_alignment(services, mode, collated):
     origin = Lineage(engine).explain(worktree, "dev", out.id, 0, "v")
     assert origin["complete"], origin
     (left,) = [c for c in origin["contributions"] if c["node"] == "lhs"]
-    assert left["row"] in (0, 1)
+    # Both left occurrences align to the output value: INTERSECT ALL pairs the first,
+    # and the right occurrence cancels the first under EXCEPT ALL.
+    assert left["row"] == (0 if mode == "INTERSECT ALL" else 1)
     for idx in range(2):
         result = trace(engine, worktree, "dev", data["lhs"].id, idx)
         assert result["complete"]
         assert result["steps"][0]["state"] == ("kept" if idx == left["row"] else "discarded")
+    result = trace(engine, worktree, "dev", data["rhs"].id, 0)
+    assert result["complete"] and result["steps"][0].get("row") == (0 if mode == "INTERSECT ALL" else None)
     if collated:
         assert all(c["value"] == "A" for c in origin["contributions"])
         assert any(c["value"] == "a" for c in origin["context"])
-    out.witnesses = {}  # Older generations only retain the public tuple.
-    origin = Lineage(engine).explain(worktree, "dev", out.id, 0, "v")
-    assert not origin["complete"] and not origin["contributions"]
-    assert "duplicate input occurrences" in origin["warnings"][0]
 
 
 def test_named_append_binds_all_branches_and_retires_stages(services):

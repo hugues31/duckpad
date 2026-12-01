@@ -7,10 +7,12 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from duckpad import materialize as materialization
 from duckpad.builtin_templates import BUILTINS
 from duckpad.datasets import Context, Dataset
 from duckpad.lineage import Lineage
-from duckpad.materialize import plan_materialization, publish_view
+from duckpad.materialize import identity_type, narrowest_identity, plan_materialization, publish_view
+from duckpad.set_stages import view_identity
 from duckpad.templates import compile_template, parse_template
 from duckpad.trace import Coverage, TraceQuery
 from duckpad.trace import builders as b
@@ -771,22 +773,168 @@ def test_collation_does_not_attribute_a_spelling_to_a_different_source_value(con
 
 
 @pytest.mark.parametrize(
-    ("left", "right", "unique"),
+    ("left", "right"),
     [
-        ("(1),(2),(3),(1)", "(2),(3),(4)", True),
-        ("(1),(2),(1)", "(1),(2)", False),
-        ("(1),(2)", "(1),(1)", False),
-        ("(NULL),(NULL),(5)", "(NULL),(6)", False),
+        # Keys unique on both sides among matching tuples.
+        ("(1),(2),(3),(1)", "(2),(3),(4)"),
+        ("(1),(2),(1)", "(1),(2)"),
+        ("(1),(2)", "(1),(1)"),
+        ("(1),(1),(1),(2),(1)", "(1),(2),(1),(2)"),
+        ("(NULL),(NULL),(5)", "(NULL),(6),(NULL)"),
     ],
 )
-def test_bag_pairing_can_skip_numbering_only_for_unique_matching_keys(context, left, right, unique):
+@pytest.mark.parametrize("mode", ["INTERSECT ALL", "EXCEPT ALL"])
+@pytest.mark.parametrize("clause", ["", " ORDER BY k NULLS FIRST LIMIT 2"])
+def test_bag_pairing_ranks_equal_occurrences_in_input_order(context, left, right, mode, clause):
     for name, rows in (("lhs", left), ("rhs", right)):
         materialize(context, name, f"SELECT * FROM (VALUES {rows}) t(k)", source=True)
-    for mode in ("INTERSECT ALL", "EXCEPT ALL"):
-        query = f"SELECT * FROM lhs {mode} SELECT * FROM rhs"
-        plan = plan_materialization(
-            context.db, {"table": "out", "sql": query, "bindings": {}}, context.datasets
-        )
-        assert ("row_number()" not in plan["query"]) == unique
-        result = context.db.execute(f"SELECT k FROM ({plan['query']}) ORDER BY k").fetchall()
-        assert result == context.db.execute(query + " ORDER BY k").fetchall()
+    query = f"SELECT * FROM lhs {mode} SELECT * FROM rhs{clause}"
+    out = materialize(context, "out", query)
+    # The run stores the native result, without pairing occurrences.
+    assert not out.witnesses and out.storage == "out_storage"
+    stored = [k for (k,) in context.db.execute("SELECT k FROM out_storage ORDER BY rowid").fetchall()]
+    native = [k for (k,) in context.db.execute(query).fetchall()]
+    assert sorted(stored, key=str) == sorted(native, key=str)
+    inputs = {
+        n: [k for (k,) in context.db.execute(f"SELECT k FROM {n}_storage ORDER BY rowid").fetchall()]
+        for n in ("lhs", "rhs")
+    }
+    paired = set()
+    for row, value in enumerate(stored):
+        # The k-th output occurrence of a value is its k-th left occurrence and, for
+        # INTERSECT ALL, its k-th right one. EXCEPT ALL keeps the last left occurrences.
+        rank = stored[: row + 1].count(value)
+        expected = []
+        for name in ("lhs", "rhs") if mode == "INTERSECT ALL" else ("lhs",):
+            equal = [i for i, k in enumerate(inputs[name]) if k == value]
+            cancelled = len(equal) - stored.count(value) if mode == "EXCEPT ALL" else 0
+            expected.append((name, equal[cancelled + rank - 1], "k"))
+        tracer = TraceQuery(context, context.db, out, row)
+        assert cells(tracer, tracer.trace(tracer.normalize(out), 0).contributions) == expected
+        assert not paired.intersection(expected)
+        paired.update(expected)
+
+
+def test_generations_captured_with_their_pairs_keep_them(context):
+    for name in ("lhs", "rhs"):
+        materialize(context, name, "SELECT * FROM (VALUES (1),(1)) t(k)", source=True)
+    # Before trace-time pairing, the run stored the input rows paired with each output row.
+    context.db.execute("CREATE TABLE out_storage AS SELECT * FROM (VALUES (1, 1, 0), (1, 0, 1)) t(k, l, r)")
+    plan = {"storage": "out_storage", "columns": [{"name": "k", "type": "INTEGER"}]}
+    columns, column_map, _ = publish_view(context.db, "out", plan)
+    out = Dataset(
+        id="out",
+        node="out",
+        port="result",
+        columns=columns,
+        count=2,
+        run="run",
+        query="SELECT * FROM lhs INTERSECT ALL SELECT * FROM rhs",
+        bindings={},
+        dependencies={"lhs": "lhs", "rhs": "rhs"},
+        fingerprint="fingerprint",
+        storage="out_storage",
+        column_map=column_map,
+        witnesses={"left": {"dataset": "lhs", "column": "l"}, "right": {"dataset": "rhs", "column": "r"}},
+    )
+    context.datasets["out"] = out
+    for row, expected in ((0, [("lhs", 1, "k"), ("rhs", 0, "k")]), (1, [("lhs", 0, "k"), ("rhs", 1, "k")])):
+        tracer = TraceQuery(context, context.db, out, row)
+        assert cells(tracer, tracer.trace(tracer.normalize(out), 0).contributions) == expected
+
+
+def records(tracer, query):
+    """Contributing cells with their JSON values, as (node, stored row, value)."""
+    return tracer.cursor.execute(f"SELECT node, row_id, value FROM ({query}) c").fetchall() if query else []
+
+
+@pytest.mark.parametrize("mode", ["INTERSECT ALL", "EXCEPT ALL"])
+def test_bag_pairing_keeps_the_left_spelling_under_a_collation(context, mode):
+    rows = "('a'),('A'),('A'),('b'),('a')"
+    materialize(context, "lhs", f"SELECT v COLLATE nocase AS v FROM (VALUES {rows}) t(v)", source=True)
+    materialize(context, "rhs", "SELECT * FROM (VALUES ('A'),('a'),('a')) t(v)", source=True)
+    out = materialize(context, "out", f"SELECT * FROM lhs {mode} SELECT * FROM rhs")
+    stored = context.db.execute("SELECT rowid, v FROM out_storage ORDER BY rowid").fetchall()
+    assert len(stored) == (3 if mode == "INTERSECT ALL" else 2)
+    lefts, rights = set(), set()
+    for row, value in stored:
+        tracer = TraceQuery(context, context.db, out, row)
+        trace = tracer.trace(tracer.normalize(out), 0)
+        # The left occurrence supplies the stored spelling, each occurrence once.
+        ((_, left, spelling),) = [r for r in records(tracer, trace.contributions) if r[0] == "lhs"]
+        assert spelling == f'"{value}"' and left not in lefts
+        lefts.add(left)
+        if mode == "INTERSECT ALL":
+            # The paired right occurrence is equal under the collation; another spelling is context.
+            paired = records(tracer, trace.contributions) + records(tracer, trace.context)
+            ((_, right, _),) = [r for r in paired if r[0] == "rhs"]
+            assert right not in rights
+            rights.add(right)
+    assert len(rights) == (3 if mode == "INTERSECT ALL" else 0)
+
+
+def test_witnesses_are_integers_when_every_identity_fits_in_32_bits(context):
+    assert narrowest_identity(2**31) == "INTEGER"
+    assert narrowest_identity(2**31 + 1) == "BIGINT"
+    sparse = context.datasets["src"]
+    for span, kind in ((2**31, "INTEGER"), (2**31 + 1, "BIGINT")):
+        # A sparse view states the exclusive bound of its identities: no scan is needed.
+        sparse.row_span = span
+        assert identity_type(context.db, sparse) == kind
+    sparse.row_span = None
+    assert identity_type(context.db, sparse) == "INTEGER"
+    context.db.execute("BEGIN")
+    # Rows added in an open transaction have identities far beyond 32 bits.
+    local = materialize(context, "local", SOURCE, source=True)
+    assert identity_type(context.db, local) == "BIGINT"
+    context.db.execute("ROLLBACK")
+
+
+@pytest.mark.parametrize(
+    ("query", "column"),
+    [
+        ("SELECT id, value * 2 AS doubled FROM src WHERE value > 10", 1),
+        ("SELECT a.id, b.value FROM src a JOIN src b ON a.grp = b.grp WHERE b.id > a.id", 1),
+        ("SELECT * FROM src QUALIFY row_number() OVER (PARTITION BY grp ORDER BY value DESC, id) = 1", 2),
+        ("SELECT * FROM src UNPIVOT (v FOR field IN (id, value))", 3),
+        ("PIVOT src ON category IN ('X', 'Z') USING first(value ORDER BY value DESC) AS top GROUP BY grp", 1),
+        ("SELECT * FROM src UNION ALL SELECT * FROM src ORDER BY value DESC", 2),
+        # Tied ordering: the selected neighbor's identity is stored next to the witness.
+        ("SELECT id, lag(value) OVER (PARTITION BY grp ORDER BY value) AS previous FROM src", 1),
+    ],
+)
+def test_integer_and_bigint_witnesses_trace_the_same_cells(context, monkeypatch, query, column):
+    traced = {}
+    for kind, bound in (("INTEGER", materialization.INTEGER_IDENTITIES), ("BIGINT", 0)):
+        monkeypatch.setattr(materialization, "INTEGER_IDENTITIES", bound)
+        name = "out_" + kind.lower()
+        out = materialize(context, name, query)
+        types = {r[0]: r[1] for r in context.db.execute(f"DESCRIBE {name}_storage").fetchall()}
+        assert out.witnesses
+        hidden = [w["column"] for w in out.witnesses.values()]
+        hidden += [c for w in out.witnesses.values() for c in w.get("navigation", {}).values()]
+        assert {types[c] for c in hidden} == {kind}
+        public = ", ".join(f'"{out.stored(c["name"])}"' for c in out.columns)
+        values = context.db.execute(f"SELECT {public} FROM {name}_storage ORDER BY rowid").fetchall()
+        traced[kind] = []
+        for row, record in enumerate(values):
+            tracer = TraceQuery(context, context.db, out, row)
+            origin = cells(tracer, tracer.trace(tracer.normalize(out), column).contributions)
+            traced[kind].append((str(record), [(node.split("_")[0], *rest) for node, *rest in origin]))
+    assert any(origin for _, origin in traced["INTEGER"])
+    assert sorted(traced["INTEGER"]) == sorted(traced["BIGINT"])
+
+
+def test_offset_identities_of_a_composed_append_exceed_32_bits_without_overflow(context):
+    lhs = materialize(context, "lhs", "SELECT 1 AS k", source=True)
+    rhs = materialize(context, "rhs", "SELECT * FROM range(4) t(k)", source=True)
+    # A sparse left view reserves identities up to the INTEGER limit.
+    lhs.row_span = materialization.INTEGER_IDENTITIES - 2
+    query = sqlglot.parse_one("SELECT * FROM lhs UNION ALL SELECT * FROM rhs", read="duckdb")
+    plan = plan_materialization(context.db, {"table": "out", "sql": query.sql("duckdb"), "bindings": {}}, {})
+    identity, span = view_identity(context.db, query, plan, {"lhs": lhs, "rhs": rhs})
+    types = {r[0]: r[1] for r in context.db.execute(f"DESCRIBE {plan['query']}").fetchall()}
+    assert {types[w["column"]] for w in plan["witnesses"].values()} == {"INTEGER"}
+    identities = context.db.execute(f"SELECT {identity} FROM ({plan['query']}) ORDER BY 1").fetchall()
+    assert [i for (i,) in identities] == [0, *(lhs.row_span + k for k in range(4))]
+    assert span == lhs.row_span + 4

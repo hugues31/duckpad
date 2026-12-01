@@ -1,4 +1,4 @@
-"""Trace set membership by aligned tuple, append boundary or captured input occurrence."""
+"""Trace set membership by aligned tuple, append boundary, captured input occurrence or occurrence rank."""
 
 from sqlglot import exp
 
@@ -18,10 +18,10 @@ def aligned_names(data, output, by_name):
     return [lookup.get(identifier_key(c["name"])) for c in output.columns]
 
 
-def aligned_value(data, source, output_type, types):
+def aligned_value(data, source, output_type, types, alias="d"):
     if source is None:
         return exp.Null()
-    value = b.column(data.stored(source), "d")
+    value = b.column(data.stored(source), alias)
     return value if types[source] == output_type else exp.cast(value, output_type, dialect="duckdb")
 
 
@@ -45,12 +45,94 @@ def matching_inputs(data, output, names, row):
     )
 
 
-def require_unique_input(cursor, rows, tree):
-    records = cursor.execute(sql(rows.limit(2))).fetchall()
-    if not records:
-        raise Coverage(f"No stored input occurrence matches the selected {tree.key.upper()} ALL tuple.")
-    if len(records) > 1:
-        raise Coverage(f"{tree.key.upper()} ALL has no captured pairing of duplicate input occurrences.")
+class Pairing:
+    """Pair equal occurrences of INTERSECT ALL and EXCEPT ALL over their stored rows.
+
+    The run stores the native result. Equal occurrences are interchangeable, so one
+    fixed rule pairs them, in rowid order within each equal tuple:
+
+    - INTERSECT ALL: the k-th output occurrence is the k-th left and the k-th right occurrence.
+    - EXCEPT ALL: right occurrences cancel the first left occurrences; the output keeps the
+      last ones, in order.
+
+    DuckDB returns left rows. Under a collation, an output row keeps the spelling of its
+    left occurrence, so the left input is paired by exact value and binary text. The right
+    input is paired by DuckDB's equality, which the collations of the output columns apply.
+    Each query scans the relations for the tuples of the selected rows only.
+    """
+
+    def __init__(self, tree, output, inputs):
+        self.output, self.inputs = output, inputs
+        self.difference = isinstance(tree, exp.Except)
+        self.names = {
+            side: aligned_names(data, output, tree.args.get("by_name")) for side, data in inputs.items()
+        }
+
+    def values(self, side, alias):
+        """The tuple of an input aligned to the output types, or of the output when side is None."""
+        if side is None:
+            return [b.column(self.output.stored(c["name"]), alias) for c in self.output.columns]
+        data = self.inputs[side]
+        types = {c["name"]: c["type"] for c in data.columns}
+        return [
+            aligned_value(data, source, column["type"], types, alias)
+            for source, column in zip(self.names[side], self.output.columns, strict=True)
+        ]
+
+    def equal(self, side, left, right):
+        """SQL comparing two aligned tuples as the given input is paired."""
+        conditions = []
+        for a, c, column in zip(left, right, self.output.columns, strict=True):
+            if side == "left" and column["type"] == "VARCHAR":
+                # The C collation compares bytes, whatever the column or default collation.
+                a, c = (exp.Collate(this=e, expression=exp.Var(this="c")) for e in (a, c))
+            conditions.append(b.same(a, c))
+        return sql(b.every(conditions))
+
+    def pairs(self, side, selected, of_output):
+        """SQL pairing `input` rows of one side with `output` rows, for the tuples of the selected rows.
+
+        `selected` yields row identities of the output, or of that input when `of_output` is false.
+        """
+        data, out = self.inputs[side], qi(self.output.relation)
+        relation = out if of_output else qi(data.relation)
+        chosen = self.values(None if of_output else side, "s")
+        # Each tuple is represented by its first output occurrence; an input tuple absent
+        # from the output has no pair.
+        representatives = (
+            f"SELECT min(p.rowid) AS rep FROM {relation} s JOIN {out} p "
+            f"ON {self.equal(side, chosen, self.values(None, 'p'))} "
+            f"WHERE s.rowid IN ({selected}) GROUP BY s.rowid"
+        )
+        ranked = (
+            "SELECT {0}.rowid AS rid, r.rowid AS rep, "
+            "row_number() OVER (PARTITION BY r.rowid ORDER BY {0}.rowid) AS n, "
+            "count(*) OVER (PARTITION BY r.rowid) AS total "
+            "FROM {1} {0} JOIN {2} r ON {3} WHERE r.rowid IN (SELECT rep FROM representatives)"
+        )
+        occurrences = ranked.format(
+            "d", qi(data.relation), out, self.equal(side, self.values(side, "d"), self.values(None, "r"))
+        )
+        results = ranked.format(
+            "o", out, out, self.equal(side, self.values(None, "o"), self.values(None, "r"))
+        )
+        # EXCEPT ALL keeps the last left occurrences of each tuple.
+        shift = " + (i.total - o.total)" if self.difference else ""
+        return (
+            f"WITH representatives AS ({representatives}), occurrences AS ({occurrences}), "
+            f"results AS ({results}) SELECT i.rid AS input, o.rid AS output FROM occurrences i "
+            f"JOIN results o ON i.rep = o.rep AND i.n = o.n{shift}"
+        )
+
+    def input_row(self, cursor, side, row):
+        """The occurrence of one input paired with an output row, or None."""
+        query = f"SELECT input FROM ({self.pairs(side, int(row), True)}) paired WHERE output = {int(row)}"
+        record = cursor.execute(query).fetchone()
+        return record and record[0]
+
+    def output_rows(self, side, rows):
+        """SQL yielding the output rows paired with the input rows that `rows` yields."""
+        return f"SELECT output AS rowid FROM ({self.pairs(side, rows, False)}) paired WHERE input IN ({rows})"
 
 
 def check_text_representative(tracer, rows, data, source, output):
@@ -88,10 +170,16 @@ class SetOperationVisitor(Visitor):
             raise Coverage(
                 "Set operations with ALL need a captured append boundary or input row identities. This generation has neither."
             )
+        pairing = None
+        if bag and not append and not tracer.dataset.witnesses:
+            # Generations captured before trace-time pairing carry their pairs as witnesses.
+            pairing = Pairing(tree, tracer.dataset, inputs)
         queries, contexts = [], []
         for side, query in set_branches(tree):
             data = inputs[side] if inputs else tracer.virtual(query, tracer.dataset, side)
             witness = tracer.dataset.witnesses.get(side)
+            compared = isinstance(tree, exp.Except) and side == "right"
+            row = None
             if witness:
                 row = tracer.lookup(tracer.dataset.relation, witness["column"], tracer.row)
                 if row is None:
@@ -100,22 +188,23 @@ class SetOperationVisitor(Visitor):
                 if (tracer.row < boundary) != (side == "left"):
                     continue
                 row = tracer.row if side == "left" else tracer.row - boundary
+            elif pairing and not compared:
+                row = pairing.input_row(tracer.cursor, side, tracer.row)
+                if row is None:
+                    raise Coverage(f"No stored input occurrence pairs with this {tree.key.upper()} ALL row.")
             tracer.sources[side] = data
             names = aligned_names(data, tracer.dataset, tree.args.get("by_name"))
             rows = exp.select(b.rowid("d")).from_(b.table(data.relation, "d"))
-            compared = isinstance(tree, exp.Except) and side == "right"
-            if witness or append:
+            if row is not None:
                 rows.where(b.rowid("d").eq(b.value(row)), copy=False)
             elif not compared:
                 rows = matching_inputs(data, tracer.dataset, names, tracer.row)
-                if bag:
-                    require_unique_input(tracer.cursor, rows, tree)
                 check_text_representative(tracer, rows, data, names[index], tracer.dataset.columns[index])
             # An intersected row carries the left spelling. The paired right
             # cell can establish membership under a collation without supplying that spelling.
             matching_spelling = True
             if (
-                witness
+                row is not None
                 and side == "right"
                 and not append
                 and tracer.dataset.columns[index]["type"] == "VARCHAR"

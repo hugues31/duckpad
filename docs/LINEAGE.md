@@ -168,21 +168,26 @@ in `frontend/e2e/lineage.spec.ts` selects between equal values in a composed
 intersection and checks the displayed input and membership condition.
 
 Distinct operations compare whole aligned tuples. EXCEPT uses the right
-input as exclusion context. For INTERSECT ALL and EXCEPT ALL, DuckDB aligns
-types and collations before numbering occurrences within each equal tuple.
-When a shared integer key is strictly increasing on both sides within the
-overlapping range and cannot match on null, each tuple has at most one
-partner. Duckpad can then skip occurrence numbering. In both paths it keeps
-both input row IDs for an intersection and the surviving left ID for
-a difference. When the paired right text has a different spelling from the
-output, it appears as selection context. A sorted or multi-branch append
-carries the selected input identity through the sort.
+input as exclusion context. INTERSECT ALL and EXCEPT ALL store their native
+result. Equal occurrences are interchangeable, so tracing pairs them by
+a fixed rule, in row ID order within each equal tuple. The k-th output
+occurrence is the k-th left occurrence and, for INTERSECT ALL, the k-th right
+occurrence. For EXCEPT ALL, right occurrences cancel the first left
+occurrences and the output keeps the last ones. With LIMIT, the occurrences
+left in the output keep this pairing: the first ones for INTERSECT ALL, the
+last ones for EXCEPT ALL. Origin and Impact read only the rows equal to the
+traced tuple. DuckDB aligns types and collations before comparing tuples. An
+output row keeps the spelling of its left occurrence, so the left input is
+paired by exact value. When the paired right text has a different spelling
+from the output, it appears as selection context. A sorted or multi-branch
+append carries the selected input identity through the sort.
 
 Each captured operand belongs to its result generation. Deterministic
 projections and filters can read retained inputs through private views that
 preserve their physical row IDs. An intermediate append assigns disjoint row
 ID ranges to its branches. Other captured stages materialize their rows.
 [Set-operation lineage benchmark](BENCHMARKS.md#set-operation-lineage)
+and [capture cost](BENCHMARKS.md#lineage-capture-cost)
 
 #### PIVOT and UNPIVOT
 
@@ -308,11 +313,17 @@ and [group lineage benchmark](BENCHMARKS.md#group-lineage).
 Native-equivalence tests compare values, types and multiplicities with
 uninstrumented DuckDB. The matrix describes verified coverage, not all SQL.
 
+A captured row ID takes four bytes per output row when every row ID of its
+input fits a signed 32-bit integer, and eight bytes otherwise. This applies to
+filters, joins and other row-preserving SELECTs, window navigation, Deduplicate, Unpivot, ordered
+FIRST in Pivot, appends and composed stages. A sparse intermediate view states
+its row ID bound; other inputs are checked by reading their largest row ID.
+
 ## Explicit limitations
 
 These constructs remain executable when they satisfy the template contract, but exact lineage is not claimed:
 
-- Older ALL results can lack an append boundary or occurrence witnesses. If several equal inputs could have supplied a surviving occurrence, Origin and Impact report `complete: false`. Distinct operations that collapse different spellings under a collation can also lack evidence for the selected spelling. A new execution captures pairings for supported ALL shapes.
+- Older UNION ALL results can lack an append boundary or occurrence witnesses: Origin and Impact then report `complete: false`, and a new execution captures them. Distinct operations that collapse different spellings under a collation can lack evidence for the selected spelling.
 - Recursive CTEs. A window over grouping sets needs a separate grouped step.
   Older grouping-set generations may lack the mask that identifies subtotal
   keys. Rerunning the node captures it.

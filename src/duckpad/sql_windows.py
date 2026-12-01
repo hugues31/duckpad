@@ -128,8 +128,11 @@ def ordered_navigation(cursor, window, sources, proofs):
     return proofs[names]
 
 
-def capture_navigation(cursor, select, sources, witnesses):
-    """Select a single struct so even a tied or NULL value keeps its actual input occurrence."""
+def capture_navigation(cursor, select, sources, witnesses, kinds):
+    """Select a single struct so even a tied or NULL value keeps its actual input occurrence.
+
+    `kinds` gives the type of the identities stored for each alias, as its witness stores them.
+    """
     extra = []
     proofs = {}
     replacements = {}
@@ -153,7 +156,8 @@ def capture_navigation(cursor, select, sources, witnesses):
         argument = nav.this
         fields = {"cell": argument}
         for i, alias in enumerate(aliases):
-            fields[f"r{i}"] = exp.column("rowid", table=alias)
+            rowid = exp.column("rowid", table=alias)
+            fields[f"r{i}"] = rowid if kinds[alias] == "BIGINT" else exp.cast(rowid, kinds[alias])
         value = exp.Struct(
             expressions=[exp.PropertyEQ(this=exp.to_identifier(k), expression=v) for k, v in fields.items()]
         )

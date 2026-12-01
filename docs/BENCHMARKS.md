@@ -182,17 +182,20 @@ are the slowest observed across the three operators and measured runs.
 | 1,000,000 | 2.134 | 2.338 | 33.62 / 41.16 | 7,000,000 | 0.039 | 0.140 |
 | 10,000,000 | 4.622 | 4.615 | 330.40 / 407.44 | 70,000,000 | 0.076 | 0.177 |
 
-In this workload each INTERSECT ALL row carries two 8-byte row IDs, and
-each EXCEPT ALL row carries one. The intermediate append and deterministic
+These measurements predate trace-time pairing; see
+[Lineage capture cost](#lineage-capture-cost) for the current storage. In this
+workload each INTERSECT ALL row then carried two 8-byte row IDs, and
+each EXCEPT ALL row carried one. The intermediate append and deterministic
 projections use views over the captured inputs. The retained column payload
 at 10M is 70 MB. DuckDB's total retained allocation grew by 77.03 MiB,
 including allocation overhead. The 100k and 1M runs took 0.11 s and 0.20 s
 longer with capture. The 10M run medians differed by 0.007 s.
 
-The `id` column is a unique integer key, so this workload skips occurrence
+The `id` column is a unique integer key, so this workload skipped occurrence
 numbering. With repeated tuples and no unique key, the numbered pairing took
 0.5 to 0.65 s at 10M rows, against 0.4 to 0.5 s for the native INTERSECT ALL
-and EXCEPT ALL.
+and EXCEPT ALL. Both operators now store their native result, and tracing
+pairs their occurrences.
 
 ## Reshape lineage
 
@@ -223,6 +226,71 @@ largest physical input row ID fits a signed 32-bit integer, and eight bytes
 otherwise. DuckDB's measured retained allocation includes validity masks and
 allocation overhead.
 
+## Lineage capture cost
+
+`python scripts/benchmark_lineage_capture.py <on|off> --rows 10000000` runs
+a twelve-node pipeline with eight DuckDB threads. A 10M-row source and
+a 1,000-row dimension feed a filtered join, GROUP BY, Deduplicate and two
+filters. The two filtered results feed UNION ALL, INTERSECT ALL and EXCEPT ALL.
+The source also feeds PIVOT with SUM and ordered FIRST, and UNPIVOT. `off` runs
+every node without lineage capture. Each process warms the pipeline once, then
+times three runs. For each node it records the duration and the CPU time of
+the process and its SQL worker. It then opens one cell halfway through each
+output and follows one row of each set-operation input with Impact. Last, it
+drops each node's relations to measure the memory they retain.
+
+Five alternating rounds compared three processes each with DuckDB 2.0.1:
+capture before this change, on the PIVOT and UNPIVOT lineage revision,
+capture after it, and no capture.
+The same script selected each revision's `src` with `PYTHONPATH`. Run and CPU
+times are medians of 15 timed runs per variant. Memory and latency are
+medians of five processes. Other workloads shared the machine, with a load
+average of 6 to 13 on eight cores. Durations varied by up to five times
+between runs, so compare CPU times rather than durations.
+
+| Pipeline | Capture before | Capture after | No capture |
+| --- | ---: | ---: | ---: |
+| CPU time (s) | 23.39 (+18.6 %) | 21.10 (+7.0 %) | 19.72 |
+| Retained memory (MiB) | 1,951.6 (+32.4 %) | 1,700.8 (+15.4 %) | 1,474.4 |
+| Duration (s) | 11.54 | 10.79 | 8.23 |
+| Slowest Origin in any process (s) | 0.78 | 0.49 | — |
+
+The paired CPU overhead of capture went from 3.92 s to 1.60 s per run (median of the
+pairs within each round; interquartile range 1.08 to 2.11 s after the change).
+This confirms the estimate of about +7 % in time. Memory improved beyond the
+estimated +18 %.
+
+| Node | Duration before / after / off (s) | CPU before / after / off (s) | Retained before / after / off (MiB) | Origin before / after (s) |
+| --- | ---: | ---: | ---: | ---: |
+| facts | 1.32 / 1.23 / 1.27 | 1.17 / 1.14 / 1.18 | 316.0 / 316.0 / 316.0 | — / — |
+| dim | 0.16 / 0.21 / 0.15 | 0.05 / 0.05 / 0.06 | 0.3 / 0.3 / 0.3 | — / — |
+| joined | 0.37 / 0.38 / 0.27 | 1.04 / 1.09 / 0.84 | 443.7 / 373.5 / 302.7 | 0.070 / 0.059 |
+| grouped | 0.38 / 0.32 / 0.22 | 0.61 / 0.59 / 0.58 | 0.3 / 0.3 / 0.3 | 0.411 / 0.407 |
+| dedup | 0.36 / 0.39 / 0.30 | 0.94 / 0.98 / 0.90 | 29.1 / 26.3 / 24.1 | 0.033 / 0.051 |
+| a | 0.27 / 0.29 / 0.24 | 0.62 / 0.65 / 0.49 | 122.3 / 88.8 / 61.2 | 0.032 / 0.036 |
+| b | 0.38 / 0.36 / 0.22 | 0.67 / 0.71 / 0.51 | 146.7 / 110.4 / 73.4 | 0.032 / 0.033 |
+| stacked | 0.20 / 0.22 / 0.17 | 0.31 / 0.31 / 0.29 | 150.2 / 150.2 / 150.2 | 0.012 / 0.012 |
+| common | 1.42 / 1.19 / 1.30 | 6.90 / 5.62 / 5.68 | 144.9 / 50.8 / 50.6 | 0.024 / 0.079 |
+| remaining | 1.30 / 1.26 / 1.17 | 6.48 / 5.33 / 5.43 | 28.1 / 13.8 / 14.1 | 0.033 / 0.054 |
+| wide | 0.61 / 0.66 / 0.43 | 2.17 / 2.10 / 1.53 | 39.9 / 40.1 / 32.3 | 0.040 / 0.038 |
+| long | 0.66 / 0.60 / 0.50 | 2.26 / 2.20 / 1.98 | 530.5 / 530.5 / 448.7 | 0.024 / 0.024 |
+
+INTERSECT ALL (`common`) and EXCEPT ALL (`remaining`) now store their native
+result. Their capture overhead of 1.0 to 1.2 s of CPU and of 94 and 14 MiB is
+gone. Opening one of their cells pairs the occurrences on request, which adds
+20 to 55 ms.
+The Impact of a row of `a` through the three set operations took 0.11 s,
+against 0.04 s before.
+
+Witnesses use four bytes per row and input. They halved the overhead of the
+join (two witnesses, 141 to 71 MiB), the filters `a` and `b` (61 to 28 MiB and
+73 to 37 MiB) and Deduplicate. Their CPU cost did not change: reading
+`max(rowid)` and narrowing the type cost about as much as writing four fewer
+bytes saves. UNPIVOT and FIRST already used four-byte witnesses before this
+change. UNION ALL keeps its append boundary and stores no witness. GROUP BY
+stores its group keys. The slowest Origin, on the GROUP BY result, stayed
+under 0.5 s.
+
 ## Window lineage
 
 `uv run python scripts/benchmark_window_lineage.py --rows 10000000` ranks
@@ -246,8 +314,10 @@ baseline returned incomplete coverage for all three selected columns.
 | 10,000,000 | Unique | 2.455 | 2.849 | 158.32 / 164.34 | 5,000,000 | 0.116 |
 | 10,000,000 | Tied | 2.926 | 3.265 | 157.57 / 170.61 | 10,000,000 | 0.306 |
 
-Each retained output carries an eight-byte input row ID. With peers, LAG also
-carries the selected neighbor's eight-byte ID, including across skipped nulls.
+Each retained output carried an eight-byte input row ID. With peers, LAG also
+carried the selected neighbor's eight-byte ID, including across skipped nulls.
+Both IDs now take four bytes when the input's row IDs fit 32 bits, as described
+in [Lineage capture cost](#lineage-capture-cost).
 A streaming scan can prove uniqueness for strictly increasing integer
 partition/order tuples in a single input. In that case the saved result needs
 only the current row ID, and a trace reads the selected partition to recover

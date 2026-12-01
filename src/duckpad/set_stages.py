@@ -20,7 +20,7 @@ class Unsupported(Exception):
     """This stage cannot be split without changing DuckDB's binding or row semantics."""
 
 
-def view_identity(query, plan, inputs):
+def view_identity(cursor, query, plan, inputs):
     """The rowid expression and exclusive upper bound of an immutable stage view."""
     if (
         isinstance(query, exp.Union)
@@ -32,10 +32,11 @@ def view_identity(query, plan, inputs):
             return None
         offset = 0
         cases = []
-        augmented, witnesses = set_occurrences(query, branches, plan["columns"])
+        augmented, witnesses = set_occurrences(cursor, query, branches, plan["columns"])
         for side, data in branches.items():
             witness = qi(witnesses[side]["column"])
-            cases.append(f"WHEN {witness} IS NOT NULL THEN {witness} + {offset}")
+            # Witnesses can be INTEGER while the offset identities exceed 32 bits.
+            cases.append(f"WHEN {witness} IS NOT NULL THEN CAST({witness} AS BIGINT) + {offset}")
             offset += data.count if data.row_span is None else data.row_span
         if offset >= 2**63:
             return None
@@ -116,7 +117,7 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         name = uid("set_stage_")
         plan, text, params, inputs = plan_for(query, name)
         span = None
-        if not params and (identity := view_identity(query, plan, inputs)):
+        if not params and (identity := view_identity(cursor, query, plan, inputs)):
             row_id, span = identity
             storage, mapping, private, public_view = projection_view(plan, name, row_id)
             public = plan["columns"]
