@@ -143,7 +143,7 @@ def test_native_seed_and_transaction_clock():
 
     from duckpad.materialize import plan_materialization
 
-    query = "SELECT random() - random() AS v, now() + INTERVAL 1 SECOND AS later"
+    query = "SELECT random() AS r, random() - random() AS v, now() + INTERVAL 1 SECOND AS later"
     with duckdb.connect() as db:
         db.execute("SET threads=1")
         db.execute("BEGIN")
@@ -152,19 +152,29 @@ def test_native_seed_and_transaction_clock():
         db.execute("SELECT setseed(0.25)")
         plan = plan_materialization(db, {"table": "sample", "bindings": {}, "sql": query}, {})
         db.execute(plan["sql"])
-        assert db.execute("SELECT v, later FROM sample_storage").fetchone() == native
-        first, second = plan["volatile_values"][0]
-        (clock,) = plan["volatile_values"][1]
+        assert db.execute("SELECT r, v, later FROM sample_storage").fetchone() == native
+        first, second = plan["volatile_values"][1]
+        (clock,) = plan["volatile_values"][2]
         assert (
             db.execute(
-                f"SELECT {qi(first)}-{qi(second)}, {qi(clock)} + INTERVAL 1 SECOND FROM sample_storage"
+                f"SELECT r, {qi(first)}-{qi(second)}, {qi(clock)} + INTERVAL 1 SECOND FROM sample_storage"
             ).fetchone()
             == native
         )
 
 
-def test_compound_clock_equation_keeps_native_type(services):
-    wt, engine, ctx, data = run_set(services, {}, "SELECT now() + INTERVAL 1 SECOND AS later")
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "now() + INTERVAL 1 SECOND",
+        "date_trunc('month', now())",
+        "extract(year from CURRENT_DATE)",
+        "strftime(now(), '%Y-%m-%d')",
+        "epoch(current_timestamp)",
+    ],
+)
+def test_compound_clock_equation_keeps_native_type(services, expression):
+    wt, engine, ctx, data = run_set(services, {}, f"SELECT {expression} AS later")
     result = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "later")
     assert result["complete"], result
     assert (
@@ -180,3 +190,15 @@ def test_unaliased_clock_and_uuid_use_the_native_column_names(services):
         assert (col["name"], col["type"]) == expected[:2]
         result = engine.column_lineage.describe(wt, "dev", "result", "result", col["name"])
         assert result["complete"] and result["steps"][0]["kind"] == "computed"
+
+
+@pytest.mark.parametrize("factor", ["NULL::INT", "NULLIF(1,1)", "TRY_CAST('bad' AS INT)"])
+def test_folded_null_does_not_consume_a_draw(factor):
+    import duckdb
+
+    from duckpad.materialize import plan_materialization
+
+    query = f"SELECT {factor} * random() AS v, random() AS r"
+    with duckdb.connect() as db:
+        plan = plan_materialization(db, {"table": "sample", "bindings": {}, "sql": query}, {})
+        assert plan["query"] == query and not plan.get("volatile_values")

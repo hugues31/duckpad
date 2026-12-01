@@ -8,7 +8,32 @@ from .sqlast import is_volatile, volatile_call
 from .util import uid
 
 # Hoisting a call through CASE or COALESCE could evaluate a skipped branch.
-EAGER = (exp.Paren, exp.Cast, exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod, exp.Neg, exp.DPipe)
+EAGER_TERMS = (
+    exp.Paren,
+    exp.Cast,
+    exp.Add,
+    exp.Sub,
+    exp.Mul,
+    exp.Div,
+    exp.Mod,
+    exp.Neg,
+    exp.DPipe,
+    exp.TimestampTrunc,
+    exp.DateTrunc,
+    exp.Extract,
+    exp.Year,
+    exp.Month,
+    exp.Day,
+    exp.TimeToStr,
+    exp.TimeToUnix,
+    exp.Column,
+    exp.Identifier,
+    exp.Literal,
+    exp.DataType,
+    exp.DataTypeParam,
+    exp.Interval,
+    exp.Var,
+)
 
 
 def scalar_projection(tree):
@@ -35,12 +60,12 @@ def scalar_projection(tree):
         return False
     for field in tree.expressions:
         target = unalias(field)
-        for call in filter(volatile_call, target.walk()):
-            node = call
-            while node is not target:
-                node = node.parent
-                if not isinstance(node, EAGER):
-                    return False
+        # A constant NULL (including a folded NULLIF or TRY_CAST) can
+        # eliminate a draw entirely. Only lift operands of eager scalars.
+        if is_volatile(target) and any(
+            type(node) not in EAGER_TERMS and not volatile_call(node) for node in target.walk()
+        ):
+            return False
     return True
 
 
@@ -48,20 +73,22 @@ def capture_values(augmented, columns):
     """Reuse the public cell for a bare call. A nested call feeds the public
     expression and a private column from the same DuckDB projection slot.
     """
-    captures = [[] for _ in columns]
+    fields = [unalias(field) for field in augmented.expressions[: len(columns)]]
+    if not any(is_volatile(target) and not volatile_call(target) for target in fields):
+        return augmented, [[None] if volatile_call(target) else [] for target in fields]
+
+    captures = []
     draws = []
-    for field, names in zip(augmented.expressions, captures, strict=False):
-        target = unalias(field)
-        if volatile_call(target):
-            names.append(None)
-            continue
+    for target in fields:
+        names = []
+        captures.append(names)
         for call in list(filter(volatile_call, target.dfs())):
+            # Preserve the order of native draws across fields as well
+            # as within each expression, including a preceding bare call.
             name = uid("__dp_draw_")
+            names.append(None if call is target else name)
             draws.append(call.copy().as_(name, quoted=True))
             call.replace(exp.column(name, quoted=True))
-            names.append(name)
-    if not draws:
-        return augmented, captures
 
     # WHERE and JOIN determine the input rows. ORDER/LIMIT see the final
     # computed values, including an ORDER BY alias for a volatile result.
@@ -77,6 +104,7 @@ def capture_values(augmented, columns):
                 inner.append("expressions", column.copy().as_(inputs[key], quoted=True))
             column.replace(exp.column(inputs[key], quoted=True))
     augmented.from_(inner.subquery(), copy=False)
-    for draw in draws:
-        augmented.append("expressions", exp.column(draw.alias, quoted=True))
+    for names in captures:
+        for name in filter(None, names):
+            augmented.append("expressions", exp.column(name, quoted=True))
     return augmented, captures

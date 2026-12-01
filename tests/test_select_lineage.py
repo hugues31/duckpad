@@ -177,3 +177,17 @@ def test_published_inventory_totals_match_the_construct_matrices():
     cases, *dimensions = totals
     for successes in dimensions:
         assert f"{successes}/{cases} ({100 * successes / cases:g}%)" in summary[-1]
+
+
+def test_sampled_aggregate_needs_the_sample_members(services):
+    query = "SELECT sum(id) AS v FROM items USING SAMPLE reservoir(2 ROWS) REPEATABLE (7)"
+    wt, engine, ctx, data = run_set(services, INPUTS, query)
+    native = query.replace("FROM items", f"FROM {qi(data['items'].table)}")
+    assert (
+        ctx.db.execute(native).fetchall()
+        == ctx.db.execute(f"SELECT * FROM {qi(data['result'].table)}").fetchall()
+    )
+    result = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "v")
+    assert not result["complete"] and "sample" in result["warnings"][0]
+    impact = trace(engine, wt, "dev", data["items"].id, 0)
+    assert not impact["complete"] and "sample" in impact["steps"][0]["warning"]

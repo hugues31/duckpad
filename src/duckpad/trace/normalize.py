@@ -46,6 +46,8 @@ def resolve(tracer, tree, owner):
 
 def parse(dataset):
     tree = parse_query(dataset.set_query or dataset.query)
+    if tree.find(exp.TableSample) and (not dataset.witnesses or tree.find(exp.Window, exp.AggFunc)):
+        raise Coverage("This sample needs the input occurrences selected during execution.")
     if is_volatile(tree) and not (dataset.volatile_values or generated_draws(tree)):
         raise Coverage(
             "Volatile expressions need their original values and input rows. This execution did not capture them."

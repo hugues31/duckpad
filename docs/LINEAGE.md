@@ -188,7 +188,8 @@ also compare column names and types.
 A sample follows the stored input identity even when a fresh draw would pick
 other rows. With a single input, a missing witness match can establish that
 a sample or an output page omitted the row. When several clauses could have
-discarded it, Impact needs separate evidence to attribute the rejection.
+discarded it, Impact needs separate evidence to attribute the rejection. A
+group or window over a sample needs all sampled input occurrences.
 DISTINCT ON lacks a winning row ID. A correlated LATERAL subquery needs a
 mapping between each outer occurrence and its inner result. Static analysis
 also needs the column bindings across that lateral scope.
@@ -479,7 +480,8 @@ Duplicate values and public columns named `rowid` keep their occurrence IDs.
 | Generation missing its captured operands or input occurrences | Incomplete | Incomplete | Yes |
 
 `tests/test_volatile_lineage.py` compares a seeded pair of draws and a
-transaction clock with native DuckDB in the same transaction. For UUIDs it
+transaction clock with native DuckDB in the same transaction, including the native draw order across
+projections. For UUIDs it
 checks native types and versions, then compares each explanation with that
 execution's stored UUID. It also checks native arithmetic on the individual
 draws, input and selection cells, Impact and the saved column definitions.
@@ -557,7 +559,9 @@ These constructs remain executable when they satisfy the template contract, but 
   Nested queries, aggregates, windows and expanding projections over an input
   can require a draw per intermediate occurrence. Capture covers standalone
   calls, simple scalar arithmetic, casts and concatenation over materialized
-  inputs. Whole-row references, positional columns and ORDER BY ALL need the
+  inputs, plus temporal extraction, truncation and formatting. A constant NULL
+  can eliminate a draw during optimization and needs the native query.
+  Whole-row references, positional columns and ORDER BY ALL need the
   public-only layout when adding private fields.
   Project a draw in its own node to reuse the materialized value in later SQL.
 - Side-by-side or recursive list expansions and lists assembled from several
