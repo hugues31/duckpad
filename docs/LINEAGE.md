@@ -272,18 +272,26 @@ families listed here.
 | **Fully covered fixture families** | **8/10 (80%)** | **10/10 (100%)** | **10/10 (100%)** |
 
 Each result group retains its grouping keys and, for grouping sets, the
-`GROUPING_ID` bit mask. A projected key or mask can supply its own witness.
+`GROUPING_ID` bit mask. An exact public projection supplies its own witness
+for both ordinary groups and grouping sets. A private mask uses one byte for
+up to eight keys, two for up to 16, four for up to 32 and eight for up to 63.
 For a detail row, `region IS NULL` selects input rows with a null region. For
 a subtotal, `GROUPING(region) = 1` removes the region restriction and the
-generated null has no source cell. Impact follows each input occurrence to
+generated null has no source cell. In `ROLLUP(year(d), d)`, the active year
+still traces its source dates when the finer date key is rolled up. Impact follows each input occurrence to
 all its surviving detail and subtotal rows, including repeated grouping sets.
 
 The unit of value lineage is the entire output cell. LIST includes null members.
 Statistical aggregates show the eligible population and binary statistics skip
 incomplete pairs. Selection aggregates trace the winning value and keep ranking
 inputs as context. COUNT of a distinct tuple opens the original cells for every
-matching occurrence, including tuples containing null fields. The browser test
-in `frontend/e2e/lineage.spec.ts` checks both kinds of null and the tuple drilldown.
+matching occurrence, including tuples containing null fields. Drilldown compares
+typed values in DuckDB and preserves duplicate NaNs and high-precision decimals.
+The existing `COUNT(DISTINCT a,b)` and `LIST(DISTINCT a,b)` shorthand maps
+an incomplete pair to a single null. COUNT skips it and LIST retains it.
+Use `COUNT(DISTINCT (a,b))` to count tuples containing null fields.
+The browser test in `frontend/e2e/lineage.spec.ts` checks both kinds of null,
+the nested year subtotal and tuple and NaN drilldown.
 [DuckDB grouping sets](https://duckdb.org/docs/2.0/sql/query_syntax/grouping_sets),
 [aggregate functions](https://duckdb.org/docs/2.0/sql/functions/aggregates)
 and [group lineage benchmark](BENCHMARKS.md#group-lineage).

@@ -69,11 +69,7 @@ class TraceQuery:
         self.operands, self.operand_values = self.split(operand)
         if self.operands:
             self.kind = "expression"
-            parts = [part for _, _, part in self.operands]
-            result = Trace(
-                Cells(tuple(branch for part in parts for branch in part.contributions.branches)),
-                Cells(tuple(branch for part in parts for branch in part.context.branches)),
-            )
+            result = Trace.combine([part for _, _, part in self.operands])
         else:
             visitor = next(visitor for visitor in VISITORS if visitor.accepts(self.step))
             self.kind = visitor.kind

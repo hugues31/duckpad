@@ -1064,16 +1064,14 @@ test("grouped lineage distinguishes a subtotal and opens distinct tuple occurren
   const path = `/api/worktrees/${project.id}`;
   const snapshot = await (await page.request.get(path)).json();
   const flow = {
-    nodes: ["sales", "totals"].map((id) => ({ id, params: {} })),
-    edges: [
-      {
-        id: "sales",
-        source: "sales",
-        sourceHandle: "result",
-        target: "totals",
-        targetHandle: "sales",
-      },
-    ],
+    nodes: ["sales", "totals", "calendar"].map((id) => ({ id, params: {} })),
+    edges: ["totals", "calendar"].map((target) => ({
+      id: target,
+      source: "sales",
+      sourceHandle: "result",
+      target,
+      targetHandle: "sales",
+    })),
   };
   const saved = await page.request.put(path, {
     data: {
@@ -1082,7 +1080,9 @@ test("grouped lineage distinguishes a subtotal and opens distinct tuple occurren
         ...snapshot.files,
         "flow.json": JSON.stringify(flow),
         "nodes/sales.sql":
-          "-- @label Sales\n-- @output result\nSELECT * FROM (VALUES (NULL,2),(NULL,2),('East',3)) t(region,amount)",
+          "-- @label Sales\n-- @output result\nSELECT *, DATE '2024-01-01' + amount AS day, CASE WHEN amount=2 THEN 'NaN'::DOUBLE ELSE 1.0 END AS score FROM (VALUES (NULL,2),(NULL,2),('East',3)) t(region,amount)",
+        "nodes/calendar.sql":
+          "-- @label Calendar\n-- @input sales\n-- @output result\nSELECT year(day) AS y, day, count(DISTINCT score) AS samples FROM {{ sales }} GROUP BY ROLLUP(year(day),day) ORDER BY grouping_id(year(day),day) DESC, day",
         "nodes/totals.sql":
           "-- @label Totals\n-- @input sales\n-- @output result\nSELECT region, sum(amount) AS total, count(DISTINCT (region,amount)) AS pairs, first(amount ORDER BY amount DESC) AS highest, first(amount ORDER BY amount) AS tied FROM {{ sales }} GROUP BY ROLLUP(region) ORDER BY grouping(region) DESC, region NULLS FIRST",
       },
@@ -1132,4 +1132,15 @@ test("grouped lineage distinguishes a subtotal and opens distinct tuple occurren
   await expect(
     page.getByRole("complementary", { name: "Lineage", exact: true }),
   ).toContainText("Several input occurrences");
+  const calendar = `/worktrees/${project.id}/flow?node=calendar`;
+  await page.goto(calendar);
+  const year = (await explain(page, "y", 2)).locator(".lineage-step.root");
+  await expect(year.locator(".lineage-values-label")).toHaveText("day");
+  await expect(year.locator(".lineage-value")).toHaveCount(3);
+  await page.goto(calendar);
+  const samples = (await explain(page, "samples", 2)).locator(
+    ".lineage-step.root",
+  );
+  await samples.getByRole("button", { name: /NaN.*\(2\)/ }).click();
+  await expect(samples.locator(".lineage-value")).toHaveText(["NaN", "NaN"]);
 });

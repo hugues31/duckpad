@@ -225,9 +225,22 @@ def test_mixed_aggregates_on_distinct_groups_without_captured_keys(services):
         assert origin(engine, worktree, out, i, "r")[0] == amounts | {(j, "region") for j in members}
 
 
+def test_distinct_collapsed_groups_keep_each_ordinary_operands_eligible_cells(services):
+    worktree, engine, _, _, out, rows = run_query(
+        services,
+        "SELECT DISTINCT sum(a) FILTER (WHERE keep) - sum(b) AS v FROM {{ sales }} GROUP BY k",
+        "SELECT * FROM (VALUES (1,1,1,true),(1,3,NULL,false),(2,2,2,true)) t(k,a,b,keep)",
+    )
+    assert rows == [(0,)]
+    assert origin(engine, worktree, out, 0, "v")[0] == {(i, c) for i in [0, 2] for c in ["a", "b"]}
+
+
 @pytest.mark.parametrize("function", ["count", "list"])
 def test_existing_multi_argument_distinct_shorthand(services, function):
-    query = "SELECT " + function + "(DISTINCT a,b) AS v FROM {{ sales }}"
+    call = function + "(DISTINCT a,b)"
+    if function == "list":
+        call = f"list_sort({call})"
+    query = "SELECT " + call + " AS v FROM {{ sales }}"
     worktree, engine, _, _, out, _ = run_query(
         services,
         query,
@@ -253,4 +266,29 @@ def test_rollup_positional_integer_literal(services):
     impact = trace(engine, worktree, "dev", data.id, 0)
     assert impact["complete"] and {r["row"] for r in impact["steps"][0]["rows"]} == {
         i for i, (k, region, _) in enumerate(rows) if k is None or region is None
+    }
+
+
+@pytest.mark.parametrize(
+    ("width", "dtype"), [(8, "UTINYINT"), (9, "USMALLINT"), (17, "UINTEGER"), (33, "UBIGINT")]
+)
+def test_private_grouping_mask_preserves_the_high_bit(services, width, dtype):
+    keys = ", ".join(f"k{i}" for i in range(width))
+    dimensions = ", ".join(f"i AS k{j}" for j in range(width))
+    worktree, engine, _, data, out, rows = run_query(
+        services,
+        f"SELECT {keys},count(*) AS n FROM {{{{ sales }}}} GROUP BY GROUPING SETS (({keys}), ())",
+        f"SELECT {dimensions} FROM range(2) t(i)",
+    )
+    mask = list(out.groups.values())[-1]
+    context = engine.context(worktree, "dev")
+    assert context.db.execute(
+        f'SELECT typeof("{mask}"),max("{mask}") FROM "{out.relation}" GROUP BY 1'
+    ).fetchone() == (dtype, (1 << width) - 1)
+    grand = next(i for i, row in enumerate(rows) if row[-1] == 2)
+    assert origin(engine, worktree, out, grand, "k0")[0] == set()
+    result = trace(engine, worktree, "dev", data.id, 0)
+    assert result["complete"] and {r["row"] for r in result["steps"][0]["rows"]} == {
+        grand,
+        rows.index((0,) * width + (1,)),
     }

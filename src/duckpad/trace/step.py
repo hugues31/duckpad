@@ -53,6 +53,13 @@ class Trace(NamedTuple):
     context: Cells
     distinct: tuple[str, str] | None = None
 
+    @classmethod
+    def combine(cls, parts):
+        return cls(
+            Cells(tuple(branch for part in parts for branch in part.contributions.branches)),
+            Cells(tuple(branch for part in parts for branch in part.context.branches)),
+        )
+
 
 def distinct_values(rows, argument):
     """The Trace.distinct clauses: argument values over the rows a query selects."""

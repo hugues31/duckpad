@@ -13,9 +13,18 @@ from ..sqlast import has_grouping_sets
 from ..util import uid
 from . import builders as b
 from .coverage import Coverage
+from .operands import trace_parts
 from .step import Cells, Trace, Visitor, captured_keys, distinct_match, distinct_values
 
 EXTREMA = (exp.Min, exp.Max)
+
+
+def selects_occurrence(aggregate):
+    return isinstance(aggregate, (exp.First, exp.Last, exp.AnyValue, exp.ArgMin, exp.ArgMax)) or (
+        isinstance(aggregate, exp.AnonymousAggFunc)
+        and aggregate.name.lower()
+        in {"arbitrary", "arg_min_null", "arg_max_null", "arg_min_nulls_last", "arg_max_nulls_last"}
+    )
 
 
 def grouped(tree, expressions):
@@ -73,6 +82,17 @@ class AggregateVisitor(Visitor):
             context = self.tracer.contributions(columns + step.conditions, rows)
             return Trace(self.tracer.contributions(columns, rows), context)
         if len(aggregates) > 1:
+            # DISTINCT can collapse several groups with the same result but different
+            # operand values. Ordinary aggregates still have exact eligible source cells.
+            if (
+                group
+                and step.tree.args.get("distinct")
+                and not self.tracer.dataset.groups
+                and not any(selects_occurrence(a) or isinstance(a, (*EXTREMA, exp.Mode)) for a in aggregates)
+            ):
+                parts = trace_parts(self.tracer, step, (AggregateVisitor,))
+                if parts:
+                    return Trace.combine([part for _, _, part in parts])
             raise Coverage("The operands of this grouped calculation could not be separated.")
         aggregate = aggregates[0]
         if isinstance(aggregate, (exp.Grouping, exp.GroupingId)):
@@ -90,9 +110,7 @@ class AggregateVisitor(Visitor):
             args = [*args[0].expressions, *args[1:]]
         argument = args[0] if args else None
         name = aggregate.name.lower() if isinstance(aggregate, exp.AnonymousAggFunc) else aggregate.key
-        selector = isinstance(
-            aggregate, (exp.First, exp.Last, exp.AnyValue, exp.ArgMin, exp.ArgMax)
-        ) or name in {"arbitrary", "arg_min_null", "arg_max_null", "arg_min_nulls_last", "arg_max_nulls_last"}
+        selector = selects_occurrence(aggregate)
         top_n = (
             args[-1]
             if (selector and len(args) == 3) or (isinstance(aggregate, EXTREMA) and len(args) == 2)
