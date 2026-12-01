@@ -20,6 +20,30 @@ def plain_table(node):
     return isinstance(node, exp.Table) and isinstance(node.this, exp.Identifier) and simple_relation(node)
 
 
+def filtering_join(tree):
+    """The single SEMI/ANTI predicate of a projection that preserves left occurrences."""
+    joins = tree.args.get("joins") or []
+    if not (
+        isinstance(tree, exp.Select)
+        and only(tree, "expressions", "from_", "joins", "where", "order", "limit", "offset")
+        and tree.args.get("from_")
+        and plain_table(tree.args["from_"].this)
+        and len(joins) == 1
+        and joins[0].kind in ("SEMI", "ANTI")
+        and plain_table(joins[0].this)
+        and only(joins[0], "this", "kind", "on", "using", "method")
+        and (joins[0].args.get("on") or joins[0].args.get("using") or joins[0].method == "NATURAL")
+        and not tree.find(exp.Window, exp.Subquery, exp.Pivot)
+        # Re-evaluate only known deterministic functions against the captured inputs.
+        and all(
+            isinstance(f, (exp.And, exp.Or, exp.Cast, exp.Coalesce, exp.Abs, exp.Lower, exp.Upper))
+            for f in tree.find_all(exp.Func)
+        )
+    ):
+        return None
+    return joins[0]
+
+
 def simple_relation(node, *clauses):
     alias = node.args.get("alias")
     return only(node, "this", "alias", *clauses) and (not alias or not alias.columns)

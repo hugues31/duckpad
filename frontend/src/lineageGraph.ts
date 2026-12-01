@@ -72,6 +72,7 @@ export type Explanation = Input & {
   page_size: number;
   contributions: Input[];
   context_total: number;
+  context?: Input[];
   groups?: { key: string; value: unknown; rows: number }[];
   group?: unknown;
 };

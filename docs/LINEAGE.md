@@ -347,6 +347,35 @@ USING KEY need evidence of which paths survived elimination or replacement.
 Static analysis computes the transitive column dependencies for up to 32
 explicit recursive output columns. [Nested SQL benchmark](BENCHMARKS.md#nested-sql-lineage)
 
+### SEMI and ANTI join lineage
+
+The executable matrix in `tests/test_filtering_join_lineage.py` checks the native
+DuckDB columns, types and ordered rows. A separate inner join enumerates the
+true pairs of input occurrences for checking value cells, selection context and
+forward output IDs. Each of the first four fixtures runs for both join kinds.
+
+| Fixture | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| USING with duplicate, missing and NULL keys | Yes | Yes | Yes |
+| NATURAL join on shared keys | Yes | Yes | Yes |
+| ON with IS NOT DISTINCT FROM, including two NULL keys | Yes | Yes | Yes |
+| ON with a less-than comparison | Yes | Yes | Yes |
+| Earlier generation missing its left occurrence witness | Incomplete | Incomplete | Yes |
+| **Covered fixture cases** | **8/9 (89%)** | **8/9 (89%)** | **9/9 (100%)** |
+
+Each returned row stores one left occurrence ID. A SEMI result lists all
+matching right occurrences as selection evidence. An ANTI result lists the
+right comparison columns whose values establish absence, including NULLs.
+An empty right input contributes zero comparison cells. Both joins take their
+projected values from the left. The panel shows the selection total and pages
+through the cells, each of which opens its original row.
+
+From the right input, Impact follows a SEMI match to every surviving left
+occurrence. For ANTI it reports whether the comparison row excluded matching
+left rows or matched none. Conditions use DuckDB's native three-valued logic.
+WHERE, ORDER BY and LIMIT can further narrow the surviving left rows.
+[Filtering join benchmark](BENCHMARKS.md#filtering-join-lineage)
+
 ### Upstream value origin
 
 | Construct | Status | Behavior |
@@ -397,7 +426,10 @@ These constructs remain executable when they satisfy the template contract, but 
   row witness needed to distinguish equal occurrences. Dynamic column lineage
   needs the captured category layout; multiple dynamic reshapes in one statement
   can leave the static layout ambiguous.
-- SEMI/ANTI join selection provenance. The built-in join form offers inner/left/right/full joins.
+- SEMI/ANTI joins need an occurrence witness for the returned side. Recompute
+  an older generation to capture it. Chains of joins, grouping, DISTINCT and
+  functions outside the supported scalar comparisons can require a separate
+  filtering join step. These shapes report incomplete row and cell coverage.
 - QUALIFY predicates using non-ranking windows have no exact value-selection
   rule. Older generations can lack the retained input or navigation witness.
   Tied ROWS frames that depend on peer order and lack a captured frame order

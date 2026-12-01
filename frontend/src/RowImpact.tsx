@@ -157,14 +157,16 @@ export function RowImpact({
   const name = (node: string) =>
     displayNodeName(snapshot.node_names?.[node]?.slice(-1), node, t);
   const byId = new Map(data?.steps.map((s) => [s.id, s]));
-  const reason = (r: Reason) =>
-    r.kind === "join" && r.missing_node
+  const reason = (r: Reason) => {
+    if (r.kind === "filtering_join") return r.evaluated;
+    return r.kind === "join" && r.missing_node
       ? t("rowImpactMissingJoin")
           .replace("{input}", `${name(r.missing_node)} · ${r.missing_port}`)
           .replace("{key}", r.evaluated)
       : t(r.kind === "having" ? "rowImpactHaving" : "rowImpactFalse")
           .replace("{condition}", r.evaluated)
           .replace("{result}", r.result === null ? "NULL" : "false");
+  };
   const reaches = (ids: string[]) =>
     ids.length
       ? [

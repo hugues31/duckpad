@@ -3,13 +3,14 @@
 from sqlglot import exp
 
 from .materialize import outer_aggregates, to_physical
-from .reshape import dedup_window, reshape_input, set_inputs
+from .reshape import dedup_window, filtering_join, reshape_input, set_inputs
 from .reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout
 from .sql_groups import mask_bit, parse_query
-from .sqlast import explained, nested_reads, sql
+from .sqlast import explained, has_filtering_join, nested_reads, sql
 from .trace import Coverage
 from .trace import builders as b
 from .trace.describe import Display
+from .trace.filtering_join import FilteringJoin, verdict
 from .trace.normalize import parse, qualify_columns
 from .trace.set_operation import Pairing, aligned_names, equal_tuple
 from .trace.step import captured_keys, check_supported, group_storage
@@ -31,6 +32,7 @@ class Matcher:
         tree = parse(data)
         self.composed = data.set_query is not None and not stage
         self.stage = stage
+        self.filtering = None
         if self.composed:
             self.tree = tree
             self.context = context
@@ -68,6 +70,8 @@ class Matcher:
         tree = qualify_columns(tree, dependencies)
         self.sources = to_physical(tree, dependencies)
         self.tree = tree
+        if join := filtering_join(tree):
+            self.filtering = FilteringJoin(tree, join, data, self.sources)
         self.aliases = [alias for alias, source in self.sources.items() if source.id == parent.id]
         if not self.aliases:
             raise Coverage("This output does not capture the selected input generation.")
@@ -128,7 +132,48 @@ class Matcher:
             "result": record[0],
         }
 
+    def filtering_rejection(self, join):
+        left, right = join.left.alias_or_name, join.right.alias_or_name
+        details = []
+        if left in self.aliases:
+            selected = b.rowid(left).eq(b.value(self.row))
+            pairs = join.matches(exp.Literal.number(1), selected)
+            matched = self.cursor.execute(sql(pairs.limit(1))).fetchone()
+            if bool(matched) == (join.kind == "SEMI"):
+                before = exp.select("*").from_(join.left).where(selected)
+                where = self.tree.args.get("where")
+                if where and not self.count(before.where(where.this)):
+                    reason = self.predicate(where.this, before, "where")
+                    if right not in self.aliases:
+                        return reason
+                    details.append(f"The left row fails WHERE {reason['evaluated']}")
+                else:
+                    details.append("The left row is outside the returned page of rows")
+            else:
+                details.append(
+                    "The left row has no matching comparison row"
+                    if join.kind == "SEMI"
+                    else "A matching comparison row excludes the left row"
+                )
+        if right in self.aliases:
+            pairs = join.matches(exp.Literal.number(1), b.rowid(right).eq(b.value(self.row)))
+            matched = self.cursor.execute(sql(pairs.limit(1))).fetchone()
+            if not matched:
+                details.append("The comparison row matches no left row")
+            elif join.kind == "ANTI":
+                details.append("The comparison row excludes its matching left rows")
+            else:
+                details.append("No matching left row survives the remaining selection")
+        return {
+            "kind": "filtering_join",
+            "condition": f"{join.kind} JOIN ON {self.display(join.on)}",
+            "evaluated": ". ".join(details),
+            "result": False,
+        }
+
     def rejection(self):
+        if self.filtering:
+            return self.filtering_rejection(self.filtering)
         if reshape_input(self.tree) or (self.composed and parse_query(self.data.query).find(exp.Pivot)):
             condition = "The input row reaches a retained reshape output"
             return {"kind": "reshape", "condition": condition, "evaluated": condition, "result": False}
@@ -216,6 +261,9 @@ class Matcher:
             return query, [], {"grouped": not isinstance(self.reshape, UnpivotColumns)}
         if isinstance(self.tree, exp.SetOperation):
             return self.set_operation()
+        if self.filtering:
+            inputs = dict.fromkeys(self.aliases, f"SELECT {int(self.row)}")
+            return self.filtering.output_rows(self.data, inputs), [], {}
         witnesses = [w for w in self.data.witnesses.values() if w["dataset"] == self.parent.id]
         if witnesses:
             where = " OR ".join(f"{qi(w['column'])}=?" for w in witnesses)
@@ -259,6 +307,14 @@ class Matcher:
             source, spec = self.layout(shape)
             rows = self.stage_rows(source)
             return self.reshape_rows(data, source, spec, rows) if rows else None
+        if filtering_join(tree):
+            tree = qualify_columns(tree, self.context.datasets)
+            sources = to_physical(tree, self.context.datasets)
+            join = FilteringJoin(tree, tree.args["joins"][0], data, sources)
+            rows = {alias: self.stage_rows(source) for alias, source in sources.items()}
+            return join.output_rows(data, rows) if any(rows.values()) else None
+        if has_filtering_join(tree) and isinstance(tree, exp.Select):
+            check_supported(tree)
         inputs = set_inputs(tree, self.context.datasets)
         predicates = []
         if data.witnesses:
@@ -454,6 +510,17 @@ class Matcher:
     def join_details(self, row):
         if self.composed:
             return {}
+        if join := self.filtering:
+            return {
+                "conditions": [
+                    {
+                        "kind": "filtering_join",
+                        "condition": f"{join.kind} JOIN ON {self.display(join.on)}",
+                        "evaluated": verdict(join.kind),
+                        "result": True,
+                    }
+                ]
+            }
         conditions = []
         for join in self.tree.args.get("joins") or []:
             predicate = join.args.get("on")

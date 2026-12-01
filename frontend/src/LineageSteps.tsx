@@ -654,6 +654,59 @@ function StepDetails({
           )}
         </p>
       )}
+      {(result.kind === "semi" || result.kind === "anti") &&
+        !!result.context_total && (
+          <details className="lineage-comparison">
+            <summary>
+              {t("lineageRowsDependOn")} ({result.context_total})
+            </summary>
+            {((page.offset || 0) === 0
+              ? result.context
+              : page.contributions
+            )?.map((input) => (
+              <div key={cellId(input)}>
+                <button
+                  className="text-button"
+                  disabled={pending || busy}
+                  onClick={() => onParent(input)}
+                >
+                  {displayNodeName(
+                    worktree.snapshot.node_names?.[input.node || ""],
+                    input.node || "",
+                    t,
+                  )}
+                  {" · "}
+                  {input.column}
+                  {" · "}
+                  {t("lineageRow")} {input.row + 1} ={" "}
+                  <Value value={input.value} />
+                </button>
+              </div>
+            ))}
+            {(["previous", "next"] as const).map((direction) => {
+              const offset =
+                (page.offset || 0) +
+                (direction === "next" ? 1 : -1) * page.page_size;
+              if (offset < 0 || offset >= result.context_total) return null;
+              return (
+                <button
+                  className="text-button"
+                  key={direction}
+                  disabled={pending || busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void read({ ...entry.query, context: true, offset })
+                      .then(setPage)
+                      .catch((e) => setError(e.message))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  {t(direction)}
+                </button>
+              );
+            })}
+          </details>
+        )}
       {result.kind === "source" && (
         <p className="lineage-source-location muted small">
           {[resource, `${t("lineageRow")} ${result.row + 1}`]

@@ -1231,3 +1231,105 @@ test("nested SQL follows equal occurrences through scalar, membership and recurs
   await page.goto(`/worktrees/${project.id}/flow?node=tied`);
   await expect(await explain(page, "v")).toContainText("no captured mapping");
 });
+
+test("filtering joins show the returned value, comparison cells and both impact verdicts", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "Order membership" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const sources = ["orders", "keys"];
+  const joins = ["semi", "anti"];
+  const flow = {
+    nodes: [...sources, ...joins].map((id) => ({ id, params: {} })),
+    edges: joins.flatMap((target) =>
+      sources.map((source) => ({
+        id: source + target,
+        source,
+        sourceHandle: "result",
+        target,
+        targetHandle: source,
+      })),
+    ),
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/orders.sql":
+          "-- @label Orders\n-- @output result\nSELECT * FROM (VALUES (7,20,1),(7,20,2),(NULL,30,3)) t(k,v,seq)",
+        "nodes/keys.sql":
+          "-- @label Comparison keys\n-- @output result\nSELECT * FROM (VALUES (7),(7),(8),(9),(10),(NULL)) t(k)",
+        ...Object.fromEntries(
+          joins.map((kind) => [
+            `nodes/${kind}.sql`,
+            `-- @input orders\n-- @input keys\n-- @output result\nSELECT a.v FROM {{ orders }} a ${kind.toUpperCase()} JOIN {{ keys }} b USING(k) ORDER BY a.seq`,
+          ]),
+        ),
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  for (const kind of joins) {
+    await page.goto(`/worktrees/${project.id}/flow?node=${kind}`);
+    const panel = await explain(page, "v", kind === "semi" ? 2 : 1);
+    const root = panel.locator(".lineage-step.root");
+    await expect(root.locator(".lineage-formula")).toContainText(
+      kind === "semi" ? "20" : "30",
+    );
+    await expect(root.locator(".lineage-selection")).toContainText(
+      kind === "semi"
+        ? "At least one comparison row matches"
+        : "No comparison row matches",
+    );
+    await expect(panel.locator(".is-source").last()).toContainText(
+      kind === "semi" ? "Row 2" : "Row 3",
+    );
+    await root
+      .locator("summary")
+      .filter({
+        hasText: kind === "semi" ? "Rows depend on (3)" : "Rows depend on (7)",
+      })
+      .click();
+    if (kind === "semi") {
+      await root
+        .getByRole("button", { name: "Comparison keys · k · Row 2 = 7" })
+        .click();
+      await expect(panel.locator(".lineage-step.root.is-source")).toContainText(
+        "Row 2",
+      );
+    } else {
+      await root.getByRole("button", { name: "Next", exact: true }).click();
+      await expect(
+        root
+          .locator(".lineage-comparison")
+          .getByRole("button", { name: /Comparison keys · k · Row 6/ }),
+      ).toBeVisible();
+    }
+  }
+  await page.goto(`/worktrees/${project.id}/flow?node=keys`);
+  const impact = await explain(page, "k");
+  await impact.getByRole("button", { name: "Impact", exact: true }).click();
+  await expect(impact.locator(".row-impact-discarded")).toContainText(
+    "excludes its matching left rows",
+  );
+  await expect(impact.locator(".row-impact-duplicated")).toContainText(
+    "SEMI JOIN ON",
+  );
+});

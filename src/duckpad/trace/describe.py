@@ -2,9 +2,11 @@
 
 from sqlglot import exp
 
+from ..reshape import filtering_join
 from ..sqlast import explained, sql
 from ..util import Problem
 from . import builders as b
+from .filtering_join import verdict
 from .step import captured_keys
 
 OPERATIONS = (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)
@@ -23,15 +25,24 @@ def describe(tracer, response):
         "operation": "expression",
         "formula": explained(display(step.target)),
         "passthrough": isinstance(step.target, exp.Column)
-        and tracer.kind in {"projection", "filter", "join"}
+        and tracer.kind in {"projection", "filter", "join", "semi", "anti"}
         and response["total"] == 1,
     }
-    selection = [explained(display(predicate)) for predicate in step.predicates()]
+    join = filtering_join(step.tree)
+    selection = [
+        f"{join.kind} JOIN ON {explained(display(p))}"
+        if join and p is join.args["on"]
+        else explained(display(p))
+        for p in step.predicates()
+    ]
     selection.extend(group_selection(tracer, step, display))
     if selection:
         calculation["selection"] = selection
         evaluated_selection = []
         for predicate in step.predicates():
+            if join and predicate is join.args["on"]:
+                evaluated_selection.append(verdict(join.kind))
+                continue
             if predicate.find(exp.Window):
                 continue
             operands = {
