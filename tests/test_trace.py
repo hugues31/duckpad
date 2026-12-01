@@ -247,14 +247,64 @@ def test_distinct_window_groups_frame_values(explain):
     assert result.contributions == [("src", 2, "category")]
 
 
+def test_joined_window_keeps_independent_source_cells(context, explain):
+    materialize(context, "fees", "SELECT * FROM (VALUES (1,2),(2,NULL),(3,4)) t(id,fee)", source=True)
+    query = """SELECT a.id, SUM(a.value * b.fee) OVER w AS total,
+            LAG(a.value * b.fee IGNORE NULLS) OVER w AS prior
+        FROM src a JOIN fees b ON a.id=b.id WINDOW w AS (ORDER BY a.id)
+        QUALIFY rank() OVER w = 3"""
+    assert context.db.execute(query).fetchall() == [(3, 100, 20)]
+    assert explain(query, column=1).contributions == [
+        ("fees", 0, "fee"),
+        ("fees", 2, "fee"),
+        ("src", 0, "value"),
+        ("src", 2, "value"),
+    ]
+    assert explain(query, column=2).contributions == [("fees", 0, "fee"), ("src", 0, "value")]
+
+
+@pytest.mark.parametrize(
+    ("query", "row", "cells"),
+    [
+        (
+            "WITH x AS (SELECT * FROM src WHERE id > 1) SELECT id, sum(value) OVER (ORDER BY id) FROM x ORDER BY id",
+            1,
+            [("x", 0, "value"), ("x", 1, "value")],
+        ),
+        (
+            "SELECT id, lag(value) OVER (ORDER BY id) FROM (SELECT * FROM src WHERE id > 1) x ORDER BY id",
+            1,
+            [("x", 0, "value")],
+        ),
+        (
+            "SELECT grp, lag(sum(value)) OVER (ORDER BY grp) FROM src GROUP BY grp ORDER BY grp",
+            1,
+            [("grouped_window_input", 0, "_dp_group_value_1")],
+        ),
+    ],
+)
+def test_uncaptured_window_steps_use_their_unique_occurrence(explain, query, row, cells):
+    assert explain(query, row=row, column=1).contributions == cells
+
+
+def test_uncaptured_window_steps_refuse_duplicate_occurrences(explain):
+    query = "WITH x AS (SELECT * FROM src UNION ALL SELECT * FROM src) SELECT id, sum(value) OVER (PARTITION BY id) FROM x"
+    with pytest.raises(Coverage, match="Several input occurrences"):
+        explain(query, column=1)
+
+
+def test_navigation_inside_an_expression_replays_a_unique_order(explain):
+    query = "SELECT id, value - lag(value) OVER (PARTITION BY grp ORDER BY id) AS delta FROM src ORDER BY id"
+    assert explain(query, row=2, column=1).contributions == [("src", 1, "value"), ("src", 2, "value")]
+    with pytest.raises(Coverage, match="inside an expression"):
+        explain("SELECT value - lag(value) OVER (ORDER BY value) FROM src ORDER BY id", row=2)
+
+
 @pytest.mark.parametrize(
     ("query", "message"),
     [
         ("SELECT STRING_AGG(category, ',') OVER () FROM src", "does not yet have an exact provenance rule"),
-        (
-            "SELECT SUM(a.value + b.value) OVER () FROM src a JOIN src b ON a.id = b.id",
-            "spanning joined relations",
-        ),
+        ("SELECT lag(value ORDER BY id) OVER () FROM src", "Argument-level window ordering"),
     ],
 )
 def test_window_refuses_constructs_without_exact_provenance(explain, query, message):
@@ -325,7 +375,6 @@ def test_source_columns_named_with_spaces_stand_for_whole_rows(context, explain)
             "Recursive CTE",
         ),
         ("SELECT a.id FROM src a SEMI JOIN src b ON a.id = b.id", "SEMI/ANTI join"),
-        ("SELECT id FROM src QUALIFY ROW_NUMBER() OVER (PARTITION BY grp ORDER BY id) = 1", "QUALIFY"),
         ("SELECT COLUMNS('id|value') FROM src", "expanding into several columns"),
     ],
 )

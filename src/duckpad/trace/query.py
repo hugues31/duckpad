@@ -20,7 +20,7 @@ from .reshape import deduplicate, reshape
 from .rows import DistinctVisitor, FilterVisitor, JoinVisitor, ProjectionVisitor
 from .set_operation import SetOperationVisitor
 from .step import Branch, Cells, Step, Trace
-from .window import WindowVisitor
+from .window import WindowVisitor, qualify_context
 
 # The first visitor accepting a SELECT traces it.
 VISITORS = (WindowVisitor, AggregateVisitor, DistinctVisitor, JoinVisitor, FilterVisitor, ProjectionVisitor)
@@ -34,6 +34,7 @@ class TraceQuery:
         self.context, self.cursor, self.dataset = context, cursor, dataset
         self.row = row
         self.sources = {}
+        self.grouped_keys = {}
         self.expression, self.kind = "", "projection"
         self.calculation = {}
         self.step = None
@@ -64,17 +65,23 @@ class TraceQuery:
             return deduplicate(self, tree, winner, column_index, all_context)
         self.step = Step.analyze(self, tree, column_index, all_context, distinct_value)
         self.expression = explained(self.step.target)
+        selection = qualify_context(self, self.step) if tree.args.get("qualify") else Cells()
         self.operands, self.operand_values = self.split(operand)
         if self.operands:
             self.kind = "expression"
             parts = [part for _, _, part in self.operands]
-            return Trace(
+            result = Trace(
                 Cells(tuple(branch for part in parts for branch in part.contributions.branches)),
                 Cells(tuple(branch for part in parts for branch in part.context.branches)),
             )
-        visitor = next(visitor for visitor in VISITORS if visitor.accepts(self.step))
-        self.kind = visitor.kind
-        return visitor(self).visit(self.step)
+        else:
+            visitor = next(visitor for visitor in VISITORS if visitor.accepts(self.step))
+            self.kind = visitor.kind
+            result = visitor(self).visit(self.step)
+        if tree.args.get("qualify"):
+            context = Cells(result.context.branches + selection.branches)
+            return Trace(context if all_context else result.contributions, context, result.distinct)
+        return result
 
     def split(self, operand):
         """Operands and their captured values, or none: the whole expression is then traced as on a plain step."""

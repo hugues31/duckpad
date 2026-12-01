@@ -2,12 +2,12 @@
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from .column_reshape import MissingPivotSchema, project_reshape
 from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
+from .sql_windows import qualify_query
 from .sqlast import expand_group_by_all, sql
 
 
@@ -96,11 +96,13 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
         or (isinstance(item, exp.CTE) and item.args.get("recursive"))
         or (isinstance(item, exp.With) and item.args.get("recursive"))
         or (isinstance(item, exp.Anonymous) and item.name.upper() == "COLUMNS")
-        or (isinstance(item, exp.Window) and item.args.get("alias"))
         for item in tree.walk()
     ):
         raise Incomplete("unsupported_construct")
-    tree = expand_group_by_all(qualify(tree, dialect="duckdb", schema=schema))
+    try:
+        tree = expand_group_by_all(qualify_query(tree, schema))
+    except ValueError as error:
+        raise Incomplete(str(error)) from error
     root = build_scope(tree)
     if root is None:
         raise Incomplete("scope")

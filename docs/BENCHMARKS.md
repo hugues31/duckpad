@@ -222,3 +222,37 @@ The unpivoted rows carry 80 MB of input identities and the FIRST results carry
 largest physical input row ID fits a signed 32-bit integer, and eight bytes
 otherwise. DuckDB's measured retained allocation includes validity masks and
 allocation overhead.
+
+## Window lineage
+
+`uv run python scripts/benchmark_window_lineage.py --rows 10000000` ranks
+32-row partitions, retains their first two rows with QUALIFY, and reads
+the previous non-null amount. Pass `--ties` for two peers per ordering key.
+Each fresh project runs once to warm up and once for timing. The script then
+explains a carried column, a rank and a neighboring value from the middle
+partition.
+
+Three alternating pairs per size and ordering used DuckDB 2.0.1 with eight
+threads. The table gives median pipeline time and retained DuckDB memory.
+Cell latency is the slowest of the nine explanations in each row. The
+baseline returned incomplete coverage for all three selected columns.
+
+| Input rows | Order | Baseline run (s) | With lineage (s) | Retained baseline / with lineage (MiB) | Witness bytes | Slowest cell (s) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | Unique | 2.225 | 1.130 | 2.03 / 2.03 | 50,000 | 0.159 |
+| 100,000 | Tied | 1.114 | 1.092 | 2.03 / 2.29 | 100,000 | 0.272 |
+| 1,000,000 | Unique | 1.419 | 1.782 | 16.03 / 16.53 | 500,000 | 0.230 |
+| 1,000,000 | Tied | 2.478 | 1.811 | 16.03 / 17.04 | 1,000,000 | 0.080 |
+| 10,000,000 | Unique | 2.455 | 2.849 | 158.32 / 164.34 | 5,000,000 | 0.116 |
+| 10,000,000 | Tied | 2.926 | 3.265 | 157.57 / 170.61 | 10,000,000 | 0.306 |
+
+Each retained output carries an eight-byte input row ID. With peers, LAG also
+carries the selected neighbor's eight-byte ID, including across skipped nulls.
+A streaming scan can prove uniqueness for strictly increasing integer
+partition/order tuples in a single input. In that case the saved result needs
+only the current row ID, and a trace reads the selected partition to recover
+the neighbor. At 10M inputs the 625,000 retained rows use 5 MB or 10 MB of
+witness payload. The measured allocation also includes DuckDB's storage overhead.
+
+At 10M inputs the median run took 0.39 s longer with unique ordering and
+0.34 s longer with ties. The slowest measured cell trace took 0.31 s.
