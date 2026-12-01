@@ -63,7 +63,7 @@ docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.i
 ```
 
 Open the one-time setup link from `docker logs duckpad` and choose your admin password.
-See [Docker requirements, Compose and upgrades](docs/INSTALLATION.md#run-with-docker).
+See [Docker requirements, Compose, Coolify and upgrades](docs/INSTALLATION.md#run-with-docker).
 
 **Python.** With Python 3.11+ and Git, run `pip install duckpad`, then `duckpad start`.
 The default mode requires Linux with Landlock. For your own trusted projects on a
