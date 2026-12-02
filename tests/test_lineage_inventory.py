@@ -225,7 +225,7 @@ def test_extended_inventory_rates():
     names = {f"{family}-{n:02}" for family, entries in RAW.items() for n in range(len(entries))}
     assert len(names) == 224
     assert DISTINCT_ROWS.keys() <= names and DUPLICATE_ROWS.keys() <= names
-    doc = (Path(__file__).resolve().parents[1] / "docs" / "LINEAGE.md").read_text()
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "LINEAGE.md").read_text(encoding="utf-8")
     for i, dimension in enumerate(("Origin", "Impact", "Column")):
         counts = Counter()
         for name in names:

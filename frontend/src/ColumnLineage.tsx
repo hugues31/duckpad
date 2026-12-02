@@ -9,7 +9,12 @@ import {
 import { moveMenuFocus } from "./ActionMenu";
 import { withQuery } from "./api";
 import { countLabel, useT } from "./i18n";
-import type { LineageTarget, TableLineage } from "./lineageGraph";
+import {
+  coverageMessage,
+  type CoverageCategory,
+  type LineageTarget,
+  type TableLineage,
+} from "./lineageGraph";
 import {
   ComponentHeading,
   componentPaths,
@@ -55,7 +60,7 @@ export type ColumnOrigins = {
   root?: string | null;
   steps?: Step[];
   complete?: boolean;
-  coverage_message?: string;
+  coverage_category?: CoverageCategory;
 };
 
 export function useColumnOrigins(target: LineageTarget) {
@@ -560,7 +565,11 @@ export function ColumnLineage({
         <>
           {data.complete === false && (
             <p className="notice warning">
-              {data.coverage_message ?? t("lineageColumnIncomplete")}
+              {t(
+                data.coverage_category
+                  ? coverageMessage[data.coverage_category]
+                  : "lineageColumnIncomplete",
+              )}
             </p>
           )}
           {!!origins.length && !!summary.length && (

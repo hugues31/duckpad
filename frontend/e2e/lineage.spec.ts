@@ -4,6 +4,9 @@ import { codePanel, signIn } from "./helpers";
 import fr from "../src/locales/fr.json" with { type: "json" };
 import pt from "../src/locales/pt.json" with { type: "json" };
 
+const COVERAGE_LIMIT =
+  /Coverage limitation|not yet supported|could choose between|no source-cell mapping/;
+
 // The enriched example adds another join to every traced order.
 test.setTimeout(90000);
 
@@ -81,7 +84,7 @@ test("Northstar follows all nodes through nested components in at most ten reque
     "25959.99",
   );
   await expect(panel.locator(".root .lineage-equation")).toContainText("25.6");
-  await expect(panel).not.toContainText("Coverage limitation");
+  await expect(panel).not.toContainText(COVERAGE_LIMIT);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.locator(".react-flow__node.lineage-traced"),
@@ -553,6 +556,7 @@ test("coverage errors stop branches and failed reads can be retried", async ({
             node: "report::rank",
             value: 0,
             complete: false,
+            coverage_category: "ambiguous",
             warnings: ["This SQL construct is not supported."],
             contributions: [],
             total: 0,
@@ -574,6 +578,9 @@ test("coverage errors stop branches and failed reads can be retried", async ({
   fail = false;
   await panel.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(panel).toContainText("This SQL construct is not supported.");
+  await expect(panel.locator(".notice.warning strong")).toHaveText(
+    "DuckDB could choose between several occurrences. The result does not identify its choice.",
+  );
   await expect(panel.locator(".lineage-step")).toHaveCount(1);
 });
 
@@ -1226,7 +1233,7 @@ test("nested SQL follows equal occurrences through scalar, membership and recurs
       value.getByRole("button", { name: "Row 2 = 7" }),
     ).toBeVisible();
     await expect(value.locator(".is-source").last()).toContainText("Row 2");
-    await expect(value).not.toContainText("Coverage limitation");
+    await expect(value).not.toContainText(COVERAGE_LIMIT);
   }
   await page.goto(`/worktrees/${project.id}/flow?node=tied`);
   await expect(

@@ -554,10 +554,3 @@ without sorting every candidate.
 The 224-query differential suite ran both datasets in 38 s locally with the
 Python job's four workers and work-stealing distribution. Each worker reuses
 its DuckDB connections and the materialized input relations across cases.
-
-On the first hosted run, all three Python suites passed. Compared with the
-preceding main run, the full test steps changed from 450 to 667 s (3.11),
-503 to 572 s (3.12 source archive) and 554 to 590 s (3.13).
-These run-to-run deltas include the rest of the suite. Pytest also reports
-the matrix's setup, call and teardown time on each existing worker so the CI
-log shows its contribution under the same load.

@@ -209,6 +209,15 @@ def test_empty_macro_expansion_is_not_a_page_or_sample_rejection(services, query
     assert not impact["complete"], impact
 
 
+def test_page_rejection_names_the_offset(services):
+    inputs = {"items": "SELECT * FROM (VALUES (1),(2),(3),(4)) t(id)"}
+    wt, engine, _, data = run_set(services, inputs, "SELECT id FROM items ORDER BY id LIMIT 2 OFFSET 1")
+    # The first row is skipped by OFFSET, not by LIMIT.
+    step = trace(engine, wt, "dev", data["items"].id, 0)["steps"][-1]
+    assert step["state"] == "discarded"
+    assert step["reason"]["condition"] == "LIMIT 2 OFFSET 1", step
+
+
 def test_metadata_is_outside_cell_lineage_in_every_dimension(services):
     wt, engine, _, data = run_set(services, INPUTS, "SELECT * FROM (DESCRIBE {{ items }})")
     column = data["result"].columns[0]["name"]

@@ -239,9 +239,10 @@ other rows. With a single input, a missing witness match can establish that
 a sample or an output page omitted the row. When several clauses could have
 discarded it, Impact needs separate evidence to attribute the rejection. A
 group or window over a sample needs all sampled input occurrences.
-Single-input DISTINCT ON stores its winning row ID in the result projection. A correlated LATERAL subquery needs a
-mapping between each outer occurrence and its inner result. Static analysis
-also needs the column bindings across that lateral scope.
+Single-input DISTINCT ON stores its winning row ID in the result projection.
+A correlated LATERAL subquery needs a mapping between each outer occurrence and
+its inner result. Static analysis also needs the column bindings across that
+lateral scope.
 
 #### Set operations
 

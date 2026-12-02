@@ -14,6 +14,7 @@ import { formatValue } from "./graph";
 import { countLabel, useT } from "./i18n";
 import {
   cellId,
+  coverageMessage,
   type Cell,
   type ContributingRows,
   type Entry,
@@ -716,7 +717,13 @@ function StepDetails({
       )}
       {!result.complete && (
         <div className="notice warning">
-          <strong>{result.coverage_message ?? t("partial")}</strong>
+          <strong>
+            {t(
+              result.coverage_category
+                ? coverageMessage[result.coverage_category]
+                : "partial",
+            )}
+          </strong>
           {result.warnings.map((w) => (
             <p key={w}>{w}</p>
           ))}

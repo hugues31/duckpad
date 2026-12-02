@@ -293,7 +293,9 @@ class Matcher:
             and not self.tree.args.get("distinct")
             and not has_expanding_macro(self.tree)
         ):
-            clause = self.display(page)
+            clause = " ".join(
+                self.display(self.tree.args[k]) for k in ("limit", "offset") if self.tree.args.get(k)
+            )
             return {
                 "kind": "selection",
                 "condition": clause,
