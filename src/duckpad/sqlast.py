@@ -36,8 +36,18 @@ def sql(expression):
 
 
 def nested_reads(tree, *kinds):
-    """Nested queries of the given kinds that read a relation, unlike `(SELECT 7)`."""
-    return [node for node in tree.find_all(*kinds) if node.find(exp.Table)]
+    """Nested queries of the given kinds that read a relation, unlike `(SELECT 7)`.
+
+    `ARRAY(SELECT ...)` holds its query without a Subquery node and counts as one.
+    """
+    if exp.Subquery in kinds:
+        kinds = (*kinds, exp.Array)
+    return [
+        node
+        for node in tree.find_all(*kinds)
+        if node.find(exp.Table)
+        and (not isinstance(node, exp.Array) or any(isinstance(e, exp.Query) for e in node.expressions))
+    ]
 
 
 def labeled(expression, name):

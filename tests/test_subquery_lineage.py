@@ -112,6 +112,33 @@ def test_unretained_correlation_keeps_native_values_and_reports_coverage(service
 
 
 @pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT id, ARRAY(SELECT b.v FROM rhs b WHERE b.k=a.k ORDER BY b.v) AS v FROM lhs a ORDER BY id",
+        "SELECT id, ARRAY(SELECT v FROM rhs ORDER BY v) AS v FROM lhs a ORDER BY id",
+    ],
+)
+def test_array_subquery_reports_its_subquery_coverage(services, query):
+    # ARRAY(SELECT ...) holds its query without a subquery node.
+    worktree, engine, context, data = run_set(services, INPUTS, query)
+    output = data["result"]
+    native = query.replace("FROM rhs", f"FROM {qi(data['rhs'].table)}").replace(
+        "FROM lhs ", f"FROM {qi(data['lhs'].table)} "
+    )
+    assert (
+        context.db.execute(f"SELECT id, v FROM {qi(output.relation)} ORDER BY rowid").fetchall()
+        == context.db.execute(native).fetchall()
+    )
+    origin = Lineage(engine).explain(worktree, "dev", output.id, 0, "v")
+    assert not origin["complete"]
+    assert origin["warnings"] == [
+        "This subquery has no captured mapping between its inner and outer occurrences."
+    ]
+    assert not trace(engine, worktree, "dev", data["rhs"].id, 0)["complete"]
+    assert not engine.column_lineage.describe(worktree, "dev", "result", "result", "v")["complete"]
+
+
+@pytest.mark.parametrize(
     ("aggregate", "unmatched"),
     [
         ("count(v)", 0),
@@ -143,6 +170,7 @@ def test_unmatched_correlated_aggregate_reads_its_empty_input_value(services, ag
         ("SELECT id, k FROM lhs a WHERE a.k < (SELECT 9) ORDER BY id", [0, 1]),
         ("SELECT id, k FROM lhs a WHERE EXISTS (SELECT 1) ORDER BY id", ALL),
         ("SELECT id, (SELECT a.k + 1) AS k FROM lhs a ORDER BY id", ALL),
+        ("SELECT id, k, ARRAY(SELECT 7) AS seven FROM lhs a ORDER BY id", ALL),
     ],
 )
 def test_constant_subqueries_keep_their_direct_lineage(services, query, rows):
