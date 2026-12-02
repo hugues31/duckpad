@@ -163,7 +163,7 @@ def test_duplicate_pages_and_selected_row_control_the_continuation(services):
         # Equal values do not tell which row DISTINCT ON kept.
         "SELECT DISTINCT ON (grp) grp, category FROM src ORDER BY grp, id",
         "WITH a AS (SELECT * FROM src) SELECT * FROM a",
-        "SELECT random(), id FROM src",
+        "SELECT id FROM src WHERE random()>0.5",
     ],
 )
 def test_unsupported_does_not_guess(context, query):

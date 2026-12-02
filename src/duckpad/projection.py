@@ -10,7 +10,7 @@ from .reshape import identifier_key, only, plain_table
 from .reshape_columns import UnsupportedReshape, expand_columns, unalias
 from .sql_groups import parse_query
 from .sql_windows import qualify_query
-from .sqlast import is_volatile, sql
+from .sqlast import is_volatile, sql, volatile_call
 
 
 def generator(relation):
@@ -163,7 +163,7 @@ def resolve_projection(tree, schema, output_names=None):
     if (
         not only(tree, "expressions", "from_", "joins", "where", "order", "limit", "offset")
         or tree.find(exp.Subquery, exp.Window, exp.AggFunc)
-        or is_volatile(tree)
+        or (is_volatile(tree) and not generated_draws(tree))
     ):
         raise UnsupportedReshape("This expansion needs a separate projection step to trace its occurrences.")
     for clause in (tree.args.get("where"), tree.args.get("order")):
@@ -276,9 +276,38 @@ def dataset_projection(tree, datasets, output):
     return resolve_projection(tree, schema, [c["name"] for c in output])
 
 
+def standalone_volatile(tree):
+    return (
+        isinstance(tree, exp.Select)
+        and not tree.args.get("from_")
+        and is_volatile(tree)
+        and all(s is tree for s in tree.find_all(exp.Query))
+    )
+
+
+@lru_cache(maxsize=256)
+def standalone_volatile_query(query):
+    try:
+        return standalone_volatile(parse_query(query))
+    except sqlglot.errors.SqlglotError:
+        return False
+
+
+def generated_draws(tree):
+    """Bare calls over a standalone generator already live in the public output."""
+    return (
+        generated_source(tree)
+        and expanding(tree)
+        and all(not is_volatile(field) or volatile_call(unalias(field)) for field in tree.expressions)
+        and all(not is_volatile(c) for c in tree.iter_expressions() if c.arg_key != "expressions")
+    )
+
+
 def generated_source(tree):
     """A SELECT over a standalone generator, without nested reads, has no materialized input cell."""
     source = tree.args.get("from_")
+    if standalone_volatile(tree):
+        return True
     return (
         expanding(tree)
         and not tree.args.get("joins")

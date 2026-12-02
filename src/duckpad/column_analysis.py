@@ -10,7 +10,7 @@ from .reshape_columns import UnsupportedReshape
 from .sql_groups import parse_query, selection_key
 from .sql_subqueries import Unsupported, static_recursion
 from .sql_windows import qualify_query
-from .sqlast import expand_group_by_all, sql
+from .sqlast import expand_group_by_all, sql, volatile_call
 
 
 class Incomplete(ValueError):
@@ -28,6 +28,11 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
     References are resolved through scopes, never by matching unqualified column names.
     """
     tree = parse_query(query)
+    # DuckDB names a bare random/clock/UUID column after the call. Qualify
+    # would otherwise assign _col_N and lose its match to the public schema.
+    for field in list(tree.expressions):
+        if volatile_call(field):
+            field.replace(field.as_(sql(field), quoted=True))
     if expanding(tree):
         try:
             return resolve_projection(tree, schema, output_names).definitions()

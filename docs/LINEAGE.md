@@ -80,7 +80,7 @@ input row to each emitted output row.
 Python, nested query mappings outside the validated matrices below, grouped windows, partitions
 and other unsupported forward mappings show **Cannot follow**. After an unknown
 mapping, downstream membership remains unknown rather than being called absent.
-LIMIT/OFFSET rejection is not guessed. These forward coverage limits are separate
+LIMIT/OFFSET can explain a missing row when the page is the only selection. These forward coverage limits are separate
 from Origin coverage below. No source is reopened, no export is replayed and no
 result is changed. The assistant's `trace_row` tool returns the same verdict and
 steps, subject to its data-reading permission and row budget.
@@ -113,8 +113,7 @@ checks the input columns returned by the tracer in
 The denominator covers the guided transformation forms. Loaders are origins,
 exports consume their input, and the SQL editor accepts an open-ended language.
 Advanced SQL expressions can reach the limitations below. Exact coverage for
-every possible query would require execution-time evidence for volatile
-expressions and explicit mappings from opaque code such as Python.
+every possible query would require evidence for each intermediate decision.
 
 Row Impact and static Column Origin have separate coverage for the four forms added here.
 
@@ -140,6 +139,62 @@ unions compare whole aligned rows using the output types.
 [DuckDB order preservation](https://duckdb.org/docs/2.0/sql/dialect/order_preservation)
 
 ### Free SQL coverage by construct
+
+The inventory follows the DuckDB 2.0 SELECT clauses, join kinds and the SQL
+families exercised below. A case counts once per dimension when its fixture
+recovers the exact value cells, follows the input occurrences, or identifies
+the static column inputs. Cases that return a coverage warning stay in the
+denominator. Python is excluded because its nodes supply no SQL expression
+or input-cell mapping. Guided templates are counted separately.
+[DuckDB 2.0 SELECT syntax](https://duckdb.org/docs/2.0/sql/statements/select)
+
+| Executable inventory | Cases | Value Origin | Row Impact | Static Column Origin |
+| --- | ---: | ---: | ---: | ---: |
+| [Basic clauses and joins](#basic-select-clauses-and-joins) | 16 | 14 | 14 | 15 |
+| [Set operations](#set-operations) | 8 | 8 | 8 | 8 |
+| [PIVOT and UNPIVOT](#pivot-and-unpivot) | 4 | 4 | 4 | 4 |
+| [QUALIFY and windows](#qualify-and-windows) | 6 | 6 | 6 | 6 |
+| [Grouping sets and aggregates](#grouping-sets-and-aggregates) | 10 | 8 | 10 | 10 |
+| [CTEs and subqueries](#cte-and-subquery-lineage) | 11 | 8 | 8 | 10 |
+| [SEMI and ANTI joins](#semi-and-anti-join-lineage) | 9 | 8 | 8 | 9 |
+| [Table functions and expanding projections](#table-functions-and-expanding-projections) | 8 | 5 | 5 | 6 |
+| [Volatile projections](#volatile-projections) | 8 | 4 | 4 | 8 |
+| **Total** | **80** | **65/80 (81.25%)** | **67/80 (83.75%)** | **76/80 (95%)** |
+
+Each family has its own native DuckDB comparisons. These percentages measure
+the listed fixtures. Combinations of clauses can introduce further limits,
+especially when a calculation needs an intermediate occurrence or a decision
+that was never retained.
+
+#### Basic SELECT clauses and joins
+
+`tests/test_select_lineage.py` compares the published rows with native SQL
+and checks both directions of the mapping. The projection and join cases
+also compare column names and types.
+
+| Construct | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| VALUES as an input relation | Source cell | Yes | Source column |
+| Scalar projection with arithmetic and alias | Yes | Yes | Yes |
+| WHERE with ORDER BY | Yes | Yes | Yes |
+| ORDER BY with LIMIT and OFFSET | Yes | Yes | Yes |
+| DISTINCT over equal values | All contributing occurrences | Yes | Yes |
+| GROUP BY with HAVING | Group cells | Yes | Yes |
+| USING SAMPLE | Captured occurrence | Yes | Yes |
+| INNER, LEFT, RIGHT, FULL, CROSS, ASOF and POSITIONAL joins (7 cases) | Joined occurrences | Yes | Yes |
+| DISTINCT ON with indistinguishable candidates | Incomplete | Incomplete | Yes |
+| Correlated LATERAL derived relation | Incomplete | Incomplete | Incomplete |
+
+A sample follows the stored input identity even when a fresh draw would pick
+other rows. With a single input, a missing witness match can establish that
+a sample or an output page omitted the row. When several clauses could have
+discarded it, Impact needs separate evidence to attribute the rejection. A
+group or window over a sample needs all sampled input occurrences.
+DISTINCT ON lacks a winning row ID. A correlated LATERAL subquery needs a
+mapping between each outer occurrence and its inner result. Static analysis
+also needs the column bindings across that lateral scope.
+
+#### Set operations
 
 The set-operation matrix checks each operator on two complete inputs and on
 three branches with scalar projections, filters, sorting, a nonrecursive CTE
@@ -356,10 +411,10 @@ forward output IDs. Each of the first four fixtures runs for both join kinds.
 
 | Fixture | Value Origin | Row Impact | Static Column Origin |
 | --- | --- | --- | --- |
-| USING with duplicate, missing and NULL keys | Yes | Yes | Yes |
-| NATURAL join on shared keys | Yes | Yes | Yes |
-| ON with IS NOT DISTINCT FROM, including two NULL keys | Yes | Yes | Yes |
-| ON with a less-than comparison | Yes | Yes | Yes |
+| USING with duplicate, missing and NULL keys (2 cases) | Yes | Yes | Yes |
+| NATURAL join on shared keys (2 cases) | Yes | Yes | Yes |
+| ON with IS NOT DISTINCT FROM, including two NULL keys (2 cases) | Yes | Yes | Yes |
+| ON with a less-than comparison (2 cases) | Yes | Yes | Yes |
 | Earlier generation missing its left occurrence witness | Incomplete | Incomplete | Yes |
 | **Covered fixture cases** | **8/9 (89%)** | **8/9 (89%)** | **9/9 (100%)** |
 
@@ -392,7 +447,8 @@ into a downstream filter.
 | COLUMNS with a pattern, name predicate or EXCLUDE | Selected cell | Yes | Selected column |
 | Struct star, UNNEST of a struct, field access and struct_extract | Struct cell | Yes | Struct column |
 | Side-by-side list expansions with possible NULL padding | Incomplete | Incomplete | Incomplete |
-| Whole-row reference, star pattern, or result stored without its input witness | Incomplete | Incomplete | Incomplete, except a missing witness |
+| Whole-row reference or star pattern | Incomplete | Incomplete | Incomplete |
+| Result stored without its input witness | Incomplete | Incomplete | Yes |
 
 For a materialized input, each emitted row carries its input occurrence ID.
 A constant range supplies its own values. A correlated range identifies the
@@ -402,6 +458,39 @@ rows for the same input. A standalone generator stores no private witness.
 The browser test in `frontend/e2e/lineage.spec.ts` checks the list cell,
 the independent range formula and the warning for padded expansions.
 [Expansion benchmark](BENCHMARKS.md#table-functions-and-expanding-projections)
+
+### Volatile projections
+
+A bare random, UUID or clock call supplies the value already stored in the
+public cell. In an arithmetic expression such as `k + random() - random()`,
+each call occupies a separate slot during execution. The public calculation
+and its private operand columns read those same slots. The panel substitutes
+the stored draws and the actual input cell into the formula on every visit.
+Duplicate values and public columns named `rowid` keep their occurrence IDs.
+A projection that reads one table without a filter, join, ordering or limit
+stores input row i at output row i. Its own row ID then identifies the input
+occurrence, and only nested draws occupy private columns.
+
+| Fixture family | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| Direct random draw | Stored value | Yes | Formula |
+| UUID generation, including v4 and v7 | Stored value | Yes | Formula |
+| Transaction timestamp, current date, local and zoned times | Stored value | Yes | Formula |
+| Arithmetic with multiple draws or a clock and an interval | Stored operands | Yes | Formula and input columns |
+| Volatile WHERE predicate | Incomplete | Incomplete | Yes |
+| Volatile CASE branch | Incomplete | Incomplete | Yes |
+| Volatile evaluation inside a CTE | Incomplete | Incomplete | Yes |
+| Generation missing its captured operands or input occurrences | Incomplete | Incomplete | Yes |
+
+`tests/test_volatile_lineage.py` compares a seeded pair of draws and a
+transaction clock with native DuckDB in the same transaction, including the native draw order across
+projections. For UUIDs it
+checks native types and versions, then compares each explanation with that
+execution's stored UUID. It also checks native arithmetic on the individual
+draws, input and selection cells, Impact and the saved column definitions.
+The browser test reopens the mixed expression after visiting a UUID, verifies
+the same equation and source row, and opens an uncaptured predicate warning.
+[Volatile projection benchmark](BENCHMARKS.md#volatile-projections)
 
 ### Upstream value origin
 
@@ -468,7 +557,17 @@ These constructs remain executable when they satisfy the template contract, but 
   tied ordering can lack an exact value rule. Project such a navigation as its
   own column to capture its neighbor.
 - Specialized multi-argument DISTINCT windows outside the validated window matrix.
-- Volatile expressions such as random values, UUIDs or current timestamps: replay must not invent an explanation from a new evaluation.
+- Volatile predicates lack execution-time decisions for discarded rows. Conditional
+  branches can skip a call. Hoisting such a call could change evaluation.
+  Nested queries, aggregates, windows and expanding projections over an input
+  can require a draw per intermediate occurrence, as can the expanding
+  `generate_subscripts` and `regexp_split_to_table` macros. Capture covers standalone
+  calls, simple scalar arithmetic, casts and concatenation over materialized
+  inputs, plus temporal extraction, truncation and formatting. A constant NULL
+  can eliminate a draw during optimization and needs the native query.
+  Whole-row references, positional columns and ORDER BY ALL need the
+  public-only layout when adding private fields.
+  Project a draw in its own node to reuse the materialized value in later SQL.
 - Side-by-side or recursive list expansions and lists assembled from several
   value cells can require element positions. Multiple table functions and
   expansions combined with grouping need separate projection steps. Rerun an

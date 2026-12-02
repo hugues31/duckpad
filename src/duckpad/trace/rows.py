@@ -10,7 +10,7 @@ from ..reshape import filtering_join
 from . import builders as b
 from .coverage import Coverage
 from .filtering_join import FilteringJoin
-from .step import Trace, Visitor
+from .step import Cells, Trace, Visitor
 from .window import current_rows
 
 
@@ -24,8 +24,11 @@ class RowVisitor(Visitor):
             )
         row_names = {alias: f"_dp_row_{i}" for i, alias in enumerate(tracer.sources)}
         data = tracer.dataset
+        if data.volatile_values and not row_names:
+            return Trace(Cells(), Cells())
+        sampled = step.tree.find(exp.TableSample) is not None
         if (
-            (data.set_query or data.id.startswith("set_stage_"))
+            (sampled or data.volatile_values or data.set_query or data.id.startswith("set_stage_"))
             and row_names
             and all(
                 data.witnesses.get(alias, {}).get("dataset") == source.id
@@ -39,6 +42,10 @@ class RowVisitor(Visitor):
                 witness = data.witnesses[alias]["column"]
                 captured.append(b.value(tracer.lookup(data.relation, witness, tracer.row)).as_(name))
             matched = exp.select(*captured)
+        elif sampled:
+            raise Coverage("This sample has no captured input occurrence for the selected row.")
+        elif data.volatile_values:
+            raise Coverage("This volatile projection has no captured input row for every relation.")
         else:
             identities = [b.rowid(alias).as_(name, quoted=True) for alias, name in row_names.items()]
             matched = tracer.matched(step, identities, row_names)

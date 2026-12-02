@@ -23,6 +23,7 @@ from ..materialize import (
     publish_view,
 )
 from ..partition_filters import filter_statements
+from ..projection import standalone_volatile_query
 from ..projects import Projects
 from ..set_stages import capture_stages
 from ..sql_errors import SqlSourceError
@@ -348,7 +349,7 @@ class NodeExecutor:
                 cursor,
                 statement,
                 data_inputs,
-                instrument=not statement["source"],
+                instrument=not statement["source"] or standalone_volatile_query(statement["sql"]),
                 compose=compose if execution.partition is None and not execution.schema_only else None,
             )
             stages = plan.get("stages", [])
@@ -391,6 +392,7 @@ class NodeExecutor:
                 column_map=column_map,
                 witnesses=plan["witnesses"],
                 groups=plan["groups"],
+                volatile_values=plan.get("volatile_values", []),
                 append_boundary=plan.get("append_boundary"),
             )
         except duckdb.Error as error:

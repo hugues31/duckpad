@@ -482,3 +482,32 @@ source and could not follow either direction to the other dataset.
 At 10M inputs each of the 20M outputs stores a four-byte occurrence ID. The
 generator requires no private column of its own. Larger input identities use
 eight bytes when they exceed the signed 32-bit range.
+
+
+## Volatile projections
+
+Run `uv run python scripts/benchmark_subquery_lineage.py --case volatile --rows 10000000`.
+The query projects `k + random()`, `uuid()` and `now()` for each input row.
+Origin opens the mixed cell in the middle of the output and follows its input
+occurrence. Impact follows input row zero. Main (`3a5f9127`) returned an
+incomplete explanation in both directions.
+
+Each size ran four times in alternating main/change order in fresh processes
+on eight DuckDB 2.0.1 threads, with one warmup per process. Pipeline wall
+times varied by up to 60% with machine load, so the table reports the median
+CPU time of the projection node. Retained DuckDB memory is a median. Trace
+times are the slowest of four calls.
+
+| Rows | Projection CPU, main / change (s) | Origin (s) | Impact (s) | Retained memory, main / change (MiB) | Private bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 0.06 / 0.07 | 0.034 | 0.033 | 5.77 / 6.77 | 800,000 |
+| 1,000,000 | 0.19 / 0.19 | 0.030 | 0.028 | 48.86 / 57.15 | 8,000,000 |
+| 10,000,000 | 1.01 / 1.21 | 0.027 | 0.024 | 479.71 / 561.53 | 80,000,000 |
+
+Each row adds an eight-byte DOUBLE for the nested draw. A direct UUID or
+clock reuses its public cell. This projection reads one table without a
+filter, join or ordering, so output row i is input row i and its own row ID
+identifies the input occurrence. Other volatile projections store a four-byte
+input identity per row, or eight bytes above the signed 32-bit range. Storing
+that identity here would raise the 10M projection to 1.33 s CPU and 623.10 MiB:
+it costs about 0.1 s of CPU per 10M rows.

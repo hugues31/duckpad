@@ -10,7 +10,7 @@ from ..materialize import drop_relations, plan_materialization, publish_view, to
 from ..projection import dataset_projection, expanding, lineage_source
 from ..reshape import dedup_window, reshape_input
 from ..reshape_columns import UnsupportedReshape
-from ..sqlast import explained, sql
+from ..sqlast import explained, sql, volatile_call
 from ..util import digest, qi
 from . import builders as b
 from .aggregate import AggregateVisitor
@@ -96,6 +96,11 @@ class TraceQuery:
             "selection": [item["expression"] for item in definition["selection"]],
         }
         if not layout.table:
+            if volatile_call(layout.fields[index].this):
+                name = self.dataset.stored(self.dataset.columns[index]["name"])
+                self.calculation["evaluated"] = sql(
+                    b.value(self.lookup(self.dataset.relation, name, self.row))
+                )
             return Trace(Cells(), Cells())
         data = inputs[layout.table]
         self.sources["d"] = data

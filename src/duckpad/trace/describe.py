@@ -3,8 +3,8 @@
 from sqlglot import exp
 
 from ..reshape import filtering_join
-from ..sqlast import explained, sql
-from ..util import Problem
+from ..sqlast import explained, sql, volatile_call
+from ..util import Problem, qi
 from . import builders as b
 from .filtering_join import verdict
 from .step import captured_keys
@@ -177,6 +177,24 @@ def evaluate(tracer, step, response):
         or (response["total"] != len(response["contributions"]) and not tracer.dataset.witnesses)
     ):
         return None
+    if tracer.dataset.volatile_values:
+        index = next(i for i, expr in enumerate(step.expressions) if expr is target)
+        names = tracer.dataset.volatile_values[index]
+        target = target.copy()
+        for call, name in zip(filter(volatile_call, list(target.dfs())), names, strict=True):
+            stored = name or tracer.dataset.stored(response["column"])
+            value = b.value(tracer.lookup(tracer.dataset.relation, stored, tracer.row))
+            if call is target:
+                return value
+            if not isinstance(call, exp.Rand):
+                # The worker transports clocks and UUIDs as text. Restore the
+                # native type in a compound equation such as now() + INTERVAL.
+                relation = qi(tracer.dataset.relation)
+                kind = tracer.cursor.execute(
+                    f"SELECT typeof({qi(stored)}) FROM {relation} WHERE rowid=?", [tracer.row]
+                ).fetchone()[0]
+                value = exp.cast(value, kind, dialect="duckdb")
+            call.replace(value)
     operands = {}
     for column in target.find_all(exp.Column):
         operand = captured_operand(tracer, column, response["contributions"])
