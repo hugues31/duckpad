@@ -148,6 +148,40 @@ def test_unpivot_matrix(services, query):
     assert seen == set(range(len(rows)))
 
 
+@pytest.mark.parametrize(
+    ("query", "expected", "origins", "refs", "impact"),
+    [
+        (
+            "PIVOT {{ sales }} ON upper(channel) USING sum(amount*2) AS total GROUP BY region "
+            "ORDER BY region NULLS FIRST LIMIT 1 OFFSET 1",
+            [(1, 8, None)],
+            {(0, "X_total"): {(0, "amount"), (1, "amount")}, (0, "Y_total"): set()},
+            {"amount"},
+            {0: [0], 2: [0], 3: []},
+        ),
+        (
+            "UNPIVOT {{ sales }} ON amount, seq INTO NAME field VALUE measure ORDER BY measure DESC, field LIMIT 3",
+            [(None, "x", "amount", 5), (None, "x", "seq", 4), (1, "y", "seq", 3)],
+            {(0, "measure"): {(3, "amount")}, (2, "measure"): {(2, "seq")}},
+            {"amount", "seq"},
+            {0: [], 2: [2], 3: [0, 1]},
+        ),
+    ],
+)
+def test_reshape_statements_sort_and_page_their_result(services, query, expected, origins, refs, impact):
+    """DuckDB sorts and pages PIVOT and UNPIVOT statements with trailing ORDER BY, LIMIT and OFFSET."""
+    worktree, engine, context, data, output, rows = run_query(services, query)
+    native = query.replace("{{ sales }}", qi(data.table))
+    assert rows == context.db.execute(native).fetchall() == expected
+    for (row, column), cells in origins.items():
+        assert source_cells(engine, worktree, context, output, row, column) == cells
+        assert column_refs(engine, worktree, column)[0] == refs
+    for i, reached in impact.items():
+        result = trace(engine, worktree, "dev", data.id, i)
+        assert result["complete"], result
+        assert [r["row"] for r in result["steps"][0].get("rows", [])] == reached
+
+
 def test_ambiguous_unpivot_label_reports_coverage(services):
     worktree, engine, _, _, output, _ = run_query(
         services, "UNPIVOT {{ sales }} ON amount AS n, seq AS n INTO NAME field VALUE measure"
