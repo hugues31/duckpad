@@ -264,7 +264,7 @@ def test_recursive_distinct_keeps_native_rows_with_a_readable_limit(services):
     assert not trace(engine, worktree, "dev", data["lhs"].id, 0)["complete"]
 
 
-def test_tied_scalar_limit_does_not_guess_an_occurrence(services):
+def test_tied_scalar_limit_follows_the_retained_occurrence(services):
     query = "SELECT (SELECT k FROM rhs b ORDER BY v%2,k LIMIT 1) AS v FROM lhs a"
     inputs = {"lhs": INPUTS["lhs"], "rhs": "SELECT * FROM (VALUES (7,2),(7,4)) t(k,v)"}
     worktree, engine, context, data = run_set(services, inputs, query)
@@ -277,8 +277,15 @@ def test_tied_scalar_limit_does_not_guess_an_occurrence(services):
         == context.db.execute(native).fetchall()
     )
     result = Lineage(engine).explain(worktree, "dev", output.id, 0, "v")
-    assert result["value"] == 7 and not result["complete"] and "subquery" in str(result["warnings"])
-    assert not trace(engine, worktree, "dev", data["rhs"].id, 0)["complete"]
+    assert result["value"] == 7 and result["complete"]
+    cells = source_cells(engine, worktree, context, output, 0, "v")
+    assert len(cells) == 1
+    ((node, winner, column),) = cells
+    assert (node, column) == ("rhs", "k")
+    for row in range(2):
+        result = trace(engine, worktree, "dev", data["rhs"].id, row)
+        assert result["complete"]
+        assert result["steps"][0].get("total", 0) == (output.count if row == winner else 0)
     assert analyze(query, SCHEMA)[0]["refs"] == [("rhs", "k")]
 
 

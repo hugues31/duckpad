@@ -6,7 +6,7 @@ from ..reshape import identifier_key, set_branches, set_inputs
 from ..sqlast import sql
 from ..util import qi
 from . import builders as b
-from .coverage import Coverage
+from .coverage import Ambiguous, Coverage, OutsideCellLineage
 from .step import Branch, Cells, Trace, Visitor
 
 
@@ -146,7 +146,7 @@ def check_text_representative(tracer, rows, data, source, output):
         expression=exp.func("encode", recorded, dialect="duckdb"),
     )
     if tracer.cursor.execute(sql(rows.where(different).limit(1))).fetchone():
-        raise Coverage(
+        raise Ambiguous(
             "The collation grouped different spellings. The stored result has no witness for the selected spelling."
         )
 
@@ -167,7 +167,7 @@ class SetOperationVisitor(Visitor):
         if bag and not append and not inputs:
             raise Coverage(f"{tree.key.upper()} ALL lineage requires two complete materialized inputs.")
         if append and (not inputs or (boundary is None and not tracer.dataset.witnesses)):
-            raise Coverage(
+            raise OutsideCellLineage(
                 "Set operations with ALL need a captured append boundary or input row identities. This generation has neither."
             )
         pairing = None

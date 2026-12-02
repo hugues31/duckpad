@@ -1229,7 +1229,9 @@ test("nested SQL follows equal occurrences through scalar, membership and recurs
     await expect(value).not.toContainText("Coverage limitation");
   }
   await page.goto(`/worktrees/${project.id}/flow?node=tied`);
-  await expect(await explain(page, "v")).toContainText("no captured mapping");
+  await expect(
+    (await explain(page, "v")).locator(".is-source").last(),
+  ).toContainText("Sales");
 });
 
 test("filtering joins show the returned value, comparison cells and both impact verdicts", async ({

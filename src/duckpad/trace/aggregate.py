@@ -12,7 +12,7 @@ from ..sql_groups import PAIRED, grouping_keys
 from ..sqlast import has_grouping_sets
 from ..util import uid
 from . import builders as b
-from .coverage import Coverage
+from .coverage import Ambiguous, Coverage
 from .operands import trace_parts
 from .step import Cells, Trace, Visitor, captured_keys, distinct_match, distinct_values
 
@@ -126,8 +126,21 @@ class AggregateVisitor(Visitor):
         filtered = aggregate.find_ancestor(exp.Filter)
         if filtered:
             rows.where(filtered.expression.this.copy(), copy=False)
+        if name == "reservoir_quantile" and argument is not None:
+            sample_size = args[2] if len(args) > 2 else exp.Literal.number(8192)
+            if isinstance(sample_size, exp.Literal) and sample_size.is_int:
+                capacity = int(sample_size.this)
+                eligible = rows.where(b.not_null(argument.copy()))
+                if self.tracer.count(b.project(eligible, [b.value(1)]).limit(capacity + 1)) <= capacity:
+                    return Trace(self.tracer.contributions(columns, eligible), context)
         if name in {"reservoir_quantile", "lttb"}:
-            raise Coverage(f"{name.upper()} needs the selected input occurrences from execution.")
+            raise Ambiguous(f"{name.upper()} needs the selected input occurrences from execution.")
+        if (selector or top_n) and step.target in step.expressions:
+            witness = self.tracer.dataset.witnesses.get(str(step.expressions.index(step.target)), {})
+            if witness.get("selector"):
+                alias = next(iter(self.tracer.sources))
+                rows.where(b.rowid(alias).eq(self.tracer.recorded(witness["column"])), copy=False)
+                return Trace(self.tracer.contributions(columns, rows), context)
         if selector or top_n:
             if top_n and (distinct or not isinstance(top_n, exp.Literal) or not top_n.is_int):
                 raise Coverage("Top-N lineage needs a fixed count and the original ranked occurrences.")
@@ -205,9 +218,8 @@ class AggregateVisitor(Visitor):
             matched = b.select_from(matched, "ranked").where(b.column("position") <= top_n.copy())
             cutoff = matched.where(b.column("position") + b.column("peers") - 1 > top_n.copy()).limit(1)
             if self.tracer.count(cutoff):
-                raise Coverage(
-                    "Tied input occurrences straddle the top-N cutoff. Add a unique aggregate ORDER BY key."
-                )
+                stored = self.projected_value(step, aggregate)
+                matched = self.top_n_members(rows, argument, ordering, row_names, stored)
         else:
             if ordering:
                 # The peers of the first row are the rows a DENSE_RANK() = 1 would keep.
@@ -226,10 +238,46 @@ class AggregateVisitor(Visitor):
             if (stored := self.projected_value(step, aggregate)) is not None:
                 matched.where(b.same(b.column(value), stored), copy=False)
             if self.tracer.count(matched.limit(2)) > 1:
-                raise Coverage(
+                raise Ambiguous(
                     "Several input occurrences could supply this aggregate value. Add a unique aggregate ORDER BY key."
                 )
         return Trace(self.tracer.from_matched(columns, matched, row_names), context)
+
+    def top_n_members(self, rows, argument, ordering, row_names, stored):
+        """For each returned value, did the stored list take every peer at its boundary?"""
+        warning = "Tied input occurrences straddle the top-N cutoff. Add a unique aggregate ORDER BY key."
+        if stored is None:
+            raise Ambiguous(warning)
+        value, taken = "_dp_value", "_dp_taken"
+        elements = exp.select(exp.Unnest(expressions=[stored]).as_(value))
+        counts = b.select_from(elements, "elements", b.column(value), exp.Count(this=exp.Star()).as_(taken))
+        counts.group_by(b.column(value), copy=False)
+        chosen = uid("_dp_chosen_")
+        candidates = rows.join(counts.subquery(chosen), on=b.same(argument.copy(), b.column(value, chosen)))
+        # Within each returned value, the stored count consumes a prefix of its ranking.
+        # A partial peer group is the only case in which those identities cannot be recovered.
+        rank = exp.Window(
+            this=exp.Rank(), partition_by=[argument.copy()], order=exp.Order(expressions=ordering)
+        )
+        peers = exp.Window(
+            this=exp.Count(this=exp.Star()),
+            partition_by=[argument.copy(), *(o.this.copy() for o in ordering)],
+        )
+        ranked = b.project(
+            candidates,
+            [
+                *(b.rowid(a).as_(n) for a, n in row_names.items()),
+                b.column(taken, chosen),
+                rank.as_("position"),
+                peers.as_("peers"),
+            ],
+        )
+        selected = b.select_from(ranked, "ranked").where(b.column("position") <= b.column(taken))
+        if self.tracer.count(
+            selected.where(b.column("position") + b.column("peers") - 1 > b.column(taken)).limit(1)
+        ):
+            raise Ambiguous(warning)
+        return selected
 
     def group(self, step, keys):
         """Rows of the explained row's group, from captured group values or matching output rows."""

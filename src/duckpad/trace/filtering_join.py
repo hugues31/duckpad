@@ -5,7 +5,7 @@ from sqlglot import exp
 from ..sqlast import sql
 from ..util import qi
 from . import builders as b
-from .coverage import Coverage
+from .coverage import OutsideCellLineage
 from .step import Cells, Trace
 
 
@@ -22,7 +22,7 @@ class FilteringJoin:
         left = self.left.alias_or_name
         witness = data.witnesses.get(left)
         if not witness or witness["dataset"] != sources[left].id:
-            raise Coverage(
+            raise OutsideCellLineage(
                 "This SEMI/ANTI join generation has no captured left row identity. "
                 "Recompute the node to distinguish equal occurrences."
             )

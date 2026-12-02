@@ -716,7 +716,7 @@ function StepDetails({
       )}
       {!result.complete && (
         <div className="notice warning">
-          <strong>{t("partial")}</strong>
+          <strong>{result.coverage_message ?? t("partial")}</strong>
           {result.warnings.map((w) => (
             <p key={w}>{w}</p>
           ))}

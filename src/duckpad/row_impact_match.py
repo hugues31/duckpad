@@ -10,6 +10,7 @@ from .sql_groups import mask_bit, parse_query
 from .sqlast import explained, has_expanding_macro, has_filtering_join, nested_reads, sql
 from .trace import Coverage
 from .trace import builders as b
+from .trace.coverage import OutsideCellLineage
 from .trace.describe import Display
 from .trace.filtering_join import FilteringJoin, verdict
 from .trace.normalize import parse, qualify_columns
@@ -22,7 +23,7 @@ class Matcher:
     def __init__(self, context, cursor, data, parent, row, *, stage=False):
         self.cursor, self.data, self.parent, self.row = cursor, data, parent, row
         if data.opaque_python:
-            raise Coverage("Python does not provide an input-row mapping.")
+            raise OutsideCellLineage("Python does not provide an input-row mapping.")
         if lineage_source(data):
             raise Coverage("This output reads external data and has no captured input-row mapping.")
         if data.partition or data.partition_context or data.origins or data.disk:
@@ -46,7 +47,9 @@ class Matcher:
             if dependencies.get(layout.table) is not parent or not any(
                 w["dataset"] == parent.id for w in data.witnesses.values()
             ):
-                raise Coverage("This expansion has no captured input row for the selected occurrence.")
+                raise OutsideCellLineage(
+                    "This expansion has no captured input row for the selected occurrence."
+                )
             self.tree = tree
             return
         if shape := reshape_input(tree):
@@ -69,14 +72,14 @@ class Matcher:
                 and not data.witnesses
                 and data.append_boundary is None
             ):
-                raise Coverage("This UNION ALL generation has no captured append boundary.")
+                raise OutsideCellLineage("This UNION ALL generation has no captured append boundary.")
             self.tree = tree
             return
         if dedup_window(tree) is not None:
             if not any(w["dataset"] == parent.id for w in data.witnesses.values()):
-                raise Coverage("This deduplicated result has no captured winning row identity.")
+                raise OutsideCellLineage("This deduplicated result has no captured winning row identity.")
         else:
-            check_supported(tree)
+            check_supported(tree, data.witnesses)
         if tree.args.get("with_") or tree.find(exp.Subquery) or nested_reads(tree, exp.Exists):
             raise Coverage("This composed SQL step has no captured forward row mapping.")
         tree = qualify_columns(tree, dependencies)
@@ -86,7 +89,7 @@ class Matcher:
             data.witnesses.get(alias, {}).get("dataset") == source.id
             for alias, source in self.sources.items()
         ):
-            raise Coverage("This volatile projection has no captured input row for every relation.")
+            raise OutsideCellLineage("This volatile projection has no captured input row for every relation.")
         if join := filtering_join(tree):
             self.filtering = FilteringJoin(tree, join, data, self.sources)
         self.aliases = [alias for alias, source in self.sources.items() if source.id == parent.id]
@@ -106,7 +109,7 @@ class Matcher:
         if isinstance(spec, UnpivotColumns):
             witness = data.witnesses.get("input")
             if not witness or witness["dataset"] != source.id:
-                raise Coverage("This UNPIVOT generation has no captured input rows.")
+                raise OutsideCellLineage("This UNPIVOT generation has no captured input rows.")
             return f"SELECT rowid FROM {qi(data.relation)} WHERE {qi(witness['column'])} IN ({rows})"
         keys = (
             " AND ".join(
@@ -236,7 +239,7 @@ class Matcher:
         sample = self.tree.find(exp.TableSample)
         page = self.tree.args.get("limit") or self.tree.args.get("offset")
         if (
-            (sample or page)
+            sample
             and self.data.witnesses
             and len(self.sources) == 1
             and not any(self.tree.args.get(k) for k in ("where", "joins", "qualify"))
@@ -281,6 +284,26 @@ class Matcher:
         where = self.tree.args.get("where")
         if where and not self.count(self.base.where(self.member)):
             return self.predicate(where.this, before, "where")
+        if (
+            page
+            and self.data.witnesses
+            and len(self.sources) == 1
+            and not self.tree.args.get("joins")
+            and not self.tree.args.get("qualify")
+            and not self.tree.args.get("distinct")
+            and not has_expanding_macro(self.tree)
+        ):
+            clause = self.display(page)
+            return {
+                "kind": "selection",
+                "condition": clause,
+                "evaluated": f"This eligible input occurrence belongs to the {self.data.count} rows retained by {clause}",
+                "result": False,
+            }
+        distinct = self.tree.args.get("distinct")
+        if distinct and distinct.args.get("on") and self.data.witnesses:
+            reason = "The input occurrence survives DISTINCT ON and the output selection"
+            return {"kind": "selection", "condition": reason, "evaluated": reason, "result": False}
         if qualify := self.tree.args.get("qualify"):
             if self.tree.args.get("limit") or self.tree.args.get("offset"):
                 raise Coverage("QUALIFY with LIMIT or OFFSET has no captured rejection reason.")
@@ -300,7 +323,11 @@ class Matcher:
         if self.filtering:
             inputs = dict.fromkeys(self.aliases, f"SELECT {int(self.row)}")
             return self.filtering.output_rows(self.data, inputs), [], {}
-        witnesses = [w for w in self.data.witnesses.values() if w["dataset"] == self.parent.id]
+        witnesses = [
+            w
+            for w in self.data.witnesses.values()
+            if w["dataset"] == self.parent.id and not w.get("selector")
+        ]
         if witnesses:
             where = " OR ".join(f"{qi(w['column'])}=?" for w in witnesses)
             query = f"SELECT rowid FROM {qi(self.data.relation)} WHERE {where}"
@@ -350,10 +377,10 @@ class Matcher:
             rows = {alias: self.stage_rows(source) for alias, source in sources.items()}
             return join.output_rows(data, rows) if any(rows.values()) else None
         if has_filtering_join(tree) and isinstance(tree, exp.Select):
-            check_supported(tree)
+            check_supported(tree, data.witnesses)
         inputs = set_inputs(tree, self.context.datasets)
         predicates = []
-        if data.witnesses:
+        if data.witnesses and not any(w.get("selector") for w in data.witnesses.values()):
             for witness in data.witnesses.values():
                 rows = self.stage_rows(self.context.datasets[witness["dataset"]])
                 if rows:
@@ -370,7 +397,7 @@ class Matcher:
                     predicates.append(f"o.rowid IN (SELECT rowid + {offset} FROM ({rows}) matched)")
                 elif tree.args.get("distinct") is False:
                     if isinstance(tree, exp.Union):
-                        raise Coverage("This set stage has no captured append boundary.")
+                        raise OutsideCellLineage("This set stage has no captured append boundary.")
                     predicates.append(f"o.rowid IN ({Pairing(tree, data, inputs).output_rows(side, rows)})")
                 else:
                     names = aligned_names(source, data, tree.args.get("by_name"))

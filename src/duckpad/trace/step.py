@@ -9,7 +9,7 @@ from ..reshape import filtering_join
 from ..sql_groups import grouping_keys, mask_bit
 from ..sqlast import has_filtering_join, has_grouping_sets, sql
 from . import builders as b
-from .coverage import Coverage
+from .coverage import Coverage, OutsideCellLineage
 
 
 class Branch(NamedTuple):
@@ -82,13 +82,17 @@ def unalias(expression):
     return expression.this if isinstance(expression, exp.Alias) else expression
 
 
-def check_supported(tree):
+def check_supported(tree, witnesses=None):
     if not isinstance(tree, exp.Select):
         raise Coverage("Lineage currently expects SELECT or a set operation at this step.")
     if tree.find(exp.Lateral):
         raise Coverage("This LATERAL subquery needs a mapping from each outer row to its inner occurrences.")
-    if tree.args.get("distinct") and tree.args["distinct"].args.get("on"):
-        raise Coverage("DISTINCT ON needs the winning input occurrence when rows share a key.")
+    if tree.args.get("distinct") and tree.args["distinct"].args.get("on") and not witnesses:
+        if tree.args.get("joins") or tree.find(exp.AggFunc, exp.Group, exp.Window, exp.Subquery):
+            raise Coverage("DISTINCT ON in this SQL step needs a captured winner.")
+        raise OutsideCellLineage(
+            "This DISTINCT ON generation has no winning input occurrence. Run the node again."
+        )
     if has_filtering_join(tree) and not filtering_join(tree):
         raise Coverage(
             "This SEMI/ANTI join has no exact occurrence mapping. Use a single filtering join with a deterministic comparison in its own projection step."
@@ -135,7 +139,7 @@ class Step:
 
     @classmethod
     def analyze(cls, tracer, tree, column_index, all_context=False, distinct_key=...):
-        check_supported(tree)
+        check_supported(tree, tracer.dataset.witnesses)
         expressions = [unalias(e) for e in tree.expressions]
         if len(expressions) != len(tracer.dataset.columns):
             # Such steps publish their native query without row witnesses.
@@ -193,7 +197,7 @@ def group_storage(group, stored):
     mask = None
     if group and has_grouping_sets(group) and keys:
         if len(columns) != len(keys) + 1:
-            raise Coverage(
+            raise OutsideCellLineage(
                 "This result has no captured GROUPING_ID to distinguish subtotals from data NULLs."
             )
         mask = columns.pop()

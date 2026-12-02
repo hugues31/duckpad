@@ -68,6 +68,7 @@ export type Explanation = Input & {
   };
   complete: boolean;
   warnings: string[];
+  coverage_message?: string;
   total: number;
   page_size: number;
   contributions: Input[];

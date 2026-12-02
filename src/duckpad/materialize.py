@@ -121,9 +121,20 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
             return _plan(storage, columns, augmented, witnesses)
         return _plan(storage, columns, query)
     filtering = has_filtering_join(tree)
+    distinct = tree.args.get("distinct")
+    distinct_on = distinct and distinct.args.get("on")
     eligible = (
         isinstance(tree, exp.Select)
-        and not any(tree.args.get(k) for k in ("distinct", "with_"))
+        and not tree.args.get("with_")
+        and (
+            not distinct
+            or (
+                distinct_on
+                and not tree.args.get("joins")
+                and not tree.find(exp.AggFunc, exp.Group, exp.Window)
+            )
+        )
+        and not (distinct_on and any(v.name.upper() == "ALL" for v in tree.find_all(exp.Var)))
         and not tree.find(exp.Subquery, exp.Pivot)
         and not nested_reads(tree, exp.Exists)
         and (not filtering or filtering_join(tree))
@@ -181,7 +192,10 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                     for alias, data in aliases.items()
                     if not filtering or alias == augmented.args["from_"].this.alias_or_name
                 }
-            if witnesses or hidden_groups or volatile:
+            selector = None
+            if len(aliases) == 1 and not witnesses and not distinct and not volatile:
+                selector = selected_aggregate(augmented)
+            if witnesses or hidden_groups or volatile or selector:
                 # Rewrite original rowid columns before appending physical rowids.
                 to_physical(augmented, dependencies)
                 # One scan per input, even when a self-join reads it under two aliases.
@@ -206,6 +220,12 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                     ):
                         return _plan(storage, columns, query)
                     augmented, captures = capture_values(augmented, columns)
+                if selector:
+                    index, aggregate = selector
+                    alias, data = next(iter(aliases.items()))
+                    hidden = uid("__dp_choice_")
+                    capture_choice(augmented, index, aggregate, alias, identity_type(cursor, data), hidden)
+                    witnesses[str(index)] = {"column": hidden, "dataset": data.id, "selector": True}
                 instrumented = sql(augmented)
                 if _binds_columns(cursor, instrumented, bindings, columns, len(augmented.expressions)):
                     if volatile:
@@ -219,6 +239,51 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         except (sqlglot.errors.SqlglotError, KeyError, IndexError, ValueError):
             witnesses, groups = {}, {}
     return _plan(storage, columns, query, witnesses, groups)
+
+
+def selected_aggregate(tree):
+    """One direct selection per output row fits the single-identity storage budget."""
+    found = []
+    for index, field in enumerate(tree.expressions):
+        term = field.unalias()
+        while isinstance(term, (exp.IgnoreNulls, exp.Filter)):
+            term = term.this
+        if isinstance(term, (exp.First, exp.Last, exp.AnyValue)) or (
+            isinstance(term, (exp.ArgMax, exp.ArgMin))
+            and term.args.get("count") in (None, exp.Literal.number(1))
+        ):
+            arg = term.this.this if isinstance(term.this, exp.Order) else term.this
+            if not isinstance(arg, exp.Column):
+                continue
+            found.append((index, term))
+    if len(found) != 1:
+        return None
+    index, term = found[0]
+    # HAVING or another expression can reference the same native aggregate.
+    # Preserve its shared result when replacing only the projected expression would split it.
+    if any(other is not term and other == term for other in tree.find_all(type(term))):
+        return None
+    return index, term
+
+
+def capture_choice(tree, index, aggregate, alias, kind, hidden):
+    """DuckDB chooses the value and row ID as one aggregate argument."""
+    field = tree.expressions[index]
+    arg = aggregate.this.this if isinstance(aggregate.this, exp.Order) else aggregate.this
+    identity = stored_identity(kind, exp.column("rowid", table=alias))
+    # A struct with a NULL field is non-NULL. Pass a NULL struct for ignored inputs.
+    value = sql(arg)
+    pair = f"struct_pack(cell := {value}, rid := {sql(identity)})"
+    if not isinstance(aggregate, (exp.First, exp.Last)) or aggregate.find_ancestor(exp.IgnoreNulls):
+        pair = f"CASE WHEN {value} IS NOT NULL THEN {pair} END"
+    arg.replace(sqlglot.parse_one(pair, read="duckdb"))
+    chosen = sql(field.unalias())
+    if aggregate.args.get("count") is None:
+        public, private = f"({chosen}).cell", f"({chosen}).rid"
+    else:
+        public, private = f"list_transform({chosen}, lambda x: x.cell)", f"({chosen})[1].rid"
+    field.set("this", sqlglot.parse_one(public, read="duckdb"))
+    tree.append("expressions", sqlglot.parse_one(private, read="duckdb").as_(hidden, quoted=True))
 
 
 def aligned_rows(cursor, select, aliases):

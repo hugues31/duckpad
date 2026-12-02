@@ -66,8 +66,8 @@ and row-preserving windows. It evaluates filter and HAVING conditions over the
 captured input rows, reports missing keys for simple inner joins, and follows
 captured group keys into aggregate rows. Global aggregates include all rows
 selected by their input clauses. DISTINCT uses exact value tuples with NULL-safe
-matching; DISTINCT ON cannot be followed, since equal values do not tell which row
-it kept. A duplicated row lists five outputs per page; selecting a different
+matching. Single-input DISTINCT ON follows the source row that DuckDB
+kept. A duplicated row lists five outputs per page; selecting a different
 output changes the single row followed downstream. Only successful plain full-row
 COPY/INSERT exports from the captured input generation are reported as written.
 
@@ -150,21 +150,70 @@ or input-cell mapping. Guided templates are counted separately.
 
 | Executable inventory | Cases | Value Origin | Row Impact | Static Column Origin |
 | --- | ---: | ---: | ---: | ---: |
-| [Basic clauses and joins](#basic-select-clauses-and-joins) | 16 | 14 | 14 | 15 |
+| [Basic clauses and joins](#basic-select-clauses-and-joins) | 16 | 15 | 15 | 15 |
 | [Set operations](#set-operations) | 8 | 8 | 8 | 8 |
 | [PIVOT and UNPIVOT](#pivot-and-unpivot) | 5 | 5 | 5 | 5 |
 | [QUALIFY and windows](#qualify-and-windows) | 6 | 6 | 6 | 6 |
 | [Grouping sets and aggregates](#grouping-sets-and-aggregates) | 10 | 8 | 10 | 10 |
-| [CTEs and subqueries](#cte-and-subquery-lineage) | 12 | 8 | 8 | 10 |
+| [CTEs and subqueries](#cte-and-subquery-lineage) | 12 | 9 | 9 | 10 |
 | [SEMI and ANTI joins](#semi-and-anti-join-lineage) | 9 | 8 | 8 | 9 |
 | [Table functions and expanding projections](#table-functions-and-expanding-projections) | 8 | 5 | 5 | 6 |
 | [Volatile projections](#volatile-projections) | 8 | 4 | 4 | 8 |
-| **Total** | **82** | **66/82 (80.49%)** | **68/82 (82.93%)** | **77/82 (93.9%)** |
+| **Total** | **82** | **68/82 (82.93%)** | **70/82 (85.37%)** | **77/82 (93.9%)** |
 
 Each family has its own native DuckDB comparisons. These percentages measure
 the listed fixtures. Combinations of clauses can introduce further limits,
 especially when a calculation needs an intermediate occurrence or a decision
 that was never retained.
+
+#### Extended differential inventory
+
+The 224 additional SELECTs in `tests/lineage_inventory.py` run with distinct
+inputs and with exact duplicate occurrences. Each construction counts once.
+An exact dimension must pass both datasets wherever DuckDB returns rows.
+A duplicated scalar lookup that raises a cardinality error must raise the same
+error on both execution paths. Standalone DESCRIBE, SHOW and SUMMARIZE are
+outside the SELECT template contract. The SELECT over DESCRIBE is included.
+
+| Inventory | Dimension | Exact / all (raw) | Ambiguous | Outside cell lineage | Exact / eligible |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Construct fixtures | Origin | 68/82 (82.9%) | 2 | 3 | 68/77 (88.3%) |
+| Construct fixtures | Impact | 70/82 (85.4%) | 0 | 3 | 70/79 (88.6%) |
+| Construct fixtures | Column | 77/82 (93.9%) | 0 | 0 | 77/82 (93.9%) |
+| Extended | Origin | 186/224 (83.0%) | 5 | 1 | 186/218 (85.3%) |
+| Extended | Impact | 183/224 (81.7%) | 0 | 1 | 183/223 (82.1%) |
+| Extended | Column | 205/224 (91.5%) | 0 | 1 | 205/223 (91.9%) |
+| Combined | Origin | 254/306 (83.0%) | 7 | 4 | 254/295 (86.1%) |
+| Combined | Impact | 253/306 (82.7%) | 0 | 4 | 253/302 (83.8%) |
+| Combined | Column | 282/306 (92.2%) | 0 | 1 | 282/305 (92.5%) |
+
+An incomplete response includes a machine-readable `coverage_category` and a panel
+message. A **not_covered** operation stays in the eligible denominator. For example,
+the rule for a rejected outer join belongs to the join family. An **ambiguous**
+operation has several possible occurrence assignments consistent with the stored
+result. **outside_cell_lineage** covers schema metadata and legacy generations
+missing evidence now retained on a new run. The three legacy fixtures cover
+SEMI/ANTI joins, expanding projections and volatile operands.
+
+The following Origin fixtures still admit several assignments. Impact and Column
+have no ambiguous fixtures in this inventory.
+
+| Fixture | Why the stored result cannot identify the contributing occurrence |
+| --- | --- |
+| Group selector at a tied cutoff | When a top-N cell takes only some equal occurrences of the same value with the same rank, the list cannot distinguish them. Capturing all N row IDs would require N identities per group. |
+| Partial reservoir | DuckDB keeps a random subset internally when eligible rows exceed the reservoir capacity. A quantile cell does not store that subset. If the population fits, every non-null input participates. |
+| `aggregates-06` | Two independent arg-min selectors can choose different occurrences. Capturing both exceeds the one-identity budget. |
+| `cte-03` | Replaying a NOT MATERIALIZED projection of equal values cannot distinguish the original occurrences. |
+| `windows-00` | The preceding and following ROWS bounds depend on the execution order of peers with equal IDs. |
+| `windows-12` | A nested LAG in an arithmetic expression can read either tied neighbor. |
+| `windows-22` | The suffix beginning at CURRENT ROW depends on which tied peer came first. |
+
+Single-input DISTINCT ON, output pages and row samples carry their input
+identity. A scalar subquery with an uncorrelated LIMIT 1 stores its selected
+row once. For a single direct ANY_VALUE, FIRST, LAST, arg_min/arg_max or
+single-element top-N over a column, DuckDB aggregates a pair containing the
+value and its row ID. ANY_VALUE skips null arguments. Larger top-N results
+can use the multiplicity of each stored value to resolve a cutoff on demand.
 
 #### Basic SELECT clauses and joins
 
@@ -182,7 +231,7 @@ also compare column names and types.
 | GROUP BY with HAVING | Group cells | Yes | Yes |
 | USING SAMPLE | Captured occurrence | Yes | Yes |
 | INNER, LEFT, RIGHT, FULL, CROSS, ASOF and POSITIONAL joins (7 cases) | Joined occurrences | Yes | Yes |
-| DISTINCT ON with indistinguishable candidates | Incomplete | Incomplete | Yes |
+| Single-input DISTINCT ON with indistinguishable candidates | Winning occurrence | Yes | Yes |
 | Correlated LATERAL derived relation | Incomplete | Incomplete | Incomplete |
 
 A sample follows the stored input identity even when a fresh draw would pick
@@ -190,7 +239,7 @@ other rows. With a single input, a missing witness match can establish that
 a sample or an output page omitted the row. When several clauses could have
 discarded it, Impact needs separate evidence to attribute the rejection. A
 group or window over a sample needs all sampled input occurrences.
-DISTINCT ON lacks a winning row ID. A correlated LATERAL subquery needs a
+Single-input DISTINCT ON stores its winning row ID in the result projection. A correlated LATERAL subquery needs a
 mapping between each outer occurrence and its inner result. Static analysis
 also needs the column bindings across that lateral scope.
 
@@ -373,10 +422,10 @@ lineage reports `complete: false`.
 | Correlated scalar SUM with missing and NULL keys | Yes | Yes | Yes |
 | Single-row scalar lookup through a renamed CTE | Yes | Yes | Yes |
 | Scalar with a non-equality correlation | Incomplete | Incomplete | Yes |
-| Scalar LIMIT with tied ordering | Incomplete | Incomplete | Yes |
+| Uncorrelated scalar LIMIT 1 with tied ordering | Winning occurrence | Yes | Yes |
 | Recursive UNION DISTINCT | Incomplete | Incomplete | Incomplete |
 | ARRAY subquery | Incomplete | Incomplete | Incomplete |
-| **Covered fixtures** | **8/12 (67%)** | **8/12 (67%)** | **10/12 (83%)** |
+| **Covered fixtures** | **9/12 (75%)** | **9/12 (75%)** | **10/12 (83%)** |
 
 Each retained stage belongs to the output generation. A deterministic scalar
 projection can expose the previous row ID through a view. Joins record an ID
@@ -387,7 +436,7 @@ EXISTS filters group the matching inner occurrences so repeated keys keep one ou
 opens as selection context. A scalar aggregate opens its own group of inputs,
 including duplicate cells. The browser test in `frontend/e2e/lineage.spec.ts`
 opens both source rows of a correlated SUM, follows the second equal occurrence
-through derived, recursive and membership stages, and displays a tied lookup warning.
+through derived, recursive and membership stages, and opens the captured winner of a tied scalar lookup.
 
 Equality lookups currently accept matching integral, date or boolean key types.
 Other comparisons, negated membership, nested correlations, ordered scalar
@@ -537,8 +586,8 @@ These constructs remain executable when they satisfy the template contract, but 
   Older grouping-set generations may lack the mask that identifies subtotal
   keys. Rerunning the node captures it.
 - A tied selector or top-N cutoff can leave the chosen occurrence ambiguous.
-  Add a unique aggregate ordering key. Reservoir samples and LTTB downsampling
-  lack captured sample identities.
+  Add a unique aggregate ordering key. Partial reservoir aggregates and LTTB downsampling
+  lack captured member identities.
 - `PIVOT … ON k - 5 IN (…)`: DuckDB reads an unparenthesized operator expression
   and its IN list as one true/false category. Write `ON (k - 5) IN (…)` to trace it.
 - Multiple PIVOT category axes, aggregates outside SUM/AVG/MIN/MAX/COUNT/FIRST,

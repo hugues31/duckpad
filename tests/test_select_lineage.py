@@ -98,7 +98,7 @@ def test_join_matrix(services, kind):
             ]
 
 
-def test_distinct_on_winner_without_evidence(services):
+def test_distinct_on_records_the_winning_occurrence(services):
     query = "SELECT DISTINCT ON (k) k AS v FROM items ORDER BY k,id"
     wt, engine, ctx, data = run_set(services, INPUTS, query)
     native = query.replace("FROM items", f"FROM {qi(data['items'].table)}")
@@ -107,9 +107,9 @@ def test_distinct_on_winner_without_evidence(services):
         == ctx.db.execute(f"SELECT * FROM {qi(data['result'].table)}").fetchall()
     )
     result = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "v")
-    assert not result["complete"] and "DISTINCT ON" in result["warnings"][0]
+    assert result["complete"] and [c["row"] for c in result["contributions"]] == [0]
     impact = trace(engine, wt, "dev", data["items"].id, 1)
-    assert not impact["complete"] and "DISTINCT ON" in impact["steps"][0]["warning"]
+    assert impact["complete"] and impact["steps"][0]["state"] == "discarded"
     assert engine.column_lineage.describe(wt, "dev", "result", "result", "v")["complete"]
 
 
@@ -207,3 +207,16 @@ def test_empty_macro_expansion_is_not_a_page_or_sample_rejection(services, query
     # The second row expands to nothing: neither the page nor the sample dropped it.
     impact = trace(engine, wt, "dev", data["items"].id, 1)
     assert not impact["complete"], impact
+
+
+def test_metadata_is_outside_cell_lineage_in_every_dimension(services):
+    wt, engine, _, data = run_set(services, INPUTS, "SELECT * FROM (DESCRIBE {{ items }})")
+    column = data["result"].columns[0]["name"]
+    for response in (
+        Lineage(engine).explain(wt, "dev", data["result"].id, 0, column),
+        trace(engine, wt, "dev", data["items"].id, 0),
+        engine.column_lineage.describe(wt, "dev", "result", "result", column),
+    ):
+        assert not response["complete"]
+        assert response["coverage_category"] == "outside_cell_lineage"
+        assert response["coverage_message"]

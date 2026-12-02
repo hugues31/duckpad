@@ -4,6 +4,7 @@ import sqlglot
 
 from .partition_storage import PartitionStorage
 from .sqlast import sql
+from .trace.coverage import OutsideCellLineage, limitation
 from .trace.normalize import rename_tables
 from .util import Problem
 
@@ -116,6 +117,7 @@ class PartitionLineage:
         if missing:
             key = origin["partition"]["key"]
             response.update(
+                **limitation(OutsideCellLineage.category),
                 complete=False,
                 kind="partition_origin",
                 total=0,

@@ -125,7 +125,8 @@ def test_tied_aggregate_selection(services):
         services, "SELECT first(amount ORDER BY weight) AS v FROM {{ sales }}", SOURCE
     )
     result = Lineage(engine).explain(worktree, "dev", out.id, 0, "v")
-    assert not result["complete"] and "Several input occurrences" in result["warnings"][0]
+    assert result["complete"]
+    assert [(c["row"], c["column"]) for c in result["contributions"]] in ([(0, "amount")], [(1, "amount")])
     assert column_refs(engine, worktree, "v") == ({"amount"}, {"weight"})
     assert trace(engine, worktree, "dev", data.id, 0)["complete"]
 
@@ -144,16 +145,19 @@ def test_hidden_keys_and_filtered_subtotals(services):
 @pytest.mark.parametrize(
     ("formula", "warning"),
     [
-        ("arg_max(amount,weight,1)", "cutoff"),
-        ("reservoir_quantile(amount,0.5)", "selected input occurrences"),
+        ("arg_max(amount,weight,2)", "cutoff"),
+        ("reservoir_quantile(amount,0.5,1)", "selected input occurrences"),
     ],
 )
 def test_unrecorded_aggregate_occurrences(services, formula, warning):
     worktree, engine, _, data, out, _ = run_query(
-        services, f"SELECT {formula} AS v FROM {{{{ sales }}}}", SOURCE
+        services,
+        f"SELECT {formula} AS v FROM {{{{ sales }}}}",
+        "SELECT * FROM (VALUES (7,1),(7,1),(7,1)) t(amount,weight)",
     )
     response = Lineage(engine).explain(worktree, "dev", out.id, 0, "v")
     assert not response["complete"] and warning in response["warnings"][0]
+    assert response["coverage_category"] == "ambiguous"
     assert column_refs(engine, worktree, "v")[0] == {"amount"}
     assert trace(engine, worktree, "dev", data.id, 0)["complete"]
 
@@ -292,3 +296,38 @@ def test_private_grouping_mask_preserves_the_high_bit(services, width, dtype):
         grand,
         rows.index((0,) * width + (1,)),
     }
+
+
+@pytest.mark.parametrize("formula", ["any_value(v ORDER BY pos)", "arg_max(v, 1, 1)"])
+def test_choice_captures_value_and_row_together(services, formula):
+    source = "SELECT * FROM (VALUES (1,0,NULL),(1,1,7),(1,1,7),(2,2,NULL)) t(k,pos,v)"
+    query = f"SELECT k, {formula} AS chosen FROM {{{{ sales }}}} GROUP BY k ORDER BY k"
+    wt, engine, ctx, data, out, rows = run_query(services, query, source)
+    assert rows == [(1, [7] if formula.startswith("arg_max") else 7), (2, None)]
+    (witness,) = out.witnesses.values()
+    col = witness["column"]
+    assert ctx.db.execute(f'SELECT typeof("{col}") FROM "{out.relation}" LIMIT 1').fetchone() == ("INTEGER",)
+    winner, empty = ctx.db.execute(f'SELECT "{col}" FROM "{out.relation}" ORDER BY k').fetchall()
+    assert winner[0] in {1, 2} and empty == (None,)
+    assert origin(engine, wt, out, 0, "chosen")[0] == {(winner[0], "v")}
+    assert origin(engine, wt, out, 1, "chosen")[0] == set()
+    for i in range(4):
+        impact = trace(engine, wt, "dev", data.id, i)
+        assert impact["complete"] and impact["steps"][0]["row"] == int(i == 3)
+
+
+def test_reservoir_that_fits_retains_every_non_null_occurrence(services):
+    wt, engine, _, _, out, _ = run_query(
+        services, "SELECT reservoir_quantile(amount,0.5,3) AS v FROM {{ sales }}", SOURCE
+    )
+    assert origin(engine, wt, out, 0, "v")[0] == {(0, "amount"), (1, "amount"), (3, "amount")}
+
+
+def test_top_n_uses_stored_values_to_disambiguate_cutoff(services):
+    wt, engine, _, _, out, rows = run_query(
+        services,
+        "SELECT arg_max(v,k,2) AS chosen FROM {{ sales }}",
+        "SELECT * FROM (VALUES (7,2),(4,1),(3,1)) t(v,k)",
+    )
+    values = [7, 4, 3]
+    assert origin(engine, wt, out, 0, "chosen")[0] == {(values.index(v), "v") for v in rows[0][0]}

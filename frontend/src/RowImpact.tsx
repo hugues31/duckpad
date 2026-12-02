@@ -58,6 +58,7 @@ export type RowImpactStep = {
   reason?: Reason;
   conditions?: (Reason | null)[];
   warning?: string;
+  coverage_message?: string;
   destinations?: string[];
 };
 export type RowImpactResult = {
@@ -407,7 +408,9 @@ export function RowImpact({
             </span>
           ))}
           {step.warning && step.state === "unknown" && (
-            <p className="notice warning">{step.warning}</p>
+            <p className="notice warning">
+              {step.coverage_message} {step.warning}
+            </p>
           )}
           {(step.total || 0) > 1 && (
             <div className="row-impact-rows">

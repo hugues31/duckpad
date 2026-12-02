@@ -55,6 +55,7 @@ export type ColumnOrigins = {
   root?: string | null;
   steps?: Step[];
   complete?: boolean;
+  coverage_message?: string;
 };
 
 export function useColumnOrigins(target: LineageTarget) {
@@ -558,7 +559,9 @@ export function ColumnLineage({
       {data && (
         <>
           {data.complete === false && (
-            <p className="notice warning">{t("lineageColumnIncomplete")}</p>
+            <p className="notice warning">
+              {data.coverage_message ?? t("lineageColumnIncomplete")}
+            </p>
           )}
           {!!origins.length && !!summary.length && (
             <p className="lineage-column-summary">

@@ -71,6 +71,16 @@ CELLS = {
 }
 
 
+CHOICE_QUERIES = {
+    "distinct_on": "SELECT DISTINCT ON (k) k, v FROM {{ facts }} ORDER BY k, v",
+    "any_value": "SELECT k, any_value(v) AS v FROM {{ facts }} GROUP BY k",
+    "top_one": "SELECT k, arg_max(v,k,1) AS v FROM {{ facts }} GROUP BY k",
+    "page": "SELECT v FROM {{ facts }} ORDER BY k LIMIT 17",
+    "scalar": "SELECT (SELECT v FROM {{ facts }} ORDER BY k LIMIT 1) AS v FROM {{ seed }}",
+    "sample": "SELECT v FROM {{ facts }} USING SAMPLE reservoir(17 ROWS) REPEATABLE (42)",
+}
+
+
 def cpu_time(processes):
     """User and system CPU seconds of processes, DuckDB threads included."""
     total = 0.0
@@ -108,7 +118,23 @@ def memory(db):
     return db.execute("SELECT sum(memory_usage_bytes) FROM duckdb_memory()").fetchone()[0] / 2**20
 
 
-def benchmark(instance, variant, rows, repeats):
+def benchmark(instance, variant, rows, repeats, choices=False):
+    queries, edges, cells, impact_nodes = SQL, EDGES, CELLS, ("a", "b")
+    if choices:
+        queries = {
+            "facts": "-- @output result\nSELECT (i%1024)::INT AS k, nullif((i%8)::INT,0) AS v FROM range({rows}) t(i)",
+            "seed": "-- @output result\nSELECT 1 AS id",
+            **{
+                name: "-- @input facts\n"
+                + ("-- @input seed\n" if name == "scalar" else "")
+                + "-- @output result\n"
+                + query
+                for name, query in CHOICE_QUERIES.items()
+            },
+        }
+        edges = [("facts", n) for n in CHOICE_QUERIES] + [("seed", "scalar")]
+        cells = dict.fromkeys(CHOICE_QUERIES, "v")
+        impact_nodes = ("facts",)
     # SQL runs in a worker process: listing processes scans /proc, so list them once.
     processes = [psutil.Process()]
     cpu = {}
@@ -119,13 +145,13 @@ def benchmark(instance, variant, rows, repeats):
         "Capture cost",
         {
             "flow": {
-                "nodes": [{"id": n} for n in SQL],
+                "nodes": [{"id": n} for n in queries],
                 "edges": [
                     {"id": f"{s}-{t}", "source": s, "sourceHandle": "result", "target": t, "targetHandle": s}
-                    for s, t in EDGES
+                    for s, t in edges
                 ],
             },
-            "node_sql": {f"nodes/{n}.sql": q.replace("{rows}", str(rows)) for n, q in SQL.items()},
+            "node_sql": {f"nodes/{n}.sql": q.replace("{rows}", str(rows)) for n, q in queries.items()},
         },
     )["id"]
 
@@ -166,14 +192,14 @@ def benchmark(instance, variant, rows, repeats):
     assert db.execute("SELECT current_setting('threads')").fetchone() == (8,)
     retained = memory(db)
     hidden, origins, impacts = {}, {}, {}
-    for node, column in CELLS.items():
+    for node, column in cells.items():
         data = context.outputs[node]["result"]
         types = {row[0]: row[1] for row in db.execute(f"DESCRIBE {qi(data.relation)}").fetchall()}
         hidden[node] = sorted(types[w["column"]] for w in data.witnesses.values())
         started = time.perf_counter()
         result = instance.lineage.explain(worktree, "dev", data.id, data.count // 2, column)
         origins[node] = {"s": time.perf_counter() - started, "complete": result["complete"]}
-    for node in ("a", "b"):
+    for node in impact_nodes:
         data = context.outputs[node]["result"]
         started = time.perf_counter()
         result = trace(engine, worktree, "dev", data.id, data.count // 2)
@@ -183,7 +209,7 @@ def benchmark(instance, variant, rows, repeats):
             "states": {step["node"]: step["state"] for step in result["steps"]},
         }
     node_memory = {}
-    for node in reversed(SQL):
+    for node in reversed(queries):
         relations = [
             d for d in list(context.datasets.values()) if d.node == node and not d.id.startswith("trace_")
         ]
@@ -218,12 +244,13 @@ if __name__ == "__main__":
     parser.add_argument("--rows", type=int, default=10_000_000)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--variant", help="Label of the measured revision, for the output records.")
+    parser.add_argument("--choices", action="store_true", help="Measure the SQL choice fixtures.")
     args = parser.parse_args()
     if args.capture == "off":
         nodes.plan_materialization = uninstrumented(nodes.plan_materialization)
     with tempfile.TemporaryDirectory() as directory:
         services = Services.open(Path(directory), isolated=False, enforce_access=False)
         try:
-            benchmark(services, args.variant or args.capture, args.rows, args.repeats)
+            benchmark(services, args.variant or args.capture, args.rows, args.repeats, args.choices)
         finally:
             services.close()
