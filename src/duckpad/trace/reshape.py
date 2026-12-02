@@ -6,7 +6,7 @@ from ..reshape import identifier_key
 from ..reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout, unalias
 from ..sqlast import sql
 from . import builders as b
-from .coverage import Coverage
+from .coverage import Coverage, OutsideCellLineage
 from .describe import selected_value
 from .step import Cells, Trace
 
@@ -28,7 +28,7 @@ def witness_row(tracer, data):
     for witness in tracer.dataset.witnesses.values():
         if witness["dataset"] == data.id:
             return tracer.lookup(tracer.dataset.relation, witness["column"], tracer.row)
-    raise Coverage("This generation has no captured input row for the selected occurrence.")
+    raise OutsideCellLineage("This generation has no captured input row for the selected occurrence.")
 
 
 def deduplicate(tracer, tree, window, index, all_context):
@@ -96,7 +96,7 @@ def reshape(tracer, shape, index, all_context):
 
     buckets = spec.buckets or [exp.Literal.string(v) for v in tracer.dataset.pivot_labels or []]
     if len(spec.groups) + len(buckets) * len(spec.measures) != len(tracer.dataset.columns):
-        raise Coverage("The category labels of this PIVOT generation were not captured.")
+        raise OutsideCellLineage("The category labels of this PIVOT generation were not captured.")
     selection, keys = [], []
     for position, group in enumerate(spec.groups):
         stored = tracer.dataset.stored(tracer.dataset.columns[position]["name"])
@@ -152,7 +152,7 @@ def reshape(tracer, shape, index, all_context):
     if isinstance(aggregate, exp.First):
         witness = tracer.dataset.witnesses.get(name)
         if not witness or witness["dataset"] != data.id:
-            raise Coverage("This PIVOT generation has no captured winning input row for FIRST.")
+            raise OutsideCellLineage("This PIVOT generation has no captured winning input row for FIRST.")
         rows.where(b.rowid("d").eq(tracer.recorded(witness["column"])), copy=False)
     elif not isinstance(value, exp.Star):
         rows.where(b.not_null(value.copy()), copy=False)

@@ -511,3 +511,46 @@ identifies the input occurrence. Other volatile projections store a four-byte
 input identity per row, or eight bytes above the signed 32-bit range. Storing
 that identity here would raise the 10M projection to 1.33 s CPU and 623.10 MiB:
 it costs about 0.1 s of CPU per 10M rows.
+
+## Capturing selected occurrences
+
+DuckDB 2.0.1 used eight threads. Each size used four alternating main/candidate
+pairs, one warmup and one measured execution per process. CPU sums user and
+system time in the driver and its SQL worker process tree. Retained memory
+comes from `duckdb_memory()`. Dropping each node's relations after tracing
+attributes the retained allocation to that node. The reference workload is
+the twelve-node capture pipeline. Pass `--choices` to
+`scripts/benchmark_lineage_capture.py` for DISTINCT ON, ANY_VALUE, single-element
+arg_max, a tied page, an uncorrelated scalar LIMIT and a reservoir row sample.
+
+| Pipeline | Input rows | Median CPU, main / candidate (s) | Median retained, main / candidate (MiB) | Slowest candidate Origin / Impact (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Reference | 100,000 | 1.06 / 1.07 | 22.4 / 22.4 | 0.112 / 0.062 |
+| Reference | 1,000,000 | 2.69 / 2.61 | 175.5 / 175.0 | 0.095 / 0.066 |
+| Reference | 10,000,000 | 21.76 / 22.53 | 1,701.4 / 1,701.0 | 0.755 / 0.159 |
+| Choices | 100,000 | 0.50 / 0.51 | 2.1 / 2.1 | 0.086 / 0.131 |
+| Choices | 1,000,000 | 0.58 / 0.85 | 10.1 / 10.1 | 0.038 / 0.079 |
+| Choices | 10,000,000 | 1.73 / 2.95 | 92.6 / 92.6 | 0.139 / 0.139 |
+
+At 10M, four more interleaved reference rounds included capture disabled.
+Median CPU was 18.88 s disabled, 21.39 s on main (+13.3%) and 21.00 s on the
+candidate (+11.2%). Retained memory was 1,474.7, 1,701.0 and 1,700.8 MiB
+(+15.3% on both revisions). The earlier +7.0% CPU measurement and these
+contemporaneous controls used different runs. The direction of the CPU
+difference between revisions reversed across the two batches. All twelve
+reference nodes returned the same JSON physical EXPLAIN plans on both
+revisions after normalizing generated relation and column names.
+
+At 10M rows, DISTINCT ON took 0.72 s of CPU against 0.47 s on main, ANY_VALUE
+0.44 s against 0.18 s, and single-element arg_max 0.88 s against 0.26 s.
+Only 1,024 selected group rows per aggregate store an additional INTEGER.
+The output page and reservoir row sample already carried their selected
+identities. EXPLAIN ANALYZE on 10M rows and 1,024 groups gave a median 0.34 s
+summed operator time for ANY_VALUE over a nullable (value, row ID) pair.
+Ranking every group by nullness and row ID with ROW_NUMBER and filtering to
+one row took 3.70 s. The aggregate preserves the execution's selection
+without sorting every candidate.
+
+The 224-query differential suite ran both datasets in 38 s locally with the
+Python job's four workers and work-stealing distribution. Each worker reuses
+its DuckDB connections and the materialized input relations across cases.

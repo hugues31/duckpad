@@ -16,6 +16,7 @@ from .graph import connection_references, topological
 from .projection import generated_source
 from .reshape import identifier_key
 from .sql_groups import parse_query
+from .trace.coverage import Coverage, OutsideCellLineage, limitation, metadata_rows
 from .types import Record
 from .util import Problem, digest, qi
 
@@ -178,7 +179,13 @@ class ColumnLineage:
         root = next((c["id"] for c in output["columns"] if c["name"] == column), None)
         if root is None:
             if output["status"] != "complete":
-                return {**result, "root": None, "steps": [], "complete": False}
+                return {
+                    **result,
+                    "root": None,
+                    "steps": [],
+                    "complete": False,
+                    **limitation(output["coverage_category"]),
+                }
             raise Problem("Column not found", 404)
         selected = {}
 
@@ -191,12 +198,14 @@ class ColumnLineage:
                 visit(ref["id"])
 
         visit(root)
+        missing = next((s for s in selected.values() if s["status"] != "complete"), None)
         return deepcopy(
             {
                 **result,
                 "root": root,
                 "steps": list(selected.values()),
-                "complete": all(s["status"] == "complete" for s in selected.values()),
+                "complete": missing is None,
+                **(limitation(missing["coverage_category"]) if missing else {}),
             }
         )
 
@@ -345,6 +354,8 @@ class ColumnLineage:
                         # Retained columns may belong to an older definition. Never align by position.
                         analyzed = None
                         status = "incomplete"
+                    outside = status in {"needs_run", "python"} or (statement and metadata_rows(query))
+                    category = OutsideCellLineage.category if outside else Coverage.category
                     descriptions = bundle.get("documentation", {}).get("columns", {}).get(f"{key}:{port}", {})
                     entries = []
 
@@ -377,6 +388,7 @@ class ColumnLineage:
                             "type": col["type"],
                             "kind": kind,
                             "status": status,
+                            **(limitation(category) if status != "complete" else {}),
                             "expression": analysis["expression"] if analysis else None,
                             "inputs": refs,
                             "selection": [
@@ -423,6 +435,7 @@ class ColumnLineage:
                     outputs[(key, port)] = {
                         "columns": entries,
                         "status": status,
+                        **(limitation(category) if status != "complete" else {}),
                         "run_nodes": missing,
                         "tables": [{"node": e["source"], "port": e["sourceHandle"]} for e in incoming]
                         if reason == "python"

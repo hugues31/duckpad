@@ -1,3 +1,4 @@
+import type { TranslationKey } from "./i18n";
 import type { VariableValue } from "./types";
 import type {
   PartitionContext,
@@ -6,6 +7,15 @@ import type {
 } from "./partitions";
 
 type Origin = { partition: PartitionEntry; run: string; row: number };
+
+export type CoverageCategory =
+  "not_covered" | "ambiguous" | "outside_cell_lineage";
+
+export const coverageMessage = {
+  not_covered: "lineageNotCovered",
+  ambiguous: "lineageAmbiguous",
+  outside_cell_lineage: "lineageOutsideCell",
+} as const satisfies Record<CoverageCategory, TranslationKey>;
 
 export type Cell = {
   dataset: string;
@@ -68,6 +78,7 @@ export type Explanation = Input & {
   };
   complete: boolean;
   warnings: string[];
+  coverage_category?: CoverageCategory;
   total: number;
   page_size: number;
   contributions: Input[];

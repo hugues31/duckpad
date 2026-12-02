@@ -5,7 +5,7 @@ from sqlglot import exp
 from ..sql_windows import NAVIGATION, RANKING, navigation, simple_navigation
 from ..sqlast import sql
 from . import builders as b
-from .coverage import Coverage
+from .coverage import Ambiguous, Coverage, OutsideCellLineage
 from .step import Cells, Trace, Visitor, distinct_match, distinct_values
 
 AGGREGATES = (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)
@@ -27,7 +27,9 @@ def current_rows(tracer, step):
     if not tracer.sources or not all(
         witnesses.get(alias, {}).get("dataset") == data.id for alias, data in tracer.sources.items()
     ):
-        raise Coverage("This window result has no captured input occurrence. Run the node again to trace it.")
+        raise OutsideCellLineage(
+            "This window result has no captured input occurrence. Run the node again to trace it."
+        )
     conditions = [
         b.same(
             b.rowid(alias),
@@ -46,7 +48,7 @@ def unique_occurrence(tracer, step):
     identities = [b.rowid(alias).as_(name, quoted=True) for alias, name in names.items()]
     matched = tracer.matched(step, identities, names)
     if tracer.count(matched) != 1:
-        raise Coverage(
+        raise Ambiguous(
             "Several input occurrences produce this window result and none was captured. "
             "Use separate pipeline nodes for these stages."
         )
@@ -117,7 +119,7 @@ class WindowVisitor(Visitor):
             raise Coverage(f"Window function {name} does not yet have an exact provenance rule.")
         if step.tree.args.get("distinct") and not step.tree.args.get("qualify"):
             if isinstance(function, NAVIGATION):
-                raise Coverage("A DISTINCT navigation value has no captured neighboring occurrence.")
+                raise Ambiguous("A DISTINCT navigation value has no captured neighboring occurrence.")
             partition = self.distinct_partitions(step, window)
         else:
             partition = partition_rows(step, current_rows(self.tracer, step), window)
@@ -126,14 +128,12 @@ class WindowVisitor(Visitor):
             and window not in step.expressions
             and self.has_peers(partition, window)
         ):
-            raise Coverage(
+            raise Ambiguous(
                 "The ordering of tied ranks inside this expression was not captured. Project the rank separately."
             )
         columns = list(function.find_all(exp.Column))
         if isinstance(function, RANKING):
-            columns = (
-                list((window.args.get("order") or window).find_all(exp.Column)) or self.tracer.first_columns()
-            )
+            columns = list((window.args.get("order") or window).find_all(exp.Column))
         elif isinstance(function, exp.Count) and isinstance(function.this, exp.Star):
             columns = self.tracer.first_columns()
         context_columns = [*columns, *step.conditions, *window.find_all(exp.Column)]
@@ -199,12 +199,12 @@ class WindowVisitor(Visitor):
                 selected = self.ordered_neighbor(step, window, partition, column.table)
                 condition = b.rowid(column.table).isin(query=selected)
             elif index is None:
-                raise Coverage(
+                raise Ambiguous(
                     "Tied rows make this navigation ambiguous inside an expression. "
                     "Project the navigation as its own column or add a unique ordering key."
                 )
             else:
-                raise Coverage(
+                raise OutsideCellLineage(
                     "This navigation value has no captured neighboring row. Run the node again to distinguish tied occurrences."
                 )
             rows = exp.select("*").from_(b.table(data.relation, column.table)).where(condition)
@@ -246,8 +246,13 @@ class WindowVisitor(Visitor):
         if not window.args.get("order") and not window.args.get("spec"):
             return partition
         spec = window.args.get("spec")
-        if spec and str(spec.args.get("kind")).upper() == "ROWS" and self.has_peers(partition, window):
-            raise Coverage(
+        if (
+            spec
+            and str(spec.args.get("kind")).upper() == "ROWS"
+            and not (spec.args.get("start") == spec.args.get("end") == "UNBOUNDED")
+            and self.has_peers(partition, window)
+        ):
+            raise Ambiguous(
                 "Tied rows in this ROWS frame have no captured frame order. Add a unique ordering key."
             )
         # Keep the identities together: in a many-to-many join an independent list

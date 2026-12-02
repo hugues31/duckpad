@@ -18,7 +18,11 @@ import {
   componentPaths,
   type LineageMap,
 } from "./LineageSteps";
-import type { LineageTarget } from "./lineageGraph";
+import {
+  coverageMessage,
+  type CoverageCategory,
+  type LineageTarget,
+} from "./lineageGraph";
 import { displayNodeName } from "./nodeNames";
 import { useResource } from "./useApiResource";
 import { usePolling } from "./usePolling";
@@ -58,6 +62,7 @@ export type RowImpactStep = {
   reason?: Reason;
   conditions?: (Reason | null)[];
   warning?: string;
+  coverage_category?: CoverageCategory;
   destinations?: string[];
 };
 export type RowImpactResult = {
@@ -407,7 +412,11 @@ export function RowImpact({
             </span>
           ))}
           {step.warning && step.state === "unknown" && (
-            <p className="notice warning">{step.warning}</p>
+            <p className="notice warning">
+              {step.coverage_category &&
+                `${t(coverageMessage[step.coverage_category])} `}
+              {step.warning}
+            </p>
           )}
           {(step.total || 0) > 1 && (
             <div className="row-impact-rows">

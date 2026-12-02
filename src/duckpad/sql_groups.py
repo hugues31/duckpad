@@ -97,7 +97,19 @@ class LineageDuckDB(DuckDB):
 
 
 def parse_query(query):
-    return sqlglot.parse_one(query, read=LineageDuckDB)
+    tree = sqlglot.parse_one(query, read=LineageDuckDB)
+    limit = tree.args.get("limit")
+    if limit and isinstance(limit.expression, exp.Subquery):
+        scalar = limit.expression.this
+        if (
+            isinstance(scalar, exp.Select)
+            and all(k == "expressions" or not v for k, v in scalar.args.items())
+            and len(scalar.expressions) == 1
+            and isinstance(scalar.expressions[0], exp.Literal)
+            and scalar.expressions[0].is_int
+        ):
+            limit.set("expression", scalar.expressions[0].copy())
+    return tree
 
 
 def selection_key(aggregate):

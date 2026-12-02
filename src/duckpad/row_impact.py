@@ -12,6 +12,7 @@ from .node_names import node_name
 from .row_impact_match import Matcher
 from .sql_groups import parse_query
 from .trace import Coverage
+from .trace.coverage import OutsideCellLineage, limitation
 from .util import Problem, clean, digest, qi, uid
 
 
@@ -62,6 +63,8 @@ def trace(engine, worktree, environment, dataset, row, *, choices=None, offsets=
             if not e["children"] and e["state"] in {"kept", "grouped", "duplicated", "written"}
         ]
         unknown = [e for e in entries if e["state"] == "unknown"]
+        for entry in unknown:
+            entry.update(limitation(entry.get("coverage_category", Coverage.category)))
         verdicts = [f"Stops at {e['name']}: {reason_text(e['reason'])}." for e in stops]
         if reached:
             # A row written to an export leads with the outputs it reaches; side-branch filters follow.
@@ -90,6 +93,7 @@ def trace(engine, worktree, environment, dataset, row, *, choices=None, offsets=
             "commit": evidence.get("commit"),
             "roots": roots,
             "steps": entries,
+            **(limitation(unknown[0]["coverage_category"]) if unknown else {}),
             "complete": not unknown,
             "stops": [e["id"] for e in stops],
             "reached": [e["id"] for e in reached],
@@ -176,6 +180,8 @@ class Walk:
                 state="unreached" if stopped == "discarded" else "unknown",
                 warning="No current downstream row mapping is available.",
             )
+            if entry["state"] == "unknown":
+                entry["coverage_category"] = stopped or OutsideCellLineage.category
             entry["children"] = [
                 self.unavailable(e["target"], stopped) for e in self.edges if e["source"] == node
             ]
@@ -190,17 +196,18 @@ class Walk:
         self.visited[data.id] = data
         if stopped:
             entry["state"] = "unreached" if stopped == "discarded" else "unknown"
-            if stopped == "unknown":
+            if stopped != "discarded":
+                entry["coverage_category"] = stopped
                 entry["warning"] = "An upstream row mapping is unavailable."
         else:
             try:
                 self.engine.partitions.authorize(self.context.worktree, data.node)
                 if data.status != "valid":
-                    raise Coverage("This downstream result is stale. Run it again before tracing.")
+                    raise OutsideCellLineage("This downstream result is stale. Run it again before tracing.")
                 for dependency in data.dependencies.values():
                     captured = self.context.datasets.get(dependency)
                     if not captured or captured.status != "valid":
-                        raise Coverage("A captured input is unavailable or stale.")
+                        raise OutsideCellLineage("A captured input is unavailable or stale.")
                     if captured.disk or captured.origins or captured.partition or captured.partition_context:
                         raise Coverage("Downstream row tracing across partitions is not yet supported.")
                     self.visited[captured.id] = captured
@@ -243,7 +250,7 @@ class Walk:
                     reason = metadata.get("reason") or matcher.rejection()
                     entry.update(state="discarded", reason=reason)
             except Coverage as error:
-                entry.update(state="unknown", warning=str(error))
+                entry.update(state="unknown", warning=str(error), coverage_category=error.category)
             except (duckdb.Error, sqlglot.errors.SqlglotError):
                 entry.update(
                     state="unknown",
@@ -255,7 +262,7 @@ class Walk:
             (
                 "discarded"
                 if entry["state"] in {"discarded", "unreached"}
-                else "unknown"
+                else entry.get("coverage_category", Coverage.category)
                 if entry["state"] == "unknown"
                 else ""
             ),
@@ -269,7 +276,8 @@ class Walk:
         entry = self.steps[identity] = self.entry(identity, node)
         if stopped:
             entry["state"] = "unreached" if stopped == "discarded" else "unknown"
-            if stopped == "unknown":
+            if stopped != "discarded":
+                entry["coverage_category"] = stopped
                 entry["warning"] = "An upstream row mapping is unavailable."
             return identity
         entry.update(state="unknown", warning="This export has no exact captured row mapping.")

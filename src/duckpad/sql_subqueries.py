@@ -63,7 +63,7 @@ def capture_lookup(tree, inner, schema, store, cursor):
     source = tree.args["from_"].this
     outer = source.alias_or_name
     outer_fields = {identifier_key(k): v for k, v in schema[source.name].items()}
-    if not only(inner, "expressions", "from_", "where") or not inner.args.get("from_"):
+    if not only(inner, "expressions", "from_", "where", "order", "limit") or not inner.args.get("from_"):
         raise Unsupported
     relation = inner.args["from_"].this
     if not plain_table(relation) or relation.name not in schema:
@@ -150,6 +150,29 @@ def capture_lookup(tree, inner, schema, store, cursor):
         stage = stage.where(*local)
     if keys and aggregate:
         stage = stage.group_by(*(k.this.copy() for k in keys))
+    if inner.args.get("order") or inner.args.get("limit"):
+        # Materialize the native uncorrelated single-row page once. The stage
+        # carries the occurrence from the same execution that supplied the value.
+        limit = inner.args.get("limit")
+        if (
+            keys
+            or aggregate
+            or exists
+            or membership
+            or not limit
+            or limit.expression != exp.Literal.number(1)
+        ):
+            raise Unsupported
+        order = inner.args.get("order")
+        if order:
+            order = order.copy()
+            for column in list(order.find_all(exp.Column)):
+                if not column.table and column.name == inner.expressions[0].alias:
+                    column.replace(selected.copy())
+            if any(c.table != alias for c in order.find_all(exp.Column)):
+                raise Unsupported
+        stage.set("order", order.copy() if order else None)
+        stage.set("limit", limit.copy())
     data = store(stage, "membership" if exists or membership else "scalar subquery")
     if not aggregate:
         if keys:

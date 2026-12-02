@@ -12,8 +12,9 @@ from ..reshape import dedup_window, reshape_input
 from ..sql_groups import parse_query
 from ..sql_windows import qualify_query
 from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, nested_reads, sql
+from ..volatile import scalar_projection
 from . import builders as b
-from .coverage import Coverage
+from .coverage import Coverage, OutsideCellLineage, metadata_rows
 from .step import check_supported
 
 
@@ -31,7 +32,7 @@ def normalize(tracer, dataset):
         return tree
     if nested_reads(tree, exp.Subquery, exp.Exists):
         raise Coverage("This subquery has no captured mapping between its inner and outer occurrences.")
-    check_supported(tree)
+    check_supported(tree, dataset.witnesses)
     return resolve(tracer, tree, dataset)
 
 
@@ -46,10 +47,13 @@ def resolve(tracer, tree, owner):
 
 def parse(dataset):
     tree = parse_query(dataset.set_query or dataset.query)
+    if metadata_rows(tree):
+        raise OutsideCellLineage("DESCRIBE returns schema metadata without source cells.")
     if tree.find(exp.TableSample) and (not dataset.witnesses or tree.find(exp.Window, exp.AggFunc)):
         raise Coverage("This sample needs the input occurrences selected during execution.")
     if is_volatile(tree) and not (dataset.volatile_values or generated_draws(tree)):
-        raise Coverage(
+        reason = OutsideCellLineage if scalar_projection(tree) else Coverage
+        raise reason(
             "Volatile expressions need their original values and input rows. This execution did not capture them."
         )
     tree = tree.transform(lambda e: bound_value(e, dataset))

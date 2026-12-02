@@ -14,6 +14,7 @@ from .partition_lineage import PartitionLineage
 from .projection import lineage_source
 from .sqlast import explained, sql
 from .trace import Coverage, TraceQuery
+from .trace.coverage import OutsideCellLineage, limitation
 from .trace.describe import Display, aggregate_operation
 from .util import Problem, clean, qi, uid
 
@@ -85,10 +86,16 @@ def first_of_each(contributions, limit):
     return list(found.values())[:limit]
 
 
-def incomplete(response, warning):
+def incomplete(response, warning, category=Coverage.category):
     """An explanation that states its limitation instead of presenting partial results as complete."""
     response.update(
-        complete=False, warnings=[warning], contributions=[], total=0, context=[], context_total=0
+        **limitation(category),
+        complete=False,
+        warnings=[warning],
+        contributions=[],
+        total=0,
+        context=[],
+        context_total=0,
     )
     return response
 
@@ -221,6 +228,7 @@ class Lineage:
                         }
                     )
                 response.update(
+                    **limitation(OutsideCellLineage.category),
                     kind="python",
                     expression="Opaque Python operation",
                     complete=False,
@@ -351,7 +359,7 @@ class Lineage:
                 raise Problem(INTERRUPTED, 409) from error
             if rows_dataset is not None:
                 raise Problem(str(error), 422) from error
-            return incomplete(response, str(error))
+            return incomplete(response, str(error), error.category)
         except Exception as error:
             if canceled.is_set():
                 raise Problem(INTERRUPTED, 409) from error

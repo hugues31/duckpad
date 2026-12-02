@@ -160,8 +160,6 @@ def test_duplicate_pages_and_selected_row_control_the_continuation(services):
 @pytest.mark.parametrize(
     "query",
     [
-        # Equal values do not tell which row DISTINCT ON kept.
-        "SELECT DISTINCT ON (grp) grp, category FROM src ORDER BY grp, id",
         "WITH a AS (SELECT * FROM src) SELECT * FROM a",
         "SELECT id FROM src WHERE random()>0.5",
     ],

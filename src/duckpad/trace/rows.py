@@ -8,7 +8,7 @@ from sqlglot import exp
 
 from ..reshape import filtering_join
 from . import builders as b
-from .coverage import Coverage
+from .coverage import Ambiguous, Coverage, OutsideCellLineage
 from .filtering_join import FilteringJoin
 from .step import Cells, Trace, Visitor
 from .window import current_rows
@@ -28,7 +28,13 @@ class RowVisitor(Visitor):
             return Trace(Cells(), Cells())
         sampled = step.tree.find(exp.TableSample) is not None
         if (
-            (sampled or data.volatile_values or data.set_query or data.id.startswith("set_stage_"))
+            (
+                sampled
+                or (step.tree.args.get("distinct") and step.tree.args["distinct"].args.get("on"))
+                or data.volatile_values
+                or data.set_query
+                or data.id.startswith("set_stage_")
+            )
             and row_names
             and all(
                 data.witnesses.get(alias, {}).get("dataset") == source.id
@@ -45,12 +51,12 @@ class RowVisitor(Visitor):
         elif sampled:
             raise Coverage("This sample has no captured input occurrence for the selected row.")
         elif data.volatile_values:
-            raise Coverage("This volatile projection has no captured input row for every relation.")
+            raise OutsideCellLineage("This volatile projection has no captured input row for every relation.")
         else:
             identities = [b.rowid(alias).as_(name, quoted=True) for alias, name in row_names.items()]
             matched = tracer.matched(step, identities, row_names)
             if not data.witnesses and not step.tree.args.get("distinct") and tracer.count(matched) > 1:
-                raise Coverage(
+                raise Ambiguous(
                     "This composed SQL step has indistinguishable duplicate occurrences without captured row witnesses. Recompute the node to capture supported stages."
                 )
         return Trace(
