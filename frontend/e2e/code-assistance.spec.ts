@@ -281,7 +281,7 @@ test("the code editor completes Duckpad SQL, explains references and fixes probl
   await expect(editor.locator(".squiggly-error")).not.toHaveCount(0);
   for (let step = 0; step < 5; step++) await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ControlOrMeta+.");
-  const fixes = page.locator(".action-widget");
+  const fixes = page.getByRole("listbox", { name: "Action Widget" });
   await expect(fixes).toContainText("Declare the input customers");
   await expect(fixes).toContainText("Declare the parameter customers");
   await page.keyboard.press("Enter");

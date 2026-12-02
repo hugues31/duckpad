@@ -9,11 +9,11 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from mcp import ClientSession
-from mcp.client.auth import OAuthClientProvider
+from mcp import Client
+from mcp.client.auth import AuthorizationCodeResult, OAuthClientProvider
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientMetadata
 from test_mcp import approve, served
@@ -212,7 +212,9 @@ def test_mcp_client_signs_in_with_oauth_and_runs_after_approval(instance):
             answer.update(parse_qs(urlsplit(decision.json()["redirect"]).query))
 
         async def callback():
-            return answer["code"][0], answer["state"][0]
+            return AuthorizationCodeResult(
+                code=answer["code"][0], state=answer["state"][0], iss=answer["iss"][0]
+            )
 
         class Memory:
             tokens = client = None
@@ -240,17 +242,16 @@ def test_mcp_client_signs_in_with_oauth_and_runs_after_approval(instance):
 
         async def workflow():
             async with (
-                httpx.AsyncClient(auth=provider, timeout=30) as client,
-                streamable_http_client(endpoint, http_client=client) as (read, write, _),
-                ClientSession(read, write) as session,
+                httpx2.AsyncClient(auth=provider, timeout=30) as client,
+                Client(streamable_http_client(endpoint, http_client=client)) as session,
             ):
-                await session.initialize()
+                assert session.session.discover_result is not None
                 assert "request_run" in {t.name for t in (await session.list_tools()).tools}
 
                 async def tool(name, /, **arguments):
                     value = await session.call_tool(name, {"worktree": tree["id"], **arguments})
-                    assert not value.isError, value
-                    return value.structuredContent["result"]
+                    assert not value.is_error, value
+                    return value.structured_content["result"]
 
                 assert (await tool("list_projects"))["items"][0]["id"] == tree["project"]
                 revision = (await tool("validate_project"))["revision"]

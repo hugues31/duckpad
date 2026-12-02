@@ -1,5 +1,4 @@
 import {
-  applyNodeChanges,
   ConnectionLineType,
   ControlButton,
   Controls,
@@ -10,10 +9,11 @@ import {
   ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
-  useStore,
+  useNodesStore,
+  useEqualSelector,
   type Connection,
-  type NodeChange,
-  type ReactFlowState,
+  useNodesState,
+  type NodesStore,
 } from "@xyflow/react";
 import { Maximize, Sparkles, Workflow } from "lucide-react";
 import {
@@ -212,7 +212,7 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
   };
   useDoubleClickGuard(flow, props.onOpen);
   const displayNodes = useCanvasNodes(props);
-  const [nodes, setNodes] = useState<PipelineNode[]>(displayNodes);
+  const [nodes, setNodes, onNodesChange] = useNodesState(displayNodes);
   const matches = useMemo(() => {
     const terms = query.trim().toLocaleLowerCase().split(/\s+/);
     if (!query.trim()) return [];
@@ -286,15 +286,14 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
   );
   const edgeStyle = props.edgeStyle ?? "curved";
   // Right-angled links get separate vertical lanes from the measured socket positions.
-  const endpoints = useStore(
-    useCallback(
-      (state: ReactFlowState) =>
+  const endpoints = useNodesStore(
+    useEqualSelector(
+      (state: NodesStore) =>
         edgeStyle === "orthogonal"
           ? edgeEndpoints(state.nodeLookup, props.edges)
           : NO_ENDPOINTS,
-      [edgeStyle, props.edges],
+      sameEndpoints,
     ),
-    sameEndpoints,
   );
   const lanes = useMemo(() => orthogonalLanes(endpoints), [endpoints]);
   const [hovered, setHovered] = useState<string | null>(null);
@@ -419,8 +418,6 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
     selectedEdges,
     insertionEdge,
   ]);
-  const changes = (changes: NodeChange<PipelineNode>[]) =>
-    setNodes((current) => applyNodeChanges(changes, current));
   const persistPositions = async (
     moved: FlowNode[],
     insertion?: EdgeInsertion,
@@ -513,7 +510,7 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
             ? ConnectionLineType.SmoothStep
             : ConnectionLineType.Bezier
         }
-        onNodesChange={changes}
+        onNodesChange={onNodesChange}
         onEdgesChange={(changes) => {
           setSelectedEdges((current) => {
             const next = new Set(current);
@@ -753,6 +750,7 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
         }}
         minZoom={0.1}
         maxZoom={1.8}
+        elevateEdgesOnSelect={false}
         connectionRadius={28}
         reconnectRadius={16}
         deleteKeyCode={DELETE_KEYS}

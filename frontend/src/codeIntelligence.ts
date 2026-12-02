@@ -5,7 +5,7 @@
  * `setCodeContext`; the providers read it from the model they are asked about.
  */
 import "./monacoFeatures";
-import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
+import * as monaco from "monaco-editor/editor";
 import {
   loadCodeCatalog,
   type CodeCatalog,
