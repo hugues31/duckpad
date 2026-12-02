@@ -4,7 +4,7 @@ from sqlglot import exp
 
 from .reshape import identifier_key, only, plain_table
 from .reshape_columns import unalias
-from .sqlast import is_volatile, volatile_call
+from .sqlast import has_expanding_macro, is_volatile, volatile_call
 from .util import uid
 
 # Hoisting a call through CASE or COALESCE could evaluate a skipped branch.
@@ -34,9 +34,6 @@ EAGER_TERMS = (
     exp.Interval,
     exp.Var,
 )
-# Scalar macros that DuckDB expands into UNNEST: their rows are produced above
-# the input row, so a draw hoisted below them would repeat on every expanded row.
-EXPANDING_MACROS = {"generate_subscripts", "regexp_split_to_table"}
 
 
 def scalar_projection(tree):
@@ -53,7 +50,8 @@ def scalar_projection(tree):
         )
         or any(j.kind in ("ANTI", "SEMI") for j in tree.args.get("joins", []))
         or any(is_volatile(clause) for clause in tree.iter_expressions() if clause.arg_key != "expressions")
-        or any(f.name.lower() in EXPANDING_MACROS for f in tree.find_all(exp.Anonymous))
+        # A draw hoisted below an expanding macro would repeat on every expanded row.
+        or has_expanding_macro(tree)
     ):
         return False
     aliases = {identifier_key(table.alias_or_name) for table in tree.find_all(exp.Table)}

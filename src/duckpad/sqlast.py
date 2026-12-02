@@ -23,6 +23,9 @@ VOLATILE_NAMES = {
     "uuidv4",
     "uuidv7",
 }
+# Scalar macros that DuckDB expands into UNNEST: an input row yields zero or
+# several output rows, produced above the projection that names them.
+EXPANDING_MACROS = {"generate_subscripts", "regexp_split_to_table"}
 # A comment on a literal that holds a project variable's bound value, naming the variable.
 VARIABLE_LABEL = "duckpad-variable:"
 LABEL_COMMENT = re.compile(r"\s*/\* " + re.escape(VARIABLE_LABEL) + r"(\w+(?:\.\w+)*) \*/")
@@ -52,6 +55,10 @@ def volatile_call(node):
     return isinstance(node, VOLATILE_FUNCTIONS) or (
         isinstance(node, exp.Anonymous) and node.name.lower() in VOLATILE_NAMES
     )
+
+
+def has_expanding_macro(tree):
+    return any(f.name.lower() in EXPANDING_MACROS for f in tree.find_all(exp.Anonymous))
 
 
 def is_volatile(tree):

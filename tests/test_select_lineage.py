@@ -191,3 +191,19 @@ def test_sampled_aggregate_needs_the_sample_members(services):
     assert not result["complete"] and "sample" in result["warnings"][0]
     impact = trace(engine, wt, "dev", data["items"].id, 0)
     assert not impact["complete"] and "sample" in impact["steps"][0]["warning"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT generate_subscripts(l, 1) AS i, id FROM items LIMIT 10",
+        "SELECT regexp_split_to_table(s, ',') AS p, id FROM items USING SAMPLE 100 PERCENT (bernoulli)",
+    ],
+)
+def test_empty_macro_expansion_is_not_a_page_or_sample_rejection(services, query):
+    inputs = {"items": "SELECT * FROM (VALUES (1,'a,b',[1,2]),(2,NULL,[])) t(id,s,l)"}
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    assert ctx.db.execute(f"SELECT count(*) FROM {qi(data['result'].table)}").fetchone() == (2,)
+    # The second row expands to nothing: neither the page nor the sample dropped it.
+    impact = trace(engine, wt, "dev", data["items"].id, 1)
+    assert not impact["complete"], impact
