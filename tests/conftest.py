@@ -23,3 +23,22 @@ def excel_cache(tmp_path_factory):
         db.execute("INSTALL excel")
         db.execute("LOAD excel")
     return cache
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Report the extended matrix's share of the existing xdist workers' time."""
+    seconds = {}
+    for reports in terminalreporter.stats.values():
+        for report in reports:
+            if not isinstance(report, pytest.TestReport) or not report.nodeid.startswith(
+                "tests/test_lineage_inventory.py::"
+            ):
+                continue
+            worker = getattr(report, "worker_id", "local")
+            seconds[worker] = seconds.get(worker, 0) + report.duration
+    if seconds:
+        terminalreporter.write_line(
+            "Extended lineage inventory worker time: "
+            + ", ".join(f"{worker} {duration:.1f}s" for worker, duration in sorted(seconds.items()))
+            + f" (mean {sum(seconds.values()) / len(seconds):.1f}s)"
+        )
