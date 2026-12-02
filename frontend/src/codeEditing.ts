@@ -1,4 +1,4 @@
-import type { editor } from "monaco-editor/esm/vs/editor/editor.api";
+import type { editor } from "monaco-editor/editor";
 
 // Only types come from Monaco here: modules outside the lazily loaded editor
 // use these helpers without bundling it.

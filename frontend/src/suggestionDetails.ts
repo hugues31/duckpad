@@ -4,8 +4,8 @@
  * storage; the names of icons and colors mean little without their preview,
  * so their list opens it, and the next list gets the previous choice back.
  */
-import { StandaloneServices } from "monaco-editor/esm/vs/editor/standalone/browser/standaloneServices.js";
-import { IStorageService } from "monaco-editor/esm/vs/platform/storage/common/storage.js";
+import { StandaloneServices } from "monaco-editor/editor/standalone/browser/standaloneServices.js";
+import { IStorageService } from "monaco-editor/platform/storage/common/storage.js";
 
 // Monaco's StorageScope.PROFILE and StorageTarget.USER.
 const SCOPE = 0;

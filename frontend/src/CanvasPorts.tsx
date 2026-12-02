@@ -2,8 +2,9 @@ import {
   Handle,
   Position,
   useNodeId,
-  useStore,
-  useStoreApi,
+  useOptionsStore,
+  useConnectionStore,
+  useReactFlowStoreApi,
   useUpdateNodeInternals,
 } from "@xyflow/react";
 import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
@@ -52,7 +53,7 @@ export function CanvasPorts({ preview, ...props }: PortsProps) {
 
 function PortGroup({ ports, type, inset }: PortsProps) {
   const t = useT();
-  const store = useStoreApi();
+  const { optionsStore, connectionStore } = useReactFlowStoreApi();
   const nodeId = useNodeId()!;
   const listId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -79,12 +80,12 @@ function PortGroup({ ports, type, inset }: PortsProps) {
   }, [hovered]);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const connecting = useStore((state) => {
+  const connecting = useConnectionStore((state) => {
     const from =
       state.connection.fromHandle ?? state.connectionClickStartHandle;
     return from?.nodeId === nodeId && from?.type === type;
   });
-  const connectable = useStore((state) => state.nodesConnectable);
+  const connectable = useOptionsStore((state) => state.nodesConnectable);
   const expanded = !dismissed && (hovered || focused || connecting);
   const updateNodeInternals = useUpdateNodeInternals();
   useEffect(() => {
@@ -140,8 +141,8 @@ function PortGroup({ ports, type, inset }: PortsProps) {
         // shortcuts such as undo and copy still reach the canvas.
         if (!event.ctrlKey && !event.metaKey) event.stopPropagation();
         if (event.key === "Escape") {
-          store.getState().cancelConnection();
-          store.setState({ connectionClickStartHandle: null });
+          optionsStore.getState().cancelConnection();
+          connectionStore.setState({ connectionClickStartHandle: null });
           toggle.current?.focus();
           setDismissed(true);
         }

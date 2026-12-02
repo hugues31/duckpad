@@ -155,7 +155,10 @@ function ComparisonGraph({
     [entities, scope, selected, t],
   );
   useEffect(() => {
-    const timer = setTimeout(() => fitView({ padding: 0.2, maxZoom: 1 }), 50);
+    const timer = setTimeout(
+      () => fitView({ padding: "8.3333%", maxZoom: 1 }),
+      50,
+    );
     return () => clearTimeout(timer);
   }, [scope, entities, fitView]);
   return (
@@ -169,7 +172,7 @@ function ComparisonGraph({
         onNodeClick={(_, node) => onSelect(node.id)}
         onEdgeClick={(_, edge) => onSelect(edge.data!.entity)}
         fitView
-        fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+        fitViewOptions={{ padding: "8.3333%", maxZoom: 1 }}
         ariaLabelConfig={{
           "controls.ariaLabel": t("canvasControls"),
           "controls.zoomIn.ariaLabel": t("zoomIn"),
@@ -198,7 +201,7 @@ function ComparisonGraph({
                     (n) => n.id === edge.source || n.id === edge.target,
                   )
                 : nodes,
-            padding: 0.5,
+            padding: "16.6667%",
             maxZoom: 1.4,
           });
         }}

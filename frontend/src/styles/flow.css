@@ -1,4 +1,7 @@
 /* Flow editor: panel layout and resizers, palettes, search, canvas, nodes and edges. */
+.react-flow {
+  color-scheme: inherit;
+}
 .flow-layout {
   --palette-width: 208px;
   --inspector-width: 320px;
