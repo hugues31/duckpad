@@ -263,7 +263,7 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
         };
       }),
     );
-  }, [displayNodes, props.selected, pendingMoves, restore]);
+  }, [displayNodes, props.selected, pendingMoves, restore, setNodes]);
   useEffect(() => {
     if (!initialized || !frame.width || !frame.height) return;
     const layout = [
