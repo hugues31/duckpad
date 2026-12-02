@@ -176,7 +176,7 @@ def test_published_inventory_totals_match_the_construct_matrices():
         totals = [a + b for a, b in zip(totals, counts, strict=True)]
     cases, *dimensions = totals
     for successes in dimensions:
-        assert f"{successes}/{cases} ({100 * successes / cases:g}%)" in summary[-1]
+        assert f"{successes}/{cases} ({round(100 * successes / cases, 2):g}%)" in summary[-1]
 
 
 def test_sampled_aggregate_needs_the_sample_members(services):

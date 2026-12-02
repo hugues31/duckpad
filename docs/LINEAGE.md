@@ -152,14 +152,14 @@ or input-cell mapping. Guided templates are counted separately.
 | --- | ---: | ---: | ---: | ---: |
 | [Basic clauses and joins](#basic-select-clauses-and-joins) | 16 | 14 | 14 | 15 |
 | [Set operations](#set-operations) | 8 | 8 | 8 | 8 |
-| [PIVOT and UNPIVOT](#pivot-and-unpivot) | 4 | 4 | 4 | 4 |
+| [PIVOT and UNPIVOT](#pivot-and-unpivot) | 5 | 5 | 5 | 5 |
 | [QUALIFY and windows](#qualify-and-windows) | 6 | 6 | 6 | 6 |
 | [Grouping sets and aggregates](#grouping-sets-and-aggregates) | 10 | 8 | 10 | 10 |
-| [CTEs and subqueries](#cte-and-subquery-lineage) | 11 | 8 | 8 | 10 |
+| [CTEs and subqueries](#cte-and-subquery-lineage) | 12 | 8 | 8 | 10 |
 | [SEMI and ANTI joins](#semi-and-anti-join-lineage) | 9 | 8 | 8 | 9 |
 | [Table functions and expanding projections](#table-functions-and-expanding-projections) | 8 | 5 | 5 | 6 |
 | [Volatile projections](#volatile-projections) | 8 | 4 | 4 | 8 |
-| **Total** | **80** | **65/80 (81.25%)** | **67/80 (83.75%)** | **76/80 (95%)** |
+| **Total** | **82** | **66/82 (80.49%)** | **68/82 (82.93%)** | **77/82 (93.9%)** |
 
 Each family has its own native DuckDB comparisons. These percentages measure
 the listed fixtures. Combinations of clauses can introduce further limits,
@@ -257,7 +257,8 @@ and selection conditions through the saved-definition API.
 | Simplified PIVOT with dynamic categories and GROUP BY | Yes | Yes | Yes, after category discovery |
 | Standard UNPIVOT with INCLUDE NULLS and aliased expressions | Yes | Yes | Yes |
 | Simplified UNPIVOT with COLUMNS | Yes | Yes | Yes |
-| **Covered forms in these fixtures** | **4/4 (100%)** | **4/4 (100%)** | **4/4 (100%)** |
+| PIVOT and UNPIVOT statements ending with ORDER BY, LIMIT and OFFSET | Yes | Yes | Yes |
+| **Covered forms in these fixtures** | **5/5 (100%)** | **5/5 (100%)** | **5/5 (100%)** |
 
 The fixtures include a CTE and a derived table, a category expression, arithmetic
 inside SUM, and FIRST with tied values and a selected NULL. An input row reaches
@@ -266,6 +267,8 @@ the winning input row ID alongside its value during aggregation. This distinguis
 a selected NULL from a missing category. Dynamic category labels belong to the
 executed generation. Static analysis uses that schema metadata to resolve the
 generated columns without reading source rows. Before discovery it requests a run.
+A PIVOT or UNPIVOT statement can end with ORDER BY, LIMIT and OFFSET. Duckpad
+reads it as the same query over the reshaped result, as DuckDB does.
 
 UNPIVOT resolves stars, exclusions, regular expressions, lists of column names
 and simple name predicates against the public input columns. A generated label
@@ -356,8 +359,8 @@ and [group lineage benchmark](BENCHMARKS.md#group-lineage).
 The executable fixtures in `tests/test_subquery_lineage.py` compare the public
 result with DuckDB, walk value cells to their input occurrences, and trace
 each input row forward. The denominator includes the three explicit coverage
-limits. “Incomplete” means the native query executes and lineage reports
-`complete: false`.
+limits and an ARRAY subquery. “Incomplete” means the native query executes and
+lineage reports `complete: false`.
 
 | Fixture | Value Origin | Row Impact | Static Column Origin |
 | --- | --- | --- | --- |
@@ -372,7 +375,8 @@ limits. “Incomplete” means the native query executes and lineage reports
 | Scalar with a non-equality correlation | Incomplete | Incomplete | Yes |
 | Scalar LIMIT with tied ordering | Incomplete | Incomplete | Yes |
 | Recursive UNION DISTINCT | Incomplete | Incomplete | Incomplete |
-| **Covered fixtures** | **8/11 (73%)** | **8/11 (73%)** | **10/11 (91%)** |
+| ARRAY subquery | Incomplete | Incomplete | Incomplete |
+| **Covered fixtures** | **8/12 (67%)** | **8/12 (67%)** | **10/12 (83%)** |
 
 Each retained stage belongs to the output generation. A deterministic scalar
 projection can expose the previous row ID through a view. Joins record an ID
@@ -386,9 +390,10 @@ opens both source rows of a correlated SUM, follows the second equal occurrence
 through derived, recursive and membership stages, and displays a tied lookup warning.
 
 Equality lookups currently accept matching integral, date or boolean key types.
-Other comparisons, negated membership, nested correlations and ordered scalar
-limits can require additional evidence. For an ordinary scalar lookup, capture
-checks uniqueness before replacing the subquery with a join. An empty lookup
+Other comparisons, negated membership, nested correlations, ordered scalar
+limits and ARRAY subqueries can require additional evidence. For an ordinary
+scalar lookup, capture checks uniqueness before replacing the subquery with a
+join. An empty lookup
 returns NULL. A correlated aggregate without a matching row returns its value
 over an empty input: zero for count-like aggregates such as COUNT,
 approx_count_distinct and regr_count, and NULL otherwise. A subquery without a
