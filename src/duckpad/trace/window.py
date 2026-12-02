@@ -3,6 +3,7 @@
 from sqlglot import exp
 
 from ..sql_windows import NAVIGATION, RANKING, navigation, simple_navigation
+from ..sqlast import sql
 from . import builders as b
 from .coverage import Coverage
 from .step import Cells, Trace, Visitor, distinct_match, distinct_values
@@ -111,7 +112,9 @@ class WindowVisitor(Visitor):
         if any(isinstance(arg, exp.Order) for arg in function.iter_expressions()):
             raise Coverage("Argument-level window ordering needs a separately captured selection order.")
         if not isinstance(function, AGGREGATES + NAVIGATION + RANKING):
-            raise Coverage(f"Window function {function.key} does not yet have an exact provenance rule.")
+            # Name the DuckDB function, not the parser's node class.
+            name = sql(function).split("(", 1)[0]
+            raise Coverage(f"Window function {name} does not yet have an exact provenance rule.")
         if step.tree.args.get("distinct") and not step.tree.args.get("qualify"):
             if isinstance(function, NAVIGATION):
                 raise Coverage("A DISTINCT navigation value has no captured neighboring occurrence.")

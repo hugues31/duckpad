@@ -307,6 +307,7 @@ def test_navigation_inside_an_expression_replays_a_unique_order(explain):
     ("query", "message"),
     [
         ("SELECT STRING_AGG(category, ',') OVER () FROM src", "does not yet have an exact provenance rule"),
+        ("SELECT fill(value) OVER (ORDER BY id) FROM src", "^Window function FILL does not yet"),
         ("SELECT lag(value ORDER BY id) OVER () FROM src", "Argument-level window ordering"),
     ],
 )

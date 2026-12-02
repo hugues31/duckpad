@@ -6,6 +6,7 @@ from typing import ClassVar
 import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.duckdb import DuckDB
+from sqlglot.tokens import TokenType
 
 # DuckDB applies DISTINCT to the entire argument tuple. SQLGlot's cross-dialect
 # aggregate builders can fold it into a single nullable struct or reject it.
@@ -51,6 +52,10 @@ NATIVE = PAIRED | {
 }
 
 
+PIVOT_MODIFIERS = {TokenType.ORDER_BY, TokenType.LIMIT, TokenType.OFFSET}
+PIVOT_QUERY_ARGS = {"expressions", "from_", "order", "limit", "offset"}
+
+
 def native_aggregate(name, args):
     if args and isinstance(args[0], exp.Distinct):
         first, *rest = args[0].expressions
@@ -64,6 +69,17 @@ class LineageDuckDB(DuckDB):
             **DuckDB.Parser.FUNCTIONS,
             **{name.upper(): partial(native_aggregate, name) for name in NATIVE},
         }
+
+        def _parse_simplified_pivot(self, is_unpivot=None):
+            # DuckDB sorts and pages a simplified PIVOT or UNPIVOT with trailing ORDER BY,
+            # LIMIT and OFFSET clauses. Read them as the same query over the reshaped result.
+            pivot = super()._parse_simplified_pivot(is_unpivot=is_unpivot)
+            if not self._match_set(PIVOT_MODIFIERS, advance=False):
+                return pivot
+            query = self._parse_query_modifiers(exp.select("*").from_(exp.Subquery(this=pivot)))
+            if any(value for key, value in query.args.items() if key not in PIVOT_QUERY_ARGS):
+                self.raise_error("A PIVOT or UNPIVOT statement accepts only ORDER BY, LIMIT and OFFSET")
+            return query
 
     class Generator(DuckDB.Generator):
         def withingroup_sql(self, expression):
