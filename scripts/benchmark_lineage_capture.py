@@ -170,6 +170,7 @@ def benchmark(instance, variant, rows, repeats, choices=False):
     run_pipeline()
     processes.extend(processes[0].children(recursive=True))
     for iteration in range(repeats):
+        worker_start = cpu_time(processes[1:])
         seconds, processed, durations = run_pipeline()
         print(
             json.dumps(
@@ -180,6 +181,7 @@ def benchmark(instance, variant, rows, repeats, choices=False):
                     "iteration": iteration,
                     "run_s": seconds,
                     "cpu_s": processed,
+                    "worker_cpu_s": cpu_time(processes[1:]) - worker_start,
                     "nodes": durations,
                     "nodes_cpu": dict(cpu),
                 }

@@ -158,6 +158,12 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                 refs.extend(projection(child, found)[0])
             refs = unique(refs)
             result = (refs, query.copy(), False)
+        elif isinstance(query, exp.Values):
+            names = {identifier_key(n): n for n in query.alias_column_names}
+            if identifier_key(name) not in names:
+                raise Incomplete("values_expression")
+            # A literal column supplies its own values and has no upstream dataset.
+            result = ([], exp.column(names[identifier_key(name)], table=query.alias, quoted=True), False)
         elif isinstance(query, exp.Select):
             selected = next(
                 (s for s in query.selects if identifier_key(s.alias_or_name) == identifier_key(name)), None
@@ -166,7 +172,7 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                 raise Incomplete("unknown_column")
             value = selected.this if isinstance(selected, exp.Alias) else selected
             refs, expression = resolve(scope, value, value_expression=True)
-            result = (refs, expression, isinstance(expression, exp.Column))
+            result = (refs, expression, bool(refs) and isinstance(expression, exp.Column))
         else:
             raise Incomplete("unsupported_scope")
         memo[key] = result
@@ -313,6 +319,14 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                     if clause.find(exp.Query, exp.Column):
                         raise Incomplete("set_limit")
                     conditions.append({"kind": kind, "expression": display(clause), "refs": []})
+        elif isinstance(query, exp.Values):
+            if any(
+                not isinstance(item, (exp.Literal, exp.Boolean, exp.Null))
+                for row in query.expressions
+                for item in row.expressions
+            ):
+                raise Incomplete("values_expression")
+            conditions.append({"kind": "values", "expression": display(query), "refs": []})
         elif isinstance(query, exp.Select):
             clauses = [
                 (key, query.args.get(key))

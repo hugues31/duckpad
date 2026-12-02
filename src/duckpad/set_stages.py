@@ -110,7 +110,7 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             raise Unsupported
         return plan, text, params, inputs
 
-    def store(query, label, *, materialized=False):
+    def store(query, label, *, materialized=False, view_only=False):
         if star_select(query) and plain_table(query.args["from_"].this):
             return tables[query.args["from_"].this.name]
         name = uid("set_stage_")
@@ -124,6 +124,8 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             created.append((name, storage))
             cursor.execute(public_view)
             commands.extend([private, public_view])
+        elif view_only:
+            raise Unsupported
         else:
             storage = plan["storage"]
             cursor.execute(plan["sql"], params)
@@ -312,8 +314,6 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         if with_ := query.args.get("with_"):
             query.set("with_", None)
             for cte in with_.expressions:
-                if cte.args.get("materialized") is False:
-                    raise Unsupported
                 # Resolve only referenced CTEs, with the preceding definitions in scope.
                 name = identifier_key(cte.alias)
                 recursive = with_.args.get("recursive") and any(
@@ -420,7 +420,13 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
                     if recursive:
                         data = recursion(cte, preceding)
                     else:
-                        data = store(lower(cte.this.copy(), preceding), cte.alias)
+                        # A deterministic projection view preserves inline evaluation
+                        # and adds no retained intermediate table, even on repeated reads.
+                        data = store(
+                            lower(cte.this.copy(), preceding),
+                            cte.alias,
+                            view_only=cte.args.get("materialized") is False,
+                        )
                         data = renamed(data, cte.alias_column_names, cte.alias)
                     reference[3] = data
         else:

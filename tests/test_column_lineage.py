@@ -245,3 +245,13 @@ def test_same_named_join_columns_wait_for_a_run(services):
     # Stored names of duplicated columns exist only after a run: never guess their origins.
     output = engine.column_lineage.describe(worktree, "dev", "j", "result")["outputs"][0]
     assert (output["status"], output["run_nodes"], output["columns"]) == ("needs_run", ["j"], [])
+
+
+def test_literal_join_columns_retain_the_inline_values():
+    query = "SELECT v.tag FROM items i JOIN (VALUES (7,'seven'),(9,'nine')) v(k,tag) ON i.k=v.k"
+    (tag,) = analyze(query, {"items": {"k": "INT"}})
+    assert tag["refs"] == []
+    join, values = tag["selection"]
+    assert join["refs"] == [("items", "k")]
+    assert values["kind"] == "values" and values["refs"] == []
+    assert "'seven'" in values["expression"] and "'nine'" in values["expression"]

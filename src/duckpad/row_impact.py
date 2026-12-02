@@ -110,7 +110,7 @@ def trace(engine, worktree, environment, dataset, row, *, choices=None, offsets=
 
 
 def reason_text(reason):
-    if reason["kind"] == "filtering_join":
+    if reason["kind"] in {"filtering_join", "rejection"}:
         return reason["evaluated"]
     if reason["kind"] == "join":
         return f"no matching row in {reason['missing_node']} for {reason['evaluated']}"

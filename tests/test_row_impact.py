@@ -36,6 +36,7 @@ def test_filter_reason_uses_captured_values(context):
         "kind": "where",
         "condition": "value > 20",
         "evaluated": "10 > 20",
+        "cells": [{"node": "src", "port": "result", "row": 0, "dataset": "src", "column": "value"}],
         "result": False,
     }
 
@@ -242,3 +243,85 @@ def test_deduplicate_impact_distinguishes_tied_winners_and_discarded_occurrences
     out.witnesses.clear()
     with pytest.raises(Coverage, match="winning row"):
         Matcher(context, context.db, out, src, winner)
+
+
+def test_unmatched_right_row_reports_both_on_and_where(context):
+    other = materialize(context, "other", "SELECT 9 AS id, 'absent' AS label", source=True)
+    data = materialize(
+        context, "joined", "SELECT a.id FROM src a LEFT JOIN other b ON a.id=b.id WHERE b.label IS NULL"
+    )
+    matcher = Matcher(context, context.db, data, other, 0)
+    query, params, _ = matcher.match()
+    assert context.db.execute(query, params).fetchall() == []
+    reason = matcher.rejection()
+    assert "ON" in reason["condition"] and "WHERE" in reason["condition"]
+    assert {(c["dataset"], c["row"], c["column"]) for c in reason["cells"]} == {
+        ("other", 0, "id"),
+        ("other", 0, "label"),
+    }
+
+
+def test_residual_rejection_links_the_compared_occurrences(context):
+    other = materialize(context, "other", "SELECT 1 AS id, 100 AS minimum", source=True)
+    data = materialize(
+        context, "joined", "SELECT b.id FROM src a LEFT JOIN other b ON a.id=b.id AND a.value>b.minimum"
+    )
+    matcher = Matcher(context, context.db, data, other, 0)
+    query, params, _ = matcher.match()
+    assert context.db.execute(query, params).fetchall() == []
+    reason = matcher.rejection()
+    assert "value > minimum" in reason["condition"]
+    assert "1 matching comparison row" in reason["evaluated"]
+    assert {(c["dataset"], c["row"], c["column"]) for c in reason["cells"]} == {
+        ("other", 0, "id"),
+        ("other", 0, "minimum"),
+        ("src", 0, "id"),
+        ("src", 0, "value"),
+    }
+
+
+def test_group_cutoff_counts_preceding_groups_before_limiting(context):
+    matcher, rows, _ = matched(
+        context, "SELECT grp, sum(value) AS t FROM src GROUP BY grp ORDER BY t DESC NULLS LAST LIMIT 1"
+    )
+    assert rows == []
+    reason = matcher.rejection()
+    assert "rank 2" in reason["evaluated"]
+    assert {c["column"] for c in reason["cells"]} == {"grp", "value", "t"}
+
+
+def test_expansion_and_scalar_page_preserve_occurrences(context):
+    data = materialize(
+        context, "lists", "SELECT i, l FROM (VALUES (7, []::INT[]),(7,NULL),(7,[5])) a(i,l)", source=True
+    )
+    out = materialize(context, "expanded", "SELECT generate_subscripts(l,1) AS idx FROM lists")
+    for row in (0, 1):
+        matcher = Matcher(context, context.db, out, data, row)
+        query, params, _ = matcher.match()
+        assert context.db.execute(query, params).fetchall() == []
+        assert matcher.rejection()["cells"] == [
+            {"dataset": "lists", "node": "lists", "port": "result", "row": row, "column": "l"}
+        ]
+    matcher, rows, _ = matched(context, "SELECT id FROM src ORDER BY id LIMIT (SELECT 2)", row=2)
+    assert rows == []
+    reason = matcher.rejection()
+    assert "LIMIT 2" in reason["condition"] and "rank 3" in reason["evaluated"]
+
+
+def test_page_and_where_can_discard_different_matches_of_one_occurrence(context):
+    materialize(context, "other", "SELECT v FROM (VALUES (0), (1), (2)) t(v)", source=True)
+    matcher, rows, _ = matched(
+        context,
+        "SELECT a.id,b.v FROM src a JOIN other b ON a.id>0 WHERE b.v>0 ORDER BY a.id,b.v LIMIT 1",
+        row=2,
+    )
+    assert rows == []
+    reason = matcher.rejection()
+    assert "WHERE" in reason["condition"] and "LIMIT 1" in reason["condition"]
+    assert "rank 5" in reason["evaluated"]
+    assert {(c["dataset"], c["row"]) for c in reason["cells"]} == {
+        ("src", 2),
+        ("other", 0),
+        ("other", 1),
+        ("target", 0),
+    }

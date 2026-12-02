@@ -14,6 +14,8 @@ from .trace.coverage import OutsideCellLineage
 from .trace.describe import Display
 from .trace.filtering_join import FilteringJoin, verdict
 from .trace.normalize import parse, qualify_columns
+from .trace.rejection import cell_refs, cells, combine, exists, join_failures, page_reason
+from .trace.rejection import reason as rejection_reason
 from .trace.set_operation import Pairing, aligned_names, equal_tuple
 from .trace.step import captured_keys, check_supported, group_storage
 from .util import clean, qi, uid
@@ -133,23 +135,36 @@ class Matcher:
     def count(self, query):
         return self.cursor.execute(f"SELECT count(*) FROM ({sql(query)}) counted").fetchone()[0]
 
-    def predicate(self, predicate, query, kind):
+    def predicate(self, predicate, query, kind, *, evidence=False):
         # Read the original typed operands (including aggregates) from captured storage.
         operands = []
         for item in predicate.walk(prune=lambda e: isinstance(e, exp.AggFunc)):
             if isinstance(item, (exp.Column, exp.AggFunc)) and item not in operands:
                 operands.append(item)
-        projected = b.project(query, [predicate.copy(), *(o.copy() for o in operands)])
+        fields = [o for o in operands if isinstance(o, exp.Column)] if evidence else []
+        aliases = list(dict.fromkeys(c.table for c in fields if c.table in self.sources))
+        projected = b.project(
+            query, [predicate.copy(), *(o.copy() for o in operands), *(b.rowid(a) for a in aliases)]
+        )
         record = self.cursor.execute(sql(projected.limit(1))).fetchone()
         if record is None:
             return None
-        values = {sql(o): b.value(v) for o, v in zip(operands, record[1:], strict=True)}
+        values = {sql(o): b.value(v) for o, v in zip(operands, record[1 : 1 + len(operands)], strict=True)}
         evaluated = predicate.transform(lambda e: values[sql(e)].copy() if sql(e) in values else e)
         return {
             "kind": kind,
             "condition": self.display(predicate),
             "evaluated": explained(evaluated),
             "result": record[0],
+            **(
+                {
+                    "cells": cell_refs(
+                        self, fields, dict(zip(aliases, record[1 + len(operands) :], strict=True))
+                    )
+                }
+                if evidence
+                else {}
+            ),
         }
 
     def filtering_rejection(self, join):
@@ -201,6 +216,17 @@ class Matcher:
             condition = "The input row reaches a retained reshape output"
             return {"kind": "reshape", "condition": condition, "evaluated": condition, "result": False}
         if self.composed and not parse_query(self.data.query).find(exp.SetOperation):
+            # A single projection CTE can discard the occurrence before its final SELECT.
+            stages = [
+                self.context.datasets[key]
+                for key in self.data.dependencies.values()
+                if key.startswith("set_stage_")
+            ]
+            if len(stages) == 1 and self.parent.id in stages[0].dependencies.values():
+                inner = Matcher(self.context, self.cursor, stages[0], self.parent, self.row, stage=True)
+                probe, params, meta = inner.match()
+                if not self.cursor.execute(probe + " LIMIT 1", params).fetchone():
+                    return meta.get("reason") or inner.rejection()
             condition = "The input occurrence reaches a retained row of the nested query"
             return {"kind": "where", "condition": condition, "evaluated": condition, "result": False}
         if self.composed or (
@@ -252,54 +278,94 @@ class Matcher:
             return {"kind": "selection", "condition": reason, "evaluated": reason, "result": False}
         if sample:
             raise Coverage("The sample and its other conditions have no separate rejection witnesses.")
-        before = b.without(self.base, "where").where(self.member)
-        if not self.count(before):
-            joins = self.tree.args.get("joins") or []
-            if len(joins) == 1 and len(self.sources) == 2 and len(self.aliases) == 1:
+        if len(self.aliases) == 1:
+            return self.clause_rejection(self.aliases[0], self.member, page)
+        reasons = []
+        for alias in self.aliases:
+            item = self.clause_rejection(alias, b.rowid(alias).eq(self.row), page)
+            detail = f"{alias}: {item['evaluated']}"
+            reasons.append(rejection_reason(item["condition"], detail, item.get("cells", [])))
+        return combine(reasons)
+
+    def clause_rejection(self, alias, member, page):
+        before = b.without(self.base, "where").where(member)
+        joins = self.tree.args.get("joins") or []
+        # Absent witnesses already prove that no joined occurrence survived.
+        # In particular, replaying an ASOF join could pick a different tied peer.
+        join_only = joins and not any(
+            self.tree.args.get(k) for k in ("where", "having", "qualify", "distinct", "limit", "offset")
+        )
+        if join_only or not exists(self, before):
+            failures = join_failures(self, alias) if joins else []
+            if len(joins) == 1 and len(self.sources) == 2 and len(self.aliases) == 1 and len(failures) == 1:
                 join = joins[0]
                 predicate = join.args.get("on")
-                if predicate is not None and not join.args.get("side"):
-                    alias = self.aliases[0]
+                if isinstance(predicate, (exp.EQ, exp.NullSafeEQ)) and not join.args.get("side"):
                     other = next(data for key, data in self.sources.items() if key != alias)
-                    columns = list(predicate.find_all(exp.Column))
-                    values = {}
-                    for column in columns:
-                        if column.table == alias:
-                            value = self.cursor.execute(
-                                f"SELECT {qi(column.name)} FROM {qi(self.parent.relation)} WHERE rowid=?",
-                                [self.row],
-                            ).fetchone()[0]
-                            values[sql(column)] = b.value(value)
+                    columns = [c for c in predicate.find_all(exp.Column) if c.table == alias]
+                    values = self.cursor.execute(
+                        sql(
+                            b.project(
+                                exp.select()
+                                .from_(b.table(self.parent.relation, alias))
+                                .where(b.rowid(alias).eq(self.row)),
+                                columns,
+                            )
+                        )
+                    ).fetchone()
+                    literals = {sql(c): b.value(v) for c, v in zip(columns, values, strict=True)}
                     return {
                         "kind": "join",
                         "condition": self.display(predicate),
-                        "evaluated": self.display(
-                            predicate.transform(lambda e: values[sql(e)].copy() if sql(e) in values else e)
-                        ),
+                        "evaluated": self.display(predicate.transform(lambda e: literals.get(sql(e), e))),
                         "missing_node": other.node,
                         "missing_port": other.port,
                         "result": False,
+                        "cells": failures[0]["cells"],
                     }
-            raise Coverage("The join has no matching row; its exact rejection reason is not covered.")
+            return combine(failures)
         where = self.tree.args.get("where")
-        if where and not self.count(self.base.where(self.member)):
-            return self.predicate(where.this, before, "where")
+        selected = self.base.where(member)
+        if where and not exists(self, selected):
+            return self.predicate(where.this, before, "where", evidence=True)
+        if has_expanding_macro(self.tree):
+            generators = [
+                m for m in self.tree.find_all(exp.Anonymous) if m.name.lower() == "generate_subscripts"
+            ]
+            if len(generators) == 1 and not page and not self.tree.args.get("qualify"):
+                generator = generators[0]
+                if not exists(
+                    self, exp.select("*").from_(b.project(selected, [generator.copy()]).subquery())
+                ):
+                    return rejection_reason(
+                        self.display(generator),
+                        "The list produces no subscripts.",
+                        cells(self, selected, [generator]),
+                    )
         if (
             page
-            and self.data.witnesses
-            and len(self.sources) == 1
-            and not self.tree.args.get("joins")
+            and (self.data.witnesses or self.data.groups)
             and not self.tree.args.get("qualify")
             and not self.tree.args.get("distinct")
             and not has_expanding_macro(self.tree)
         ):
+            if self.tree.args.get("order"):
+                reason = page_reason(self, selected)
+                if where and joins:
+                    failed = before.where(exp.not_(exp.Is(this=where.this.copy(), expression=exp.true())))
+                    predicate = self.predicate(where.this, failed, "where", evidence=True)
+                    if predicate:
+                        condition = f"WHERE {predicate['condition']}"
+                        detail = f"{predicate['evaluated']} yields {predicate['result']} for a joined row."
+                        return combine([rejection_reason(condition, detail, predicate["cells"]), reason])
+                return reason
             clause = " ".join(
                 self.display(self.tree.args[k]) for k in ("limit", "offset") if self.tree.args.get(k)
             )
             return {
                 "kind": "selection",
                 "condition": clause,
-                "evaluated": f"This eligible input occurrence belongs to the {self.data.count} rows retained by {clause}",
+                "evaluated": f"This eligible occurrence belongs to the rows retained by {clause}",
                 "result": False,
             }
         distinct = self.tree.args.get("distinct")
@@ -467,8 +533,6 @@ class Matcher:
     def grouped(self):
         group = self.tree.args.get("group")
         keys, mask = group_storage(group, self.data.groups)
-        if self.tree.find(exp.Window):
-            raise Coverage("Combined grouping and windows have no exact forward row mapping.")
         # Keep key values in DuckDB, including collations and nested types. A joined
         # input occurrence may supply several key tuples or no tuple at all.
         selected = self.base.where(self.member)
