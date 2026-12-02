@@ -48,7 +48,7 @@ export function useCanvasFrame(
         frame.height,
         0.1,
         1,
-        0.12,
+        "5.3571%",
       );
       void setViewport(
         {

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 
 from . import __version__
 from .client import LOCAL_SERVER
@@ -30,52 +30,35 @@ INSTRUCTIONS = (
 
 def server(listing, call):
     """An MCP server whose tools come from `listing()` and run through `call(name, arguments)`."""
-    from mcp.server.lowlevel import Server
-    from mcp.types import CallToolResult, TextContent, Tool
+    from mcp.server import Server
+    from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
-    app = Server("duckpad", version=__version__, instructions=INSTRUCTIONS)
-
-    @app.list_tools()
-    async def tools():
+    async def tools(_context, _params):
         result = await listing()
         if not isinstance(result, list):
             raise ValueError("Cannot discover Duckpad tools. Check the server and API token.")
-        return [Tool.model_validate(tool) for tool in result]
+        return ListToolsResult(tools=[Tool.model_validate(tool) for tool in result])
 
-    # The application validates arguments and supplies structured, redacted errors. SDK validation
-    # would quote the original (possibly sensitive) invalid arguments into the error message.
-    @app.call_tool(validate_input=False)
-    async def tool(name, arguments):
-        result = await call(name, arguments or {})
+    async def tool(_context, params):
+        result = await call(params.name, params.arguments or {})
         return CallToolResult(
             content=[TextContent(type="text", text=json.dumps(result))],
-            structuredContent=result,
-            isError=not result.get("ok", False),
+            structured_content=result,
+            is_error=not result.get("ok", False),
         )
 
-    return app
+    return Server(
+        "duckpad", version=__version__, instructions=INSTRUCTIONS, on_list_tools=tools, on_call_tool=tool
+    )
 
 
 async def serve_http(app, scope, receive, send):
     """Answer one Streamable HTTP request statelessly: a JSON response, no session, no server push."""
-    import anyio
-    from mcp.server.streamable_http import StreamableHTTPServerTransport
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-    transport = StreamableHTTPServerTransport(mcp_session_id=None, is_json_response_enabled=True)
-
-    async def run(*, task_status=anyio.TASK_STATUS_IGNORED):
-        async with transport.connect() as (read, write):
-            task_status.started()
-            await app.run(read, write, app.create_initialization_options(), stateless=True)
-
-    async with anyio.create_task_group() as tasks:
-        await tasks.start(run)
-        try:
-            await transport.handle_request(scope, receive, send)
-        finally:
-            # The server task ends with its transport, also when the client went away.
-            with anyio.CancelScope(shield=True):
-                await transport.terminate()
+    manager = StreamableHTTPSessionManager(app, stateless=True, json_response=True)
+    async with manager.run():
+        await manager.handle_request(scope, receive, send)
 
 
 class Remote:
@@ -86,7 +69,7 @@ class Remote:
         # Mutations are deliberately not retried and redirects never forward credentials.
         try:
             async with (
-                httpx.AsyncClient(
+                httpx2.AsyncClient(
                     headers={"Authorization": f"Bearer {self.token}"}, timeout=60, follow_redirects=False
                 ) as client,
                 client.stream(method, self.server + "/api/agent" + path, json=body) as response,
@@ -108,7 +91,7 @@ class Remote:
                 # The API already redacts connection secrets; also mask the bearer itself.
                 text = json.dumps(value).replace(json.dumps(self.token)[1:-1], "[redacted]")
                 return json.loads(text)
-        except (httpx.HTTPError, ValueError):
+        except (httpx2.HTTPError, ValueError):
             return self.error(
                 "Cannot reach Duckpad or read its JSON response. Check the server address and connection.",
                 502,

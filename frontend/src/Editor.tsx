@@ -19,13 +19,13 @@ import {
 } from "./codeIntelligence";
 import { useT } from "./i18n";
 import Editor, { loader } from "@monaco-editor/react";
-import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
-import "monaco-editor/esm/vs/basic-languages/python/python.contribution";
-import "monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution";
-import "monaco-editor/esm/vs/basic-languages/ini/ini.contribution";
-import "monaco-editor/esm/vs/language/json/monaco.contribution";
-import EditorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
-import JsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
+import * as monaco from "monaco-editor/editor";
+import "monaco-editor/languages/definitions/python/register";
+import "monaco-editor/languages/definitions/markdown/register";
+import "monaco-editor/languages/definitions/ini/register";
+import "monaco-editor/languages/features/json/register";
+import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
+import JsonWorker from "monaco-editor/languages/features/json/json.worker.js?worker";
 // Bundle workers and the editor locally; no CDN access is needed at runtime.
 window.MonacoEnvironment = {
   getWorker: (_: string, label: string) =>
@@ -82,6 +82,7 @@ export function CodeDiff({
       theme,
       readOnly: !editable,
       originalEditable: false,
+      editContext: false,
       fixedOverflowWidgets: true,
       overflowWidgetsDomNode: overflow,
       automaticLayout: true,
@@ -268,6 +269,7 @@ export default function CodeEditor({
         wordWrap: "on",
         readOnly,
         automaticLayout: true,
+        editContext: false,
         padding: { top: 16 },
         tabSize: 2,
         ...(label ? { ariaLabel: label } : {}),

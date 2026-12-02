@@ -11,12 +11,11 @@ import threading
 import time
 import uuid
 
-import httpx
+import httpx2
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from mcp import Client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 
 from duckpad import agent_api
@@ -390,15 +389,14 @@ def served(app):
 async def agent_workflow(session, instance):
     """Discover, branch, edit, validate, run after a human decision, then read results and lineage."""
     app, browser, tree, actor, _ = instance
-    await session.initialize()
     listing = await session.list_tools()
     assert {"edit_flow", "request_run", "explain_value"} <= {t.name for t in listing.tools}
     worktree = tree["id"]
 
     async def tool(name, /, **arguments):
         value = await session.call_tool(name, {"worktree": worktree, **arguments})
-        assert not value.isError, value
-        return value.structuredContent["result"]
+        assert not value.is_error, value
+        return value.structured_content["result"]
 
     assert (await tool("list_projects"))["items"][0]["id"] == tree["project"]
     worktree = (await tool("create_branch", name="agent/" + uuid.uuid4().hex[:8]))["id"]
@@ -431,8 +429,8 @@ async def agent_workflow(session, instance):
     app.state.access.member(tree["project"], actor["id"], "reader")
     try:
         refused = await session.call_tool("request_run", {"worktree": worktree})
-        assert refused.isError
-        assert refused.structuredContent["error"]["status"] == 403
+        assert refused.is_error
+        assert refused.structured_content["error"]["status"] == 403
     finally:
         app.state.access.member(tree["project"], actor["id"], "editor")
     return pending, worktree
@@ -446,9 +444,8 @@ def test_streamable_http_workflow_and_denied_access(instance):
         async def workflow():
             headers = {"Authorization": "Bearer " + token["token"]}
             async with (
-                httpx.AsyncClient(headers=headers, timeout=30) as client,
-                streamable_http_client(endpoint, http_client=client) as (read, write, _),
-                ClientSession(read, write) as session,
+                httpx2.AsyncClient(headers=headers, timeout=30) as client,
+                Client(streamable_http_client(endpoint, http_client=client), mode="legacy") as session,
             ):
                 return await agent_workflow(session, instance)
 
@@ -457,22 +454,22 @@ def test_streamable_http_workflow_and_denied_access(instance):
         listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
         accept = {"Accept": "application/json, text/event-stream"}
         # Only API tokens reach the tools: no browser session, no cross-site request.
-        assert httpx.post(endpoint, json=listing, headers=accept).status_code == 401
+        assert httpx2.post(endpoint, json=listing, headers=accept).status_code == 401
         signed_in = {**accept, "Cookie": "duckpad_session=" + browser.cookies["duckpad_session"]}
-        refused = httpx.post(endpoint, json=listing, headers=signed_in)
+        refused = httpx2.post(endpoint, json=listing, headers=signed_in)
         assert refused.status_code == 401
         assert "API token" in refused.json()["error"]
         bearer = {**accept, "Authorization": "Bearer " + token["token"]}
-        assert httpx.post(endpoint, json=listing, headers=bearer).status_code == 200
-        cross_site = httpx.post(endpoint, json=listing, headers={**bearer, "Origin": "https://example.com"})
+        assert httpx2.post(endpoint, json=listing, headers=bearer).status_code == 200
+        cross_site = httpx2.post(endpoint, json=listing, headers={**bearer, "Origin": "https://example.com"})
         assert cross_site.status_code == 403
         # Stateless: no session stream to open or delete.
-        assert httpx.get(endpoint, headers=bearer).status_code == 405
-        assert httpx.delete(endpoint, headers=bearer).status_code == 405
-        large = httpx.post(endpoint, content=b" " * (300 * 1024), headers=bearer)
+        assert httpx2.get(endpoint, headers=bearer).status_code == 405
+        assert httpx2.delete(endpoint, headers=bearer).status_code == 405
+        large = httpx2.post(endpoint, content=b" " * (300 * 1024), headers=bearer)
         assert (large.status_code, large.json()["error"]) == (413, "Requests are limited to 256 KiB")
         app.state.services.store.delete("api_token", token["id"])
-        assert httpx.post(endpoint, json=listing, headers=bearer).status_code == 401
+        assert httpx2.post(endpoint, json=listing, headers=bearer).status_code == 401
 
 
 def test_real_stdio_workflow_and_cli(instance, tmp_path):
@@ -487,7 +484,8 @@ def test_real_stdio_workflow_and_cli(instance, tmp_path):
                 command=sys.executable,
                 args=["-m", "duckpad.cli", "mcp", "--server", address, "--token-file", str(token_file)],
             )
-            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            async with Client(params) as session:
+                assert session.session.discover_result is not None
                 return await agent_workflow(session, instance)
 
         pending, worktree = asyncio.run(workflow())

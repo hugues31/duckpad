@@ -1,45 +1,46 @@
 /**
- * The editing features of the code editors. Monaco's `editor.api` entry point
+ * The editing features of the code editors. Monaco's `editor` entry point
  * provides a bare editor: each feature below registers its commands, keyboard
  * shortcuts and widgets. Features with no use in Duckpad, such as color
  * pickers, code lenses or inline completions, are left out of the bundle.
  */
-import "monaco-editor/esm/vs/editor/browser/coreCommands.js";
-import "monaco-editor/esm/vs/editor/browser/widget/codeEditor/codeEditorWidget.js";
-import "monaco-editor/esm/vs/editor/browser/widget/diffEditor/diffEditor.contribution.js";
+import "monaco-editor/editor/browser/coreCommands.js";
+import "monaco-editor/features/codeEditor/register";
+import "monaco-editor/features/diffEditor/register";
 // Typing: brackets, comments (Ctrl+/), indentation, snippets and suggestions.
-import "monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching.js";
-import "monaco-editor/esm/vs/editor/contrib/comment/browser/comment.js";
-import "monaco-editor/esm/vs/editor/contrib/indentation/browser/indentation.js";
-import "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetController2.js";
-import "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js";
-import "monaco-editor/esm/vs/editor/contrib/parameterHints/browser/parameterHints.js";
-import "monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js";
+import "monaco-editor/features/bracketMatching/register";
+import "monaco-editor/features/comment/register";
+import "monaco-editor/features/indentation/register";
+import "monaco-editor/features/snippet/register";
+// The suggest entry point registers inline completions. The popup has its own controller.
+import "monaco-editor/editor/contrib/suggest/browser/suggestController.js";
+import "monaco-editor/features/parameterHints/register";
+import "monaco-editor/features/hover/register";
 // Quick fixes for the problems Duckpad locates (Ctrl+.).
-import "monaco-editor/esm/vs/editor/contrib/codeAction/browser/codeActionContributions.js";
+import "monaco-editor/features/codeAction/register";
 // Navigation and selection: find and replace, folding, problems (F8), multiple cursors.
-import "monaco-editor/esm/vs/editor/contrib/find/browser/findController.js";
-import "monaco-editor/esm/vs/editor/contrib/folding/browser/folding.js";
-import "monaco-editor/esm/vs/editor/contrib/gotoError/browser/gotoError.js";
-import "monaco-editor/esm/vs/editor/contrib/multicursor/browser/multicursor.js";
-import "monaco-editor/esm/vs/editor/contrib/smartSelect/browser/smartSelect.js";
-import "monaco-editor/esm/vs/editor/contrib/lineSelection/browser/lineSelection.js";
-import "monaco-editor/esm/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.js";
+import "monaco-editor/features/find/register";
+import "monaco-editor/features/folding/register";
+import "monaco-editor/features/gotoError/register";
+import "monaco-editor/features/multicursor/register";
+import "monaco-editor/features/smartSelect/register";
+import "monaco-editor/features/lineSelection/register";
+import "monaco-editor/features/wordHighlighter/register";
 // Editing commands: lines, words, clipboard, drag and drop, cursor history.
-import "monaco-editor/esm/vs/editor/contrib/linesOperations/browser/linesOperations.js";
-import "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js";
-import "monaco-editor/esm/vs/editor/contrib/wordPartOperations/browser/wordPartOperations.js";
-import "monaco-editor/esm/vs/editor/contrib/clipboard/browser/clipboard.js";
-import "monaco-editor/esm/vs/editor/contrib/contextmenu/browser/contextmenu.js";
-import "monaco-editor/esm/vs/editor/contrib/cursorUndo/browser/cursorUndo.js";
-import "monaco-editor/esm/vs/editor/contrib/dnd/browser/dnd.js";
+import "monaco-editor/features/linesOperations/register";
+import "monaco-editor/features/wordOperations/register";
+import "monaco-editor/features/wordPartOperations/register";
+import "monaco-editor/features/clipboard/register";
+import "monaco-editor/features/contextmenu/register";
+import "monaco-editor/features/cursorUndo/register";
+import "monaco-editor/features/dnd/register";
 // Accessibility: Ctrl+M lets Tab move the focus; read-only editors say so.
-import "monaco-editor/esm/vs/editor/contrib/toggleTabFocusMode/browser/toggleTabFocusMode.js";
-import "monaco-editor/esm/vs/editor/contrib/readOnlyMessage/browser/contribution.js";
+import "monaco-editor/features/toggleTabFocusMode/register";
+import "monaco-editor/features/readOnlyMessage/register";
 // The command palette (F1) and Go to Line (Ctrl+G).
-import "monaco-editor/esm/vs/editor/standalone/browser/quickAccess/standaloneHelpQuickAccess.js";
-import "monaco-editor/esm/vs/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess.js";
-import "monaco-editor/esm/vs/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess.js";
-import "monaco-editor/esm/vs/editor/common/standaloneStrings.js";
+import "monaco-editor/features/quickHelp/register";
+import "monaco-editor/features/gotoLine/register";
+import "monaco-editor/features/quickCommand/register";
+import "monaco-editor/editor/common/standaloneStrings.js";
 // The icons of the suggestion list, find widget and hovers.
-import "monaco-editor/esm/vs/base/browser/ui/codicons/codiconStyles.js";
+import "monaco-editor/features/codicon/register";

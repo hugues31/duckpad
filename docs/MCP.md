@@ -11,8 +11,10 @@ each POST gets one JSON response, with no session to resume and no server-initia
 stream (GET and DELETE answer 405). For clients that only start local processes,
 `duckpad mcp` is a **stdio** bridge that forwards the same tools to the instance's
 HTTP API. Neither transport opens the instance directory or starts a second
-execution engine. Use HTTPS for remote instances. The MCP wire protocol is handled
-by the [official Python SDK](https://github.com/modelcontextprotocol/python-sdk/tree/v1.x).
+execution engine. Use HTTPS for remote instances. Both transports support
+`server/discover` and per-request metadata for 2026-07-28 clients, as well as the
+`initialize` handshake for older clients, through the
+[official Python SDK](https://github.com/modelcontextprotocol/python-sdk).
 
 Authentication uses an existing Duckpad API token, sent as
 `Authorization: Bearer <token>` (or given to the bridge through `DUCKPAD_TOKEN` or

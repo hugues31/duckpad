@@ -167,7 +167,9 @@ test("the SQL editor suggests icon and color names with previews, and fixes an u
     node(page, "filtered").locator(".react-flow__handle"),
   ).toHaveCount(2);
   await page.keyboard.press("ControlOrMeta+.");
-  await expect(page.locator(".action-widget")).toContainText("Change to gray");
+  await expect(
+    page.getByRole("listbox", { name: "Action Widget" }),
+  ).toContainText("Change to gray");
   await codeSaved(page, () => page.keyboard.press("Enter"));
   await expect(editor.locator(".squiggly-warning")).toHaveCount(0);
   await expect(node(page, "filtered")).toHaveClass(/node-color-gray/);
@@ -277,9 +279,9 @@ class Score(
   await codeSaved(page, () => page.keyboard.type("s"));
   await expect(codePanel(page).locator(".squiggly-error")).not.toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+.");
-  await expect(page.locator(".action-widget")).toContainText(
-    "Change to chart-bar",
-  );
+  await expect(
+    page.getByRole("listbox", { name: "Action Widget" }),
+  ).toContainText("Change to chart-bar");
   await codeSaved(page, () => page.keyboard.press("Enter"));
   await expect(codePanel(page).locator(".squiggly-error")).toHaveCount(0);
   expect((await read()).files["nodes/filtered.py"]).toContain(

@@ -16,10 +16,6 @@ updates:
       python:
         patterns: ["*"]
         update-types: ["minor", "patch"]
-    ignore:
-      # mcp 2 replaces the low-level server API and the stateless HTTP transport.
-      - dependency-name: mcp
-        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /frontend
     schedule:
@@ -32,12 +28,6 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     ignore:
-      # 0.x minors break: 0.56 reorganised the ESM entry points the editor imports.
-      - dependency-name: monaco-editor
-        update-types: ["version-update:semver-minor"]
-      # React Flow 13 changes the store, node changes and fitView padding.
-      - dependency-name: "@xyflow/react"
-        update-types: ["version-update:semver-major"]
       # typescript-eslint does not accept TypeScript 7 yet.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
