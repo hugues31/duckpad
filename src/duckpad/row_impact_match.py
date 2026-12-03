@@ -222,7 +222,11 @@ class Matcher:
                 for key in self.data.dependencies.values()
                 if key.startswith("set_stage_")
             ]
-            if len(stages) == 1 and self.parent.id in stages[0].dependencies.values():
+            if (
+                len(stages) == 1
+                and self.parent.id in stages[0].dependencies.values()
+                and self.parent.id not in self.data.dependencies.values()
+            ):
                 inner = Matcher(self.context, self.cursor, stages[0], self.parent, self.row, stage=True)
                 probe, params, meta = inner.match()
                 if not self.cursor.execute(probe + " LIMIT 1", params).fetchone():
@@ -589,7 +593,9 @@ class Matcher:
                 condition = b.every(
                     b.same(k.copy(), exp.convert(v)) for (k, _), v in zip(keys, groups[0], strict=False)
                 )
-                evaluation = b.without(self.tree, "having", "order", "limit", "offset").where(condition)
+                evaluation = b.without(self.tree, "having", "qualify", "order", "limit", "offset").where(
+                    condition
+                )
                 reason = self.predicate(having.this, evaluation, "having")
                 if reason and reason["result"] is not True:
                     metadata["reason"] = reason

@@ -199,6 +199,10 @@ def join_failures(matcher, alias):
     return failures
 
 
+def sentence(text):
+    return text if text.endswith(".") else f"{text}."
+
+
 def combine(reasons):
     if not reasons:
         raise Coverage("No individual clause accounts for the missing occurrence.")
@@ -209,7 +213,7 @@ def combine(reasons):
                 evidence.append(cell)
     return reason(
         " · ".join(dict.fromkeys(r["condition"] for r in reasons)),
-        ". ".join(dict.fromkeys(r["evaluated"] for r in reasons)),
+        " ".join(dict.fromkeys(sentence(r["evaluated"]) for r in reasons)),
         evidence,
     )
 
@@ -219,7 +223,7 @@ def page_reason(matcher, selected):
     page = " ".join(matcher.display(tree.args[k]) for k in ("limit", "offset") if tree.args.get(k))
     order = matcher.display(tree.args["order"])
     projections = {e.alias_or_name: e.unalias() for e in tree.expressions}
-    args, fields = [], []
+    args, fields, modifiers = [], [], []
     for ordered in tree.args["order"].expressions:
         field = ordered.this
         if isinstance(field, exp.Column) and not field.table:
@@ -231,7 +235,8 @@ def page_reason(matcher, selected):
         fields.append(field)
         direction = "DESC" if ordered.args.get("desc") else "ASC"
         nulls = "FIRST" if ordered.args.get("nulls_first") else "LAST"
-        args.extend([field.copy(), b.value(f"{direction} NULLS {nulls}")])
+        modifiers.append(f"{direction} NULLS {nulls}")
+        args.extend([field.copy(), b.value(modifiers[-1])])
     sort_key = exp.Anonymous(this="create_sort_key", expressions=args)
     eligible = b.without(tree, "order", "limit", "offset")
     group = tree.args.get("group")
@@ -247,14 +252,39 @@ def page_reason(matcher, selected):
         evidence = keys + fields
     else:
         candidates = selected
-    keys = [sort_key.as_("key")]
+    # Binary sort keys ignore a declared collation: strings keep their own comparison.
+    described = matcher.cursor.execute(sql(b.project(eligible, [f.copy() for f in fields]).limit(0)))
+    text = [str(d[1]) == "VARCHAR" for d in described.description]
+    keys = [
+        (
+            f.copy() if is_text else exp.Anonymous(this="create_sort_key", expressions=[f.copy(), b.value(m)])
+        ).as_(f"k{i}")
+        for i, (f, m, is_text) in enumerate(zip(fields, modifiers, text, strict=True))
+    ]
     all_rows = sql(b.project(eligible, keys))
-    candidate_rows = sql(b.project(candidates, keys))
+    candidate_rows = sql(b.project(candidates, [sort_key.as_("key"), *keys]))
+    ordering, before, same = [], [], []
+    for i, (modifier, is_text) in enumerate(zip(modifiers, text, strict=True)):
+        a, t = f"a.k{i}", f"t.k{i}"
+        same.append(f"{a} IS NOT DISTINCT FROM {t}")
+        if is_text:
+            ordering.append(f"k{i} {modifier}")
+            nulls = (
+                f"{a} IS NULL AND {t} IS NOT NULL"
+                if modifier.endswith("FIRST")
+                else f"{t} IS NULL AND {a} IS NOT NULL"
+            )
+            before.append(f"({a} {'>' if modifier.startswith('DESC') else '<'} {t} OR ({nulls}))")
+        else:
+            ordering.append(f"k{i}")
+            before.append(f"{a} < {t}")
+    precedes = " OR ".join(f"({' AND '.join([*same[:i], test])})" for i, test in enumerate(before))
     # Count strictly preceding rows. Tied peers have a rank range. Only the
     # stored witnesses can say which peer DuckDB actually kept at the boundary.
     first, last, earliest = matcher.cursor.execute(
-        f"WITH target AS (SELECT min(key) AS key FROM ({candidate_rows}) c) "
-        f"SELECT 1 + count(*) FILTER (WHERE a.key < t.key), count(*) FILTER (WHERE a.key <= t.key), first(t.key) "
+        f"WITH target AS (SELECT * FROM ({candidate_rows}) c ORDER BY {', '.join(ordering)} LIMIT 1) "
+        f"SELECT 1 + count(*) FILTER (WHERE {precedes}), "
+        f"count(*) FILTER (WHERE {precedes} OR ({' AND '.join(same)})), first(t.key) "
         f"FROM ({all_rows}) a, target t"
     ).fetchone()
     if earliest is None:

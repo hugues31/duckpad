@@ -325,3 +325,40 @@ def test_page_and_where_can_discard_different_matches_of_one_occurrence(context)
         ("other", 1),
         ("target", 0),
     }
+
+
+def test_having_reason_ignores_the_window_filter_above_the_groups(context):
+    out = materialize(
+        context,
+        "ranked",
+        "SELECT category, sum(value) AS t FROM src GROUP BY category "
+        "HAVING sum(value) > 25 QUALIFY row_number() OVER (ORDER BY sum(value)) > 1",
+    )
+    matcher = Matcher(context, context.db, out, context.datasets["src"], 2)
+    query, params, metadata = matcher.match()
+    assert context.db.execute(query, params).fetchall() == []
+    assert (metadata["reason"]["kind"], metadata["reason"]["evaluated"]) == ("having", "20 > 25")
+
+
+@pytest.mark.parametrize(
+    ("query", "ranks"),
+    [
+        ("SELECT id FROM coll ORDER BY s, id LIMIT 2", {1: "3", 3: "4", 4: "5"}),
+        ("SELECT s, count(*) AS n FROM coll GROUP BY s ORDER BY s LIMIT 1", {0: "2", 1: "2", 3: "3"}),
+        ("SELECT id FROM coll ORDER BY s DESC NULLS FIRST, id LIMIT 1", {0: "3", 2: "5", 3: "2"}),
+    ],
+)
+def test_page_rank_follows_a_declared_collation(context, query, ranks):
+    values = "(1,'b'),(2,'B'),(3,'a'),(4,'C'),(5,NULL)"
+    coll = materialize(
+        context,
+        "coll",
+        f"SELECT id, s::VARCHAR COLLATE NOCASE AS s FROM (VALUES {values}) t(id, s)",
+        source=True,
+    )
+    out = materialize(context, "paged", query)
+    for row, rank in ranks.items():
+        matcher = Matcher(context, context.db, out, coll, row)
+        query, params, _ = matcher.match()
+        assert context.db.execute(query, params).fetchall() == []
+        assert f"rank {rank}." in matcher.rejection()["evaluated"]
