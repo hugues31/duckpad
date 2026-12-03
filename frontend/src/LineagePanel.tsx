@@ -106,11 +106,13 @@ export default function LineagePanel({
   const [explained, setExplained] = useState<{
     cell: string;
     value: unknown;
+    truncated: boolean;
   } | null>(null);
-  const value =
+  const current =
     target.cell && explained?.cell === cellId(target.cell)
-      ? explained.value
+      ? explained
       : undefined;
+  const value = current?.value;
   // The column level lists the columns of the output until a value is explained.
   const [choosing, setChoosing] = useState(false);
   const chooser = useRef<HTMLButtonElement>(null);
@@ -265,7 +267,7 @@ export default function LineagePanel({
             onClick={onLocate}
           >
             <Hash size={12} />
-            {`${t("lineageRow")} ${target.cell.row + 1}${value === undefined ? "" : ` = ${roundedValue(value)}`}`}
+            {`${t("lineageRow")} ${target.cell.row + 1}${value === undefined ? "" : ` = ${roundedValue(value)}${current?.truncated ? "…" : ""}`}`}
           </button>
         ) : (
           <span className="lineage-crumb placeholder">
@@ -319,8 +321,8 @@ export default function LineagePanel({
               onText={(text) => {
                 explanation.current = text;
               }}
-              onValue={(value) =>
-                setExplained({ cell: cellId(target.cell!), value })
+              onValue={(value, truncated) =>
+                setExplained({ cell: cellId(target.cell!), value, truncated })
               }
               onImpact={() => onChange({ ...target, direction: "impact" })}
             />
@@ -373,6 +375,10 @@ export default function LineagePanel({
   );
 }
 
+/** A long aggregate value arrives as a prefix: mark it as cut wherever it is shown. */
+const shownValue = (result: Explanation) =>
+  formatValue(result.value) + (result.value_length === undefined ? "" : "…");
+
 function ValueLineage({
   target,
   tables,
@@ -393,7 +399,7 @@ function ValueLineage({
   onRows: (rows: ContributingRows) => void;
   onChange: (target: LineageTarget) => void;
   onText: (text: string) => void;
-  onValue: (value: unknown) => void;
+  onValue: (value: unknown, truncated: boolean) => void;
   onImpact: () => void;
 }) {
   const t = useT();
@@ -539,8 +545,8 @@ function ValueLineage({
               result.node || "",
               t,
             ),
-            `${result.column} = ${result.calculation?.formula || result.expression || formatValue(result.value)}`,
-            `${result.calculation?.evaluated || ""} = ${formatValue(result.value)}`,
+            `${result.column} = ${result.calculation?.formula || result.expression || shownValue(result)}`,
+            `${result.calculation?.evaluated || ""} = ${shownValue(result)}`,
             ...(result.operands || []).map(
               (p) => `${p.formula} = ${formatValue(p.value)} (${p.total})`,
             ),
@@ -557,7 +563,7 @@ function ValueLineage({
   const original = graph?.original;
   const announce = useEffectEvent(onValue);
   useEffect(() => {
-    if (original) announce(original.value);
+    if (original) announce(original.value, original.value_length !== undefined);
   }, [original]);
   if (interrupted)
     return (
