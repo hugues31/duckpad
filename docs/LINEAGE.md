@@ -583,7 +583,9 @@ For a scalar CASE, IF, COALESCE (including IFNULL) or NULLIF on a witnessed row,
 Origin follows the selected expression. Context identifies the cells tested up
 to that branch. DuckDB checks deterministic conditions on the captured input
 tuple. A volatile WHEN stores its branch position as a UTINYINT. An ELSE arm
-has its own position even when two arms return identical values.
+has its own position even when two arms return identical values. Without a
+row witness, such as after DISTINCT, Origin cites every operand of a
+deterministic branch.
 
 A random ordering uses the retained input row ID. With LIMIT or OFFSET that
 membership also identifies occurrences outside the original page. For a

@@ -8,6 +8,21 @@ from . import builders as b
 from .coverage import Coverage
 
 
+class Unwitnessed(Coverage):
+    """A deterministic condition whose input occurrence was not captured."""
+
+
+def outcome(predicate, passed):
+    """The tested condition as a predicate that held on the row."""
+    # IS NULL is never NULL, so COALESCE reads `a IS NULL` rather than a double negation.
+    if isinstance(predicate, exp.Not) and isinstance(predicate.this, exp.Is):
+        return predicate if passed else predicate.this
+    if isinstance(predicate, exp.Is):
+        return predicate if passed else predicate.not_()
+    test = predicate.is_(exp.true())
+    return test if passed else test.not_()
+
+
 def selected_expression(tracer, target, index):
     predicates = []
 
@@ -17,7 +32,7 @@ def selected_expression(tracer, target, index):
         source = tracer.sources[node.table]
         witness = tracer.dataset.witnesses.get(node.table, {})
         if witness.get("dataset") != source.id:
-            raise Coverage("The branch condition needs the input occurrence of this output row.")
+            raise Unwitnessed("The branch condition needs the input occurrence of this output row.")
         row = tracer.lookup(tracer.dataset.relation, witness["column"], tracer.row)
         return (
             exp.select(b.column(node.name))
@@ -43,8 +58,7 @@ def selected_expression(tracer, target, index):
         if selected is None or not 0 <= selected <= len(arms):
             raise Coverage("The captured branch index is outside this expression.")
         for i, (predicate, _) in enumerate(arms[: selected + 1]):
-            test = choose(predicate.copy()).is_(exp.true())
-            predicates.append(test if i == selected else test.not_())
+            predicates.append(outcome(choose(predicate.copy()), i == selected))
         value = default if selected == len(arms) else arms[selected][1]
         return choose(value.copy())
 

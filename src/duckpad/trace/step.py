@@ -8,9 +8,9 @@ from sqlglot import exp
 from ..conditional import CONDITIONALS
 from ..reshape import filtering_join
 from ..sql_groups import grouping_keys, mask_bit
-from ..sqlast import has_filtering_join, has_grouping_sets, sql
+from ..sqlast import has_filtering_join, has_grouping_sets, is_volatile, sql
 from . import builders as b
-from .conditional import selected_expression
+from .conditional import Unwitnessed, selected_expression
 from .coverage import Coverage, OutsideCellLineage
 
 
@@ -158,7 +158,13 @@ class Step:
         names = [f"_dp_value_{i}" for i in range(len(expressions))]
         selected, predicates = None, []
         if target.find(*CONDITIONALS) and not tree.find(exp.AggFunc, exp.Group, exp.Window):
-            selected, predicates = selected_expression(tracer, target, column_index)
+            try:
+                selected, predicates = selected_expression(tracer, target, column_index)
+            except Unwitnessed:
+                # Without the input occurrence (DISTINCT, no witness), cite
+                # every operand of a deterministic branch, as before.
+                if is_volatile(target):
+                    raise
         columns, conditions = cell_columns(tracer, tree, selected if selected is not None else target)
         conditions.extend(c for p in predicates for c in p.find_all(exp.Column))
         return cls(

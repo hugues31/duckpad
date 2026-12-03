@@ -411,3 +411,17 @@ def test_mixed_volatile_fields_preserve_native_seed_order():
         db.execute("SELECT setseed(0.25)")
         db.execute(plan["sql"])
         assert db.execute("SELECT flag,c,v,second FROM out_storage ORDER BY rowid").fetchall() == native
+
+
+def test_unwitnessed_conditional_cites_every_operand(services):
+    inputs = {"items": "SELECT * FROM (VALUES (1,7,9),(2,NULL,8)) t(id,a,b)"}
+    query = "SELECT DISTINCT CASE WHEN id=1 THEN a ELSE b END AS c FROM items "
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    output = data["result"]
+    for row, (value,) in enumerate(ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall()):
+        result = Lineage(engine).explain(wt, "dev", output.id, row, "c")
+        assert result["complete"] and result["value"] == value, result
+        source = 0 if value == 7 else 1
+        assert {(c["row"], c["column"]) for c in result["contributions"]} == {
+            (source, n) for n in ("id", "a", "b")
+        }

@@ -630,7 +630,6 @@ input identity per row, or eight bytes above the signed 32-bit range. Storing
 that identity here would raise the 10M projection to 1.33 s CPU and 623.10 MiB:
 it costs about 0.1 s of CPU per 10M rows.
 
-
 ### Branch decisions and group draws
 
 The volatile workload now also computes one and three boolean comparisons,

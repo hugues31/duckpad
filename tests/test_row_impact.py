@@ -162,7 +162,7 @@ def test_duplicate_pages_and_selected_row_control_the_continuation(services):
     "query",
     [
         "WITH a AS (SELECT * FROM src) SELECT * FROM a",
-        "SELECT id FROM src WHERE random()>0.5",
+        "SELECT id FROM src WHERE random()>0.5 LIMIT 1",
     ],
 )
 def test_unsupported_does_not_guess(context, query):
