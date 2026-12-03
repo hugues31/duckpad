@@ -543,7 +543,54 @@ iterations, replacing each key in every iteration. The benchmark checks the
 final level against native USING KEY. Retaining the level tables used 330.24
 MiB. Adding a 32-bit parent ID per survivor used 467.36 MiB, an extra 137.12
 MiB for 128,000,000 logical witness bytes. That amounts to 128 bytes per final
-key. Data-dependent recursive replacements do not enable this capture.
+key. This separate parent list was not adopted: see
+[recursive survivors](#recursive-survivors).
+
+### Recursive survivors
+
+`--case recursion-key` runs the same replacement of every key in 31 iterations
+with `USING KEY`. `--case recursion-walk` follows the two out-edges of each
+input node with UNION DISTINCT, from 1,000 start nodes.
+`--case recursion-all` writes the key recursion with UNION ALL, which main
+already captured. Origin follows one output cell through every iteration to the
+source, and Impact starts from source row zero. Three fresh A/B rounds per size
+alternated main (`9a8c91de`) and the candidate with eight DuckDB threads, at a
+load average of 3 to 4 on 8 cores. Node CPU sums the user and system time of the
+node and its SQL worker. The table gives medians, and the slowest Origin and
+Impact. Main ran both recursions natively, without lineage.
+
+| Workload | Input rows | Node CPU, main / candidate (s) | Run, main / candidate (s) | Retained, main / candidate (MiB) | Candidate Origin (s, hops) / Impact (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| USING KEY | 100,000 | 0.46 / 1.66 | 1.11 / 2.24 | 1.3 / 59.9 | 1.261, 35 / 0.173 |
+| USING KEY | 1,000,000 | 5.31 / 5.57 | 5.46 / 2.86 | 9.3 / 496.6 | 1.795, 35 / 0.457 |
+| UNION walk | 100,000 | 0.11 / 0.66 | 0.81 / 1.24 | 0.8 / 7.7 | 0.140, 4 / 0.183 |
+| UNION walk | 1,000,000 | 0.94 / 1.89 | 1.12 / 2.09 | 4.8 / 39.4 | 0.207, 4 / 0.226 |
+
+Each iteration is stored once with its rows' four-byte witnesses, as UNION ALL
+capture stores it: 33M stage rows for the key recursion at 1M keys. No parent
+list or survivor history is added. A UNION iteration keeps only the candidates
+of tuples that no earlier iteration produced, in the same statement as the
+step, through an anti join on the earlier iterations. A USING KEY iteration
+stores a second dataset only when DuckDB forwards fewer rows than the step
+produced. Each key's result row is chosen once after the last iteration.
+
+Native USING KEY spends most of its time maintaining the key table. The
+candidate replaces it for single integer keys with bitmaps of keys, which hash
+nothing. With the same capture and hash-based checks (GROUP BY for repeated
+keys, `arg_max_null` for the last row of each key), the 1M key recursion used
+17.30 s of node CPU instead of 5.58 s. A bitmap of the tuples already seen was
+also tried for the UNION walk: at 1M rows it used 3.93 and 8.45 s against 2.06
+and 2.47 s for the anti join under a load of 14, and was removed. Value ranges
+per column skip the comparison with the key's current row when no candidate
+can equal an earlier row. Below 1M rows, about 40 ms of planning and small
+queries per iteration dominate.
+
+The same 32-iteration chain under UNION ALL retained 934.7 MiB on both
+revisions, because its output has 32M rows. Its Impact took 15.557 s on main
+and 0.239 s with the candidate, which evaluates each stage once instead of
+inlining the iteration chain. The twelve-node reference pipeline used 2.58 s
+and 2.67 s of median node CPU at 1M rows over four runs per revision, within
+run-to-run variation. Retained memory, Origin and Impact did not change.
 
 ## Filtering join lineage
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import duckdb
 import psutil
-from benchmark_lineage_capture import benchmark_pipeline, cpu_time, memory
+from benchmark_lineage_capture import benchmark_pipeline, cpu_time, memory, record_cpu, retained_by_node
 
 from duckpad.execution.nodes import NodeExecutor
 from duckpad.row_impact import trace
@@ -157,6 +157,104 @@ def benchmark_survivors(rows):
     )
 
 
+RECURSIONS = {
+    # Every key is replaced in each of 31 iterations: the seed and 31 levels of `rows` rows.
+    "recursion-key": (
+        "SELECT i::INT AS k, 0 AS depth FROM range({rows}) t(i)",
+        "WITH RECURSIVE r(k, depth) USING KEY (k) AS (SELECT k, depth FROM {{ input }} UNION "
+        "SELECT ((k::BIGINT + 1) % {rows})::INT, depth + 1 FROM r WHERE depth < 31) SELECT k, depth AS v FROM r",
+    ),
+    # The same iterations under UNION ALL, which main already captures: the cost reference.
+    "recursion-all": (
+        "SELECT i::INT AS k, 0 AS depth FROM range({rows}) t(i)",
+        "WITH RECURSIVE r(k, depth) AS (SELECT k, depth FROM {{ input }} UNION ALL "
+        "SELECT ((k::BIGINT + 1) % {rows})::INT, depth + 1 FROM r WHERE depth < 31) SELECT k, depth AS v FROM r",
+    ),
+    # Breadth-first reachability along two out-edges per node, from 1,000 nodes.
+    "recursion-walk": (
+        "SELECT i::INT AS src, ((i * 2 + 1) % {rows})::INT AS dst FROM range({rows}) t(i) UNION ALL "
+        "SELECT i::INT, ((i * 3 + 7) % {rows})::INT FROM range({rows}) t(i)",
+        "WITH RECURSIVE g(n) AS (SELECT src FROM {{ input }} WHERE src < 1000 UNION "
+        "SELECT e.dst FROM g JOIN {{ input }} e ON e.src = g.n) SELECT n AS v FROM g",
+    ),
+}
+
+
+def benchmark_recursion(instance, rows, case):
+    """Node CPU, retained memory and the full Origin chain of a recursive CTE."""
+    source, recursive = RECURSIONS[case]
+    cpu = {}
+    processes = [psutil.Process()]
+    record_cpu(NodeExecutor, processes, cpu)
+    engine = instance.engine
+    engine.configure_sql_resources({"threads": 8})
+    worktree = instance.projects.create(
+        "Recursive survivors",
+        {
+            "flow": {
+                "nodes": [{"id": "source"}, {"id": "recursive"}],
+                "edges": [
+                    {
+                        "id": "edge",
+                        "source": "source",
+                        "sourceHandle": "result",
+                        "target": "recursive",
+                        "targetHandle": "input",
+                    }
+                ],
+            },
+            "node_sql": {
+                "nodes/source.sql": "-- @output result\n" + source.replace("{rows}", str(rows)),
+                "nodes/recursive.sql": "-- @input input\n-- @output result\n"
+                + recursive.replace("{rows}", str(rows)),
+            },
+        },
+    )["id"]
+    for iteration in range(2):
+        cpu.clear()
+        started = time.perf_counter()
+        run = engine.launch(worktree, "dev")["id"]
+        for worker in threading.enumerate():
+            if worker.name == run:
+                worker.join()
+        seconds = time.perf_counter() - started
+        assert instance.store.get("run", run)["status"] == "success"
+        if not iteration:
+            # SQL runs in worker processes, listed once after they start.
+            processes.extend(processes[0].children(recursive=True))
+    context = engine.context(worktree, "dev")
+    output = context.outputs["recursive"]["result"]
+    stages = [d for d in context.datasets.values() if d.node == "recursive" and d.id != output.id]
+    started = time.perf_counter()
+    cell, hops = (output.id, output.count // 2, "v"), 0
+    while context.datasets[cell[0]].node != "source":
+        result = instance.lineage.explain(worktree, "dev", *cell)
+        if not result["complete"] or not result["contributions"]:
+            break
+        ref = result["contributions"][0]
+        cell, hops = (ref["dataset"], ref["row"], ref["column"]), hops + 1
+    complete = context.datasets[cell[0]].node == "source"
+    origin = time.perf_counter() - started
+    started = time.perf_counter()
+    impact = trace(engine, worktree, "dev", context.outputs["source"]["result"].id, 0)
+    impact_s = time.perf_counter() - started
+    retained = retained_by_node(context, ["source", "recursive"])
+    return {
+        "case": case,
+        "rows": rows,
+        "run_s": seconds,
+        "node_cpu_s": cpu["recursive"],
+        "output_rows": output.count,
+        "stages": len(stages),
+        "stage_rows": sum(d.count for d in stages if d.row_span is None),
+        "origin_s": origin if complete else None,
+        "origin_hops": hops,
+        "impact_s": impact_s if impact["complete"] else None,
+        "impact_rows": impact["steps"][0].get("total", 0) if impact["complete"] else None,
+        "retained_mib": retained,
+    }
+
+
 def benchmark_volatile(instance, rows):
     fields = {
         "draws": "SELECT k + random() AS v, uuid() AS token, now() AS stamp",
@@ -286,7 +384,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rows", type=int, required=True)
     parser.add_argument(
-        "--case", choices=[*QUERIES, "volatile", "membership", "membership-plan", "survivors"], default="cte"
+        "--case",
+        choices=[*QUERIES, *RECURSIONS, "volatile", "membership", "membership-plan", "survivors"],
+        default="cte",
     )
     args = parser.parse_args()
     if args.rows < 1:
@@ -304,6 +404,8 @@ if __name__ == "__main__":
                 benchmark_volatile(services, args.rows)
             elif args.case == "membership":
                 benchmark_membership(services, args.rows)
+            elif args.case in RECURSIONS:
+                print(json.dumps(benchmark_recursion(services, args.rows, args.case)))
             else:
                 print(json.dumps(benchmark(services, args.rows, args.case)))
         finally:

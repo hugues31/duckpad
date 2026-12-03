@@ -158,11 +158,11 @@ or input-cell mapping. Guided templates are counted separately.
 | [PIVOT and UNPIVOT](#pivot-and-unpivot) | 5 | 5 | 5 | 5 |
 | [QUALIFY and windows](#qualify-and-windows) | 6 | 6 | 6 | 6 |
 | [Grouping sets and aggregates](#grouping-sets-and-aggregates) | 10 | 8 | 10 | 10 |
-| [CTEs and subqueries](#cte-and-subquery-lineage) | 26 | 24 | 24 | 26 |
+| [CTEs and subqueries](#cte-and-subquery-lineage) | 26 | 26 | 26 | 26 |
 | [SEMI and ANTI joins](#semi-and-anti-join-lineage) | 9 | 8 | 8 | 9 |
 | [Table functions and expanding projections](#table-functions-and-expanding-projections) | 8 | 5 | 5 | 6 |
 | [Volatile projections](#volatile-projections) | 8 | 7 | 7 | 8 |
-| **Total** | **96** | **87/96 (90.62%)** | **89/96 (92.71%)** | **94/96 (97.92%)** |
+| **Total** | **96** | **89/96 (92.71%)** | **91/96 (94.79%)** | **94/96 (97.92%)** |
 
 Each family has its own native DuckDB comparisons. These percentages measure
 the listed fixtures. Combinations of clauses can introduce further limits,
@@ -180,14 +180,14 @@ outside the SELECT template contract. The SELECT over DESCRIBE is included.
 
 | Inventory | Dimension | Exact / all (raw) | Ambiguous | Outside cell lineage | Exact / eligible |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Construct fixtures | Origin | 87/96 (90.6%) | 2 | 3 | 87/91 (95.6%) |
-| Construct fixtures | Impact | 89/96 (92.7%) | 0 | 3 | 89/93 (95.7%) |
+| Construct fixtures | Origin | 89/96 (92.7%) | 2 | 3 | 89/91 (97.8%) |
+| Construct fixtures | Impact | 91/96 (94.8%) | 0 | 3 | 91/93 (97.8%) |
 | Construct fixtures | Column | 94/96 (97.9%) | 0 | 0 | 94/96 (97.9%) |
 | Extended | Origin | 209/224 (93.3%) | 3 | 1 | 209/220 (95.0%) |
 | Extended | Impact | 212/224 (94.6%) | 0 | 1 | 212/223 (95.1%) |
 | Extended | Column | 212/224 (94.6%) | 0 | 1 | 212/223 (95.1%) |
-| Combined | Origin | 296/320 (92.5%) | 5 | 4 | 296/311 (95.2%) |
-| Combined | Impact | 301/320 (94.1%) | 0 | 4 | 301/316 (95.3%) |
+| Combined | Origin | 298/320 (93.1%) | 5 | 4 | 298/311 (95.8%) |
+| Combined | Impact | 303/320 (94.7%) | 0 | 4 | 303/316 (95.9%) |
 | Combined | Column | 306/320 (95.6%) | 0 | 1 | 306/319 (95.9%) |
 
 An incomplete response includes a machine-readable `coverage_category` and a panel
@@ -441,8 +441,8 @@ and [group lineage benchmark](BENCHMARKS.md#group-lineage).
 
 The executable fixtures in `tests/test_subquery_lineage.py` compare the public
 result with DuckDB, walk value cells to their input occurrences, and trace
-each input row forward. The matrix includes two data-dependent recursive forms
-that still need survivor history.
+each input row forward. The matrix includes data-dependent recursive UNION
+DISTINCT and USING KEY forms.
 
 | Fixture | Value Origin | Row Impact | Static Column Origin |
 | --- | --- | --- | --- |
@@ -464,9 +464,9 @@ that still need survivor history.
 | IN over a key with GROUP BY and HAVING | Yes | Yes | Yes |
 | Scalar lookup correlated on an expression | Yes | Yes | Yes |
 | Collated VARCHAR, DECIMAL, TIMESTAMP and UUID lookups (4 cases) | Yes | Yes | Yes |
-| Data-dependent recursive UNION DISTINCT introducing new tuples | Incomplete | Incomplete | Yes |
-| Data-dependent recursive USING KEY replacing tuples | Incomplete | Incomplete | Yes |
-| **Covered fixtures** | **24/26** | **24/26** | **26/26** |
+| Data-dependent recursive UNION DISTINCT introducing new tuples | Yes | Yes | Yes |
+| Data-dependent recursive USING KEY replacing tuples | Yes | Yes | Yes |
+| **Covered fixtures** | **26/26** | **26/26** | **26/26** |
 
 Each retained stage belongs to the output generation. A deterministic scalar
 projection can expose the previous row ID through a view. Joins record an ID
@@ -496,13 +496,25 @@ COUNT, approx_count_distinct and regr_count, and NULL otherwise. A subquery
 without a FROM clause, such as `IN (SELECT 7)`, is a constant and keeps its
 direct lineage.
 
-Recursive capture retains the seed and linear UNION ALL iterations separately.
-The step must read the preceding iteration once and preserve its column types.
-Capture falls back to native recursion for short-circuit LIMIT queries or when
-the working table still has rows after 32 iterations. A recursive UNION DISTINCT that repeats the preceding tuple reduces to the
-distinct seed. A constant-only linear UNION DISTINCT or USING KEY recursion has no external input cells.
-Other data-dependent DISTINCT and USING KEY generations need the history of
-survivors at each iteration for value Origin and row Impact.
+Recursive capture retains the seed and each linear iteration separately, with
+the witnesses of its rows. The step must read the preceding iteration once and
+preserve its column types. Capture falls back to native recursion for
+short-circuit LIMIT queries or when the working table still has rows after 32
+iterations. A constant-only linear UNION DISTINCT or USING KEY recursion has no
+external input cells.
+
+UNION DISTINCT stores only the candidates of tuples that no earlier iteration
+produced, so a result tuple traces to its first iteration. Equal occurrences
+within that iteration all trace. USING KEY forwards the last candidate of each
+key and, under UNION, only when it is new or changes the key's row. Each key's
+result row is its last forwarded row, found once after the last iteration. No
+parent IDs or survivor history are stored. A key that receives different rows
+in one iteration runs natively: DuckDB keeps the last of them in the order of
+its working table and key table, which stored iterations cannot reproduce.
+Equal candidates of a key are interchangeable and all trace. Text compared
+under a collation also runs natively, because DuckDB compares the working
+table's tuples by bytes. [Recursive survivors benchmark](BENCHMARKS.md#recursive-survivors)
+
 Static analysis computes the transitive column dependencies for up to 32
 explicit recursive output columns. [Nested SQL benchmark](BENCHMARKS.md#nested-sql-lineage)
 
@@ -649,7 +661,7 @@ its row ID bound; other inputs are checked by reading their largest row ID.
 These constructs remain executable when they satisfy the template contract, but exact lineage is not claimed:
 
 - Older UNION ALL results can lack an append boundary or occurrence witnesses: Origin and Impact then report `complete: false`, and a new execution captures them. Distinct operations that collapse different spellings under a collation can lack evidence for the selected spelling.
-- Recursive forms outside the nested SQL matrix. A window over grouping sets needs a separate grouped step.
+- Recursive forms outside the nested SQL matrix, USING KEY iterations that give one key different rows, and recursions over collated text. A window over grouping sets needs a separate grouped step.
   Older grouping-set generations may lack the mask that identifies subtotal
   keys. Rerunning the node captures it.
 - A tied selector or top-N cutoff can leave the chosen occurrence ambiguous.

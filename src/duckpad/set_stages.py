@@ -7,13 +7,15 @@ from sqlglot import exp
 from .materialize import (
     direct_reshape,
     drop_relations,
+    identity_bounds,
     plan_materialization,
     public_view_sql,
     publish_view,
     set_occurrences,
 )
+from .recursive_stages import Survivors, binary_text, keeps_keys, recursion_mode
 from .reshape import identifier_key, only, plain_table, reshape_input, set_branches, set_inputs, star_select
-from .sql_subqueries import Unsupported, capture_subqueries, inline_lateral, recursive_member, repeats_seed
+from .sql_subqueries import Unsupported, capture_subqueries, inline_lateral, recursive_member
 from .sql_windows import RANKING
 from .sqlast import is_volatile, sql
 from .util import qi, uid
@@ -95,6 +97,15 @@ def projection_view(plan, name, identity):
 
 
 def capture_stages(cursor, statement, tree, columns, dependencies, create_dataset, created):
+    # Stages read their inputs and earlier stages, which stay unchanged during the capture.
+    token = identity_bounds.set({})
+    try:
+        return capture(cursor, statement, tree, columns, dependencies, create_dataset, created)
+    finally:
+        identity_bounds.reset(token)
+
+
+def capture(cursor, statement, tree, columns, dependencies, create_dataset, created):
     if (is_volatile(tree) and not volatile_cte(tree)) or any(d.disk for d in dependencies.values()):
         return None
     tables = dict(dependencies)
@@ -111,13 +122,22 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             raise Unsupported
         return plan, text, params, inputs
 
-    def store(query, label, *, materialized=False, view_only=False):
-        if star_select(query) and plain_table(query.args["from_"].this):
+    def store(query, label, *, materialized=False, view_only=False, executed=None):
+        """Retain one stage. `executed` maps the plan to the SELECT actually stored: a subset
+        of the recorded query's rows, each keeping its captured witnesses."""
+        if executed is None and star_select(query) and plain_table(query.args["from_"].this):
             return tables[query.args["from_"].this.name]
         name = uid("set_stage_")
         plan, text, params, inputs = plan_for(query, name)
-        span = None
-        if not materialized and not params and (identity := view_identity(cursor, query, plan, inputs)):
+        if executed is not None:
+            plan["sql"] = f"CREATE TABLE {qi(plan['storage'])} AS {executed(plan)}"
+        span = count = None
+        if (
+            executed is None
+            and not materialized
+            and not params
+            and (identity := view_identity(cursor, query, plan, inputs))
+        ):
             row_id, span = identity
             storage, mapping, private, public_view = projection_view(plan, name, row_id)
             public = plan["columns"]
@@ -129,14 +149,15 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             raise Unsupported
         else:
             storage = plan["storage"]
-            cursor.execute(plan["sql"], params)
+            # CREATE TABLE AS returns the number of rows it stored.
+            (count,) = cursor.execute(plan["sql"], params).fetchone()
             created.append((name, storage))
             public, mapping, views = publish_view(cursor, name, plan)
             commands.extend([plan["sql"], *views])
         # A scalar projection over one retained input preserves its exact count.
         if span is not None and isinstance(query, exp.Select) and not query.args.get("where"):
             count = next(iter(inputs.values())).count
-        else:
+        elif count is None:
             count = cursor.execute(f"SELECT count(*) FROM {qi(name)}").fetchone()[0]
         data = create_dataset(
             label,
@@ -203,44 +224,71 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         )
         return query
 
+    def discard(data):
+        """Drop an empty or unread stage so that it retains no memory."""
+        stages.remove(data)
+        tables.pop(data.table, None)
+        index = next(i for i, (table, _) in enumerate(created) if table == data.table)
+        drop_relations(cursor, *created.pop(index))
+
     def recursion(cte, scope):
+        """Retain the occurrences of each iteration that DuckDB carries forward.
+
+        UNION ALL keeps every candidate. UNION keeps the occurrences of tuples absent
+        from every earlier iteration, so a result tuple traces to its first iteration.
+        USING KEY stores the candidates and, when they differ, the rows carried forward:
+        the last candidate of each key, and under UNION only when it changes the key's row.
+        The result keeps each key's last carried row. Equal occurrences within one
+        iteration stay as separate rows; a DISTINCT stage forwards them once.
+        """
         if tree.find(exp.Limit):
             # DuckDB may stop consuming the recursion before its working table is empty.
             raise Unsupported
-        if repeats_seed(cte):
-            # UNION removes duplicate seeds. The recursive term adds no tuple,
-            # so the ordinary DISTINCT stage already contains every survivor.
-            seed = store(lower(cte.this.this.copy(), scope), cte.alias + " seed")
-            seed = renamed(seed, cte.alias_column_names, cte.alias)
-            return store(read(seed).distinct(), cte.alias)
-        seed, term, reference = recursive_member(cte)
+        seed, term, reference = recursive_member(cte, column_dependencies=True)
+        mode = recursion_mode(cte, seed)
+        if mode.dedup:
+            binary_text(cursor, tree, tables)
+        unique_keys = keeps_keys(term, reference, cte.alias_column_names or seed.named_selects, mode.keys)
         seed = named(lower(seed.copy(), scope), cte.alias_column_names)
-        current = store(seed, cte.alias + " seed", materialized=True)
-        current = renamed(current, cte.alias_column_names, cte.alias)
-        levels = [current]
-        # Bound speculative stage capture. Deeper queries run natively.
-        for depth in range(1, 33):
-            if not current.count:
-                break
-            step = term.copy()
-            source = next(t for t in step.find_all(exp.Table) if identifier_key(t.name) == reference)
-            table = exp.alias_(exp.to_table(current.table), source.alias_or_name, table=True, quoted=True)
-            source.replace(table)
-            names = [c["name"] for c in current.columns]
-            step = named(lower(step, scope), names)
-            following = store(step, f"{cte.alias} iteration {depth}", materialized=True)
-            if [c["type"] for c in following.columns] != [c["type"] for c in current.columns]:
+        level = store(seed, cte.alias + " seed", materialized=True)
+        level = renamed(level, cte.alias_column_names, cte.alias)
+        survivors = Survivors(cursor, mode, store, read, discard, unique_keys=unique_keys)
+        try:
+            current = survivors.forward(level)
+            # Bound speculative stage capture. Deeper queries run natively.
+            for depth in range(1, 33):
+                step = term.copy()
+                source = next(t for t in step.find_all(exp.Table) if identifier_key(t.name) == reference)
+                table = exp.alias_(exp.to_table(current.table), source.alias_or_name, table=True, quoted=True)
+                source.replace(table)
+                names = [c["name"] for c in current.columns]
+                step = named(lower(step, scope), names)
+                stored = store(
+                    step, f"{cte.alias} iteration {depth}", materialized=True, executed=survivors.unseen
+                )
+                if [c["type"] for c in stored.columns] != [c["type"] for c in current.columns]:
+                    raise Unsupported
+                if not stored.count:
+                    discard(stored)
+                    break
+                level = renamed(stored, names, cte.alias)
+                following = survivors.forward(level)
+                if following is None:
+                    # Every candidate repeats its key's row: nothing reads this iteration.
+                    discard(level)
+                    if stored is not level:
+                        discard(stored)
+                    break
+                current = following
+            else:
                 raise Unsupported
-            if not following.count:
-                break
-            current = renamed(following, names, cte.alias)
-            levels.append(current)
-        else:
-            raise Unsupported
-        combined = read(levels[0])
-        for level in levels[1:]:
-            combined = combined.union(read(level), distinct=False, copy=False)
-        return store(combined, cte.alias)
+            combined = read(survivors.forwarded[0])
+            for data in survivors.forwarded[1:]:
+                combined = combined.union(read(data), distinct=False, copy=False)
+            union = store(combined, cte.alias)
+            return survivors.result(union, cte.alias)
+        finally:
+            survivors.close()
 
     def push_window_filter(query, scope):
         """Evaluate an outer filter on a ranking output as QUALIFY of its stage.

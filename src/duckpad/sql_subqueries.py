@@ -42,29 +42,6 @@ def recursive_member(cte, *, column_dependencies=False):
     return seed, term, name
 
 
-def repeats_seed(cte):
-    """UNION of the seed with its unchanged tuple reaches a fixed point immediately."""
-    if cte.args.get("key_expressions") or not cte.this.args.get("distinct"):
-        return False
-    seed, term, reference = recursive_member(cte, column_dependencies=True)
-    names = cte.alias_column_names or seed.named_selects
-    if not only(term, "expressions", "from_") or not term.args.get("from_"):
-        return False
-    source = term.args["from_"].this
-    if not plain_table(source) or identifier_key(source.name) != reference:
-        return False
-    if term.expressions == [exp.Star()]:
-        return True
-    return len(names) == len(term.expressions) and all(
-        isinstance(e.unalias(), exp.Column)
-        and identifier_key(e.unalias().name) == identifier_key(name)
-        and (
-            not e.unalias().table or identifier_key(e.unalias().table) == identifier_key(source.alias_or_name)
-        )
-        for e, name in zip(term.expressions, names, strict=True)
-    )
-
-
 def constant_recursion(tree):
     """A linear recursion whose seed and transitions have no external input cells."""
     with_ = tree.args.get("with_")

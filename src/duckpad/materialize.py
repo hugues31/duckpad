@@ -8,6 +8,8 @@ Public views expose exactly the original columns, including a user column named
 rowid. Hidden storage identities never become inputs to SELECT *.
 """
 
+from contextvars import ContextVar
+
 import duckdb
 import sqlglot
 from sqlglot import exp
@@ -407,12 +409,17 @@ def witness_source(data, names, hidden, rowid="rowid"):
 
 # Row identities below this bound fit in an INTEGER.
 INTEGER_IDENTITIES = 2**31
+# Identity bounds by relation, while the relations read cannot change.
+identity_bounds: ContextVar[dict[str, int] | None] = ContextVar("identity_bounds", default=None)
 
 
 def identity_type(cursor, data):
     """INTEGER when every row identity of `data` fits in 32 bits, BIGINT otherwise."""
+    bounds = identity_bounds.get()
     if data.row_span is not None:
         bound = data.row_span
+    elif bounds is not None and data.relation in bounds:
+        bound = bounds[data.relation]
     else:
         # A transaction-local table can have large rowids even when it has few rows.
         # Check the stored identities rather than the row count.
@@ -424,6 +431,8 @@ def identity_type(cursor, data):
             raise
         except duckdb.Error:
             return "BIGINT"
+        if bounds is not None:
+            bounds[data.relation] = bound
     return narrowest_identity(bound)
 
 
