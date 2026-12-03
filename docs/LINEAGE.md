@@ -500,7 +500,7 @@ Recursive capture retains the seed and linear UNION ALL iterations separately.
 The step must read the preceding iteration once and preserve its column types.
 Capture falls back to native recursion for short-circuit LIMIT queries or when
 the working table still has rows after 32 iterations. A recursive UNION DISTINCT that repeats the preceding tuple reduces to the
-distinct seed. A constant-only linear recursion has no external input cells.
+distinct seed. A constant-only linear UNION DISTINCT or USING KEY recursion has no external input cells.
 Other data-dependent DISTINCT and USING KEY generations need the history of
 survivors at each iteration for value Origin and row Impact.
 Static analysis computes the transitive column dependencies for up to 32

@@ -71,6 +71,8 @@ def constant_recursion(tree):
     if not with_ or not with_.args.get("recursive") or len(with_.expressions) != 1:
         return False
     (cte,) = with_.expressions
+    if not (cte.args.get("key_expressions") or cte.this.args.get("distinct")):
+        return False
     try:
         _, _, name = recursive_member(cte, column_dependencies=True)
     except Unsupported:

@@ -81,7 +81,11 @@ def test_unknown_semantics_are_incomplete():
     with pytest.raises(Incomplete):
         analyze("SELECT x.id AS amount FROM (SELECT * FROM a) x QUALIFY amount > 1", SCHEMA)
     with pytest.raises(Incomplete):
-        analyze("WITH RECURSIVE t(x) AS (SELECT 1 UNION SELECT x+1 FROM t WHERE x<5) SELECT x FROM t", {})
+        # Two references to the preceding iteration are not a linear recursion.
+        analyze(
+            "WITH RECURSIVE t(x) AS (SELECT 1 UNION SELECT a.x+b.x FROM t a, t b WHERE a.x<5) SELECT x FROM t",
+            {},
+        )
     with pytest.raises(Incomplete, match="element position"):
         analyze("SELECT UNNEST([amount, 1]) FROM a", SCHEMA)
     # A table alias column list renames by position: `x.amount` below is `a.id`.
