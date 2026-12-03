@@ -6,7 +6,8 @@ from ..reshape import identifier_key
 from ..reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout, unalias
 from ..sqlast import sql
 from . import builders as b
-from .coverage import Coverage, OutsideCellLineage
+from .aggregate_rule import AggregateRule
+from .coverage import Ambiguous, Coverage, OutsideCellLineage
 from .describe import selected_value
 from .step import Cells, Trace
 
@@ -69,24 +70,51 @@ def reshape(tracer, shape, index, all_context):
         )
 
     if isinstance(spec, UnpivotColumns):
-        if len(tracer.dataset.columns) != len(spec.retained) + 2:
+        if len(tracer.dataset.columns) != len(spec.retained) + 1 + len(spec.values):
             raise Coverage("The UNPIVOT output does not match the captured column layout.")
         tracer.kind = "unpivot"
         label_column = tracer.dataset.columns[len(spec.retained)]["name"]
         label = tracer.lookup(tracer.dataset.relation, tracer.dataset.stored(label_column), tracer.row)
-        if label not in spec.entries:
-            raise Coverage("The captured UNPIVOT label has no matching input expression.")
-        entry = spec.entries[label]
+        entries = [terms for name, terms in spec.entries if name == label]
         rows.where(b.rowid("d").eq(b.value(witness_row(tracer, data))), copy=False)
+        if len(entries) > 1:
+            values = [
+                tracer.recorded(tracer.dataset.stored(c["name"]))
+                for c in tracer.dataset.columns[len(spec.retained) + 1 :]
+            ]
+            entries = [
+                terms
+                for terms in entries
+                if tracer.count(
+                    b.project(
+                        rows.where(
+                            *(
+                                b.same(exp.func("cast_to_type", physical(term), stored.copy()), stored.copy())
+                                for term, stored in zip(terms, values, strict=True)
+                            )
+                        ),
+                        [b.value(1)],
+                    )
+                )
+            ]
+            if len(entries) > 1:
+                raise Ambiguous("Several UNPIVOT entries emit the same label and values.")
+        if not entries:
+            raise Coverage("The captured UNPIVOT fields have no matching input expression.")
+        terms = entries[0]
         context = Cells()
         if not spec.include_nulls:
-            tracer.calculation["selection"] = [sql(b.not_null(entry.copy()))]
-            context = tracer.contributions(physical(entry).find_all(exp.Column), rows)
+            tracer.calculation["selection"] = [sql(b.not_null(e.copy())) for e in terms]
+            context = tracer.contributions((c for e in terms for c in physical(e).find_all(exp.Column)), rows)
         if index == len(spec.retained):
             tracer.expression = sql(exp.Literal.string(label))
             tracer.calculation["operation"] = "literal"
             return Trace(context if all_context else Cells(), context)
-        value = exp.column(spec.retained[index], quoted=True) if index < len(spec.retained) else entry
+        value = (
+            exp.column(spec.retained[index], quoted=True)
+            if index < len(spec.retained)
+            else terms[index - len(spec.retained) - 1]
+        )
         tracer.expression = sql(value)
         tracer.calculation["operation"] = "column" if isinstance(value, exp.Column) else "expression"
         return Trace(
@@ -94,7 +122,10 @@ def reshape(tracer, shape, index, all_context):
             context,
         )
 
-    buckets = spec.buckets or [exp.Literal.string(v) for v in tracer.dataset.pivot_labels or []]
+    domains = [tracer.dataset.pivot_labels or []]
+    if len(spec.axes) > 1:
+        domains = spec.discover(tracer.cursor, data.table, tracer.dataset.bindings)
+    buckets = spec.labels(domains)
     if len(spec.groups) + len(buckets) * len(spec.measures) != len(tracer.dataset.columns):
         raise OutsideCellLineage("The category labels of this PIVOT generation were not captured.")
     selection, keys = [], []
@@ -113,49 +144,43 @@ def reshape(tracer, shape, index, all_context):
         return Trace(tracer.contributions([keys[index]], rows), Cells())
 
     bucket_index, measure_index = divmod(index - len(keys), len(spec.measures))
-    bucket = unalias(buckets[bucket_index])
+    bucket = buckets[bucket_index]
     aggregate = unalias(spec.measures[measure_index])
     name = tracer.dataset.columns[index]["name"]
-    argument = aggregate.this
-    order = argument if isinstance(argument, exp.Order) else None
-    value = physical(argument.this if order else argument)
-    operands = list(value.find_all(exp.Column))
-    if isinstance(value, exp.Star):
-        operands = tracer.first_columns()
-    category = physical(spec.category)
-    label = spec.category
-    if not isinstance(label, exp.Column) or not any(
-        c["name"] == names[identifier_key(label.name)] and c["type"] == "VARCHAR" for c in data.columns
-    ):
-        label = exp.cast(label.copy(), "VARCHAR")
-    if isinstance(bucket, exp.Null):
-        selection.append(sql(label.is_(exp.Null())))
-    else:
-        text = (
-            bucket
-            if isinstance(bucket, exp.Literal) and bucket.is_string
-            else exp.cast(bucket.copy(), "VARCHAR")
-        )
-        selection.append(sql(label.eq(text)))
+    compared = [*physical(aggregate).find_all(exp.Column), *keys]
+    if aggregate.find(exp.Star):
+        compared.extend(tracer.first_columns())
+    conditions = []
+    for (axis, _), v in zip(spec.axes, bucket, strict=True):
+        category, label, v = physical(axis), axis, unalias(v)
+        compared.extend(category.find_all(exp.Column))
+        if not isinstance(label, exp.Column) or not any(
+            c["name"] == names[identifier_key(label.name)] and c["type"] == "VARCHAR" for c in data.columns
+        ):
+            label = exp.cast(label.copy(), "VARCHAR")
+        if isinstance(v, exp.Null):
+            selection.append(sql(label.is_(exp.Null())))
+        else:
+            text = v if isinstance(v, exp.Literal) and v.is_string else exp.cast(v.copy(), "VARCHAR")
+            selection.append(sql(label.eq(text)))
+        conditions.append(b.same(exp.cast(category, "VARCHAR"), exp.cast(v.copy(), "VARCHAR")))
     tracer.expression = sql(aggregate)
     tracer.calculation = {
         "operation": "expression"
-        if isinstance(aggregate, exp.Sum) and not isinstance(value, exp.Column)
+        if isinstance(aggregate, exp.Sum) and not isinstance(aggregate.this, exp.Column)
         else aggregate.key,
         "selection": selection,
     }
-    compared = [*category.find_all(exp.Column), *operands, *keys]
-    if order:
-        compared.extend(c for o in order.expressions for c in physical(o).find_all(exp.Column))
     context = tracer.contributions(compared, rows)
-    rows.where(b.same(exp.cast(category, "VARCHAR"), exp.cast(bucket.copy(), "VARCHAR")), copy=False)
-    if isinstance(aggregate, exp.First):
-        witness = tracer.dataset.witnesses.get(name)
-        if not witness or witness["dataset"] != data.id:
-            raise OutsideCellLineage("This PIVOT generation has no captured winning input row for FIRST.")
-        rows.where(b.rowid("d").eq(tracer.recorded(witness["column"])), copy=False)
-    elif not isinstance(value, exp.Star):
-        rows.where(b.not_null(value.copy()), copy=False)
-        if isinstance(aggregate, (exp.Min, exp.Max)):
-            rows.where(b.same(value.copy(), tracer.recorded(tracer.dataset.stored(name))), copy=False)
-    return Trace(context if all_context else tracer.contributions(operands, rows), context)
+    if all_context:
+        return Trace(context, context)
+    witness = tracer.dataset.witnesses.get(name, {})
+    if isinstance(aggregate, exp.First) and witness.get("dataset") != data.id:
+        raise OutsideCellLineage("This PIVOT generation has no captured winning input row for FIRST.")
+    return AggregateRule(tracer).trace(
+        physical(aggregate),
+        rows.where(*conditions),
+        context,
+        stored=tracer.recorded(tracer.dataset.stored(name)),
+        witness=witness.get("column"),
+    )

@@ -13,7 +13,7 @@ SOURCE = """SELECT * FROM (VALUES
 
 def origin(engine, worktree, output, row, column):
     result = Lineage(engine).explain(worktree, "dev", output.id, row, column, page_size=100)
-    assert result["complete"], result
+    assert result["complete"], (result["warnings"], output.witnesses)
     assert result["total"] == len(result["contributions"])
     return {(c["row"], c["column"]) for c in result["contributions"]}, result
 
@@ -140,10 +140,16 @@ def test_joined_window_arguments_keep_the_paired_rows(services):
         }
 
 
-def test_ambiguous_rows_frame_reports_coverage(services):
-    worktree, engine, _, _, output, _ = run_query(
-        services, "SELECT sum(score) OVER (ORDER BY score ROWS 1 PRECEDING) AS total FROM {{ sales }}", SOURCE
+def test_tied_rows_frame_retains_native_position(services):
+    worktree, engine, _, _, output, rows = run_query(
+        services,
+        "SELECT seq, list(seq) OVER w AS members, sum(score) OVER w AS total FROM {{ sales }} WINDOW w AS (ORDER BY score ROWS 1 PRECEDING)",
+        SOURCE,
     )
+    for i, (_, members, _) in enumerate(rows):
+        assert origin(engine, worktree, output, i, "total")[0] == {(seq - 1, "score") for seq in members}
+    witness = next(iter(output.witnesses.values()))
+    witness.pop("frame_orders")
     explanation = Lineage(engine).explain(worktree, "dev", output.id, 0, "total")
     assert not explanation["complete"] and "Tied rows" in explanation["warnings"][0]
 
@@ -178,3 +184,80 @@ def test_tied_navigation_identifies_the_actual_source_even_for_equal_values(serv
         witness.pop("navigation")
     response = Lineage(engine).explain(worktree, "dev", output.id, 0, "chosen")
     assert not response["complete"] and "captured neighboring row" in response["warnings"][0]
+
+
+@pytest.mark.parametrize(
+    ("formula", "members"),
+    [
+        ("list(v ORDER BY id DESC) OVER ()", [4, 3, 2, 1, 0]),
+        ("string_agg(s, ',' ORDER BY id DESC) OVER ()", [4, 2, 1, 0]),
+        ("median(v) OVER ()", [1, 2]),
+        ("quantile_cont(v,0.75) OVER ()", [1, 2, 4]),
+        ("quantile_disc(v,0.5) OVER (ORDER BY id ROWS 2 PRECEDING)", [2]),
+        ("first(v ORDER BY id DESC) OVER ()", [4]),
+        ("arg_max(v,id) OVER ()", [4]),
+        ("mode(v) OVER ()", [1, 2]),
+        ("covar_pop(DISTINCT id,v) OVER ()", [0, 1, 2, 4]),
+    ],
+)
+def test_shared_window_aggregate_rule(services, formula, members):
+    source = "SELECT * FROM (VALUES (1,1,'a'),(2,3,'b'),(3,3,'b'),(4,NULL,NULL),(5,9,'e')) t(id,v,s)"
+    worktree, engine, _, _, output, _ = run_query(
+        services, f"SELECT id,{formula} AS v FROM {{{{ sales }}}} ORDER BY id", source
+    )
+    cells, result = origin(engine, worktree, output, 4, "v")
+    if formula.startswith("first"):
+        assert column_refs(engine, worktree, "v") == ({"v"}, {"id"})
+    if formula.startswith(("list", "string")):
+        assert [c["row"] for c in result["contributions"]] == members
+    else:
+        columns = ["id", "v"] if "covar" in formula else ["v"]
+        assert cells == {(i, c) for i in members for c in columns}
+
+
+def test_fill_endpoints_and_nonranking_qualify(services):
+    source = "SELECT * FROM (VALUES (1,NULL),(2,10),(3,NULL),(4,30),(5,NULL)) t(id,v)"
+    worktree, engine, _, _, out, _ = run_query(
+        services,
+        "SELECT id,fill(v) OVER(ORDER BY id) AS filled FROM {{ sales }} QUALIFY sum(v) OVER ()>0 ORDER BY id",
+        source,
+    )
+    for i, members in enumerate(([1, 3], [1], [1, 3], [3], [1, 3])):
+        cells, result = origin(engine, worktree, out, i, "filled")
+        assert cells == {(j, "v") for j in members}
+        assert {(c["row"], c["column"]) for c in result["context"]} >= {(j, "v") for j in range(5)}
+
+
+def test_row_dependent_navigation_and_nested_ties(services):
+    query = "SELECT seq, lag(amount,seq-1,score) OVER(ORDER BY seq) AS chosen, amount - lag(amount) OVER(ORDER BY score) AS delta FROM {{ sales }} ORDER BY seq"
+    worktree, engine, _, _, out, _ = run_query(services, query, SOURCE)
+    for i in range(5):
+        assert origin(engine, worktree, out, i, "chosen")[0] == {(0, "amount")}
+        origin(engine, worktree, out, i, "delta")
+
+
+def test_long_window_pages_follow_aggregate_order(services):
+    query = "SELECT list(id ORDER BY id DESC) OVER () AS members FROM {{ sales }} LIMIT 1"
+    worktree, engine, _, _, out, _ = run_query(services, query, "SELECT i AS id FROM range(513) t(i)")
+    lineage = Lineage(engine)
+    for offset in (0, 5, 510):
+        result = lineage.explain(worktree, "dev", out.id, 0, "members", offset=offset)
+        assert result["total"] == result["value_length"] == 513
+        assert [c["value"] for c in result["contributions"]] == list(range(512, -1, -1))[offset : offset + 5]
+        if not offset:
+            assert result["first_inputs"] == result["contributions"][:1]
+
+
+def test_navigation_reads_default_from_current_row(services):
+    query = "SELECT seq,lag(amount,score,seq) OVER (ORDER BY seq) AS v FROM {{ sales }} ORDER BY seq"
+    worktree, engine, _, _, out, rows = run_query(services, query, SOURCE)
+    assert column_refs(engine, worktree, "v") == ({"amount", "seq"}, {"seq", "score"})
+    for i, (_, value) in enumerate(rows):
+        assert value == i + 1
+        assert origin(engine, worktree, out, i, "v")[0] == {(i, "seq")}
+
+
+def test_filtered_peer_frame_checks_which_positions_survive(services):
+    query = "SELECT seq,sum(score) OVER (ORDER BY score ROWS CURRENT ROW) AS v FROM {{ sales }} QUALIFY seq=2"
+    worktree, engine, _, _, out, _ = run_query(services, query, SOURCE)
+    assert origin(engine, worktree, out, 0, "v")[0] == {(1, "score")}

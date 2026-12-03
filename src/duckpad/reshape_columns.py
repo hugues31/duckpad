@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import product
 
 import duckdb
 from sqlglot import exp
@@ -52,17 +53,43 @@ def columns_in(expression):
 @dataclass
 class PivotColumns:
     groups: list
-    category: exp.Expression
-    buckets: list
+    axes: list
     measures: list
+
+    def discover(self, cursor, table, bindings):
+        """Read dynamic axis domains in DuckDB's native label order from the immutable input."""
+        domains = []
+        for term, buckets in self.axes:
+            labels = []
+            if not buckets:
+                category = sql(term)
+                labels = [
+                    r[0]
+                    for r in cursor.execute(
+                        f"SELECT DISTINCT CAST({category} AS VARCHAR) AS label FROM {qi(table)} "
+                        f"WHERE ({category}) IS NOT NULL ORDER BY label",
+                        {p.name: bindings[p.name] for p in term.find_all(exp.Placeholder)},
+                    ).fetchall()
+                ]
+            domains.append(labels)
+        return domains
+
+    def labels(self, captured=None):
+        """Expand the native Cartesian layout, preserving labels even when their names collide."""
+        captured = captured or []
+        choices = [
+            buckets or [exp.Literal.string(v) for v in labels]
+            for (_, buckets), labels in zip(self.axes, captured or [[] for _ in self.axes], strict=True)
+        ]
+        return list(product(*choices))
 
 
 @dataclass
 class UnpivotColumns:
     retained: list
     label: str
-    value: str
-    entries: dict
+    values: list
+    entries: list
     include_nulls: bool
 
 
@@ -124,62 +151,63 @@ def layout(operation, columns):
             if len(fields) != 1 or operation.args.get("value_columns_first"):
                 raise UnsupportedReshape("This UNPIVOT has multiple name or value fields.")
             values, label, entries = operation.expressions, fields[0].this.name, fields[0].expressions
-        if len(values) != 1:
-            raise UnsupportedReshape("This UNPIVOT has multiple value fields.")
+        if len(values) == 1 and isinstance(values[0], exp.Tuple):
+            values = values[0].expressions
         expanded = []
         for entry in entries:
             if isinstance(entry, exp.Columns):
                 expanded.extend(exp.column(n, quoted=True) for n in expand_columns(entry, columns))
             else:
                 expanded.append(entry)
-        mapping, used = {}, set()
+        mapping, used = [], set()
         for entry in expanded:
             value = unalias(entry)
-            refs = columns_in(value)
-            if len(refs) != 1 or value.find(exp.Query, exp.AggFunc) or is_volatile(value):
-                raise UnsupportedReshape("The source column of this UNPIVOT expression is ambiguous.")
-            column = names[identifier_key(refs[0])]
-            name = entry.alias or column
-            if name in mapping:
-                raise UnsupportedReshape("Several UNPIVOT entries emit the same label.")
-            mapping[name] = value
-            used.add(column)
+            terms = value.expressions if isinstance(value, exp.Tuple) else [value]
+            labels = []
+            if len(terms) != len(values):
+                raise UnsupportedReshape("The UNPIVOT entry width differs from its value columns.")
+            for term in terms:
+                refs = columns_in(term)
+                if len(refs) != 1 or term.find(exp.Query, exp.AggFunc) or is_volatile(term):
+                    raise UnsupportedReshape("The source column of this UNPIVOT expression is ambiguous.")
+                column = names[identifier_key(refs[0])]
+                labels.append(column)
+                used.add(column)
+            mapping.append((entry.alias or "_".join(labels), terms))
         return UnpivotColumns(
             [n for n in columns if n not in used],
             label,
-            values[0].name,
+            [v.name for v in values],
             mapping,
             bool(operation.args.get("include_nulls")),
         )
-    if len(fields) != 1:
-        raise UnsupportedReshape("This PIVOT combines several category axes.")
-    field = fields[0]
-    category, buckets = (field.this, field.expressions) if isinstance(field, exp.In) else (field, [])
-    if simple and buckets and not isinstance(category, CATEGORY_TERMS):
-        raise UnsupportedReshape(
-            "DuckDB reads this PIVOT ON expression and its IN list as one true/false category. "
-            "Put the category expression in parentheses to trace it."
-        )
-    if any(not isinstance(unalias(v), (exp.Literal, exp.Null, exp.Boolean, exp.Neg)) for v in buckets):
-        raise UnsupportedReshape("The PIVOT categories have no captured labels.")
+    axes = []
+    for field in fields:
+        category, buckets = (field.this, field.expressions) if isinstance(field, exp.In) else (field, [])
+        if simple and buckets and not isinstance(category, CATEGORY_TERMS):
+            raise UnsupportedReshape(
+                "DuckDB reads this PIVOT ON expression and its IN list as one true/false category. "
+                "Put the category expression in parentheses to trace it."
+            )
+        if any(not isinstance(unalias(v), (exp.Literal, exp.Null, exp.Boolean, exp.Neg)) for v in buckets):
+            raise UnsupportedReshape("The PIVOT categories have no captured labels.")
+        axes.append((category, buckets))
     measures = (
         (operation.args.get("using") or [exp.Count(this=exp.Star())]) if simple else operation.expressions
     )
     for measure in measures:
         agg = unalias(measure)
-        if not isinstance(agg, (exp.Sum, exp.Count, exp.Min, exp.Max, exp.Avg, exp.First)) or not only(
-            agg, "this", "big_int"
-        ):
+        if not isinstance(agg, exp.AggFunc):
             raise UnsupportedReshape("This PIVOT measure has no exact cell mapping.")
         if agg.find(exp.Distinct, exp.Query, exp.Window) or is_volatile(agg):
             raise UnsupportedReshape("This PIVOT measure cannot be replayed exactly.")
-    consumed = {identifier_key(n) for e in [category, *measures] for n in columns_in(e)}
+    consumed = {identifier_key(n) for e in [*(c for c, _ in axes), *measures] for n in columns_in(e)}
     groups = [n for n in columns if identifier_key(n) not in consumed]
     if group := operation.args.get("group"):
         if not all(simple_column(e) for e in group.expressions):
             raise UnsupportedReshape("This PIVOT grouping expression has no captured key.")
         groups = [names[identifier_key(e.name)] for e in group.expressions]
-    return PivotColumns(groups, category, buckets, measures)
+    return PivotColumns(groups, axes, measures)
 
 
 def resolve_layout(shape, datasets):

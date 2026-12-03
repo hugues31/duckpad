@@ -44,6 +44,7 @@ export type Operand = {
   contributions: Input[];
 };
 export type Explanation = Input & {
+  value_length?: number;
   offset?: number;
   execution?: string;
   commit?: string;

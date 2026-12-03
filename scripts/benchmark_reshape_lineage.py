@@ -7,6 +7,9 @@ import threading
 import time
 from pathlib import Path
 
+import psutil
+from benchmark_lineage_capture import cpu_time, retained_by_node
+
 from duckpad.services import Services
 from duckpad.util import qi
 
@@ -16,6 +19,7 @@ def benchmark(instance, rows):
     engine.configure_sql_resources({"threads": 8})
     queries = {
         "wide": "SELECT * FROM {{ sales }} PIVOT (sum(amount*2) AS total, first(amount ORDER BY amount) AS sample FOR category IN (0,1))",
+        "axes": "PIVOT {{ sales }} ON category, (amount % 3) USING median(amount) GROUP BY region",
         "long": "SELECT * FROM {{ sales }} UNPIVOT (v FOR field IN (COLUMNS(* EXCLUDE (region))))",
     }
     worktree = instance.projects.create(
@@ -52,7 +56,10 @@ def benchmark(instance, rows):
         return seconds
 
     run_pipeline()
+    workers = psutil.Process().children(recursive=True)
+    started_cpu = cpu_time(workers)
     seconds = run_pipeline()
+    worker_cpu = cpu_time(workers) - started_cpu
     context = engine.context(worktree, "dev")
     assert context.db.execute("SELECT current_setting('threads')").fetchone() == (8,)
     memory = context.db.execute("SELECT sum(memory_usage_bytes) FROM duckdb_memory()").fetchone()[0]
@@ -61,6 +68,7 @@ def benchmark(instance, rows):
     for node, column, expected in [
         ("wide", "0_total", (rows + 15) // 16),
         ("wide", "1_sample", (rows + 15) // 16),
+        ("axes", "0_0", (rows + 15) // 16),
         ("long", "v", 2 * rows),
     ]:
         data = context.outputs[node]["result"]
@@ -74,6 +82,8 @@ def benchmark(instance, rows):
     return {
         "rows": rows,
         "run_s": seconds,
+        "worker_cpu_s": worker_cpu,
+        "node_mib": retained_by_node(context, ["sales", *queries]),
         "origin_s": timings,
         "retained_mib": memory / 2**20,
         "witness_bytes": witness,

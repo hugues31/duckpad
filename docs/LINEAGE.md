@@ -183,12 +183,12 @@ outside the SELECT template contract. The SELECT over DESCRIBE is included.
 | Construct fixtures | Origin | 68/82 (82.9%) | 2 | 3 | 68/77 (88.3%) |
 | Construct fixtures | Impact | 70/82 (85.4%) | 0 | 3 | 70/79 (88.6%) |
 | Construct fixtures | Column | 77/82 (93.9%) | 0 | 0 | 77/82 (93.9%) |
-| Extended | Origin | 187/224 (83.5%) | 4 | 1 | 187/219 (85.4%) |
-| Extended | Impact | 197/224 (87.9%) | 0 | 1 | 197/223 (88.3%) |
-| Extended | Column | 206/224 (92.0%) | 0 | 1 | 206/223 (92.4%) |
-| Combined | Origin | 255/306 (83.3%) | 6 | 4 | 255/296 (86.1%) |
-| Combined | Impact | 267/306 (87.3%) | 0 | 4 | 267/302 (88.4%) |
-| Combined | Column | 283/306 (92.5%) | 0 | 1 | 283/305 (92.8%) |
+| Extended | Origin | 197/224 (87.9%) | 3 | 1 | 197/220 (89.5%) |
+| Extended | Impact | 199/224 (88.8%) | 0 | 1 | 199/223 (89.2%) |
+| Extended | Column | 208/224 (92.9%) | 0 | 1 | 208/223 (93.3%) |
+| Combined | Origin | 265/306 (86.6%) | 5 | 4 | 265/297 (89.2%) |
+| Combined | Impact | 269/306 (87.9%) | 0 | 4 | 269/302 (89.1%) |
+| Combined | Column | 285/306 (93.1%) | 0 | 1 | 285/305 (93.4%) |
 
 An incomplete response includes a machine-readable `coverage_category` and a panel
 message. A **not_covered** operation stays in the eligible denominator. An **ambiguous**
@@ -205,9 +205,8 @@ have no ambiguous fixtures in this inventory.
 | Group selector at a tied cutoff | When a top-N cell takes only some equal occurrences of the same value with the same rank, the list cannot distinguish them. Capturing all N row IDs would require N identities per group. |
 | Partial reservoir | DuckDB keeps a random subset internally when eligible rows exceed the reservoir capacity. A quantile cell does not store that subset. If the population fits, every non-null input participates. |
 | `aggregates-06` | Two independent arg-min selectors can choose different occurrences. Capturing both exceeds the one-identity budget. |
-| `windows-00` | The preceding and following ROWS bounds depend on the execution order of peers with equal IDs. |
-| `windows-12` | A nested LAG in an arithmetic expression can read either tied neighbor. |
-| `windows-22` | The suffix beginning at CURRENT ROW depends on which tied peer came first. |
+| `windows-10` | Equal winning ordering keys and equal FIRST values leave several possible source occurrences. |
+| `windows-13` | Duplicate observations at the same interpolation coordinate can supply the same FILL result. |
 
 Single-input DISTINCT ON, output pages and row samples carry their input
 identity. A scalar subquery with an uncorrelated LIMIT 1 stores its selected
@@ -311,6 +310,23 @@ and selection conditions through the saved-definition API.
 | PIVOT and UNPIVOT statements ending with ORDER BY, LIMIT and OFFSET | Yes | Yes | Yes |
 | **Covered forms in these fixtures** | **5/5 (100%)** | **5/5 (100%)** | **5/5 (100%)** |
 
+| Additional reshape fixture | Value Origin | Row Impact | Static Column Origin |
+| --- | --- | --- | --- |
+| `pivot-00` with MEDIAN | Middle values of the matching bucket | Exact | Exact |
+| `pivot-01` with two axes | Matching category tuple | Exact | Exact |
+| Multiple UNPIVOT value fields | Expression for the selected field | Captured input row | Inputs of the corresponding tuple position |
+| Repeated UNPIVOT label | Match emitted values on the captured input row. Equal alternatives are ambiguous. | Captured input row | All possible inputs for the field |
+
+Additional regression fixtures cover MEDIAN, multiple category axes and UNPIVOT
+with several value fields. A pivot bucket uses the tuple of native axis labels in
+DuckDB's column order, including empty combinations and colliding generated names.
+Multi-axis Origin reads distinct labels on demand from the retained input. Static analysis
+uses the public output ordinal and references every axis in the selection predicate.
+An unpivoted tuple maps each value field to its own input expression. Repeated labels
+are resolved against all emitted values on the captured input row. Identical alternatives
+report ambiguous occurrence coverage. The extended inventory counts the median and
+multi-axis pivot cases in its totals above.
+
 The fixtures include a CTE and a derived table, a category expression, arithmetic
 inside SUM, and FIRST with tied values and a selected NULL. An input row reaches
 its pivot group even when a particular measure skips its value. FIRST carries
@@ -346,6 +362,22 @@ to a different output even if QUALIFY discards its own row.
 | LAG, LEAD, FIRST_VALUE, LAST_VALUE and NTH_VALUE with IGNORE NULLS | Yes | Yes | Yes |
 | Aggregate and navigation arguments spanning joined inputs | Yes | Yes | Yes |
 | **Covered forms in these fixtures** | **6/6 (100%)** | **6/6 (100%)** | **6/6 (100%)** |
+
+| Additional window fixtures | Origin rule |
+| --- | --- |
+| LIST and STRING_AGG | Page the frame members in aggregate order. LIST includes nulls. STRING_AGG skips them. Equal keys with identical values retain all occurrences. When equal keys hold different values, the sequence is unknown: every member is listed in row order. |
+| MIN, MAX, discrete quantiles and MODE | Keep the occurrences of the selected value, including equal values. |
+| MEDIAN and continuous quantiles | Keep the selected order statistic or both interpolation endpoints, including their equal values. Ordinal medians take the lower middle. |
+| FIRST, LAST and arg-min/max | Apply the argument ordering and null policy inside the frame. Equal winning occurrences need execution evidence. |
+| FILL | A non-null input supplies its own cell. Interpolation uses the neighboring observations. Extrapolation uses the closest two observations on the available side. |
+| Non-ranking QUALIFY | The predicate's window contributes frame cells to selection context. |
+| Paired DISTINCT aggregate arguments | Both arguments supply value cells on eligible rows. |
+| Row-dependent navigation | The selected neighbor supplies the value. An out-of-range default reads the current row. The offset is selection context. |
+
+GROUP BY, windows and PIVOT use the same aggregate families. Origin computes membership
+inside the selected group, frame or category. The first page carries an exact total.
+Large LIST results display their first 256 elements, and STRING_AGG results their first
+4,096 characters. The response includes the full `value_length` for abbreviated values.
 
 QUALIFY retains the identities of the input rows actually selected. Rank
 origins show their partition's ordering cells, including peers. Navigation
@@ -592,9 +624,7 @@ These constructs remain executable when they satisfy the template contract, but 
   lack captured member identities.
 - `PIVOT … ON k - 5 IN (…)`: DuckDB reads an unparenthesized operator expression
   and its IN list as one true/false category. Write `ON (k - 5) IN (…)` to trace it.
-- Multiple PIVOT category axes, aggregates outside SUM/AVG/MIN/MAX/COUNT/FIRST,
-  multiple UNPIVOT value fields, duplicate emitted labels, and column selectors
-  without an exact expansion. Older FIRST and UNPIVOT generations can lack the
+- Reshapes with unbound column selectors or intermediate schemas can lack an exact mapping. Older FIRST and UNPIVOT generations can lack the
   row witness needed to distinguish equal occurrences. Dynamic column lineage
   needs the captured category layout; multiple dynamic reshapes in one statement
   can leave the static layout ambiguous.
@@ -602,17 +632,15 @@ These constructs remain executable when they satisfy the template contract, but 
   an older generation to capture it. Chains of joins, grouping, DISTINCT and
   functions outside the supported scalar comparisons can require a separate
   filtering join step. These shapes report incomplete row and cell coverage.
-- QUALIFY predicates using non-ranking windows have no exact value-selection
-  rule. Older generations can lack the retained input or navigation witness.
-  Tied ROWS frames that depend on peer order and lack a captured frame order
-  report incomplete coverage. Use a unique ordering key to resolve those ties.
-  A QUALIFY name that is also a SELECT alias runs without lineage when it may
-  name a USING or NATURAL join key or a column of a `SELECT *` input.
-- Specialized window functions, navigation with a row-dependent offset or
-  default, argument-level ordering, and navigation inside an expression over a
-  tied ordering can lack an exact value rule. Project such a navigation as its
-  own column to capture its neighbor.
-- Specialized multi-argument DISTINCT windows outside the validated window matrix.
+- Older windows may lack input, peer-order or neighboring-row witnesses. A QUALIFY name that
+  could bind to a USING or NATURAL key or an unexpanded input star needs an unambiguous binding.
+- A tied ROWS frame uses a captured four-byte position when all input occurrences survive.
+  A proven unique ordering uses the retained input identities. A post-window filter can
+  discard positions needed to identify the frame. Use a separate pipeline node for that filter.
+  Only one independent unproven frame ordering fits the four-byte budget.
+- Navigation with ordering inside its argument or a subquery in its offset/default can
+  require separate execution evidence. Uncaptured nested selectors and duplicate FILL
+  neighbors can leave more than one assignment.
 - Volatile predicates lack execution-time decisions for discarded rows. Conditional
   branches can skip a call. Hoisting such a call could change evaluation.
   Nested queries, aggregates, windows and expanding projections over an input

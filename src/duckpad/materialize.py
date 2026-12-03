@@ -24,7 +24,7 @@ from .reshape_columns import (
     unalias,
 )
 from .sql_groups import grouping_keys, grouping_mask, parse_query
-from .sql_windows import NAVIGATION, capture_navigation, qualify_query
+from .sql_windows import NAVIGATION, capture_frame_order, capture_navigation, qualify_query
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, nested_reads, sql
 from .util import qi, uid
 from .volatile import capture_values, scalar_projection
@@ -212,6 +212,8 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                     kinds[alias] = types[data.id]
                     rowid = stored_identity(kinds[alias], exp.column("rowid", table=alias))
                     augmented.append("expressions", rowid.as_(witness["column"], quoted=True))
+                if witnesses and augmented.find(exp.WindowSpec):
+                    augmented = capture_frame_order(cursor, augmented, aliases, witnesses)
                 if witnesses and augmented.find(*NAVIGATION):
                     augmented = capture_navigation(cursor, augmented, aliases, witnesses, kinds)
                 if volatile:
@@ -394,14 +396,14 @@ def stored_identity(kind, rowid="rowid"):
     return exp.cast(rowid, kind) if isinstance(rowid, exp.Expression) else f"CAST({rowid} AS {kind})"
 
 
-def first_pivot_query(cursor, spec, buckets, data, columns):
+def first_pivot_query(cursor, spec, axes, data, columns):
     """FIRST selects a struct containing both the value and its physical row.
 
     Ties and a selected NULL keep the identity from this execution. Native
     PIVOT groups and arranges the measures before the private IDs are unpacked.
     """
     hidden = uid("__dp_row_")
-    used = {identifier_key(n) for e in [spec.category, *spec.measures] for n in columns_in(e)}
+    used = {identifier_key(n) for e in [*(c for c, _ in spec.axes), *spec.measures] for n in columns_in(e)}
     used.update(identifier_key(n) for n in spec.groups)
     source = witness_source(
         data,
@@ -417,10 +419,7 @@ def first_pivot_query(cursor, spec, buckets, data, columns):
             pair = f"struct_pack(cell := {sql(target)}, rid := {qi(hidden)})"
             target.replace(sqlglot.parse_one(pair, read="duckdb"))
         measures.append(f"{sql(agg)} AS {qi(f'm{i}')}")
-    pivot_sql = (
-        f"PIVOT {source} ON {sql(spec.category)} IN ({', '.join(sql(v) for v in buckets)}) "
-        f"USING {', '.join(measures)}"
-    )
+    pivot_sql = f"PIVOT {source} ON {', '.join(sql(axis) for axis in axes)} USING {', '.join(measures)}"
     if spec.groups:
         pivot_sql += " GROUP BY " + ", ".join(qi(n) for n in spec.groups)
 
@@ -444,44 +443,44 @@ def reshape_plan(cursor, tree, spec, data, plan, bindings):
     if isinstance(spec, UnpivotColumns):
         # Resolve COLUMNS against the original schema, before adding the private row.
         hidden = uid("__dp_row_")
-        used = {identifier_key(n) for e in spec.entries.values() for n in columns_in(e)}
+        used = {identifier_key(n) for _, terms in spec.entries for e in terms for n in columns_in(e)}
         names = [*spec.retained, *(c["name"] for c in data.columns if identifier_key(c["name"]) in used)]
         source = witness_source(data, names, hidden, stored_identity(identity_type(cursor, data)))
-        entries = ", ".join(f"{sql(e)} AS {qi(label)}" for label, e in spec.entries.items())
+        entries = ", ".join(
+            f"{sql(terms[0] if len(terms) == 1 else exp.Tuple(expressions=terms))} AS {qi(label)}"
+            for label, terms in spec.entries
+        )
+        values = ", ".join(qi(name) for name in spec.values)
+        if len(spec.values) > 1:
+            values = f"({values})"
         nulls = "INCLUDE NULLS" if spec.include_nulls else ""
-        clause = f"UNPIVOT {nulls} ({qi(spec.value)} FOR {qi(spec.label)} IN ({entries}))"
+        clause = f"UNPIVOT {nulls} ({values} FOR {qi(spec.label)} IN ({entries}))"
         query = f"SELECT * EXCLUDE ({qi(hidden)}), {qi(hidden)} FROM {source} {clause}"
         witnesses = {"input": {"column": hidden, "dataset": data.id}}
     else:
-        buckets = spec.buckets
-        if buckets:
-            plan["pivot_labels"] = []  # Explicit labels are in the SQL; retain the native output names.
-        else:
-            category = sql(spec.category)
-            # Freeze DuckDB's dynamic labels. Bind the explicit list back to the
-            # original schema before using its positional mapping, including collisions.
-            labels = cursor.execute(
-                f"SELECT DISTINCT CAST({category} AS VARCHAR) AS label FROM {qi(data.table)} "
-                f"WHERE ({category}) IS NOT NULL ORDER BY label",
-                {p.name: bindings[p.name] for p in spec.category.find_all(exp.Placeholder)},
-            ).fetchall()
-            if not labels:
-                return plan | {"pivot_labels": []}
-            buckets = [exp.Literal.string(row[0]) for row in labels]
+        axes = []
+        discovered = spec.discover(cursor, data.table, bindings)
+        for (term, buckets), labels in zip(spec.axes, discovered, strict=True):
+            buckets = buckets or [exp.Literal.string(v) for v in labels]
+            if not buckets:
+                return plan
+            axis = term.copy() if isinstance(term, CATEGORY_TERMS) else exp.paren(term.copy())
+            axes.append(exp.In(this=axis, expressions=[v.copy() for v in buckets]))
+        if any(discovered):
             fixed = tree.copy()
-            term = spec.category.copy()
-            if not isinstance(term, CATEGORY_TERMS):
-                term = exp.paren(term)
-            fixed.set("expressions", [exp.In(this=term, expressions=buckets)])
+            fixed.set("expressions", axes)
             query = sql(fixed)
             if not _binds_columns(cursor, query, bindings, columns, len(columns)):
                 return plan
-            plan = _plan(plan["storage"], columns, query) | {"pivot_labels": [row[0] for row in labels]}
+            plan = _plan(plan["storage"], columns, query)
+        # A multi-axis schema already identifies the populated column positions.
+        # Reconstruct tuples from the immutable input only when a cell is opened.
+        plan["pivot_labels"] = discovered[0] if len(discovered) == 1 else []
         if not any(isinstance(unalias(m), exp.First) for m in spec.measures):
             return plan
-        if len(columns) != len(spec.groups) + len(buckets) * len(spec.measures):
+        if len(columns) != len(spec.groups) + len(spec.labels(discovered)) * len(spec.measures):
             return plan
-        query, witnesses = first_pivot_query(cursor, spec, buckets, data, columns)
+        query, witnesses = first_pivot_query(cursor, spec, axes, data, columns)
     for clause in ("order", "limit", "offset"):
         if tree.args.get(clause):
             query += " " + sql(tree.args[clause])

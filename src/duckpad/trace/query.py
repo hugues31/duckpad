@@ -70,10 +70,14 @@ class TraceQuery:
         self.step = Step.analyze(self, tree, column_index, all_context, distinct_key)
         self.expression = explained(self.step.target)
         selection = qualify_context(self, self.step) if tree.args.get("qualify") else Cells()
-        self.operands, self.operand_values = self.split(operand)
+        self.operands, self.operand_values = self.split(self.step, operand)
         if self.operands:
             self.kind = "expression"
             result = Trace.combine([part for _, _, part in self.operands])
+            if not self.operand_values:
+                # The union remains exact when DISTINCT collapses different operand
+                # values into the same result. Only the displayed equation needs them.
+                self.operands = []
         else:
             visitor = next(visitor for visitor in VISITORS if visitor.accepts(self.step))
             self.kind = visitor.kind
@@ -116,15 +120,20 @@ class TraceQuery:
         context = cells(ref for item in definition["selection"] for ref in item["refs"])
         return Trace(context if all_context else cells(definition["refs"]), context)
 
-    def split(self, operand):
+    def split(self, step, operand):
         """Operands and their captured values, or none: the whole expression is then traced as on a plain step."""
         try:
-            operands = trace_parts(self, self.step, VISITORS, operand)
-            if not operands:
-                return [], {}
-            captured = values(self, self.step, [expression for _, expression, _ in operands])
+            operands = trace_parts(self, step, VISITORS, operand)
         except (Coverage, duckdb.Error, ValueError):
+            if step.target.find(exp.Window):
+                raise
             return [], {}
+        if not operands:
+            return [], {}
+        try:
+            captured = values(self, step, [expression for _, expression, _ in operands])
+        except (Coverage, duckdb.Error, ValueError):
+            return operands, {}
         return operands, dict(zip((key for key, _, _ in operands), captured, strict=True))
 
     def describe(self, response):

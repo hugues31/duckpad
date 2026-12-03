@@ -1,5 +1,7 @@
 """DuckDB window specifications and execution-time navigation witnesses."""
 
+from math import prod
+
 from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
@@ -14,7 +16,12 @@ RANKING = (exp.RowNumber, exp.Rank, exp.DenseRank, exp.PercentRank, exp.CumeDist
 def qualify_query(tree, schema):
     # Inline definitions first so a window key can refer to an earlier SELECT alias.
     expand_windows(tree)
-    return qualify(bind_qualify_inputs(tree, schema), dialect="duckdb", schema=schema)
+    # Schema keys are physical column names. A pivot label such as 0_0 would
+    # otherwise be parsed as a numeric literal and expanded as the column "00".
+    quoted: dict[str, object] = {
+        table: {qi(name): dtype for name, dtype in columns.items()} for table, columns in schema.items()
+    }
+    return qualify(bind_qualify_inputs(tree, schema), dialect="duckdb", schema=quoted)
 
 
 def bind_qualify_inputs(tree, schema):
@@ -94,7 +101,7 @@ def navigation(window):
 
 def simple_navigation(function):
     return not isinstance(function.this, exp.Order) and all(
-        not arg or not arg.find(exp.Column, exp.Query)
+        not arg or not arg.find(exp.Query)
         for arg in (function.args.get("offset"), function.args.get("default"))
     )
 
@@ -103,16 +110,19 @@ def ordered_navigation(cursor, window, sources, proofs):
     """Prove unique integer partition/order tuples with one streaming scan.
 
     A strictly increasing scan proves uniqueness regardless of the scan order.
-    Restrict this optimization to partitioned windows over one retained table so
-    a lookup can replay just the selected partition. Other shapes keep the pair.
+    The proof applies to integer keys of one retained table. Other shapes keep the pair.
     """
-    if len(sources) != 1 or not window.args.get("partition_by") or not window.args.get("order"):
+    if len(sources) != 1 or not window.args.get("order"):
         return False
-    source = next(iter(sources.values()))
-    keys = [*window.args["partition_by"], *(e.this for e in window.args["order"].expressions)]
+    alias, source = next(iter(sources.items()))
+    keys = [*(window.args.get("partition_by") or []), *(e.this for e in window.args["order"].expressions)]
     types = {source.stored(c["name"]): c["type"] for c in source.columns}
     integers = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"}
-    if not all(isinstance(key, exp.Column) and types.get(key.name) in integers for key in keys):
+    # The scan proves the retained table's own columns. A joined relation's key of the
+    # same name can still have ties.
+    if not all(
+        isinstance(key, exp.Column) and key.table == alias and types.get(key.name) in integers for key in keys
+    ):
         return False
     names = tuple(qi(key.name) for key in keys)
     if names not in proofs:
@@ -128,6 +138,51 @@ def ordered_navigation(cursor, window, sources, proofs):
     return proofs[names]
 
 
+def rows_frame(window):
+    spec = window.args.get("spec")
+    return (
+        spec
+        and str(spec.args.get("kind")).upper() == "ROWS"
+        and not (spec.args.get("start") == spec.args.get("end") == "UNBOUNDED")
+    )
+
+
+def position_window(window):
+    position = window.copy()
+    position.set("this", exp.RowNumber())
+    position.set("spec", None)
+    return position
+
+
+def capture_frame_order(cursor, select, sources, witnesses):
+    """Retain the native peer position alongside its input identities before replaying a ROWS frame."""
+    witness = next(iter(witnesses.values()))
+    proofs = {}
+    fits_position = prod(max(1, source.count) for source in sources.values()) < 2**32
+    for window in list(select.find_all(exp.Window)):
+        if (
+            not rows_frame(window)
+            or navigation(window)
+            or not isinstance(window.this, (exp.AggFunc, exp.Filter))
+            or isinstance(window.this, RANKING)
+        ):
+            continue
+        position = position_window(window)
+        signature = position.sql(dialect="duckdb")
+        orders = witness.setdefault("frame_orders", {})
+        if signature in orders:
+            continue
+        if ordered_navigation(cursor, window, sources, proofs):
+            orders[signature] = "unique"
+        elif fits_position and all(v == "unique" for v in orders.values()):
+            hidden = uid("__dp_position_")
+            select.append(
+                "expressions", exp.cast(position, "UINTEGER", dialect="duckdb").as_(hidden, quoted=True)
+            )
+            orders[signature] = hidden
+    return select
+
+
 def capture_navigation(cursor, select, sources, witnesses, kinds):
     """Select a single struct so even a tied or NULL value keeps its actual input occurrence.
 
@@ -136,21 +191,42 @@ def capture_navigation(cursor, select, sources, witnesses, kinds):
     extra = []
     proofs = {}
     replacements = {}
+    windows = {}
     for index, projection in enumerate(select.expressions):
-        window = projection.this if isinstance(projection, exp.Alias) else projection
-        if (
-            not isinstance(window, exp.Window)
-            or not (function := navigation(window))
-            or not simple_navigation(function)
-        ):
+        target = projection.this if isinstance(projection, exp.Alias) else projection
+        for window in target.find_all(exp.Window):
+            key = str(index) if window is target else window.sql(dialect="duckdb")
+            windows.setdefault(window, []).append(key)
+    extra_position_available = not any(
+        name != "unique"
+        for witness in witnesses.values()
+        for name in witness.get("frame_orders", {}).values()
+    )
+    for window, keys in windows.items():
+        function = navigation(window)
+        if not function or not simple_navigation(function):
             continue
         aliases = list(dict.fromkeys(c.table for c in function.this.find_all(exp.Column)))
+        if function.args.get("default") and function.args["default"].find(exp.Column):
+            aliases = list(sources)
         if not aliases or any(alias not in witnesses for alias in aliases):
             continue
         if ordered_navigation(cursor, window, sources, proofs):
             for alias in aliases:
-                witnesses[alias].setdefault("ordered_navigation", []).append(str(index))
+                witnesses[alias].setdefault("ordered_navigation", []).extend(keys)
             continue
+        # Direct literal-offset navigation already stores its selected row. Nested
+        # and row-dependent calls share the one additional four-byte occurrence budget.
+        dynamic = any(
+            arg and arg.find(exp.Column)
+            for arg in (function.args.get("offset"), function.args.get("default"))
+        )
+        if dynamic or not any(key.isdigit() for key in keys):
+            if not extra_position_available or len(aliases) != 1 or kinds[aliases[0]] != "INTEGER":
+                for alias in aliases:
+                    witnesses[alias].setdefault("ambiguous_navigation", []).extend(keys)
+                continue
+            extra_position_available = False
         packed = window.copy()
         nav = navigation(packed)
         argument = nav.this
@@ -181,7 +257,7 @@ def capture_navigation(cursor, select, sources, witnesses, kinds):
         replacements[window] = struct_field(packed, "cell")
         for i, alias in enumerate(aliases):
             hidden = uid("__dp_navigation_")
-            witnesses[alias].setdefault("navigation", {})[str(index)] = hidden
+            witnesses[alias].setdefault("navigation", {}).update(dict.fromkeys(keys, hidden))
             extra.append(struct_field(packed, f"r{i}").as_(hidden, quoted=True))
     if replacements:
         # QUALIFY and ORDER BY can contain copies of a projected window after qualification.

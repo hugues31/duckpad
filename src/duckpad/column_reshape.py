@@ -50,21 +50,21 @@ def project_reshape(tree, schema, analyze, output_names, captured):
         spec = layout(op, columns)
         if isinstance(spec, UnpivotColumns):
             query = None
-            for name, value in spec.entries.items():
+            for name, terms in spec.entries:
                 fields: list[exp.Expr] = [exp.column(n, quoted=True) for n in spec.retained]
                 fields.extend(
                     [
                         exp.Literal.string(name).as_(spec.label, quoted=True),
-                        value.copy().as_(spec.value, quoted=True),
+                        *(v.copy().as_(n, quoted=True) for v, n in zip(terms, spec.values, strict=True)),
                     ]
                 )
                 arm = exp.select(*fields).from_(relation.copy())
                 if not spec.include_nulls:
-                    arm = arm.where(value.copy().is_(exp.Null()).not_())
+                    arm = arm.where(*(v.copy().is_(exp.Null()).not_() for v in terms))
                 query = arm if query is None else query.union(arm, distinct=False)
         else:
             pivot_fields: list[exp.Expr] = [exp.column(n, quoted=True) for n in spec.groups]
-            buckets = spec.buckets
+            buckets = spec.labels()
             direct = op is tree or (
                 star_select(tree, "order", "limit", "offset") and tree.args["from_"].this is source
             )
@@ -74,7 +74,16 @@ def project_reshape(tree, schema, analyze, output_names, captured):
             if not buckets:
                 if len(operations) != 1 or not captured:
                     raise MissingPivotSchema
-                buckets = [exp.Literal.string(label) for label in captured["labels"]]
+                if len(spec.axes) == 1:
+                    buckets = spec.labels([captured["labels"]])
+                else:
+                    # Each measure has the same column dependencies at every category tuple.
+                    # Symbolic axis labels keep the static predicate parameterized without reading data.
+                    count = (len(captured["names"]) - len(pivot_fields)) // len(spec.measures)
+                    buckets = [
+                        tuple(exp.Placeholder(this=f"pivot_{i}_axis_{j}") for j in range(len(spec.axes)))
+                        for i in range(count)
+                    ]
             if names and len(names) != len(pivot_fields) + len(buckets) * len(spec.measures):
                 raise UnsupportedReshape("The PIVOT output schema has changed.")
             for bucket in buckets:
@@ -83,13 +92,19 @@ def project_reshape(tree, schema, analyze, output_names, captured):
                     if names:
                         name = names[len(pivot_fields)]
                     else:
-                        name = bucket.alias or unalias(bucket).name
+                        name = "_".join(v.alias or unalias(v).name for v in bucket)
                         if measure.alias:
                             name += "_" + measure.alias
                         elif len(spec.measures) > 1:
                             raise UnsupportedReshape("The generated measure names need a captured schema.")
-                    predicate = exp.cast(spec.category.copy(), "VARCHAR").eq(
-                        exp.cast(unalias(bucket).copy(), "VARCHAR")
+                    predicate = exp.and_(
+                        *(
+                            exp.NullSafeEQ(
+                                this=exp.cast(axis.copy(), "VARCHAR"),
+                                expression=exp.cast(unalias(v).copy(), "VARCHAR"),
+                            )
+                            for (axis, _), v in zip(spec.axes, bucket, strict=True)
+                        )
                     )
                     value = exp.Filter(this=agg.copy(), expression=exp.Where(this=predicate))
                     pivot_fields.append(value.as_(name, quoted=True))

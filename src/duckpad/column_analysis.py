@@ -9,7 +9,7 @@ from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
 from .sql_groups import parse_query, selection_key
 from .sql_subqueries import Unsupported, static_recursion
-from .sql_windows import qualify_query
+from .sql_windows import NAVIGATION, qualify_query
 from .sqlast import expand_group_by_all, sql, volatile_call
 
 
@@ -254,6 +254,7 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                     and (
                         (isinstance(item, exp.Window) and key in {"partition_by", "order", "spec"})
                         or (isinstance(item, exp.Filter) and key == "expression")
+                        or (isinstance(item, NAVIGATION) and key == "offset")
                         or (
                             isinstance(item, exp.Order)
                             and key == "expressions"
@@ -383,7 +384,7 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
         clauses.extend(
             ("order", clause)
             for order in value.find_all(exp.Order)
-            if order.find_ancestor(exp.Window) is None and not isinstance(order.parent, exp.Query)
+            if not isinstance(order.parent, (exp.Window, exp.Query))
             for clause in order.expressions
         )
         clauses.extend(
@@ -394,6 +395,11 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                 window.args.get("order"),
                 window.args.get("spec"),
             ]
+        )
+        clauses.extend(
+            ("window", nav.args.get("offset"))
+            for nav in value.find_all(*NAVIGATION)
+            if nav.args.get("offset") and nav.args["offset"].find(exp.Column)
         )
         for kind, clause in clauses:
             if clause is not None:

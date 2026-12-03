@@ -184,7 +184,9 @@ def test_reshape_statements_sort_and_page_their_result(services, query, expected
 
 def test_ambiguous_unpivot_label_reports_coverage(services):
     worktree, engine, _, _, output, _ = run_query(
-        services, "UNPIVOT {{ sales }} ON amount AS n, seq AS n INTO NAME field VALUE measure"
+        services,
+        "UNPIVOT {{ sales }} ON amount AS n, seq AS n INTO NAME field VALUE measure",
+        "SELECT 2 AS amount, 2 AS seq",
     )
     result = Lineage(engine).explain(worktree, "dev", output.id, 0, "measure")
     assert not result["complete"] and "same label" in result["warnings"][0]
@@ -266,3 +268,42 @@ def test_dynamic_operator_category_is_frozen_as_one_term(services):
     assert [c["name"] for c in output.columns] == ["g", "0", "1"]
     assert output.pivot_labels == ["0", "1"]
     assert source_cells(engine, worktree, context, output, 0, "1") == {(0, "v"), (2, "v")}
+
+
+def test_multiple_pivot_axes_preserve_category_tuples(services):
+    source = "SELECT * FROM (VALUES (1,'a_b','c',1),(1,'a','b_c',2),(1,'a','b_c',2),(1,'a','b_c',8),(NULL,'a','b_c',NULL)) t(g,a,b,v)"
+    query = "PIVOT {{ sales }} ON a,b USING median(v) GROUP BY g"
+    worktree, engine, context, _, out, rows = run_query(services, query, source)
+    assert out.pivot_labels == []
+    row = next(i for i, r in enumerate(rows) if r[0] == 1)
+    names = [c["name"] for c in out.columns]
+    for col, value in zip(names[1:], rows[row][1:], strict=True):
+        expected = {1: {0}, 2: {1, 2}, None: set()}[value]
+        assert source_cells(engine, worktree, context, out, row, col) == {(i, "v") for i in expected}
+        assert column_refs(engine, worktree, col) == ({"v"}, {"g", "a", "b"})
+
+
+def test_ordered_multi_axis_pivot_with_numeric_labels(services):
+    source = "SELECT i::INT AS id, (i%3)::INT AS g, (i%2)::INT AS k, i::INT AS v FROM range(513) t(i)"
+    query = "PIVOT {{ sales }} ON g,k USING median(v) GROUP BY id ORDER BY id"
+    worktree, engine, context, _, output, rows = run_query(services, query, source)
+    assert rows[1][0] == 1
+    assert source_cells(engine, worktree, context, output, 1, "1_1") == {(1, "v")}
+
+
+def test_multiple_unpivot_values_and_repeated_labels(services):
+    source = "SELECT * FROM (VALUES (1,2,3,4),(1,2,3,4),(1,NULL,3,4)) t(a,b,c,d)"
+    query = "UNPIVOT {{ sales }} ON (a,b) AS pair,(c,d) AS pair INTO NAME k VALUE x,y"
+    worktree, engine, context, _, out, rows = run_query(services, query, source)
+    assert column_refs(engine, worktree, "y")[0] == {"b", "d"}
+    source_data = context.outputs["sales"]["result"]
+    reached = set()
+    for input_row in range(source_data.count):
+        impact = trace(engine, worktree, "dev", source_data.id, input_row)
+        assert impact["complete"]
+        reached.update(r["row"] for r in impact["steps"][0]["rows"])
+    assert reached == set(range(len(rows)))
+    for i, (_, x, _) in enumerate(rows):
+        column = "b" if x == 1 else "d"
+        cells = source_cells(engine, worktree, context, out, i, "y")
+        assert len(cells) == 1 and next(iter(cells))[1] == column
