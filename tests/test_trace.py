@@ -331,6 +331,30 @@ def test_unique_rows_frames_read_the_nearest_rows(context, explain, order, frame
         assert explain(query, row=row, column=1).contributions == expected
 
 
+def test_continuous_quantile_reads_both_neighbours_of_a_rounded_position(context, explain):
+    # DuckDB interpolates at (101 - 1) * 0.07 = 7.000000000000001, between positions 7 and 8.
+    materialize(context, "hundred", "SELECT i::DOUBLE AS v FROM range(101) t(i)", source=True)
+    result = explain("SELECT quantile_cont(v, 0.07) FROM hundred")
+    assert result.contributions == [("hundred", 7, "v"), ("hundred", 8, "v")]
+
+
+def test_tied_list_order_keeps_every_member(explain):
+    # Rows 0 and 1 share category X with different values: their sequence is unknown, not their cells.
+    result = explain(
+        "SELECT grp, list(value ORDER BY category) AS l FROM src GROUP BY grp ORDER BY grp", column=1
+    )
+    assert result.contributions == [("src", 0, "value"), ("src", 1, "value"), ("src", 2, "value")]
+
+
+def test_frame_order_proof_reads_only_the_retained_table(context):
+    query = (
+        "SELECT s.id, sum(s.value) OVER (ORDER BY u.id ROWS 1 PRECEDING) AS t FROM src s "
+        "JOIN (VALUES (1, 0), (2, 0), (3, 1)) u(sid, id) ON u.sid = s.id"
+    )
+    data = materialize(context, "joined", query)
+    assert "unique" not in data.witnesses["s"]["frame_orders"].values()
+
+
 def test_navigation_argument_order_without_a_witness(explain):
     with pytest.raises(Coverage, match="argument ordering"):
         explain("SELECT lag(value ORDER BY id) OVER () FROM src")

@@ -114,11 +114,15 @@ def ordered_navigation(cursor, window, sources, proofs):
     """
     if len(sources) != 1 or not window.args.get("order"):
         return False
-    source = next(iter(sources.values()))
+    alias, source = next(iter(sources.items()))
     keys = [*(window.args.get("partition_by") or []), *(e.this for e in window.args["order"].expressions)]
     types = {source.stored(c["name"]): c["type"] for c in source.columns}
     integers = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"}
-    if not all(isinstance(key, exp.Column) and types.get(key.name) in integers for key in keys):
+    # The scan proves the retained table's own columns. A joined relation's key of the
+    # same name can still have ties.
+    if not all(
+        isinstance(key, exp.Column) and key.table == alias and types.get(key.name) in integers for key in keys
+    ):
         return False
     names = tuple(qi(key.name) for key in keys)
     if names not in proofs:

@@ -132,9 +132,9 @@ class AggregateRule:
                 peers = b.project(rows, [b.value(1)]).group_by(*(key.copy() for key in keys))
                 peers.having(exp.Count(this=exp.Distinct(expressions=[value])) > 1, copy=False)
                 if self.tracer.count(peers.limit(1)):
-                    raise Ambiguous(
-                        "Tied aggregate ordering keys do not identify the sequence of contributing values."
-                    )
+                    # Every member still contributes: only their sequence is unknown.
+                    # Keep the exact cells in row order rather than claim the aggregate's.
+                    return Trace(contributions, context, groups)
             contributions = contributions.ordered(ordering)
         return Trace(contributions, context, groups)
 

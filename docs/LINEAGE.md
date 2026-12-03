@@ -365,7 +365,7 @@ to a different output even if QUALIFY discards its own row.
 
 | Additional window fixtures | Origin rule |
 | --- | --- |
-| LIST and STRING_AGG | Page the frame members in aggregate order. LIST includes nulls. STRING_AGG skips them. Equal keys with identical values retain all occurrences. |
+| LIST and STRING_AGG | Page the frame members in aggregate order. LIST includes nulls. STRING_AGG skips them. Equal keys with identical values retain all occurrences. When equal keys hold different values, the sequence is unknown: every member is listed in row order. |
 | MIN, MAX, discrete quantiles and MODE | Keep the occurrences of the selected value, including equal values. |
 | MEDIAN and continuous quantiles | Keep the selected order statistic or both interpolation endpoints, including their equal values. Ordinal medians take the lower middle. |
 | FIRST, LAST and arg-min/max | Apply the argument ordering and null policy inside the frame. Equal winning occurrences need execution evidence. |
