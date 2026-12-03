@@ -226,6 +226,25 @@ largest physical input row ID fits a signed 32-bit integer, and eight bytes
 otherwise. DuckDB's measured retained allocation includes validity masks and
 allocation overhead.
 
+### Median pivot over two axes
+
+The reshape benchmark also pivots the category and the amount modulo three,
+using MEDIAN within each region. Four fresh eight-thread pairs at each size
+alternated main (`2ff3737f`) and the change. The timed run followed a warmup.
+Worker CPU sums user and system time of the SQL worker processes. Retained
+memory is the DuckDB allocation after execution. Each node's allocation was
+measured by releasing its relations in reverse dependency order.
+
+| Input rows | Pipeline | Worker CPU, main / change (s) | Retained, main / change (MiB) | Slowest change Origin (s) |
+| ---: | --- | ---: | ---: | ---: |
+| 100,000 | Reshape | 0.20 / 0.22 | 8.83 / 8.83 | 0.084 |
+| 1,000,000 | Reshape | 1.41 / 1.34 | 75.21 / 75.21 | 0.090 |
+| 10,000,000 | Reshape | 12.79 / 12.80 | 750.76 / 751.63 | 0.244 |
+
+The new pivot retains zero additional row witnesses or axis labels. Opening a
+cell reconstructs the native category tuple from the immutable input. The
+older FIRST and UNPIVOT fixtures still retain their original occurrence IDs.
+
 ## Lineage capture cost
 
 `python scripts/benchmark_lineage_capture.py <on|off> --rows 10000000` runs
@@ -326,6 +345,48 @@ witness payload. The measured allocation also includes DuckDB's storage overhead
 
 At 10M inputs the median run took 0.39 s longer with unique ordering and
 0.34 s longer with ties. The slowest measured cell trace took 0.31 s.
+
+### Frame membership and ordered contributions
+
+The extended benchmark adds a three-row frame with MEDIAN and STRING_AGG to
+the ranked pipeline. Its input has 32 rows per partition. The dedicated
+`--unbounded` case opens LIST and STRING_AGG over the entire input, ordered by
+descending region and sequence. LIMIT retains one result. Each complete trace checks the
+total and the first five input identities against native DuckDB. Main could
+run these queries but returned incomplete traces for the added aggregates.
+
+Four alternating pairs per size used eight threads and the same benchmark
+script for both revisions. CPU and memory are medians. Latency is the maximum
+over every completed candidate Origin call in the four runs.
+
+| Input rows | Pipeline | Worker CPU, main / change (s) | Retained, main / change (MiB) | Slowest change Origin (s) |
+| ---: | --- | ---: | ---: | ---: |
+| 100,000 | Unique | 0.28 / 0.29 | 6.30 / 6.05 | 0.076 |
+| 100,000 | Tied | 0.34 / 0.32 | 6.05 / 6.68 | 0.074 |
+| 100,000 | Unbounded | 0.10 / 0.10 | 2.97 / 2.97 | 0.054 |
+| 100,000 | Reference | 0.47 / 0.45 | 22.43 / 22.43 | 0.091 |
+| 1,000,000 | Unique | 2.59 / 2.65 | 53.66 / 52.93 | 0.082 |
+| 1,000,000 | Tied | 2.69 / 2.74 | 53.04 / 57.57 | 0.090 |
+| 1,000,000 | Unbounded | 0.73 / 0.72 | 24.16 / 24.16 | 0.060 |
+| 1,000,000 | Reference | 2.13 / 2.06 | 175.01 / 175.01 | 0.102 |
+| 10,000,000 | Unique | 25.87 / 26.06 | 513.37 / 513.12 | 0.090 |
+| 10,000,000 | Tied | 26.57 / 26.75 | 516.64 / 559.92 | 0.261 |
+| 10,000,000 | Unbounded | 7.65 / 7.49 | 245.64 / 245.64 | 0.246 |
+| 10,000,000 | Reference | 21.11 / 20.84 | 1701.03 / 1701.18 | 0.258 |
+
+Unique frame ordering adds zero witness bytes. The tied framed node adds one
+four-byte position per retained row, shared by both aggregates. For a default
+ordered RANGE prefix, selecting rows through the current key avoids building
+an identity list for every input. With 4,096 rows and 2,048 matches, DuckDB
+EXPLAIN ANALYZE measured 2.0 ms for the predicate and 161 ms for the
+list-and-unnest replay (four timed profiles after a warmup).
+
+Four additional alternating 10M reference rounds included capture disabled.
+Median worker CPU was 19.36 s disabled, 21.35 s on main and 21.28 s on the
+change. Retained memory was 1,474.81, 1,699.78 and 1,702.04 MiB respectively.
+The change measured 9.9% CPU and 15.4% memory overhead against the disabled
+control. Main measured 10.3% and 15.3% in the same series. The reference pipeline's
+hidden column widths and counts are identical on both revisions.
 
 ## Group lineage
 

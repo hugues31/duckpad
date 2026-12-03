@@ -274,7 +274,7 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             if len(fields) == 1
             and isinstance(fields[0], exp.Alias)
             and fields[0].find(exp.Window)
-            # QUALIFY selection is traced for ranking functions only.
+            # Keep the native top-N optimization for filters on a projected rank.
             and all(isinstance(w.this, RANKING) for w in fields[0].find_all(exp.Window))
         }
         owner = identifier_key(source.alias_or_name)

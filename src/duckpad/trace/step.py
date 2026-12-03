@@ -27,6 +27,10 @@ class Cells:
     """Contribution records of an explained cell, as one query per column of a relation."""
 
     branches: tuple[Branch, ...] = ()
+    order: exp.Order | None = None
+
+    def ordered(self, order):
+        return Cells(self.branches, order)
 
     def __bool__(self):
         return bool(self.branches)

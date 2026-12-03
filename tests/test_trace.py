@@ -299,21 +299,22 @@ def test_uncaptured_window_steps_refuse_duplicate_occurrences(explain):
 def test_navigation_inside_an_expression_replays_a_unique_order(explain):
     query = "SELECT id, value - lag(value) OVER (PARTITION BY grp ORDER BY id) AS delta FROM src ORDER BY id"
     assert explain(query, row=2, column=1).contributions == [("src", 1, "value"), ("src", 2, "value")]
-    with pytest.raises(Coverage, match="inside an expression"):
-        explain("SELECT value - lag(value) OVER (ORDER BY value) FROM src ORDER BY id", row=2)
+    tied = explain("SELECT value - lag(value) OVER (ORDER BY value) FROM src ORDER BY id", row=2)
+    assert ("src", 2, "value") in tied.contributions and len(tied.contributions) == 2
 
 
-@pytest.mark.parametrize(
-    ("query", "message"),
-    [
-        ("SELECT STRING_AGG(category, ',') OVER () FROM src", "does not yet have an exact provenance rule"),
-        ("SELECT fill(value) OVER (ORDER BY id) FROM src", "^Window function FILL does not yet"),
-        ("SELECT lag(value ORDER BY id) OVER () FROM src", "Argument-level window ordering"),
-    ],
-)
-def test_window_refuses_constructs_without_exact_provenance(explain, query, message):
-    with pytest.raises(Coverage, match=message):
-        explain(query)
+def test_window_member_and_fill_origins(explain):
+    assert explain("SELECT STRING_AGG(category, ',') OVER () FROM src").contributions == [
+        ("src", i, "category") for i in range(5)
+    ]
+    assert explain("SELECT fill(value) OVER (ORDER BY id) FROM src ORDER BY id").contributions == [
+        ("src", 0, "value")
+    ]
+
+
+def test_navigation_argument_order_without_a_witness(explain):
+    with pytest.raises(Coverage, match="argument ordering"):
+        explain("SELECT lag(value ORDER BY id) OVER () FROM src")
 
 
 def test_union_matches_equal_rows_on_both_sides(explain):

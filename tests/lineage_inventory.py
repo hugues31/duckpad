@@ -306,8 +306,6 @@ ALL_EXACT = (EXACT, EXACT, EXACT)
 DISTINCT_ROWS = {
     "cte-04": (GAP, EXACT, GAP),
     "modifiers-05": (GAP, GAP, GAP),
-    "pivot-00": (GAP, GAP, GAP),
-    "pivot-01": (GAP, GAP, GAP),
     "select-list-05": (GAP, GAP, GAP),
     "select-list-06": (GAP, GAP, GAP),
     "select-list-07": (GAP, GAP, GAP),
@@ -332,19 +330,11 @@ DISTINCT_ROWS = {
     "volatile-00": (GAP, GAP, EXACT),
     "volatile-01": (GAP, GAP, EXACT),
     "volatile-03": (GAP, GAP, EXACT),
-    "windows-07": (GAP, EXACT, EXACT),
-    "windows-08": (GAP, EXACT, EXACT),
-    "windows-09": (GAP, EXACT, EXACT),
-    "windows-10": (GAP, EXACT, EXACT),
-    "windows-13": (GAP, EXACT, EXACT),
-    "windows-18": (GAP, EXACT, EXACT),
-    "windows-19": (GAP, EXACT, EXACT),
 }
 
 DUPLICATE_ROWS = {
     **DISTINCT_ROWS,
+    "windows-10": (AMBIGUOUS, EXACT, EXACT),
+    "windows-13": (AMBIGUOUS, EXACT, EXACT),
     "aggregates-06": (AMBIGUOUS, EXACT, EXACT),
-    "windows-00": (AMBIGUOUS, EXACT, EXACT),
-    "windows-12": (AMBIGUOUS, EXACT, EXACT),
-    "windows-22": (AMBIGUOUS, EXACT, EXACT),
 }

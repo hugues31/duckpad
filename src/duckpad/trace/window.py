@@ -2,13 +2,17 @@
 
 from sqlglot import exp
 
-from ..sql_windows import NAVIGATION, RANKING, navigation, simple_navigation
+from ..sql_windows import NAVIGATION, RANKING, navigation, position_window, rows_frame, simple_navigation
 from ..sqlast import sql
+from ..util import uid
 from . import builders as b
+from .aggregate_rule import AggregateRule
 from .coverage import Ambiguous, Coverage, OutsideCellLineage
-from .step import Cells, Trace, Visitor, distinct_match, distinct_values
+from .step import Cells, Trace, Visitor
 
-AGGREGATES = (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)
+
+def is_fill(function):
+    return isinstance(function, exp.Anonymous) and function.name.lower() == "fill"
 
 
 def current_rows(tracer, step):
@@ -84,10 +88,19 @@ def qualify_context(tracer, step):
     current = current_rows(tracer, step)
     branches = []
     for window in predicate.find_all(exp.Window):
-        if not isinstance(window.this, RANKING):
-            raise Coverage("Selection by this QUALIFY window has no exact ranking provenance rule.")
         rows = partition_rows(step, current, window)
-        branches.extend(tracer.contributions(window.find_all(exp.Column), rows).branches)
+        visitor = WindowVisitor(tracer)
+        if nav := navigation(window):
+            branches.extend(visitor.neighbor(step, window, nav, rows).context.branches)
+        elif is_fill(window.this):
+            branches.extend(visitor.fill(step, window, window.this, rows).context.branches)
+        else:
+            columns = list(window.find_all(exp.Column))
+            if not isinstance(window.this, RANKING):
+                rows, _ = visitor.frame(step, window, rows)
+                if window.find(exp.Count) and window.find(exp.Star):
+                    columns.extend(tracer.first_columns())
+            branches.extend(tracer.contributions(columns, rows).branches)
     scalar = [c for c in predicate.find_all(exp.Column) if not c.find_ancestor(exp.Window)]
     branches.extend(tracer.contributions(scalar, current).branches)
     return Cells(tuple(branches))
@@ -108,12 +121,9 @@ class WindowVisitor(Visitor):
             )
         window = windows[0]
         function = navigation(window) or window.this
-        selection = None
         if isinstance(function, exp.Filter):
-            function, selection = function.this, function.expression.this
-        if any(isinstance(arg, exp.Order) for arg in function.iter_expressions()):
-            raise Coverage("Argument-level window ordering needs a separately captured selection order.")
-        if not isinstance(function, AGGREGATES + NAVIGATION + RANKING):
+            function = function.this
+        if not isinstance(function, (exp.AggFunc, *NAVIGATION, *RANKING)) and not is_fill(function):
             # Name the DuckDB function, not the parser's node class.
             name = sql(function).split("(", 1)[0]
             raise Coverage(f"Window function {name} does not yet have an exact provenance rule.")
@@ -137,32 +147,66 @@ class WindowVisitor(Visitor):
         elif isinstance(function, exp.Count) and isinstance(function.this, exp.Star):
             columns = self.tracer.first_columns()
         context_columns = [*columns, *step.conditions, *window.find_all(exp.Column)]
+        if is_fill(function):
+            return self.fill(step, window, function, partition)
         if isinstance(function, NAVIGATION):
-            return self.neighbor(step, window, function, columns, partition)
-        rows = partition if isinstance(function, RANKING) else self.frame(step, window, partition)
+            return self.neighbor(step, window, function, partition)
+        if isinstance(function, RANKING):
+            if any(isinstance(arg, exp.Order) for arg in function.iter_expressions()):
+                raise Coverage("Argument ordering on a ranking function needs its frame-relative rank.")
+            rows, frame_order = partition, None
+        else:
+            rows, frame_order = self.frame(step, window, partition)
         context = self.tracer.contributions(context_columns, rows)
         if step.all_context:
             return Trace(context, context)
         if isinstance(function, RANKING):
             return Trace(self.tracer.contributions(columns, rows), context)
-        if selection:
-            rows = rows.where(selection.copy())
-        argument = function.this
-        distinct = None
-        if isinstance(argument, exp.Distinct):
-            if len(argument.expressions) != 1:
-                raise Coverage("Multi-expression distinct windows are not yet supported.")
-            argument = argument.expressions[0]
-            if isinstance(function, exp.Count):
-                distinct = distinct_values(rows, argument)
-        if argument and not isinstance(argument, exp.Star):
-            rows = rows.where(b.not_null(argument.copy()))
-            if isinstance(function, (exp.Min, exp.Max)):
-                chosen = b.project(rows, [type(function)(this=argument.copy())]).subquery(copy=False)
-                rows.where(b.same(argument.copy(), chosen), copy=False)
-            if step.distinct_key is not ...:
-                rows.where(distinct_match(rows, argument, step.distinct_key), copy=False)
-        return Trace(self.tracer.contributions(columns, rows), context, distinct)
+        stored = None
+        if window in step.expressions:
+            name = self.tracer.dataset.columns[step.expressions.index(window)]["name"]
+            stored = self.tracer.recorded(self.tracer.dataset.stored(name))
+        return AggregateRule(self.tracer).trace(
+            function,
+            rows,
+            context,
+            stored=stored,
+            distinct_key=step.distinct_key,
+            frame_order=frame_order,
+        )
+
+    def fill(self, step, window, function, partition):
+        argument = function.expressions[0]
+        order = argument if isinstance(argument, exp.Order) else window.args.get("order")
+        argument = argument.this if isinstance(argument, exp.Order) else argument
+        if not order or len(order.expressions) != 1:
+            raise Coverage("FILL needs a single interpolation axis.")
+        key = order.expressions[0].this
+        current = current_rows(self.tracer, step)
+        context = self.tracer.contributions([*window.find_all(exp.Column), *step.conditions], partition)
+        if step.all_context:
+            return Trace(context, context)
+        if self.tracer.count(b.project(current.where(b.not_null(argument.copy())), [b.value(1)])):
+            return Trace(self.tracer.contributions(argument.find_all(exp.Column), current), context)
+        anchor = b.project(current, [key.copy()]).subquery()
+        eligible = partition.where(b.not_null(argument.copy()), b.not_null(key.copy()))
+        # Interpolation uses the nearest point on each side. At an end FILL
+        # extrapolates from the two closest points on the available side.
+        left = eligible.where(key.copy() <= anchor.copy()).order_by(key.copy().desc())
+        right = eligible.where(key.copy() >= anchor.copy()).order_by(key.copy().asc())
+        before = self.tracer.count(b.project(left, [key.copy()]).limit(1))
+        after = self.tracer.count(b.project(right, [key.copy()]).limit(1))
+        choices = b.union_all(
+            [
+                b.project(left, [key.copy()]).limit(1 if after else 2).subquery(),
+                b.project(right, [key.copy()]).limit(1 if before else 2).subquery(),
+            ]
+        )
+        chosen = eligible.where(key.copy().isin(query=choices))
+        peers = b.project(chosen, [key.copy()]).group_by(key.copy()).having(exp.Count(this=exp.Star()) > 1)
+        if self.tracer.count(peers.limit(1)):
+            raise Ambiguous("Several observations share an interpolation coordinate.")
+        return Trace(self.tracer.contributions(argument.find_all(exp.Column), chosen), context)
 
     def distinct_partitions(self, step, window):
         keys = window.args.get("partition_by")
@@ -176,42 +220,66 @@ class WindowVisitor(Visitor):
         selected = b.select_from(matched, "matched", b.column("_dp_partition"))
         return step.base.where(partition.isin(query=selected))
 
-    def neighbor(self, step, window, function, columns, partition):
+    def neighbor(self, step, window, function, partition):
         if not simple_navigation(function):
-            raise Coverage("Navigation with a row-dependent offset or default has no exact provenance rule.")
-        # Only a projected navigation captures its neighbor; one inside an expression
-        # (value - LAG(value)) is replayed, which needs an ordering without peers.
-        index = str(step.expressions.index(window)) if window in step.expressions else None
+            raise Coverage("This navigation needs a captured argument ordering or subquery.")
+        index = (
+            str(step.expressions.index(window))
+            if window in step.expressions
+            else window.sql(dialect="duckdb")
+        )
         unique = None
         branches = []
-        for column in self.tracer.referenced(columns):
-            data = self.tracer.sources[column.table]
-            witness = self.tracer.dataset.witnesses.get(column.table, {})
+        argument = list(function.this.find_all(exp.Column))
+        default = function.args.get("default")
+        default_columns = list(default.find_all(exp.Column)) if default else []
+        aliases = list(self.tracer.sources) if default_columns else {c.table for c in argument}
+        neighbors = {}
+        for alias in aliases:
+            witness = self.tracer.dataset.witnesses.get(alias, {})
             hidden = witness.get("navigation", {}).get(index)
-            if not hidden and unique is None:
-                unique = index in witness.get("ordered_navigation", []) or not self.has_peers(
-                    partition, window
-                )
             if hidden:
-                selected = self.tracer.lookup(self.tracer.dataset.relation, hidden, self.tracer.row)
-                condition = b.rowid(column.table).eq(b.value(selected))
-            elif unique:
-                selected = self.ordered_neighbor(step, window, partition, column.table)
-                condition = b.rowid(column.table).isin(query=selected)
-            elif index is None:
-                raise Ambiguous(
-                    "Tied rows make this navigation ambiguous inside an expression. "
-                    "Project the navigation as its own column or add a unique ordering key."
-                )
+                neighbor = self.tracer.lookup(self.tracer.dataset.relation, hidden, self.tracer.row)
             else:
-                raise OutsideCellLineage(
-                    "This navigation value has no captured neighboring row. Run the node again to distinguish tied occurrences."
-                )
-            rows = exp.select("*").from_(b.table(data.relation, column.table)).where(condition)
-            branches.extend(self.tracer.contributions([column], rows).branches)
+                if unique is None:
+                    unique = index in witness.get("ordered_navigation", []) or not self.has_peers(
+                        partition, window
+                    )
+                if not unique:
+                    if window not in step.expressions or index in witness.get("ambiguous_navigation", []):
+                        raise Ambiguous(
+                            "Tied rows make this navigation ambiguous without its captured neighbor."
+                        )
+                    raise OutsideCellLineage(
+                        "This navigation value has no captured neighboring row. Run the node again to distinguish tied occurrences."
+                    )
+                selected = self.ordered_neighbor(step, window, partition, alias)
+                record = self.tracer.cursor.execute(sql(selected)).fetchone()
+                neighbor = record[0] if record else None
+            neighbors[alias] = neighbor
+            data = self.tracer.sources[alias]
+            rows = (
+                exp.select("*")
+                .from_(b.table(data.relation, alias))
+                .where(b.rowid(alias).eq(b.value(neighbor)))
+            )
+            branches.extend(
+                self.tracer.contributions([c for c in argument if c.table == alias], rows).branches
+            )
+        current = current_rows(self.tracer, step)
+        offset = function.args.get("offset")
+        if default_columns and all(v is None for v in neighbors.values()):
+            fallback = current.where(b.not_null(offset.copy())) if offset else current
+            branches.extend(self.tracer.contributions(default_columns, fallback).branches)
         contributions = Cells(tuple(branches))
         keys = [c for c in window.find_all(exp.Column) if not c.find_ancestor(type(function))]
-        context = Cells((*branches, *self.tracer.contributions(keys + step.conditions, partition).branches))
+        context = Cells(
+            (
+                *branches,
+                *self.tracer.contributions(keys + step.conditions, partition).branches,
+                *self.tracer.contributions(offset.find_all(exp.Column) if offset else [], current).branches,
+            )
+        )
         return Trace(context if step.all_context else contributions, context)
 
     def ordered_neighbor(self, step, window, partition, alias):
@@ -242,19 +310,79 @@ class WindowVisitor(Visitor):
         peers.having(exp.Count(this=exp.Star()) > 1, copy=False)
         return bool(self.tracer.count(peers.limit(1)))
 
+    def frame_order(self, window):
+        key = position_window(window).sql(dialect="duckdb")
+        return next(
+            (
+                w["frame_orders"].get(key)
+                for w in self.tracer.dataset.witnesses.values()
+                if "frame_orders" in w
+            ),
+            None,
+        )
+
     def frame(self, step, window, partition):
-        if not window.args.get("order") and not window.args.get("spec"):
-            return partition
+        order = window.args.get("order")
+        if not order and not window.args.get("spec"):
+            return partition, order
         spec = window.args.get("spec")
         if (
             spec
-            and str(spec.args.get("kind")).upper() == "ROWS"
-            and not (spec.args.get("start") == spec.args.get("end") == "UNBOUNDED")
-            and self.has_peers(partition, window)
+            and spec.args.get("start") == spec.args.get("end") == "UNBOUNDED"
+            and not spec.args.get("exclude")
         ):
-            raise Ambiguous(
-                "Tied rows in this ROWS frame have no captured frame order. Add a unique ordering key."
+            return partition, order
+        if rows_frame(window):
+            marker = self.frame_order(window)
+            if marker and marker != "unique":
+                return self.captured_frame(step, partition, window, marker)
+            if marker != "unique" and self.has_peers(partition, window):
+                raise Ambiguous(
+                    "Tied rows in this ROWS frame have no captured frame order. Add a unique ordering key."
+                )
+        distinct = step.tree.args.get("distinct")
+        order = window.args.get("order")
+        if not spec and not distinct and order and len(order.expressions) == 1:
+            # The default RANGE frame ends at the entire current peer group.
+            item = order.expressions[0]
+            key = item.this
+            anchor = b.project(current_rows(self.tracer, step), [key.copy()]).subquery()
+            prefix = key.copy() >= anchor.copy() if item.args.get("desc") else key.copy() <= anchor.copy()
+            null_edge = key.copy() if item.args.get("nulls_first") else anchor.copy()
+            return partition.where(exp.or_(prefix, null_edge.is_(exp.Null()))), order
+        if (
+            rows_frame(window)
+            and not distinct
+            and not any(
+                isinstance(spec.args.get(side), exp.Expression) and spec.args[side].find(exp.Column)
+                for side in ("start", "end")
             )
+        ):
+            # A row belongs to the current frame exactly when its reversed frame contains
+            # the current occurrence. A boolean window avoids building a list per input row.
+            frame = window.copy()
+            reverse = spec.copy()
+            for side, other in (("start", "end"), ("end", "start")):
+                bound = spec.args.get(other) or "CURRENT ROW"
+                reverse.set(side, bound.copy() if isinstance(bound, exp.Expression) else bound)
+                direction = str(spec.args.get(other + "_side") or "").upper()
+                reverse.set(
+                    side + "_side", {"PRECEDING": "FOLLOWING", "FOLLOWING": "PRECEDING"}.get(direction)
+                )
+            frame.set("spec", reverse)
+            current = current_rows(self.tracer, step)
+            identities = [b.rowid(a) for a in self.tracer.sources]
+            # Use named fields so NULL outer-join identities retain their tuple positions.
+            identity = exp.Struct(
+                expressions=[
+                    exp.PropertyEQ(this=b.identifier(f"r{i}"), expression=v) for i, v in enumerate(identities)
+                ]
+            )
+            anchor = b.project(current, [identity.copy()]).subquery()
+            frame.set("this", exp.LogicalOr(this=b.same(identity.copy(), anchor)))
+            rows = b.project(partition, [identity.as_("rid"), frame.as_("included")])
+            members = b.select_from(rows, "frames", b.column("rid")).where(b.column("included"))
+            return partition.where(identity.isin(query=members)), order
         # Keep the identities together: in a many-to-many join an independent list
         # per input would also match pairs that never occurred in the selected frame.
         aliases = list(self.tracer.sources)
@@ -270,7 +398,7 @@ class WindowVisitor(Visitor):
         if step.tree.args.get("distinct"):
             matched = self.tracer.matched(step, [frame.as_("_dp_frame")], {})
             selected = b.select_from(matched, "matched", exp.Unnest(expressions=[b.column("_dp_frame")]))
-            return partition.where(identity.isin(query=selected))
+            return partition.where(identity.isin(query=selected)), order
         rows = b.project(
             partition,
             [
@@ -280,4 +408,67 @@ class WindowVisitor(Visitor):
         )
         selected = b.select_from(rows, "frames", exp.Unnest(expressions=[b.column("_dp_frame")]))
         selected.where(*current_conditions(self.tracer, step, row_names), copy=False)
-        return partition.where(identity.isin(query=selected, copy=False))
+        return partition.where(identity.isin(query=selected, copy=False)), order
+
+    def captured_frame(self, step, partition, window, column):
+        spec = window.args["spec"]
+        # The output stores input identities and a native partition-relative position.
+        # Pin the identities together in joins so pairs from other partitions cannot match.
+        alias = uid("_dp_positions_")
+        position = exp.cast(b.column(column, alias), "BIGINT")
+        current = int(self.tracer.lookup(self.tracer.dataset.relation, column, self.tracer.row))
+        conditions = []
+        for side in ("start", "end"):
+            bound = spec.args.get(side)
+            if bound == "UNBOUNDED":
+                continue
+            offset = b.value(current)
+            if isinstance(bound, exp.Expression):
+                if bound.find(exp.Column):
+                    bound = b.project(current_rows(self.tracer, step), [bound.copy()]).subquery()
+                offset = (
+                    offset - bound.copy()
+                    if str(spec.args.get(side + "_side")).upper() == "PRECEDING"
+                    else offset + bound.copy()
+                )
+            conditions.append(position.copy() >= offset if side == "start" else position.copy() <= offset)
+        exclude = spec.args.get("exclude")
+        if exclude and exclude.name == "CURRENT ROW":
+            conditions.append(position.copy().neq(b.value(current)))
+        elif exclude and exclude.name in ("GROUP", "TIES"):
+            anchor = current_rows(self.tracer, step)
+            order = window.args.get("order")
+            peers = b.every(
+                b.same(item.this.copy(), b.project(anchor, [item.this.copy()]).subquery())
+                for item in (order.expressions if order else [])
+            )
+            keep = peers.not_()
+            if exclude.name == "TIES":
+                keep = exp.or_(keep, position.copy().eq(b.value(current)))
+            conditions.append(keep)
+        records = b.table(self.tracer.dataset.relation, alias)
+        identities = [
+            b.same(b.rowid(source), b.column(self.tracer.dataset.witnesses[source]["column"], alias))
+            for source in self.tracer.sources
+        ]
+        positions = partition.join(records, on=b.every(identities))
+        rows = positions.where(*conditions)
+        if any(step.tree.args.get(k) for k in ("qualify", "offset", "limit")):
+            # Even a filtered output can retain every position in the requested frame.
+            size = self.tracer.count(b.project(partition, [b.value(1)]))
+            if exclude and exclude.name in ("GROUP", "TIES"):
+                complete = self.tracer.count(b.project(positions, [b.value(1)])) == size
+            else:
+                slots = exp.select("1").from_(exp.func("range", b.value(1), b.value(size + 1)))
+                bounds = [
+                    condition.transform(lambda node: b.column("range") if node == position else node)
+                    for condition in conditions
+                ]
+                complete = self.tracer.count(slots.where(*bounds)) == self.tracer.count(
+                    b.project(rows, [b.value(1)])
+                )
+            if not complete:
+                raise OutsideCellLineage(
+                    "The post-window filter discarded positions inside this frame. Use a separate node for the filter."
+                )
+        return rows, exp.Order(expressions=[exp.Ordered(this=b.column(column, alias))])

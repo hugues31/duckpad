@@ -605,6 +605,7 @@ function StepDetails({
             <span className="equals">=</span>{" "}
             <strong>
               <Value value={result.value} />
+              {result.value_length !== undefined && "…"}
             </strong>
           </>
         )}
@@ -640,6 +641,7 @@ function StepDetails({
           ={" "}
           <strong>
             <Value value={result.value} />
+            {result.value_length !== undefined && "…"}
           </strong>
         </div>
       )}

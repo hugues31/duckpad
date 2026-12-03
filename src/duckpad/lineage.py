@@ -9,9 +9,11 @@ import logging
 import threading
 
 from sqlglot import exp
+from sqlglot.errors import SqlglotError
 
 from .partition_lineage import PartitionLineage
 from .projection import lineage_source
+from .sql_groups import parse_query
 from .sqlast import explained, sql
 from .trace import Coverage, TraceQuery
 from .trace.coverage import OutsideCellLineage, limitation
@@ -61,7 +63,28 @@ def page_statements(cells, offset, page_size):
     distinct = "" if cells.exact else "DISTINCT "
     rows = f"LIMIT {page_size + 1} OFFSET {offset}"
     reach = offset + page_size + 1
-    if cells.exact and reach <= BRANCH_ROWS:
+    if cells.order:
+        keys, ordering = [], []
+        for i, item in enumerate(cells.order.expressions):
+            key = f"_dp_order_{i}"
+            keys.append(item.this.as_(key))
+            projected = item.copy()
+            projected.set("this", exp.column(key))
+            ordering.append(sql(projected))
+        sort = ", ".join([*ordering, cell])
+        parts = []
+        for branch in cells.branches:
+            query = branch.query.select(*keys)
+            deduplicate = (
+                "" if cells.exact else f"QUALIFY row_number() OVER (PARTITION BY {cell} ORDER BY {sort})=1"
+            )
+            parts.append(f"(SELECT * FROM ({sql(query)}) b {deduplicate} ORDER BY {sort} LIMIT {reach})")
+        fields = "dataset, node, port, row_id, column_name, value, source"
+        deduplicate = (
+            "" if cells.exact else f"QUALIFY row_number() OVER (PARTITION BY {cell} ORDER BY {sort})=1"
+        )
+        page = f"SELECT {fields} FROM ({union(parts)}) contributions {deduplicate} ORDER BY {sort} {rows}"
+    elif cells.exact and reach <= BRANCH_ROWS:
         # The first rows of the page order are among the first rows of each branch.
         first = union(
             f"(SELECT * FROM ({branch}) branch ORDER BY row_id LIMIT {reach})" for branch in branches
@@ -84,6 +107,24 @@ def first_of_each(contributions, limit):
     for item in contributions:
         found.setdefault((item["dataset"], item["column"]), dict(item))
     return list(found.values())[:limit]
+
+
+def aggregate_value_bound(dataset, index):
+    dtype = dataset.columns[index]["type"]
+    bound = 256 if dtype.endswith("[]") else 4096 if dtype == "VARCHAR" else None
+    if not bound or not dataset.query or lineage_source(dataset):
+        return None
+    try:
+        tree = parse_query(dataset.query)
+    except SqlglotError:
+        return None
+    if (
+        isinstance(tree, exp.Select)
+        and len(tree.expressions) == len(dataset.columns)
+        and tree.expressions[index].find(exp.ArrayAgg, exp.GroupConcat)
+    ):
+        return bound
+    return None
 
 
 def incomplete(response, warning, category=Coverage.category):
@@ -195,13 +236,19 @@ class Lineage:
             with context.lock:
                 self.partitions.restore_inputs(context, cursor, dataset)
                 visit(dataset)
-            projection = ", ".join(qi(dataset.stored(c)) for c in columns)
+            stored = qi(dataset.stored(column))
+            # Keep large aggregate values inside DuckDB. The panel displays a prefix;
+            # exact comparisons and replay still read the complete typed cell in SQL.
+            bound = aggregate_value_bound(dataset, columns.index(column))
+            projection = f"{stored}[1:{bound}], length({stored})" if bound else stored
             record = cursor.execute(
                 f"SELECT {projection} FROM {qi(dataset.relation)} WHERE rowid=?", [row]
             ).fetchone()
             if record is None:
                 raise Problem("Row not found", 404)
-            response["value"] = clean(record[columns.index(column)])
+            response["value"] = clean(record[0])
+            if len(record) == 2 and record[1] and record[1] > bound:
+                response["value_length"] = record[1]
             response["sql"] = dataset.query
             response["partition_context"] = partition_context
             origin = self.partitions.origin_response(context, cursor, dataset, row, column, response)
@@ -262,7 +309,7 @@ class Lineage:
                     context=[],
                 )
             else:
-                tracer = TraceQuery(context, cursor, dataset, row, record)
+                tracer = TraceQuery(context, cursor, dataset, row)
                 tree = tracer.normalize(dataset)
                 # Operand pages and contributing rows only need their own contributions.
                 summary = not context_values and operand is None and rows_dataset is None
@@ -303,7 +350,14 @@ class Lineage:
                         page["group"] = json.loads(group, parse_constant=str)
                     if contributions and summary:
                         columns_read = max(1, sum(len(d.columns) for d in tracer.sources.values()))
-                        if not grouped and not offset and page["total"] == len(page["contributions"]):
+                        if (
+                            not grouped
+                            and not offset
+                            and (
+                                len(contributions.branches) == 1
+                                or page["total"] == len(page["contributions"])
+                            )
+                        ):
                             response["first_inputs"] = first_of_each(page["contributions"], columns_read)
                         else:
                             response["first_inputs"] = self.first_inputs(cursor, contributions, columns_read)

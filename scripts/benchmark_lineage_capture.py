@@ -118,6 +118,23 @@ def memory(db):
     return db.execute("SELECT sum(memory_usage_bytes) FROM duckdb_memory()").fetchone()[0] / 2**20
 
 
+def retained_by_node(context, nodes):
+    """Measure retained allocations after releasing each node in reverse dependency order."""
+    db = context.db
+    node_memory = {}
+    for node in reversed(list(nodes)):
+        relations = [
+            d for d in list(context.datasets.values()) if d.node == node and not d.id.startswith("trace_")
+        ]
+        before = memory(db)
+        for data in relations:
+            db.execute(f"DROP VIEW IF EXISTS {qi(data.table)}")
+            kind = "VIEW" if data.relation.endswith(("_projection", "_disk")) else "TABLE"
+            db.execute(f"DROP {kind} IF EXISTS {qi(data.relation)}")
+        node_memory[node] = before - memory(db)
+    return node_memory
+
+
 def benchmark(instance, variant, rows, repeats, choices=False):
     queries, edges, cells, impact_nodes = SQL, EDGES, CELLS, ("a", "b")
     if choices:
@@ -210,17 +227,7 @@ def benchmark(instance, variant, rows, repeats, choices=False):
             "complete": result["complete"],
             "states": {step["node"]: step["state"] for step in result["steps"]},
         }
-    node_memory = {}
-    for node in reversed(queries):
-        relations = [
-            d for d in list(context.datasets.values()) if d.node == node and not d.id.startswith("trace_")
-        ]
-        before = memory(db)
-        for data in relations:
-            db.execute(f"DROP VIEW IF EXISTS {qi(data.table)}")
-            kind = "VIEW" if data.relation.endswith(("_projection", "_disk")) else "TABLE"
-            db.execute(f"DROP {kind} IF EXISTS {qi(data.relation)}")
-        node_memory[node] = before - memory(db)
+    node_memory = retained_by_node(context, queries)
     print(
         json.dumps(
             {
