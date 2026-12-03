@@ -509,6 +509,42 @@ stage, so DuckDB keeps its top-N plan and the stage retains only the 111 output
 rows. Stored before the filter, the same stage retained 10M rows and used 13
 times more CPU.
 
+### Nested membership and recursive survivors
+
+`--case membership` runs a native IN projection against one inner key per ten
+outer rows. The trace filters the immutable inputs using the output's four-byte
+outer row ID. Four fresh A/B pairs per size alternated the order of main
+(`9a8c91de`) and the candidate, using eight DuckDB threads and one warm-up per
+process. CPU sums user and system time of the worker children with psutil.
+The table reports median worker CPU and retained DuckDB allocations, and the
+slowest candidate Origin and Impact. Main returned incomplete membership traces.
+Reference runs used the twelve-node capture pipeline.
+
+| Workload | Outer rows | Worker CPU, main / candidate (s) | Retained, main / candidate (MiB) | Candidate Origin / Impact (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Membership | 100,000 | 0.040 / 0.045 | 2.27 / 2.77 | 0.025 / 0.052 |
+| Membership | 1,000,000 | 0.130 / 0.150 | 16.32 / 22.36 | 0.022 / 0.055 |
+| Membership | 10,000,000 | 1.600 / 1.825 | 157.82 / 200.36 | 0.027 / 0.093 |
+| Reference | 100,000 | 0.390 / 0.395 | 22.43 / 22.43 | 0.100 / 0.066 |
+| Reference | 1,000,000 | 2.090 / 2.080 | 175.00 / 175.26 | 0.104 / 0.091 |
+| Reference | 10,000,000 | 21.945 / 21.620 | 1702.02 / 1699.52 | 0.312 / 0.253 |
+
+At 10M rows the membership node retained 103.84 MiB, including 40,000,000
+logical witness bytes. The two sources retained 91.76 and 4.75 MiB.
+`--case membership-plan` profiles each CTAS with EXPLAIN ANALYZE. Native
+MARK used a HASH_JOIN with 1.53 s of operator CPU. Adding the outer identity
+kept that plan at 1.55 s. Pre-grouping the keys and joining NULL/empty
+statistics used 1.99 s. At trace time, one correlated predicate covering all
+three truth values took 2.45 s for an inner key. Filtering to that occurrence
+before separate semi joins for the three truth values took 0.070 s.
+
+`--case survivors --rows 1000000` advances one million keys through 32
+iterations, replacing each key in every iteration. The benchmark checks the
+final level against native USING KEY. Retaining the level tables used 330.24
+MiB. Adding a 32-bit parent ID per survivor used 467.36 MiB, an extra 137.12
+MiB for 128,000,000 logical witness bytes. That amounts to 128 bytes per final
+key. Data-dependent recursive replacements do not enable this capture.
+
 ## Filtering join lineage
 
 Run `uv run python scripts/benchmark_subquery_lineage.py --case semi --rows 10000000`

@@ -304,21 +304,10 @@ AMBIGUOUS = "ambiguous"
 ALL_EXACT = (EXACT, EXACT, EXACT)
 
 DISTINCT_ROWS = {
-    "cte-04": (GAP, EXACT, GAP),
-    "modifiers-05": (GAP, GAP, GAP),
     "select-list-05": (GAP, GAP, GAP),
     "select-list-06": (GAP, GAP, GAP),
     "select-list-07": (GAP, GAP, GAP),
     "statements-00": (OUTSIDE, OUTSIDE, OUTSIDE),
-    "subqueries-00": (EXACT, GAP, EXACT),
-    "subqueries-01": (GAP, GAP, EXACT),
-    "subqueries-02": (GAP, GAP, EXACT),
-    "subqueries-03": (EXACT, GAP, GAP),
-    "subqueries-05": (GAP, GAP, GAP),
-    "subqueries-06": (GAP, GAP, EXACT),
-    "subqueries-07": (GAP, GAP, EXACT),
-    "subqueries-14": (GAP, GAP, EXACT),
-    "subqueries-16": (GAP, GAP, EXACT),
     "table-functions-00": (GAP, GAP, GAP),
     "table-functions-01": (GAP, GAP, GAP),
     "table-functions-02": (GAP, GAP, GAP),

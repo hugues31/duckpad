@@ -10,12 +10,14 @@ from ..materialize import drop_relations, plan_materialization, publish_view, to
 from ..projection import dataset_projection, expanding, lineage_source
 from ..reshape import dedup_window, reshape_input
 from ..reshape_columns import UnsupportedReshape
+from ..sql_subqueries import constant_recursion
 from ..sqlast import explained, sql, volatile_call
 from ..util import digest, qi
 from . import builders as b
 from .aggregate import AggregateVisitor
 from .coverage import Coverage
 from .describe import describe
+from .nested import NestedProof
 from .normalize import normalize
 from .operands import trace_parts, values
 from .reshape import deduplicate, reshape, witness_row
@@ -58,6 +60,11 @@ class TraceQuery:
     def trace(self, tree, column_index, all_context=False, distinct_key=..., operand=None):
         """Contribution and selection cells of one output column, and its distinct value groups."""
         self.calculation = {}
+        if not self.dataset.dependencies and constant_recursion(tree):
+            self.expression = explained(tree)
+            return Trace(Cells(), Cells())
+        if any(w.get("nested") for w in self.dataset.witnesses.values()):
+            return NestedProof(tree, self.dataset, self.sources).origin(self, column_index, all_context)
         if isinstance(tree, exp.SetOperation):
             return SetOperationVisitor(self).visit(tree, column_index, all_context)
         if shape := reshape_input(tree):

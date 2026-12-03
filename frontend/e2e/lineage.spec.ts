@@ -1482,3 +1482,76 @@ test("volatile formulas retain the evaluated draw and the selected input row", a
   await expect(context.getByRole("button")).toContainText("id");
   await expect(panel.locator(".is-source").last()).toContainText("7");
 });
+
+test("nested boolean cells open their matching, absent and NULL comparison evidence", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { name: "Membership evidence" },
+    })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const nodes = ["items", "keys", "presence", "member"];
+  const flow = {
+    nodes: nodes.map((id) => ({ id, params: {} })),
+    edges: ["presence", "member"].flatMap((target) =>
+      ["items", "keys"].map((source) => ({
+        id: source + target,
+        source,
+        sourceHandle: "result",
+        target,
+        targetHandle: source,
+      })),
+    ),
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/items.sql":
+          "-- @output result\nSELECT * FROM (VALUES (7),(9)) t(k)",
+        "nodes/keys.sql":
+          "-- @label Comparison keys\n-- @output result\nSELECT * FROM (VALUES (7),(7),(NULL)) t(k)",
+        "nodes/presence.sql":
+          "-- @input items\n-- @input keys\n-- @output result\nSELECT EXISTS (SELECT 1 FROM {{ keys }} b WHERE b.k=a.k) AS v FROM {{ items }} a ORDER BY a.k",
+        "nodes/member.sql":
+          "-- @input items\n-- @input keys\n-- @output result\nSELECT a.k IN (SELECT b.k FROM {{ keys }} b) AS v FROM {{ items }} a ORDER BY a.k",
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  for (const [node, row, truth, evidence] of [
+    ["presence", 1, "TRUE", [1, 2]],
+    ["presence", 2, "FALSE", [1, 2, 3]],
+    ["member", 2, "NULL", [3]],
+  ] as const) {
+    await page.goto(`/worktrees/${project.id}/flow?node=${node}`);
+    const panel = await explain(page, "v", row);
+    const root = panel.locator(".lineage-step.root");
+    await expect(root.locator(".lineage-selection .evaluated")).toHaveText(
+      truth,
+    );
+    await root.locator(".lineage-comparison summary").click();
+    const keys = root
+      .locator(".lineage-comparison button")
+      .filter({ hasText: "Comparison keys" });
+    await expect(keys).toHaveCount(evidence.length);
+    for (const [i, sourceRow] of evidence.entries()) {
+      await expect(keys.nth(i)).toContainText(`Row ${sourceRow}`);
+    }
+  }
+});

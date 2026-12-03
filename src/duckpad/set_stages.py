@@ -13,7 +13,7 @@ from .materialize import (
     set_occurrences,
 )
 from .reshape import identifier_key, only, plain_table, reshape_input, set_branches, set_inputs, star_select
-from .sql_subqueries import Unsupported, capture_subqueries, recursive_member
+from .sql_subqueries import Unsupported, capture_subqueries, inline_lateral, recursive_member, repeats_seed
 from .sql_windows import RANKING
 from .sqlast import is_volatile, sql
 from .util import qi, uid
@@ -207,6 +207,12 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
         if tree.find(exp.Limit):
             # DuckDB may stop consuming the recursion before its working table is empty.
             raise Unsupported
+        if repeats_seed(cte):
+            # UNION removes duplicate seeds. The recursive term adds no tuple,
+            # so the ordinary DISTINCT stage already contains every survivor.
+            seed = store(lower(cte.this.this.copy(), scope), cte.alias + " seed")
+            seed = renamed(seed, cte.alias_column_names, cte.alias)
+            return store(read(seed).distinct(), cte.alias)
         seed, term, reference = recursive_member(cte)
         seed = named(lower(seed.copy(), scope), cte.alias_column_names)
         current = store(seed, cte.alias + " seed", materialized=True)
@@ -389,6 +395,9 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             "qualify",
         ):
             raise Unsupported
+        if query.find(exp.Lateral):
+            schema = {name: {c["name"]: c["type"] for c in d.columns} for name, d in tables.items()}
+            query = inline_lateral(query, schema)
         push_window_filter(query, scope)
         sources = [node.this for node in [query.args.get("from_"), *query.args.get("joins", [])] if node]
         for source in sources:

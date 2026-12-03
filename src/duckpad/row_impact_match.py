@@ -13,6 +13,7 @@ from .trace import builders as b
 from .trace.coverage import OutsideCellLineage
 from .trace.describe import Display
 from .trace.filtering_join import FilteringJoin, verdict
+from .trace.nested import NestedProof
 from .trace.normalize import parse, qualify_columns
 from .trace.rejection import cell_refs, cells, combine, exists, join_failures, page_reason
 from .trace.rejection import reason as rejection_reason
@@ -46,6 +47,13 @@ class Matcher:
         self.composed = data.set_query is not None and not stage
         self.stage = stage
         self.filtering = None
+        self.nested = None
+        if any(w.get("nested") for w in data.witnesses.values()):
+            self.tree = qualify_columns(tree, dependencies)
+            self.sources = to_physical(self.tree, dependencies)
+            self.nested = NestedProof(self.tree, data, self.sources)
+            self.aliases = [alias for alias, source in self.sources.items() if source.id == parent.id]
+            return
         if self.composed:
             self.tree = tree
             self.context = context
@@ -216,6 +224,8 @@ class Matcher:
         }
 
     def rejection(self):
+        if self.nested:
+            return self.nested.rejection(self)
         if expanding(self.tree):
             condition = "The input occurrence produces a retained row of the projection"
             return {"kind": "expansion", "condition": condition, "evaluated": condition, "result": False}
@@ -404,6 +414,8 @@ class Matcher:
         raise Coverage("No captured output row matches; this SQL selection is not yet covered.")
 
     def match(self):
+        if self.nested:
+            return self.nested.output_rows(dict.fromkeys(self.aliases, f"SELECT {int(self.row)}")), [], {}
         if self.composed:
             query = self.stage_rows(self.data)
             return query or "SELECT NULL::BIGINT AS rowid WHERE FALSE", [], {}
@@ -462,6 +474,11 @@ class Matcher:
             source, spec = self.layout(shape)
             rows = self.stage_rows(source)
             return self.reshape_rows(data, source, spec, rows) if rows else None
+        if any(w.get("nested") for w in data.witnesses.values()):
+            tree = qualify_columns(tree, self.context.datasets)
+            sources = to_physical(tree, self.context.datasets)
+            rows = {alias: self.stage_rows(source) for alias, source in sources.items()}
+            return NestedProof(tree, data, sources).output_rows(rows) if any(rows.values()) else None
         if filtering_join(tree):
             tree = qualify_columns(tree, self.context.datasets)
             sources = to_physical(tree, self.context.datasets)
@@ -663,6 +680,8 @@ class Matcher:
         }
 
     def join_details(self, row):
+        if self.nested:
+            return {}
         if self.composed:
             return {}
         if join := self.filtering:

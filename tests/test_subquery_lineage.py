@@ -3,7 +3,7 @@
 import pytest
 from test_set_lineage import run_set, source_cells
 
-from duckpad.column_analysis import Incomplete, analyze
+from duckpad.column_analysis import analyze
 from duckpad.lineage import Lineage
 from duckpad.row_impact import trace
 from duckpad.util import qi
@@ -94,7 +94,7 @@ def test_subquery_matrix(services, case, query, left, right, value_input):
             assert [r["row"] for r in step.get("rows", [])] == expected
 
 
-def test_unretained_correlation_keeps_native_values_and_reports_coverage(services):
+def test_non_equality_correlation_traces_matching_occurrences(services):
     query = "SELECT (SELECT sum(b.v) FROM rhs b WHERE b.k<a.k) AS v FROM lhs a ORDER BY id"
     worktree, engine, context, data = run_set(services, INPUTS, query)
     output = data["result"]
@@ -107,8 +107,10 @@ def test_unretained_correlation_keeps_native_values_and_reports_coverage(service
     )
     assert analyze(query, SCHEMA)[0]["refs"] == [("rhs", "v")]
     origin = Lineage(engine).explain(worktree, "dev", output.id, 0, "v")
-    assert not origin["complete"] and "subquery" in str(origin["warnings"])
-    assert not trace(engine, worktree, "dev", data["rhs"].id, 0)["complete"]
+    assert origin["complete"] and not origin["contributions"]
+    assert source_cells(engine, worktree, context, output, 3, "v") == {("rhs", row, "v") for row in (0, 1, 3)}
+    impact = trace(engine, worktree, "dev", data["rhs"].id, 0)
+    assert impact["complete"] and [r["row"] for r in impact["steps"][0]["rows"]] == [3]
 
 
 @pytest.mark.parametrize(
@@ -118,7 +120,7 @@ def test_unretained_correlation_keeps_native_values_and_reports_coverage(service
         "SELECT id, ARRAY(SELECT v FROM rhs ORDER BY v) AS v FROM lhs a ORDER BY id",
     ],
 )
-def test_array_subquery_reports_its_subquery_coverage(services, query):
+def test_array_subquery_traces_elements_in_list_order(services, query):
     # ARRAY(SELECT ...) holds its query without a subquery node.
     worktree, engine, context, data = run_set(services, INPUTS, query)
     output = data["result"]
@@ -130,12 +132,13 @@ def test_array_subquery_reports_its_subquery_coverage(services, query):
         == context.db.execute(native).fetchall()
     )
     origin = Lineage(engine).explain(worktree, "dev", output.id, 0, "v")
-    assert not origin["complete"]
-    assert origin["warnings"] == [
-        "This subquery has no captured mapping between its inner and outer occurrences."
-    ]
-    assert not trace(engine, worktree, "dev", data["rhs"].id, 0)["complete"]
-    assert not engine.column_lineage.describe(worktree, "dev", "result", "result", "v")["complete"]
+    assert origin["complete"]
+    expected = [0, 1] if "WHERE" in query else ALL
+    assert [r["row"] for r in origin["contributions"]] == expected
+    assert [r["value"] for r in origin["contributions"]] == origin["value"]
+    impact = trace(engine, worktree, "dev", data["rhs"].id, 0)
+    assert impact["complete"] and [r["row"] for r in impact["steps"][0]["rows"]] == expected
+    assert engine.column_lineage.describe(worktree, "dev", "result", "result", "v")["complete"]
 
 
 @pytest.mark.parametrize(
@@ -247,7 +250,7 @@ def test_recursive_seed_filter_on_its_own_alias_keeps_native_rows(services):
     assert output.set_query
 
 
-def test_recursive_distinct_keeps_native_rows_with_a_readable_limit(services):
+def test_recursive_distinct_identity_keeps_the_seed_group(services):
     inputs = {"lhs": INPUTS["lhs"]}
     query = "WITH RECURSIVE c(v) AS (SELECT k FROM lhs a UNION SELECT v FROM c) SELECT v FROM c ORDER BY v"
     worktree, engine, context, data = run_set(services, inputs, query)
@@ -257,11 +260,13 @@ def test_recursive_distinct_keeps_native_rows_with_a_readable_limit(services):
         context.db.execute(f"SELECT v FROM {qi(output.relation)} ORDER BY rowid").fetchall()
         == context.db.execute(native).fetchall()
     )
-    with pytest.raises(Incomplete):
-        analyze(query, SCHEMA)
+    assert analyze(query, SCHEMA)[0]["refs"] == [("lhs", "k")]
     origin = Lineage(engine).explain(worktree, "dev", output.id, 0, "v")
-    assert not origin["complete"] and "recursive" in str(origin["warnings"]).lower()
-    assert not trace(engine, worktree, "dev", data["lhs"].id, 0)["complete"]
+    assert origin["complete"]
+    assert source_cells(engine, worktree, context, output, 0, "v") == {("lhs", 0, "k"), ("lhs", 1, "k")}
+    for row in [0, 1]:
+        impact = trace(engine, worktree, "dev", data["lhs"].id, row)
+        assert impact["complete"] and [r["row"] for r in impact["steps"][0]["rows"]] == [0]
 
 
 def test_tied_scalar_limit_follows_the_retained_occurrence(services):
@@ -350,3 +355,165 @@ def test_cte_filter_is_not_blamed_when_the_outer_query_also_reads_its_input(serv
     # Row 0 fails both WHEREs, but the outer one alone discards it from the result.
     reason = trace(engine, worktree, "dev", data["lhs"].id, 0)["steps"][0]["reason"]
     assert "k > 7" not in reason["condition"]
+
+
+@pytest.mark.parametrize("duplicates", [False, True])
+@pytest.mark.parametrize(
+    ("predicate", "right", "contexts"),
+    [
+        ("a.k IN (SELECT b.k FROM rhs b)", "(7),(NULL),(8)", [[0], [1], [0, 1, 2]]),
+        ("a.k IN (SELECT b.k FROM rhs b)", "(7),(8)", [[0], [0, 1], [0, 1]]),
+        ("EXISTS (SELECT 1 FROM rhs b WHERE b.k=a.k)", "(7),(NULL),(8)", [[0], [0, 1, 2], [0, 1, 2]]),
+    ],
+)
+def test_mark_proof_for_each_truth_value(services, duplicates, predicate, right, contexts):
+    left = "(1,7),(2,9),(3,NULL)"
+    if duplicates:
+        left += ",(1,7)"
+        right += ",(7)"
+    inputs = {
+        "lhs": f"SELECT * FROM (VALUES {left}) t(id,k)",
+        "rhs": f"SELECT * FROM (VALUES {right}) t(k)",
+    }
+    query = f"SELECT id, {predicate} AS v FROM lhs a ORDER BY id"
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    output = data["result"]
+    native = query.replace("FROM lhs ", f"FROM {qi(data['lhs'].table)} ").replace(
+        "FROM rhs ", f"FROM {qi(data['rhs'].table)} "
+    )
+    records = ctx.db.execute(native).fetchall()
+    assert ctx.db.execute(f"SELECT id,v FROM {qi(output.relation)} ORDER BY rowid").fetchall() == records
+    for row, (identifier, mark) in enumerate(records):
+        origin = Lineage(engine).explain(wt, "dev", output.id, row, "v", page_size=100)
+        assert origin["complete"] and origin["value"] is mark
+        expected = list(contexts[identifier - 1])
+        if duplicates and 0 in expected:
+            expected.append(data["rhs"].count - 1)
+        assert [c["row"] for c in origin["context"] if c["node"] == "rhs"] == expected
+        assert origin["contributions"] == []
+    for row in range(data["rhs"].count):
+        result = trace(engine, wt, "dev", data["rhs"].id, row)
+        assert result["complete"]
+        expected = [
+            i
+            for i, (identifier, _) in enumerate(records)
+            if (0 if duplicates and row == data["rhs"].count - 1 else row) in contexts[identifier - 1]
+        ]
+        assert [r["row"] for r in result["steps"][0].get("rows", [])] == expected
+
+
+@pytest.mark.parametrize(
+    ("clause", "expected"),
+    [
+        ("a.k NOT IN (SELECT b.k FROM rhs b)", []),
+        ("a.k NOT IN (SELECT b.k FROM rhs b WHERE FALSE)", [1, 2, 3]),
+        ("a.k > ALL (SELECT b.k FROM rhs b WHERE FALSE)", [1, 2, 3]),
+        ("a.k > ALL (SELECT b.k FROM rhs b)", []),
+    ],
+)
+def test_empty_and_unknown_quantified_filters(services, clause, expected):
+    inputs = {
+        "lhs": "SELECT * FROM (VALUES (1,7),(2,9),(3,NULL)) t(id,k)",
+        "rhs": "SELECT * FROM (VALUES (7),(7),(NULL)) t(k)",
+    }
+    query = f"SELECT a.id FROM lhs a WHERE {clause} ORDER BY id"
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    native = query.replace("FROM lhs ", f"FROM {qi(data['lhs'].table)} ").replace(
+        "FROM rhs ", f"FROM {qi(data['rhs'].table)} "
+    )
+    assert ctx.db.execute(native).fetchall() == [(i,) for i in expected]
+    assert ctx.db.execute(f"SELECT id FROM {qi(data['result'].table)} ORDER BY id").fetchall() == [
+        (i,) for i in expected
+    ]
+    impact = trace(engine, wt, "dev", data["lhs"].id, 1)
+    assert impact["complete"]
+    if not expected:
+        reason = impact["steps"][0]["reason"]
+        assert "NULL" in reason["evaluated"]
+        assert ("rhs", 2, "k") in [(c["node"], c["row"], c["column"]) for c in reason["cells"]]
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "comparison"),
+    [
+        ("'ABC'", "'abc'", "a.k COLLATE NOCASE = b.k"),
+        ("1.000000000000000001::DECIMAL(38,18)", "1.000000000000000001::DECIMAL(38,18)", "a.k=b.k"),
+        (
+            "TIMESTAMP_NS '2020-01-01 00:00:00.000000001'",
+            "TIMESTAMP_NS '2020-01-01 00:00:00.000000001'",
+            "a.k=b.k",
+        ),
+        (
+            "'12345678-0000-0000-0000-000000000001'::UUID",
+            "'12345678-0000-0000-0000-000000000001'::UUID",
+            "a.k=b.k",
+        ),
+    ],
+)
+def test_native_lookup_types(services, left, right, comparison):
+    inputs = {
+        "lhs": f"SELECT * FROM (VALUES ({left}),({left}),(NULL)) s(k)",
+        "rhs": f"SELECT * FROM (VALUES ({right},1),(NULL,2),(NULL,2)) s(k,n)",
+    }
+    query = f"SELECT (SELECT b.n FROM rhs b WHERE {comparison}) AS v FROM lhs a ORDER BY v"
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    native = query.replace("FROM lhs ", f"FROM {qi(data['lhs'].table)} ").replace(
+        "FROM rhs ", f"FROM {qi(data['rhs'].table)} "
+    )
+    actual = ctx.db.execute(f"SELECT v FROM {qi(data['result'].relation)} ORDER BY rowid").fetchall()
+    assert actual == ctx.db.execute(native).fetchall() == [(1,), (1,), (None,)]
+    for row in range(3):
+        assert source_cells(engine, wt, ctx, data["result"], row, "v") == (
+            {("rhs", 0, "n")} if row < 2 else set()
+        )
+    impact = trace(engine, wt, "dev", data["rhs"].id, 0)
+    assert impact["complete"] and [r["row"] for r in impact["steps"][0]["rows"]] == [0, 1]
+    assert engine.column_lineage.describe(wt, "dev", "result", "result", "v")["complete"]
+
+
+def test_grouped_membership_excludes_the_group_that_failed_having(services):
+    inputs = {"lhs": "SELECT 'ABC' AS k", "rhs": "SELECT * FROM (VALUES ('ABC'),('abc'),('abc')) t(k)"}
+    query = "SELECT a.k FROM lhs a WHERE a.k COLLATE NOCASE IN (SELECT b.k FROM rhs b GROUP BY b.k HAVING count(*)>1)"
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    native = query.replace("FROM lhs ", f"FROM {qi(data['lhs'].table)} ").replace(
+        "FROM rhs ", f"FROM {qi(data['rhs'].table)} "
+    )
+    assert (
+        ctx.db.execute(native).fetchall()
+        == ctx.db.execute(f"SELECT k FROM {qi(data['result'].table)}").fetchall()
+        == [("ABC",)]
+    )
+    origin = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "k")
+    assert origin["complete"] and [c["row"] for c in origin["context"] if c["node"] == "rhs"] == [1, 2]
+    for row in range(3):
+        impact = trace(engine, wt, "dev", data["rhs"].id, row)
+        assert impact["complete"] and [r["row"] for r in impact["steps"][0].get("rows", [])] == (
+            [0] if row else []
+        )
+
+
+@pytest.mark.parametrize("key_clause", ["", "USING KEY (id)"])
+def test_data_dependent_recursive_history_keeps_native_survivors(services, key_clause):
+    inputs = {"lhs": "SELECT * FROM (VALUES (1,0),(1,0),(2,NULL)) t(id,v)"}
+    query = (
+        f"WITH RECURSIVE c(id,v) {key_clause} AS (SELECT id,v FROM lhs a UNION "
+        "SELECT id,v+1 FROM c WHERE v<2) SELECT id,v FROM c ORDER BY id,v"
+    )
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    native = query.replace("FROM lhs ", f"FROM {qi(data['lhs'].table)} ")
+    output = data["result"]
+    assert (
+        ctx.db.execute(f"SELECT id,v FROM {qi(output.relation)} ORDER BY rowid").fetchall()
+        == ctx.db.execute(native).fetchall()
+    )
+    result = Lineage(engine).explain(wt, "dev", output.id, 0, "v")
+    assert not result["complete"] and not result["contributions"]
+    assert not trace(engine, wt, "dev", data["lhs"].id, 0)["complete"]
+    definition = analyze(query, {"lhs": {"id": "INTEGER", "v": "INTEGER"}})[1]
+    assert definition["refs"] == [("lhs", "v")]
+    selection = next(
+        c
+        for c in definition["selection"]
+        if c["expression"] == ("USING KEY" if key_clause else "UNION DISTINCT")
+    )
+    assert ("lhs", "id") in selection["refs"]
