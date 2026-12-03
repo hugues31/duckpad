@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import psutil
-from benchmark_lineage_capture import cpu_time
+from benchmark_lineage_capture import benchmark_pipeline, cpu_time
 
 from duckpad.execution.nodes import NodeExecutor
 from duckpad.row_impact import trace
@@ -22,7 +22,6 @@ QUERIES = {
         "ON a.id=b.id AND b.id%2=0"
         for kind in ("semi", "anti")
     },
-    "volatile": "SELECT k + random() AS v, uuid() AS token, now() AS stamp FROM {{ input }}",
     "expansion": "SELECT payload.*, r.slot FROM {{ input }} CROSS JOIN range(2) r(slot)",
     "cte": "WITH c AS (SELECT k FROM {{ input }} WHERE id%5=0) SELECT v FROM (SELECT k+1 AS v FROM c) d",
     "scalar": "SELECT (SELECT sum(b.k) FROM {{ input }} b WHERE b.bucket=a.bucket) AS v "
@@ -36,13 +35,50 @@ QUERIES = {
 OUTPUT_ROWS = {
     "semi": lambda rows: (rows + 1) // 2,
     "anti": lambda rows: rows // 2,
-    "volatile": lambda rows: rows,
     "expansion": lambda rows: 2 * rows,
     "cte": lambda rows: (rows + 4) // 5,
     "scalar": lambda rows: (rows + 4) // 5,
     "join": lambda rows: min(rows, 37),
     "window": lambda rows: sum(min(3, (rows - k + 36) // 37) for k in range(min(rows, 37))),
 }
+
+
+def benchmark_volatile(instance, rows):
+    fields = {
+        "draws": "SELECT k + random() AS v, uuid() AS token, now() AS stamp",
+        "comparison": "SELECT random() < 2 AS v",
+        "three": "SELECT random() < 2 AS v, random() < 1 AS a, random() < 0 AS b",
+        "branch": "SELECT CASE WHEN random() < 0.5 THEN k ELSE id END AS v",
+        "ordering": "SELECT k AS v",
+        "predicate": "SELECT k AS v",
+        "grouped": "SELECT k, sum(random()) AS v",
+    }
+    clauses = {
+        "ordering": " ORDER BY random() LIMIT 37",
+        "predicate": " WHERE id % 2 = 0 AND (id = 0 OR random() < 0.5)",
+        "grouped": " GROUP BY k",
+    }
+    queries = {
+        "facts": "-- @output result\nSELECT i AS id, (i%37)::INT AS k FROM range({rows}) t(i)",
+        **{
+            node: "-- @input facts\n-- @output result\n"
+            + select
+            + " FROM {{ facts }}"
+            + clauses.get(node, "")
+            for node, select in fields.items()
+        },
+    }
+    benchmark_pipeline(
+        instance,
+        "volatile",
+        rows,
+        1,
+        queries,
+        [("facts", n) for n in fields],
+        dict.fromkeys(fields, "v"),
+        ["facts"],
+        workers_only=True,
+    )
 
 
 def benchmark(instance, rows, case):
@@ -135,13 +171,16 @@ def benchmark(instance, rows, case):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rows", type=int, required=True)
-    parser.add_argument("--case", choices=QUERIES, default="cte")
+    parser.add_argument("--case", choices=[*QUERIES, "volatile"], default="cte")
     args = parser.parse_args()
     if args.rows < 1:
         parser.error("--rows must be positive")
     with tempfile.TemporaryDirectory() as directory:
         services = Services.open(Path(directory), isolated=False, enforce_access=False)
         try:
-            print(json.dumps(benchmark(services, args.rows, args.case)))
+            if args.case == "volatile":
+                benchmark_volatile(services, args.rows)
+            else:
+                print(json.dumps(benchmark(services, args.rows, args.case)))
         finally:
             services.close()

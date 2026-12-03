@@ -392,6 +392,7 @@ class NodeExecutor:
                 column_map=column_map,
                 witnesses=plan["witnesses"],
                 groups=plan["groups"],
+                volatile_branches=plan.get("volatile_branches", {}),
                 volatile_values=plan.get("volatile_values", []),
                 append_boundary=plan.get("append_boundary"),
             )

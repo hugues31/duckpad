@@ -1439,11 +1439,13 @@ test("volatile formulas retain the evaluated draw and the selected input row", a
     page,
     "Recorded draws",
     "items",
-    "SELECT * FROM (VALUES (1),(2)) t(id)",
+    "SELECT * FROM (VALUES (1,7,9),(2,8,9)) t(id,a,b)",
     {
       draws:
         "SELECT id + random() AS v, uuid() AS token FROM {{ items }} WHERE id=2",
-      skipped: "SELECT id AS v FROM {{ items }} WHERE random() >= 0",
+      filtered: "SELECT id AS v FROM {{ items }} WHERE random() >= 0",
+      branch:
+        "SELECT CASE WHEN random() < id THEN a ELSE b END AS v FROM {{ items }} ORDER BY id",
     },
   );
   await page.goto(`/worktrees/${project.id}/flow?node=draws`);
@@ -1465,7 +1467,18 @@ test("volatile formulas retain the evaluated draw and the selected input row", a
     "title",
     title!,
   );
-  await page.goto(`/worktrees/${project.id}/flow?node=skipped`);
+  await page.goto(`/worktrees/${project.id}/flow?node=filtered`);
   panel = await explain(page, "v");
-  await expect(panel).toContainText("original values and input rows");
+  await expect(panel.locator(".root .lineage-selection")).toContainText(
+    "RANDOM()",
+  );
+  await page.goto(`/worktrees/${project.id}/flow?node=branch`);
+  panel = await explain(page, "v");
+  await expect(panel.locator(".root .lineage-selection")).toContainText(
+    "RANDOM()",
+  );
+  const context = panel.locator(".root .lineage-comparison");
+  await context.locator("summary").click();
+  await expect(context.getByRole("button")).toContainText("id");
+  await expect(panel.locator(".is-source").last()).toContainText("7");
 });

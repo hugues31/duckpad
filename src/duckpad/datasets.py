@@ -56,6 +56,9 @@ class Dataset:
     # Per output, physical columns holding individual draws; None denotes the public cell.
     volatile_values: list[list[str | None]] = field(default_factory=list)
 
+    # Output position -> UTINYINT holding the original WHEN or ELSE index.
+    volatile_branches: dict[str, str] = field(default_factory=dict)
+
     @property
     def table(self) -> str:
         """The public view of the rows, named after the result generation."""

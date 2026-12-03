@@ -152,10 +152,17 @@ def benchmark(instance, variant, rows, repeats, choices=False):
         edges = [("facts", n) for n in CHOICE_QUERIES] + [("seed", "scalar")]
         cells = dict.fromkeys(CHOICE_QUERIES, "v")
         impact_nodes = ("facts",)
+    benchmark_pipeline(instance, variant, rows, repeats, queries, edges, cells, impact_nodes)
+
+
+def benchmark_pipeline(
+    instance, variant, rows, repeats, queries, edges, cells, impact_nodes, *, workers_only=False
+):
     # SQL runs in a worker process: listing processes scans /proc, so list them once.
     processes = [psutil.Process()]
     cpu = {}
-    record_cpu(nodes.NodeExecutor, processes, cpu)
+    node_processes = [] if workers_only else processes
+    record_cpu(nodes.NodeExecutor, node_processes, cpu)
     engine = instance.engine
     engine.configure_sql_resources({"threads": 8})
     worktree = instance.projects.create(
@@ -186,6 +193,8 @@ def benchmark(instance, variant, rows, repeats, choices=False):
 
     run_pipeline()
     processes.extend(processes[0].children(recursive=True))
+    if workers_only:
+        node_processes.extend(processes[1:])
     for iteration in range(repeats):
         worker_start = cpu_time(processes[1:])
         seconds, processed, durations = run_pipeline()
@@ -214,7 +223,9 @@ def benchmark(instance, variant, rows, repeats, choices=False):
     for node, column in cells.items():
         data = context.outputs[node]["result"]
         types = {row[0]: row[1] for row in db.execute(f"DESCRIBE {qi(data.relation)}").fetchall()}
-        hidden[node] = sorted(types[w["column"]] for w in data.witnesses.values())
+        hidden[node] = sorted(types[w["column"]] for w in data.witnesses.values() if w["column"] != "rowid")
+        hidden[node].extend(types[n] for n in getattr(data, "volatile_branches", {}).values())
+        hidden[node].extend(types[n] for fields in getattr(data, "volatile_values", ()) for n in fields if n)
         started = time.perf_counter()
         result = instance.lineage.explain(worktree, "dev", data.id, data.count // 2, column)
         origins[node] = {"s": time.perf_counter() - started, "complete": result["complete"]}

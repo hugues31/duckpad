@@ -327,9 +327,6 @@ DISTINCT_ROWS = {
     "table-functions-05": (GAP, GAP, GAP),
     "table-functions-06": (GAP, GAP, GAP),
     "table-functions-08": (GAP, GAP, GAP),
-    "volatile-00": (GAP, GAP, EXACT),
-    "volatile-01": (GAP, GAP, EXACT),
-    "volatile-03": (GAP, GAP, EXACT),
 }
 
 DUPLICATE_ROWS = {

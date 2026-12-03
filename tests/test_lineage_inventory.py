@@ -74,6 +74,7 @@ def publish(ctx, sql, sources):
                 "witnesses",
                 "groups",
                 "volatile_values",
+                "volatile_branches",
                 "set_query",
                 "append_boundary",
                 "pivot_labels",

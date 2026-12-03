@@ -89,6 +89,12 @@ class AggregateVisitor(Visitor):
             return Trace(Cells(), Cells())
 
         context = self.tracer.contributions(step.columns + step.conditions, rows)
+        if isinstance(aggregate, exp.Sum) and isinstance(aggregate.this, exp.Rand):
+            # Draws have no source value cell. Identify each drawing occurrence
+            # in selection context using its group key or a representative cell.
+            columns = [c for key in keys for c in key.find_all(exp.Column)] or self.tracer.first_columns()
+            context = self.tracer.contributions(columns + step.conditions, rows)
+            return Trace(context if step.all_context else Cells(), context)
         if step.all_context:
             return Trace(context, context)
         witness = {}

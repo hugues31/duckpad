@@ -5,10 +5,12 @@ from typing import Any, NamedTuple
 
 from sqlglot import exp
 
+from ..conditional import CONDITIONALS
 from ..reshape import filtering_join
 from ..sql_groups import grouping_keys, mask_bit
 from ..sqlast import has_filtering_join, has_grouping_sets, sql
 from . import builders as b
+from .conditional import selected_expression
 from .coverage import Coverage, OutsideCellLineage
 
 
@@ -140,6 +142,8 @@ class Step:
     conditions: list
     all_context: bool
     distinct_key: Any
+    selected: exp.Expression | None
+    branch_predicates: list
 
     @classmethod
     def analyze(cls, tracer, tree, column_index, all_context=False, distinct_key=...):
@@ -152,7 +156,11 @@ class Step:
             )
         target = expressions[column_index]
         names = [f"_dp_value_{i}" for i in range(len(expressions))]
-        columns, conditions = cell_columns(tracer, tree, target)
+        selected, predicates = None, []
+        if target.find(*CONDITIONALS) and not tree.find(exp.AggFunc, exp.Group, exp.Window):
+            selected, predicates = selected_expression(tracer, target, column_index)
+        columns, conditions = cell_columns(tracer, tree, selected if selected is not None else target)
+        conditions.extend(c for p in predicates for c in p.find_all(exp.Column))
         return cls(
             tree=tree,
             target=target,
@@ -164,6 +172,8 @@ class Step:
             conditions=conditions,
             all_context=all_context,
             distinct_key=distinct_key,
+            selected=selected,
+            branch_predicates=predicates,
         )
 
     def predicates(self):
@@ -175,7 +185,7 @@ class Step:
         found.extend(filtered.expression.this for filtered in self.target.find_all(exp.Filter))
         if self.tree.args.get("qualify"):
             found.append(self.tree.args["qualify"].this)
-        return found
+        return found + self.branch_predicates
 
 
 class Visitor:

@@ -161,8 +161,8 @@ or input-cell mapping. Guided templates are counted separately.
 | [CTEs and subqueries](#cte-and-subquery-lineage) | 12 | 9 | 9 | 10 |
 | [SEMI and ANTI joins](#semi-and-anti-join-lineage) | 9 | 8 | 8 | 9 |
 | [Table functions and expanding projections](#table-functions-and-expanding-projections) | 8 | 5 | 5 | 6 |
-| [Volatile projections](#volatile-projections) | 8 | 4 | 4 | 8 |
-| **Total** | **82** | **68/82 (82.93%)** | **70/82 (85.37%)** | **77/82 (93.9%)** |
+| [Volatile projections](#volatile-projections) | 8 | 7 | 7 | 8 |
+| **Total** | **82** | **71/82 (86.59%)** | **73/82 (89.02%)** | **77/82 (93.9%)** |
 
 Each family has its own native DuckDB comparisons. These percentages measure
 the listed fixtures. Combinations of clauses can introduce further limits,
@@ -180,14 +180,14 @@ outside the SELECT template contract. The SELECT over DESCRIBE is included.
 
 | Inventory | Dimension | Exact / all (raw) | Ambiguous | Outside cell lineage | Exact / eligible |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Construct fixtures | Origin | 68/82 (82.9%) | 2 | 3 | 68/77 (88.3%) |
-| Construct fixtures | Impact | 70/82 (85.4%) | 0 | 3 | 70/79 (88.6%) |
+| Construct fixtures | Origin | 71/82 (86.6%) | 2 | 3 | 71/77 (92.2%) |
+| Construct fixtures | Impact | 73/82 (89.0%) | 0 | 3 | 73/79 (92.4%) |
 | Construct fixtures | Column | 77/82 (93.9%) | 0 | 0 | 77/82 (93.9%) |
-| Extended | Origin | 197/224 (87.9%) | 3 | 1 | 197/220 (89.5%) |
-| Extended | Impact | 199/224 (88.8%) | 0 | 1 | 199/223 (89.2%) |
+| Extended | Origin | 200/224 (89.3%) | 3 | 1 | 200/220 (90.9%) |
+| Extended | Impact | 202/224 (90.2%) | 0 | 1 | 202/223 (90.6%) |
 | Extended | Column | 208/224 (92.9%) | 0 | 1 | 208/223 (93.3%) |
-| Combined | Origin | 265/306 (86.6%) | 5 | 4 | 265/297 (89.2%) |
-| Combined | Impact | 269/306 (87.9%) | 0 | 4 | 269/302 (89.1%) |
+| Combined | Origin | 271/306 (88.6%) | 5 | 4 | 271/297 (91.2%) |
+| Combined | Impact | 275/306 (89.9%) | 0 | 4 | 275/302 (91.1%) |
 | Combined | Column | 285/306 (93.1%) | 0 | 1 | 285/305 (93.4%) |
 
 An incomplete response includes a machine-readable `coverage_category` and a panel
@@ -565,9 +565,9 @@ occurrence, and only nested draws occupy private columns.
 | UUID generation, including v4 and v7 | Stored value | Yes | Formula |
 | Transaction timestamp, current date, local and zoned times | Stored value | Yes | Formula |
 | Arithmetic with multiple draws or a clock and an interval | Stored operands | Yes | Formula and input columns |
-| Volatile WHERE predicate | Incomplete | Incomplete | Yes |
-| Volatile CASE branch | Incomplete | Incomplete | Yes |
-| Volatile evaluation inside a CTE | Incomplete | Incomplete | Yes |
+| Volatile WHERE predicate | Retained input occurrence | Original membership | Yes |
+| Volatile CASE branch | Selected expression | Yes | Yes |
+| Volatile evaluation inside a CTE | Stored stage value | Yes | Yes |
 | Generation missing its captured operands or input occurrences | Incomplete | Incomplete | Yes |
 
 `tests/test_volatile_lineage.py` compares a seeded pair of draws and a
@@ -577,7 +577,22 @@ checks native types and versions, then compares each explanation with that
 execution's stored UUID. It also checks native arithmetic on the individual
 draws, input and selection cells, Impact and the saved column definitions.
 The browser test reopens the mixed expression after visiting a UUID, verifies
-the same equation and source row, and opens an uncaptured predicate warning.
+the same equation and source row, and opens an original volatile selection.
+
+For a scalar CASE, IF, COALESCE (including IFNULL) or NULLIF on a witnessed row,
+Origin follows the selected expression. Context identifies the cells tested up
+to that branch. DuckDB checks deterministic conditions on the captured input
+tuple. A volatile WHEN stores its branch position as a UTINYINT. An ELSE arm
+has its own position even when two arms return identical values.
+
+A random ordering uses the retained input row ID. With LIMIT or OFFSET that
+membership also identifies occurrences outside the original page. For a
+volatile WHERE on a single input, a failing deterministic conjunct explains
+the rejection. Otherwise the original predicate rejected the occurrence.
+Comparison results keep the public boolean. For SUM(random()), the group
+members appear in selection context because each supplied one draw. Neither
+operation stores the individual random values. A single projection CTE can
+retain a volatile stage and pass its evaluated columns to the outer SELECT.
 [Volatile projection benchmark](BENCHMARKS.md#volatile-projections)
 
 ### Upstream value origin
@@ -641,8 +656,10 @@ These constructs remain executable when they satisfy the template contract, but 
 - Navigation with ordering inside its argument or a subquery in its offset/default can
   require separate execution evidence. Uncaptured nested selectors and duplicate FILL
   neighbors can leave more than one assignment.
-- Volatile predicates lack execution-time decisions for discarded rows. Conditional
-  branches can skip a call. Hoisting such a call could change evaluation.
+- A volatile WHERE combined with another cutoff can discard a row at either
+  step. The final membership alone cannot distinguish the reasons. A nested
+  volatile decision or a CASE with more than 255 WHEN arms can require
+  additional evidence.
   Nested queries, aggregates, windows and expanding projections over an input
   can require a draw per intermediate occurrence, as can the expanding
   `generate_subscripts` and `regexp_split_to_table` macros. Capture covers standalone

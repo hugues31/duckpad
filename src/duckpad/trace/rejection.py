@@ -2,7 +2,7 @@
 
 from sqlglot import exp
 
-from ..sqlast import sql
+from ..sqlast import is_volatile, sql
 from . import builders as b
 from .coverage import Coverage
 
@@ -228,6 +228,8 @@ def page_reason(matcher, selected):
         field = ordered.this
         if isinstance(field, exp.Column) and not field.table:
             field = projections.get(field.name, field)
+        if is_volatile(field):
+            return reason(page, f"The occurrence is outside {page} in the original volatile ordering.", [])
         if field.find(exp.Window, exp.Subquery, exp.Var) or field.is_int:
             # The stored page witnesses membership even when the ordering uses
             # a projection (such as a window) that cannot be replayed per row.

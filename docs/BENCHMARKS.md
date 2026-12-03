@@ -605,7 +605,7 @@ eight bytes when they exceed the signed 32-bit range.
 ## Volatile projections
 
 Run `uv run python scripts/benchmark_subquery_lineage.py --case volatile --rows 10000000`.
-The query projects `k + random()`, `uuid()` and `now()` for each input row.
+The original workload projected `k + random()`, `uuid()` and `now()` for each input row.
 Origin opens the mixed cell in the middle of the output and follows its input
 occurrence. Impact follows input row zero. Main (`3a5f9127`) returned an
 incomplete explanation in both directions.
@@ -629,6 +629,68 @@ identifies the input occurrence. Other volatile projections store a four-byte
 input identity per row, or eight bytes above the signed 32-bit range. Storing
 that identity here would raise the 10M projection to 1.33 s CPU and 623.10 MiB:
 it costs about 0.1 s of CPU per 10M rows.
+
+
+### Branch decisions and group draws
+
+The volatile workload now also computes one and three boolean comparisons,
+a conditional with a random test, an ordered random page, a volatile filter
+and a grouped sum of draws. Each run uses eight DuckDB threads, warms the
+pipeline, then measures one execution. Four fresh pairs at each input size
+alternated main (`2d766e97`) and the candidate. Worker CPU sums the user and
+system time of the SQL worker processes reported by psutil. Memory is the
+DuckDB allocation after execution. Each node's allocation is measured by
+releasing its relations in reverse dependency order. The table gives medians
+for CPU and memory and the slowest candidate trace across the four runs.
+Impact on the volatile source visits all seven consumers in one request.
+
+| Pipeline | Input rows | Worker CPU, main / candidate (s) | Retained, main / candidate (MiB) | Candidate Origin / Impact (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Volatile | 100,000 | 0.16 / 0.20 | 9.06 / 9.07 | 0.026 / 0.099 |
+| Volatile | 1,000,000 | 0.59 / 0.67 | 75.34 / 78.63 | 0.134 / 0.430 |
+| Volatile | 10,000,000 | 5.07 / 5.46 | 739.68 / 772.28 | 0.242 / 0.701 |
+| Reference | 100,000 | 0.47 / 0.43 | 22.43 / 22.43 | 0.109 / 0.058 |
+| Reference | 1,000,000 | 2.07 / 2.12 | 175.13 / 175.00 | 0.087 / 0.064 |
+| Reference | 10,000,000 | 21.03 / 20.70 | 1701.73 / 1702.14 | 0.458 / 0.226 |
+
+| Volatile node at 10M rows | Worker CPU, main / candidate (s) | Retained, main / candidate (MiB) |
+| --- | ---: | ---: |
+| facts | 0.49 / 0.40 | 132.51 / 132.51 |
+| draws | 1.24 / 1.23 | 429.03 / 429.03 |
+| comparison | 0.39 / 0.43 | 20.82 / 20.82 |
+| three | 1.10 / 1.12 | 41.71 / 41.71 |
+| branch | 0.51 / 0.71 | 102.32 / 122.89 |
+| ordering | 0.38 / 0.46 | 0.00 / 0.01 |
+| predicate | 0.62 / 0.71 | 13.29 / 25.31 |
+| grouped | 0.41 / 0.45 | 0.01 / 0.01 |
+
+A volatile CASE with two equal-valued arms still needs the branch identity.
+Each chosen arm produces a pair containing its typed value and its UTINYINT
+index. Only the index is private, one logical byte per output row. Evaluating
+all WHEN tests in a separate projection changed 9,975 of 10,000 seeded values
+in a multi-arm CASE with volatile result expressions. Keeping each draw inside
+its original arm preserved all 10,000 native values.
+
+A comparison displays its formula and recorded boolean. A grouped SUM of
+draws displays the formula and the input occurrences that supplied draws.
+Both use zero private draw bytes. At 10M rows, four EXPLAIN ANALYZE runs of
+CTAS on a shared random projection compared keeping just the boolean results
+with also retaining their DOUBLE operands. Summed operator time was 0.40 vs
+0.62 s for one draw and 1.25 vs 2.30 s for three. Retained memory was 20.82
+vs 122.89 MiB and 41.71 vs 328.16 MiB, respectively.
+
+Neither random ordering nor a volatile WHERE stores a draw or predicate bit.
+Each uses the ordinary output-to-input row witness, four bytes per retained
+row at these sizes. Main previously skipped that witness on these queries.
+It is necessary to distinguish otherwise identical input occurrences. Aligned
+projections use the output row ID and store zero witness bytes.
+
+All twelve physical reference plans matched after normalizing generated names.
+At 10M rows, the capture-disabled control used 18.92 s of worker CPU and
+1,474.30 MiB. Capture used 20.70 s (+9.4%) on the candidate and 21.03 s
+(+11.2%) on main. Memory overhead was +15.5% and +15.4%, respectively, with
+a 0.41 MiB difference between the two capture medians. These controls exceeded
+the historical +7.0% CPU measurement on both revisions.
 
 ## Capturing selected occurrences
 
