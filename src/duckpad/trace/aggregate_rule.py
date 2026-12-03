@@ -1,5 +1,7 @@
 """Select the input cells of an aggregate over a group, window frame or pivot bucket."""
 
+from math import ceil, floor
+
 from sqlglot import exp
 
 from ..sql_groups import PAIRED
@@ -154,37 +156,37 @@ class AggregateRule:
                 | {exp.DType.INTERVAL}
             )
             discrete = kind not in interpolated
-        ordered = b.project(rows, [argument.as_("v")])
+        eligible = b.project(rows, [argument.as_("v")])
         if distinct:
-            ordered = ordered.distinct()
-        else:
-            for i, alias in enumerate(self.tracer.sources):
-                ordered.append("expressions", b.rowid(alias).as_(f"r{i}"))
-        selected = []
+            eligible = eligible.distinct()
+        size = None
+        positions = []
         for q in fractions:
             negative = isinstance(q, exp.Neg)
             q = q.this if negative else q
             if not isinstance(q, exp.Literal) or q.is_string:
                 raise Coverage("Quantile lineage needs a constant fraction.")
-            direction = descending != negative
-            keys = [exp.Ordered(this=b.column("v"), desc=direction, nulls_first=False)]
-            if not distinct:
-                keys.extend(exp.Ordered(this=b.column(f"r{i}")) for i in range(len(self.tracer.sources)))
-            rank = exp.Window(this=exp.RowNumber(), order=exp.Order(expressions=keys))
-            size = exp.Window(this=exp.Count(this=exp.Star()))
-            ranked = b.select_from(ordered.copy(), "eligible", b.column("v"), rank.as_("pos"), size.as_("n"))
-            position = (b.column("n") - 1) * exp.cast(q.copy(), "DOUBLE") + 1
+            descend = descending != negative
             if discrete:
-                index = exp.func(
-                    "greatest", b.value(1), exp.Ceil(this=b.column("n") * exp.cast(q.copy(), "DOUBLE"))
-                )
-                condition = b.column("pos").eq(index)
-            else:
-                condition = b.column("pos").between(exp.Floor(this=position.copy()), exp.Ceil(this=position))
-            selected.append(b.select_from(ranked, "ranked", b.column("v")).where(condition))
-        if not selected:
+                # DuckDB's discrete selection is its own result. A negative fraction counts from the top.
+                positions.append(exp.Neg(this=q.copy()) if descend else q.copy())
+                continue
+            if size is None:
+                size = self.tracer.count(eligible)
+            if not size:
+                return rows.where(exp.false())
+            # DuckDB interpolates between 0-based positions floor and ceil of (n - 1) * q.
+            # A discrete fraction centred on an ascending position selects exactly that value,
+            # in linear time instead of a sort of every eligible row.
+            rank = (size - 1) * float(q.this)
+            for k in dict.fromkeys((floor(rank), ceil(rank))):
+                k = size - 1 - k if descend else k
+                positions.append(exp.Literal.number(repr((k + 0.5) / size)))
+        if not positions:
             return rows.where(exp.false())
-        return rows.where(argument.copy().isin(query=b.union_all(selected)))
+        chosen = exp.func("quantile_disc", b.column("v"), exp.Array(expressions=positions))
+        selected = b.select_from(eligible, "eligible", exp.Unnest(expressions=[chosen]))
+        return rows.where(argument.copy().isin(query=selected))
 
     def selected(self, stored, aggregate, name, args, order, columns, rows, context, top_n):
         """Rank eligible rows. A tie across the selection boundary needs occurrence evidence."""

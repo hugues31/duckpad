@@ -388,6 +388,13 @@ The change measured 9.9% CPU and 15.4% memory overhead against the disabled
 control. Main measured 10.3% and 15.3% in the same series. The reference pipeline's
 hidden column widths and counts are identical on both revisions.
 
+A single unpartitioned partition is the worst case for replaying a frame. At
+10M rows ordered by a unique integer key, a three-row frame with MEDIAN and
+STRING_AGG traced in 2.97 s per Origin when the window was replayed over every
+row. With a unique order, the frame instead reads the nearest rows on each side
+with a top-N per side and filters the scan by their literal row IDs. Both
+Origins then took 0.09 s (one run each, load average 6 to 9).
+
 ## Group lineage
 
 Run `uv run python scripts/benchmark_group_lineage.py --rows 10000000 --case joined-cube`
@@ -441,6 +448,16 @@ FIRST and a top-three arg_max, over all sales or four category groups.
 Origin in the table traces the detail sum or the top-three selection. Across
 all seven workloads at 10M, the slowest individual revised Origin or Impact
 request took 0.199 s.
+
+### Quantiles over one large group
+
+`quantile_disc` and `quantile_cont` select order statistics. Ranking every
+eligible value with ROW_NUMBER sorts the whole group: over one 10M-row group
+with 37 distinct amounts, MEDIAN and `quantile_disc(amount, 0.9)` Origins took
+3.1 and 3.3 s, and `quantile_cont(id, 0.3)` took 0.99 s. DuckDB's own
+`quantile_disc` selects the same values in linear time. A continuous quantile
+asks it for the two positions it interpolates. The same Origins took 0.27,
+0.27 and 0.14 s (one run each, load average 8 to 10).
 
 ## Nested SQL lineage
 

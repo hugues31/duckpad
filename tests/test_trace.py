@@ -312,6 +312,25 @@ def test_window_member_and_fill_origins(explain):
     ]
 
 
+@pytest.mark.parametrize("order", ["id", "id DESC"])
+@pytest.mark.parametrize(
+    "frame",
+    [
+        "ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING",
+        "ROWS BETWEEN UNBOUNDED PRECEDING AND 2 PRECEDING",
+        "ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING",
+        "ROWS BETWEEN 2 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW",
+    ],
+)
+def test_unique_rows_frames_read_the_nearest_rows(context, explain, order, frame):
+    window = f"OVER (ORDER BY {order} {frame})"
+    query = f"SELECT id, list(id) {window} AS ids, median(value) {window} AS m FROM src ORDER BY id"
+    native = context.db.execute(query.replace("FROM src", f"FROM ({SOURCE}) src")).fetchall()
+    for row, (_, ids, _) in enumerate(native):
+        expected = [("src", i - 1, "id") for i in sorted(ids or [])]
+        assert explain(query, row=row, column=1).contributions == expected
+
+
 def test_navigation_argument_order_without_a_witness(explain):
     with pytest.raises(Coverage, match="argument ordering"):
         explain("SELECT lag(value ORDER BY id) OVER () FROM src")

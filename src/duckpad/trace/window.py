@@ -15,6 +15,30 @@ def is_fill(function):
     return isinstance(function, exp.Anonymous) and function.name.lower() == "fill"
 
 
+# The most row IDs of a bounded ROWS frame inlined as literals.
+MEMBER_LITERALS = 1024
+
+
+def row_offsets(spec):
+    """Literal ROWS bounds as offsets from the current row, None for an unbounded side, and the exclusion."""
+    offsets = []
+    for side in ("start", "end"):
+        bound = spec.args.get(side) or "CURRENT ROW"
+        if bound == "CURRENT ROW":
+            offsets.append(0)
+        elif bound == "UNBOUNDED":
+            offsets.append(None)
+        elif isinstance(bound, exp.Literal) and bound.is_int:
+            sign = -1 if str(spec.args.get(side + "_side")).upper() == "PRECEDING" else 1
+            offsets.append(sign * int(bound.this))
+        else:
+            return None
+    exclude = spec.args.get("exclude")
+    # With a unique order, the current row is its own peer group and has no ties.
+    offsets.append(bool(exclude) and exclude.name in ("CURRENT ROW", "GROUP"))
+    return offsets
+
+
 def current_rows(tracer, step):
     if len(tracer.sources) == 1:
         alias, source = next(iter(tracer.sources.items()))
@@ -350,6 +374,9 @@ class WindowVisitor(Visitor):
             prefix = key.copy() >= anchor.copy() if item.args.get("desc") else key.copy() <= anchor.copy()
             null_edge = key.copy() if item.args.get("nulls_first") else anchor.copy()
             return partition.where(exp.or_(prefix, null_edge.is_(exp.Null()))), order
+        offsets = row_offsets(spec) if rows_frame(window) and not distinct else None
+        if offsets and order and len(order.expressions) == 1:
+            return self.nearest_rows(step, partition, order.expressions[0], *offsets), order
         if (
             rows_frame(window)
             and not distinct
@@ -409,6 +436,81 @@ class WindowVisitor(Visitor):
         selected = b.select_from(rows, "frames", exp.Unnest(expressions=[b.column("_dp_frame")]))
         selected.where(*current_conditions(self.tracer, step, row_names), copy=False)
         return partition.where(identity.isin(query=selected, copy=False)), order
+
+    def nearest_rows(self, step, partition, item, low, high, exclude):
+        """A literal ROWS frame over a unique order holds the nearest rows on each side of the current one.
+
+        Each side is a top-N over the partition. Replaying the window would sort every row.
+        """
+        key, desc, nulls_first = item.this, bool(item.args.get("desc")), bool(item.args.get("nulls_first"))
+        current = current_rows(self.tracer, step)
+        anchor = b.project(current, [key.copy()]).subquery()
+        null_key = exp.and_(key.copy().is_(exp.Null()), b.not_null(anchor.copy()))
+        null_anchor = exp.and_(anchor.copy().is_(exp.Null()), b.not_null(key.copy()))
+        lower = key.copy() > anchor.copy() if desc else key.copy() < anchor.copy()
+        higher = key.copy() < anchor.copy() if desc else key.copy() > anchor.copy()
+        aliases = list(self.tracer.sources)
+        # A plain row ID keeps the membership a cheap integer probe. Joined sources
+        # use named fields so NULL outer-join identities retain their positions.
+        identity = (
+            b.rowid(aliases[0])
+            if len(aliases) == 1
+            else exp.Struct(
+                expressions=[
+                    exp.PropertyEQ(this=b.identifier(f"r{i}"), expression=b.rowid(a))
+                    for i, a in enumerate(aliases)
+                ]
+            )
+        )
+        sides = (
+            # Preceding rows, nearest first: distances max(1, -high) to -low.
+            (
+                exp.or_(lower, null_key if nulls_first else null_anchor),
+                not desc,
+                not nulls_first,
+                high,
+                low,
+                -1,
+            ),
+            # Following rows, nearest first: distances max(1, low) to high.
+            (exp.or_(higher, null_anchor if nulls_first else null_key), desc, nulls_first, low, high, 1),
+        )
+        members, ranges = [], []
+        for condition, descending, first_nulls, near, far, sign in sides:
+            first = max(1, sign * near) if near is not None else 1
+            last = sign * far if far is not None else None
+            if last is not None and last < first:
+                continue
+            if first == 1 and last is None:
+                # Every row on this side: a predicate, without ordering or a semi-join.
+                ranges.append(condition)
+                continue
+            rows = b.project(partition.where(condition), [identity.copy().as_("_dp_member")])
+            rows = rows.order_by(exp.Ordered(this=key.copy(), desc=descending, nulls_first=first_nulls))
+            if last is not None:
+                rows = rows.limit(last - first + 1)
+            if first > 1:
+                rows = rows.offset(first - 1)
+            members.append(rows.subquery())
+        if (low is None or low <= 0) and (high is None or high >= 0) and not exclude:
+            members.append(b.project(current, [identity.copy().as_("_dp_member")]).subquery())
+        conditions = list(ranges)
+        if members:
+            union = b.union_all(members)
+            found = None
+            if len(aliases) == 1:
+                # A bounded frame has few rows. Literal row IDs let DuckDB filter the scan,
+                # where an IN subquery can plan a hash join over the whole partition.
+                limited = b.select_from(union, "members", b.column("_dp_member")).limit(MEMBER_LITERALS + 1)
+                found = [r for (r,) in self.tracer.cursor.execute(sql(limited)).fetchall()]
+            if found is not None and len(found) <= MEMBER_LITERALS:
+                if found:
+                    conditions.append(identity.isin(*(b.value(r) for r in found)))
+            else:
+                conditions.append(identity.isin(query=union))
+        if not conditions:
+            return partition.where(exp.false())
+        return partition.where(exp.or_(*conditions))
 
     def captured_frame(self, step, partition, window, column):
         spec = window.args["spec"]
