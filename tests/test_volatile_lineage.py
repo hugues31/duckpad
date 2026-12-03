@@ -425,3 +425,14 @@ def test_unwitnessed_conditional_cites_every_operand(services):
         assert {(c["row"], c["column"]) for c in result["contributions"]} == {
             (source, n) for n in ("id", "a", "b")
         }
+
+
+def test_conditional_over_values_list_cites_every_operand(services):
+    inputs = {"items": "SELECT * FROM (VALUES (1,7,9),(2,NULL,8)) t(id,a,b)"}
+    query = "SELECT CASE WHEN v.x > 1 THEN a ELSE b END AS c FROM items JOIN (VALUES (1,1),(2,2)) v(id, x) USING (id) ORDER BY id"
+    wt, engine, _, data = run_set(services, inputs, query)
+    output = data["result"]
+    for row in range(2):
+        result = Lineage(engine).explain(wt, "dev", output.id, row, "c")
+        assert result["complete"], result
+        assert {(c["row"], c["column"]) for c in result["contributions"]} == {(row, "a"), (row, "b")}

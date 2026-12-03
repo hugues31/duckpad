@@ -29,9 +29,10 @@ def selected_expression(tracer, target, index):
     def recorded_column(node):
         if not isinstance(node, exp.Column):
             return node
-        source = tracer.sources[node.table]
+        # A VALUES list or table function is no traced source.
+        source = tracer.sources.get(node.table)
         witness = tracer.dataset.witnesses.get(node.table, {})
-        if witness.get("dataset") != source.id:
+        if source is None or witness.get("dataset") != source.id:
             raise Unwitnessed("The branch condition needs the input occurrence of this output row.")
         row = tracer.lookup(tracer.dataset.relation, witness["column"], tracer.row)
         return (
