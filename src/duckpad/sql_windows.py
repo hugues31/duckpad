@@ -16,7 +16,12 @@ RANKING = (exp.RowNumber, exp.Rank, exp.DenseRank, exp.PercentRank, exp.CumeDist
 def qualify_query(tree, schema):
     # Inline definitions first so a window key can refer to an earlier SELECT alias.
     expand_windows(tree)
-    return qualify(bind_qualify_inputs(tree, schema), dialect="duckdb", schema=schema)
+    # Schema keys are physical column names. A pivot label such as 0_0 would
+    # otherwise be parsed as a numeric literal and expanded as the column "00".
+    quoted: dict[str, object] = {
+        table: {qi(name): dtype for name, dtype in columns.items()} for table, columns in schema.items()
+    }
+    return qualify(bind_qualify_inputs(tree, schema), dialect="duckdb", schema=quoted)
 
 
 def bind_qualify_inputs(tree, schema):

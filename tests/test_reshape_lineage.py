@@ -283,6 +283,14 @@ def test_multiple_pivot_axes_preserve_category_tuples(services):
         assert column_refs(engine, worktree, col) == ({"v"}, {"g", "a", "b"})
 
 
+def test_ordered_multi_axis_pivot_with_numeric_labels(services):
+    source = "SELECT i::INT AS id, (i%3)::INT AS g, (i%2)::INT AS k, i::INT AS v FROM range(513) t(i)"
+    query = "PIVOT {{ sales }} ON g,k USING median(v) GROUP BY id ORDER BY id"
+    worktree, engine, context, _, output, rows = run_query(services, query, source)
+    assert rows[1][0] == 1
+    assert source_cells(engine, worktree, context, output, 1, "1_1") == {(1, "v")}
+
+
 def test_multiple_unpivot_values_and_repeated_labels(services):
     source = "SELECT * FROM (VALUES (1,2,3,4),(1,2,3,4),(1,NULL,3,4)) t(a,b,c,d)"
     query = "UNPIVOT {{ sales }} ON (a,b) AS pair,(c,d) AS pair INTO NAME k VALUE x,y"
