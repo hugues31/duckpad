@@ -95,6 +95,13 @@ export default function LineagePanel({
     cellId(parent.to.cell) === cellId(target.cell)
       ? parent.from
       : undefined;
+  const followCell = (next: LineageTarget) => {
+    setParents((current) => [
+      ...(back ? current : []),
+      { from: target, to: next },
+    ]);
+    onChange(next);
+  };
   // The explained value, once its trace is read: the last level names it.
   const [explained, setExplained] = useState<{
     cell: string;
@@ -287,6 +294,14 @@ export default function LineagePanel({
               onMap={onMap}
               onHover={onHover}
               onOpen={onOpen}
+              onCell={(cell) =>
+                followCell({
+                  cell,
+                  node: cell.node,
+                  port: cell.port,
+                  direction: "origin",
+                })
+              }
               onText={(text) => {
                 explanation.current = text;
               }}
@@ -300,13 +315,7 @@ export default function LineagePanel({
               onHover={onHover}
               onOpen={onOpen}
               onRows={onRows}
-              onChange={(next) => {
-                setParents((current) => [
-                  ...(back ? current : []),
-                  { from: target, to: next },
-                ]);
-                onChange(next);
-              }}
+              onChange={followCell}
               onText={(text) => {
                 explanation.current = text;
               }}

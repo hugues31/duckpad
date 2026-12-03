@@ -342,3 +342,11 @@ def test_ranking_filter_runs_as_qualify_of_its_stage(services, query, stage_rows
         assert result["complete"], result
         kept = [row for row, (id_, _) in enumerate(expected) if id_ - 1 == i]
         assert [r["row"] for r in result["steps"][0].get("rows", [])] == kept
+
+
+def test_cte_filter_is_not_blamed_when_the_outer_query_also_reads_its_input(services):
+    query = "WITH c AS (SELECT id FROM lhs WHERE k > 7) SELECT s.id FROM lhs s LEFT JOIN c ON s.id = c.id WHERE s.id > 2"
+    worktree, engine, _, data = run_set(services, {"lhs": INPUTS["lhs"]}, query)
+    # Row 0 fails both WHEREs, but the outer one alone discards it from the result.
+    reason = trace(engine, worktree, "dev", data["lhs"].id, 0)["steps"][0]["reason"]
+    assert "k > 7" not in reason["condition"]

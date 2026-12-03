@@ -304,20 +304,7 @@ AMBIGUOUS = "ambiguous"
 ALL_EXACT = (EXACT, EXACT, EXACT)
 
 DISTINCT_ROWS = {
-    "aggregates-11": (EXACT, GAP, EXACT),
-    "aggregates-24": (EXACT, GAP, EXACT),
-    "aggregates-26": (EXACT, GAP, EXACT),
-    "aggregates-28": (EXACT, GAP, EXACT),
-    "cte-03": (EXACT, GAP, EXACT),
     "cte-04": (GAP, EXACT, GAP),
-    "joins-01": (EXACT, GAP, EXACT),
-    "joins-04": (EXACT, GAP, EXACT),
-    "joins-06": (EXACT, GAP, EXACT),
-    "joins-07": (EXACT, GAP, EXACT),
-    "joins-12": (EXACT, GAP, EXACT),
-    "joins-14": (EXACT, GAP, GAP),
-    "joins-17": (EXACT, GAP, EXACT),
-    "joins-19": (EXACT, GAP, EXACT),
     "modifiers-05": (GAP, GAP, GAP),
     "pivot-00": (GAP, GAP, GAP),
     "pivot-01": (GAP, GAP, GAP),
@@ -341,7 +328,6 @@ DISTINCT_ROWS = {
     "table-functions-04": (GAP, GAP, GAP),
     "table-functions-05": (GAP, GAP, GAP),
     "table-functions-06": (GAP, GAP, GAP),
-    "table-functions-07": (EXACT, GAP, EXACT),
     "table-functions-08": (GAP, GAP, GAP),
     "volatile-00": (GAP, GAP, EXACT),
     "volatile-01": (GAP, GAP, EXACT),
@@ -358,7 +344,6 @@ DISTINCT_ROWS = {
 DUPLICATE_ROWS = {
     **DISTINCT_ROWS,
     "aggregates-06": (AMBIGUOUS, EXACT, EXACT),
-    "cte-03": (AMBIGUOUS, GAP, EXACT),
     "windows-00": (AMBIGUOUS, EXACT, EXACT),
     "windows-12": (AMBIGUOUS, EXACT, EXACT),
     "windows-22": (AMBIGUOUS, EXACT, EXACT),

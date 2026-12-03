@@ -30,6 +30,7 @@ const view = () => (
     onMap={ignore}
     onHover={ignore}
     onOpen={ignore}
+    onCell={ignore}
     onText={ignore}
   />
 );

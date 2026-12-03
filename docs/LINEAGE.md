@@ -63,8 +63,10 @@ unreached nodes dimly.
 
 Forward tracing searches captured row witnesses for projections, filters, joins
 and row-preserving windows. It evaluates filter and HAVING conditions over the
-captured input rows, reports missing keys for simple inner joins, and follows
-captured group keys into aggregate rows. Global aggregates include all rows
+captured input rows. A discarded join occurrence shows its failed comparison and
+links to the stored input cells. A missing ASOF occurrence can satisfy the
+comparison and still lose the nearest-match selection. Grouped windows carry
+each row to its own retained group. Global aggregates include all rows
 selected by their input clauses. DISTINCT uses exact value tuples with NULL-safe
 matching. Single-input DISTINCT ON follows the source row that DuckDB
 kept. A duplicated row lists five outputs per page; selecting a different
@@ -77,10 +79,11 @@ itself gives two output rows. Guided Deduplicate uses the captured winner to
 identify kept and discarded rows, including ties. Direct Unpivot follows its
 input row to each emitted output row.
 
-Python, nested query mappings outside the validated matrices below, grouped windows, partitions
+Python, nested query mappings outside the validated matrices below, partitions
 and other unsupported forward mappings show **Cannot follow**. After an unknown
 mapping, downstream membership remains unknown rather than being called absent.
-LIMIT/OFFSET can explain a missing row when the page is the only selection. These forward coverage limits are separate
+An ordered page reports the rank range of the first eligible candidate, including
+ties at the cutoff. The captured occurrences identify the peers DuckDB retained. These forward coverage limits are separate
 from Origin coverage below. No source is reopened, no export is replayed and no
 result is changed. The assistant's `trace_row` tool returns the same verdict and
 steps, subject to its data-reading permission and row budget.
@@ -180,16 +183,15 @@ outside the SELECT template contract. The SELECT over DESCRIBE is included.
 | Construct fixtures | Origin | 68/82 (82.9%) | 2 | 3 | 68/77 (88.3%) |
 | Construct fixtures | Impact | 70/82 (85.4%) | 0 | 3 | 70/79 (88.6%) |
 | Construct fixtures | Column | 77/82 (93.9%) | 0 | 0 | 77/82 (93.9%) |
-| Extended | Origin | 186/224 (83.0%) | 5 | 1 | 186/218 (85.3%) |
-| Extended | Impact | 183/224 (81.7%) | 0 | 1 | 183/223 (82.1%) |
-| Extended | Column | 205/224 (91.5%) | 0 | 1 | 205/223 (91.9%) |
-| Combined | Origin | 254/306 (83.0%) | 7 | 4 | 254/295 (86.1%) |
-| Combined | Impact | 253/306 (82.7%) | 0 | 4 | 253/302 (83.8%) |
-| Combined | Column | 282/306 (92.2%) | 0 | 1 | 282/305 (92.5%) |
+| Extended | Origin | 187/224 (83.5%) | 4 | 1 | 187/219 (85.4%) |
+| Extended | Impact | 197/224 (87.9%) | 0 | 1 | 197/223 (88.3%) |
+| Extended | Column | 206/224 (92.0%) | 0 | 1 | 206/223 (92.4%) |
+| Combined | Origin | 255/306 (83.3%) | 6 | 4 | 255/296 (86.1%) |
+| Combined | Impact | 267/306 (87.3%) | 0 | 4 | 267/302 (88.4%) |
+| Combined | Column | 283/306 (92.5%) | 0 | 1 | 283/305 (92.8%) |
 
 An incomplete response includes a machine-readable `coverage_category` and a panel
-message. A **not_covered** operation stays in the eligible denominator. For example,
-the rule for a rejected outer join belongs to the join family. An **ambiguous**
+message. A **not_covered** operation stays in the eligible denominator. An **ambiguous**
 operation has several possible occurrence assignments consistent with the stored
 result. **outside_cell_lineage** covers schema metadata and legacy generations
 missing evidence now retained on a new run. The three legacy fixtures cover
@@ -203,7 +205,6 @@ have no ambiguous fixtures in this inventory.
 | Group selector at a tied cutoff | When a top-N cell takes only some equal occurrences of the same value with the same rank, the list cannot distinguish them. Capturing all N row IDs would require N identities per group. |
 | Partial reservoir | DuckDB keeps a random subset internally when eligible rows exceed the reservoir capacity. A quantile cell does not store that subset. If the population fits, every non-null input participates. |
 | `aggregates-06` | Two independent arg-min selectors can choose different occurrences. Capturing both exceeds the one-identity budget. |
-| `cte-03` | Replaying a NOT MATERIALIZED projection of equal values cannot distinguish the original occurrences. |
 | `windows-00` | The preceding and following ROWS bounds depend on the execution order of peers with equal IDs. |
 | `windows-12` | A nested LAG in an arithmetic expression can read either tied neighbor. |
 | `windows-22` | The suffix beginning at CURRENT ROW depends on which tied peer came first. |

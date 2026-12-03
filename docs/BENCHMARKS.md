@@ -459,6 +459,46 @@ row IDs. Each ID uses four bytes here and widens to eight if the left input
 requires it. The comparison side adds no stored IDs or pairs. Retained memory
 also includes public data and DuckDB allocation overhead.
 
+### Tracing one rejected occurrence
+
+`scripts/benchmark_rejection_lineage.py --rows 10000000` follows a single
+probe into two empty join results. One equality key matches a comparison row
+that fails a residual predicate. A disjunction matches no comparison row.
+The comparison input contains permuted integer keys. A separate inline CTE
+filters the same input, orders its result and retains one in ten rows.
+
+DuckDB 2.0.1 used eight threads and four alternating pairs per size against
+`1c713d81`. Each process warmed the pipeline before the measured execution.
+CPU sums user and system time of the SQL worker processes. Memory comes from
+`duckdb_memory()` before tracing. Times and allocations below are medians.
+The last two columns give the slowest candidate Impact in the four runs.
+
+| Pipeline | Input rows | Worker CPU, main / candidate (s) | Retained, main / candidate (MiB) | Equality Impact (ms) | Disjunction Impact (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reference | 100,000 | 0.39 / 0.40 | 22.43 / 22.43 | — | — |
+| Reference | 1,000,000 | 2.10 / 2.19 | 175.38 / 174.88 | — | — |
+| Reference | 10,000,000 | 21.77 / 22.17 | 1702.74 / 1702.62 | — | — |
+| Rejection and CTE | 100,000 | 0.08 / 0.10 | 1.53 / 1.54 | 27 | 30 |
+| Rejection and CTE | 1,000,000 | 0.16 / 0.19 | 10.53 / 11.04 | 26 | 28 |
+| Rejection and CTE | 10,000,000 | 0.92 / 1.14 | 102.09 / 106.38 | 30 | 25 |
+
+All twelve reference nodes produced identical physical EXPLAIN plans at
+100,000 rows after normalizing generated names. Join, expansion, grouped-window
+and page explanations add zero bytes to capture. The ordered CTE is the one
+exception. Its native result lacks the identity of equal occurrences. The
+filtered stage reads an immutable projection view. The final result stores
+one INTEGER identity per retained row in this benchmark, or 4 MB for the one
+million rows retained from ten million inputs.
+
+EXPLAIN ANALYZE at ten million rows took a median 7.8 ms with the equality
+key in WHERE and the residual in a filtered aggregate. Moving both tests
+into aggregate filters took 25.5 ms. The equality filter still visited all
+82 row groups on the unordered heap. A DuckDB ART index visited one row in
+3.1 ms, used 82.3 MB and cost 4.76 s of CPU to build. Sorting 32-bit row
+IDs by key took 2.31 s of CPU and increased retained allocation by 64.6 MB.
+The measured candidate uses the filtered scan. Key pruning on this storage
+depends on the range of values in each row group.
+
 ## Table functions and expanding projections
 
 Run `uv run python scripts/benchmark_subquery_lineage.py --case expansion --rows 10000000`.

@@ -20,6 +20,7 @@ import {
 } from "./LineageSteps";
 import {
   coverageMessage,
+  type Cell,
   type CoverageCategory,
   type LineageTarget,
 } from "./lineageGraph";
@@ -41,6 +42,7 @@ type Reason = {
   condition: string;
   evaluated: string;
   result: boolean | null;
+  cells?: (Cell & { node: string })[];
   missing_node?: string;
   missing_port?: string;
 };
@@ -102,12 +104,14 @@ export function RowImpact({
   onHover,
   onOpen,
   onText,
+  onCell,
 }: {
   target: LineageTarget;
   onMap: (map: LineageMap | null) => void;
   onHover: (node: string | null) => void;
   onOpen: (node: string) => void;
   onText: (text: string) => void;
+  onCell: (cell: Cell & { node: string }) => void;
 }) {
   const t = useT();
   const { id, environment, snapshot, statuses, starting } = useLoadedWorktree();
@@ -163,7 +167,8 @@ export function RowImpact({
     displayNodeName(snapshot.node_names?.[node]?.slice(-1), node, t);
   const byId = new Map(data?.steps.map((s) => [s.id, s]));
   const reason = (r: Reason) => {
-    if (r.kind === "filtering_join") return r.evaluated;
+    if (r.kind === "filtering_join" || r.kind === "rejection")
+      return r.evaluated;
     return r.kind === "join" && r.missing_node
       ? t("rowImpactMissingJoin")
           .replace("{input}", `${name(r.missing_node)} · ${r.missing_port}`)
@@ -376,6 +381,20 @@ export function RowImpact({
             <div className="row-impact-reason">
               <code>{step.reason.condition}</code>
               <p>{reason(step.reason)}</p>
+              {step.reason.cells?.length ? (
+                <div className="row-impact-evidence">
+                  {step.reason.cells.map((cell) => (
+                    <button
+                      key={JSON.stringify(cell)}
+                      className="text-button"
+                      onClick={() => onCell(cell)}
+                    >
+                      {name(cell.node)} · {cell.column} · {t("lineageRow")}{" "}
+                      {cell.row + 1}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           )}
           {step.conditions
