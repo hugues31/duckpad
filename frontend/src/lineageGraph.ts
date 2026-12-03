@@ -75,6 +75,7 @@ export type Explanation = Input & {
     evaluated?: string;
     selection?: string[];
     selection_evaluated?: string[];
+    context_role?: "selection" | "draws";
     passthrough: boolean;
   };
   complete: boolean;

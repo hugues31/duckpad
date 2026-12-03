@@ -657,11 +657,18 @@ function StepDetails({
           )}
         </p>
       )}
-      {(result.kind === "semi" || result.kind === "anti") &&
+      {(result.kind === "semi" ||
+        result.kind === "anti" ||
+        result.calculation?.context_role) &&
         !!result.context_total && (
           <details className="lineage-comparison">
             <summary>
-              {t("lineageRowsDependOn")} ({result.context_total})
+              {t(
+                result.calculation?.context_role === "draws"
+                  ? "lineageContributingRows"
+                  : "lineageRowsDependOn",
+              )}{" "}
+              ({result.context_total})
             </summary>
             {((page.offset || 0) === 0
               ? result.context
@@ -747,17 +754,18 @@ function StepDetails({
             />
           ),
       )}
-      {listed && (
-        <Contributions
-          query={entry.query}
-          initial={result}
-          read={read}
-          onChoose={onChoose}
-          onRows={onRows}
-          disabled={pending}
-          followed={entry.children[0]?.input}
-        />
-      )}
+      {listed &&
+        (result.total > 0 || result.calculation?.context_role !== "draws") && (
+          <Contributions
+            query={entry.query}
+            initial={result}
+            read={read}
+            onChoose={onChoose}
+            onRows={onRows}
+            disabled={pending}
+            followed={entry.children[0]?.input}
+          />
+        )}
       {!!result.parents?.length && (
         <div className="lineage-parents">
           <p>{t("pythonCapturedParents")}</p>

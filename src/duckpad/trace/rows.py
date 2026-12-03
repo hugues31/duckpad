@@ -7,6 +7,7 @@ captured witnesses, or else its unique matching occurrence, identify those rows.
 from sqlglot import exp
 
 from ..reshape import filtering_join
+from ..volatile import draw_comparison
 from . import builders as b
 from .coverage import Ambiguous, Coverage, OutsideCellLineage
 from .filtering_join import FilteringJoin
@@ -30,6 +31,7 @@ class RowVisitor(Visitor):
         if (
             (
                 sampled
+                or step.selected is not None
                 or (step.tree.args.get("distinct") and step.tree.args["distinct"].args.get("on"))
                 or data.volatile_values
                 or data.set_query
@@ -59,9 +61,12 @@ class RowVisitor(Visitor):
                 raise Ambiguous(
                     "This composed SQL step has indistinguishable duplicate occurrences without captured row witnesses. Recompute the node to capture supported stages."
                 )
+        conditions = step.conditions
+        if draw_comparison(step.target) and not step.columns:
+            conditions = [*conditions, *tracer.first_columns()]
+        context = tracer.from_matched(conditions, matched, row_names)
         return Trace(
-            tracer.from_matched(step.columns, matched, row_names),
-            tracer.from_matched(step.conditions, matched, row_names),
+            context if step.all_context else tracer.from_matched(step.columns, matched, row_names), context
         )
 
 

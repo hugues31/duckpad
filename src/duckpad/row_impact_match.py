@@ -7,7 +7,7 @@ from .projection import dataset_projection, expanding, lineage_source
 from .reshape import dedup_window, filtering_join, reshape_input, set_inputs
 from .reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout
 from .sql_groups import mask_bit, parse_query
-from .sqlast import explained, has_expanding_macro, has_filtering_join, nested_reads, sql
+from .sqlast import explained, has_expanding_macro, has_filtering_join, is_volatile, nested_reads, sql
 from .trace import Coverage
 from .trace import builders as b
 from .trace.coverage import OutsideCellLineage
@@ -19,6 +19,15 @@ from .trace.rejection import reason as rejection_reason
 from .trace.set_operation import Pairing, aligned_names, equal_tuple
 from .trace.step import captured_keys, check_supported, group_storage
 from .util import clean, qi, uid
+
+
+def conjuncts(predicate):
+    predicate = predicate.unnest()
+    if isinstance(predicate, exp.And):
+        yield from conjuncts(predicate.this)
+        yield from conjuncts(predicate.expression)
+    else:
+        yield predicate
 
 
 class Matcher:
@@ -329,6 +338,17 @@ class Matcher:
                     }
             return combine(failures)
         where = self.tree.args.get("where")
+        if where and is_volatile(where):
+            for term in conjuncts(where.this):
+                if not is_volatile(term):
+                    verdict = self.predicate(term, before, "where", evidence=True)
+                    if verdict and verdict["result"] is not True:
+                        return verdict
+            return rejection_reason(
+                self.display(where.this),
+                "The occurrence failed the volatile WHERE predicate during execution.",
+                cells(self, before, [where.this]),
+            )
         selected = self.base.where(member)
         if where and not exists(self, selected):
             return self.predicate(where.this, before, "where", evidence=True)

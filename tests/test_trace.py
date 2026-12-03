@@ -52,6 +52,7 @@ def materialize(context, name, query, source=False, bindings=None):
         column_map=column_map,
         witnesses=plan["witnesses"],
         groups=plan["groups"],
+        volatile_branches=plan.get("volatile_branches", {}),
         volatile_values=plan.get("volatile_values", []),
         append_boundary=plan.get("append_boundary"),
     )
@@ -417,7 +418,7 @@ def test_source_columns_named_with_spaces_stand_for_whole_rows(context, explain)
 @pytest.mark.parametrize(
     ("query", "message"),
     [
-        ("SELECT id FROM src WHERE random() > 0.1", "Volatile expressions"),
+        ("SELECT id FROM src WHERE random() > 0.1 LIMIT 1", "Volatile expressions"),
         (
             "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r",
             "Recursive CTE",

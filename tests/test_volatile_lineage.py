@@ -112,16 +112,23 @@ def test_standalone_draw_is_its_own_origin(services, source):
         "WITH q AS (SELECT id, now() AS v FROM items ORDER BY id) SELECT v FROM q",
     ],
 )
-def test_uncaptured_volatile_steps_are_incomplete(services, query):
+def test_volatile_selections_use_original_occurrences(services, query):
     wt, engine, ctx, data = run_set(services, INPUTS, query)
     native = query.replace("FROM items", f"FROM {qi(data['items'].table)}")
     rows = ctx.db.execute(f"SELECT * FROM {qi(data['result'].table)}").fetchall()
     oracle = ctx.db.execute(native).fetchall()
     assert [[v is None for v in r] for r in rows] == [[v is None for v in r] for r in oracle]
     result = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "v")
-    assert not result["complete"] and "original values" in result["warnings"][0]
+    assert result["complete"] and result["value"] == clean(rows[0][0]), result
+    if query.startswith("WITH"):
+        (ref,) = result["contributions"]
+        inner = Lineage(engine).explain(wt, "dev", ref["dataset"], ref["row"], ref["column"])
+        assert inner["complete"] and inner["value"] == result["value"]
+    elif "CASE" in query:
+        assert result["contributions"] == []
+        assert [(c["row"], c["column"]) for c in result["context"]] == [(0, "k")]
     impact = trace(engine, wt, "dev", data["items"].id, 0)
-    assert not impact["complete"] and "original values" in impact["steps"][0]["warning"]
+    assert impact["complete"] and impact["steps"][0]["row"] == 0
     assert engine.column_lineage.describe(wt, "dev", "result", "result", "v")["complete"]
 
 
@@ -269,3 +276,163 @@ def test_expanding_macro_keeps_one_native_draw_per_row(expansion):
         db.execute(plan["sql"])
         # As in native DuckDB, each expanded row draws its own value.
         assert db.execute("SELECT count(DISTINCT v) FROM out_storage").fetchone() == (6,)
+
+
+def test_conditional_value_and_selection_cells(services):
+    inputs = {"items": "SELECT * FROM (VALUES (1,7,9),(2,NULL,8),(3,4,4)) t(id,a,b)"}
+    query = """SELECT CASE WHEN id=1 THEN b WHEN a=b THEN a ELSE b END AS c,
+        COALESCE(a,b) AS cc, IF(id=1,b,a) AS i, NULLIF(a,b) AS n,
+        ifnull(a,b) AS f, CASE id WHEN 1 THEN COALESCE(a,b) ELSE b END + 1 AS nested
+        FROM items ORDER BY id"""
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    output = data["result"]
+    native = ctx.db.execute(query.replace("FROM items", f"FROM {qi(data['items'].table)}")).fetchall()
+    assert ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall() == native
+    expected = {
+        "c": [("b", "id"), ("b", "id a b"), ("a", "id a b")],
+        "cc": [("a", "a"), ("b", "a"), ("a", "a")],
+        "i": [("b", "id"), ("a", "id"), ("a", "id")],
+        "n": [("a", "a b"), ("a", "a b"), ("", "a b")],
+        "f": [("a", "a"), ("b", "a"), ("a", "a")],
+        "nested": [("a", "id a"), ("b", "id"), ("b", "id")],
+    }
+    for column, rows in expected.items():
+        for row, (origins, selection) in enumerate(rows):
+            result = Lineage(engine).explain(wt, "dev", output.id, row, column)
+            assert result["complete"], result
+            for key, names in [("contributions", origins), ("context", selection)]:
+                assert {(c["row"], c["column"]) for c in result[key]} == {(row, n) for n in names.split()}
+
+
+def test_volatile_branch_captures_one_byte_even_when_result_cells_are_equal(services):
+    inputs = {"items": "SELECT i AS id, i%3 AS a, i%3 AS b FROM range(100) t(i)"}
+    query = "SELECT CASE WHEN random()<0.5 THEN a ELSE b END AS v FROM items ORDER BY id DESC"
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    output = data["result"]
+    name = output.volatile_branches["0"]
+    records = ctx.db.execute(
+        f"SELECT v, {qi(name)}, typeof({qi(name)}) FROM {qi(output.relation)}"
+    ).fetchall()
+    for tag in {r[1] for r in records}:
+        row = next(i for i, record in enumerate(records) if record[1] == tag)
+        assert records[row] == ((99 - row) % 3, tag, "UTINYINT")
+        result = Lineage(engine).explain(wt, "dev", output.id, row, "v")
+        assert result["complete"], result
+        assert [(c["row"], c["column"]) for c in result["contributions"]] == [(99 - row, ("a", "b")[tag])]
+    assert output.volatile_values == [[]]
+
+
+def test_discarded_volatile_predicate_reports_the_decisive_conjunct(services):
+    query = "SELECT id FROM items WHERE id>0 AND (k=7 AND random()<0)"
+    wt, engine, _, data = run_set(services, INPUTS, query)
+    for row in range(3):
+        impact = trace(engine, wt, "dev", data["items"].id, row)
+        assert impact["complete"] and impact["steps"][0]["state"] == "discarded", impact
+        reason = impact["steps"][0]["reason"]
+        if row == 2:
+            assert reason["condition"] == "k = 7" and reason["result"] is False
+        else:
+            assert "volatile WHERE" in reason["evaluated"]
+
+
+def test_random_order_page_uses_retained_membership(services):
+    query = "SELECT id FROM items ORDER BY random() LIMIT 1"
+    wt, engine, ctx, data = run_set(services, INPUTS, query)
+    (kept,) = ctx.db.execute(f"SELECT id FROM {qi(data['result'].table)}").fetchone()
+    for row in range(3):
+        impact = trace(engine, wt, "dev", data["items"].id, row)
+        assert impact["complete"], impact
+        step = impact["steps"][0]
+        if kept == row + 1:
+            assert step["state"] == "kept" and step["row"] == 0
+        else:
+            assert step["state"] == "discarded" and "volatile ordering" in step["reason"]["evaluated"]
+
+
+def test_draws_belong_to_input_occurrences(services):
+    wt, engine, ctx, data = run_set(services, INPUTS, "SELECT k, sum(random()) AS v FROM items GROUP BY k")
+    output = data["result"]
+    for row, (k, value) in enumerate(ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall()):
+        result = Lineage(engine).explain(wt, "dev", output.id, row, "v")
+        assert result["complete"] and result["value"] == value and result["contributions"] == []
+        assert {(c["row"], c["column"]) for c in result["context"]} == (
+            {(0, "k"), (1, "k")} if k == 7 else {(2, "k")}
+        )
+
+
+def test_seeded_case_interleaves_volatile_tests_and_values():
+    import duckdb
+
+    query = (
+        "SELECT CASE WHEN random()<0.5 THEN random() WHEN random()<0.5 THEN random() "
+        "ELSE random() END AS v FROM inp"
+    )
+    with duckdb.connect() as db:
+        db.execute("SET threads=1")
+        db.execute("CREATE TABLE inp AS SELECT i AS id, i%7 AS k FROM range(10000) t(i)")
+        plan = plan_over(db, query, rows=10000)
+        assert plan["volatile_branches"]["0"]
+        db.execute("SELECT setseed(0.25)")
+        native = db.execute(query).fetchall()
+        db.execute("SELECT setseed(0.25)")
+        db.execute(plan["sql"])
+        assert db.execute("SELECT v FROM out_storage ORDER BY rowid").fetchall() == native
+
+
+def test_cte_retains_the_original_draw_and_aligned_input(services):
+    query = "WITH q AS (SELECT id, random() AS v FROM items ) SELECT v FROM q"
+    wt, engine, ctx, data = run_set(services, INPUTS, query)
+    output = data["result"]
+    first = Lineage(engine).explain(wt, "dev", output.id, 1, "v")
+    assert first["complete"]
+    (ref,) = first["contributions"]
+    stage = ctx.datasets[ref["dataset"]]
+    (witness,) = stage.witnesses.values()
+    assert witness == {"column": "rowid", "dataset": data["items"].id}
+    for _ in range(2):
+        inner = Lineage(engine).explain(wt, "dev", stage.id, ref["row"], ref["column"])
+        assert inner["value"] == first["value"] and inner["complete"] and inner["contributions"] == []
+
+
+def test_mixed_volatile_fields_preserve_native_seed_order():
+    import duckdb
+
+    query = (
+        "SELECT random()<0.5 AS flag, CASE WHEN random()<0.5 THEN random() ELSE k END AS c, "
+        "k+random() AS v, IF(random()<0.5, k, id) AS second FROM inp"
+    )
+    with duckdb.connect() as db:
+        db.execute("SET threads=1")
+        db.execute("CREATE TABLE inp AS SELECT i AS id, i%7 AS k FROM range(10000) t(i)")
+        plan = plan_over(db, query, rows=10000)
+        assert set(plan["volatile_branches"]) == {"1", "3"}
+        db.execute("SELECT setseed(0.25)")
+        native = db.execute(query).fetchall()
+        db.execute("SELECT setseed(0.25)")
+        db.execute(plan["sql"])
+        assert db.execute("SELECT flag,c,v,second FROM out_storage ORDER BY rowid").fetchall() == native
+
+
+def test_unwitnessed_conditional_cites_every_operand(services):
+    inputs = {"items": "SELECT * FROM (VALUES (1,7,9),(2,NULL,8)) t(id,a,b)"}
+    query = "SELECT DISTINCT CASE WHEN id=1 THEN a ELSE b END AS c FROM items "
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    output = data["result"]
+    for row, (value,) in enumerate(ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall()):
+        result = Lineage(engine).explain(wt, "dev", output.id, row, "c")
+        assert result["complete"] and result["value"] == value, result
+        source = 0 if value == 7 else 1
+        assert {(c["row"], c["column"]) for c in result["contributions"]} == {
+            (source, n) for n in ("id", "a", "b")
+        }
+
+
+def test_conditional_over_values_list_cites_every_operand(services):
+    inputs = {"items": "SELECT * FROM (VALUES (1,7,9),(2,NULL,8)) t(id,a,b)"}
+    query = "SELECT CASE WHEN v.x > 1 THEN a ELSE b END AS c FROM items JOIN (VALUES (1,1),(2,2)) v(id, x) USING (id) ORDER BY id"
+    wt, engine, _, data = run_set(services, inputs, query)
+    output = data["result"]
+    for row in range(2):
+        result = Lineage(engine).explain(wt, "dev", output.id, row, "c")
+        assert result["complete"], result
+        assert {(c["row"], c["column"]) for c in result["contributions"]} == {(row, "a"), (row, "b")}

@@ -27,7 +27,7 @@ from .sql_groups import grouping_keys, grouping_mask, parse_query
 from .sql_windows import NAVIGATION, capture_frame_order, capture_navigation, qualify_query
 from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, nested_reads, sql
 from .util import qi, uid
-from .volatile import capture_values, scalar_projection
+from .volatile import capture_values, draw_sum, scalar_projection, volatile_cte
 
 MASK_TYPES = ((8, "UTINYINT"), (16, "USMALLINT"), (32, "UINTEGER"), (64, "UBIGINT"))
 
@@ -41,10 +41,9 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     witnesses, groups = {}, {}
     tree = parse_query(query)
     volatile = is_volatile(tree)
-    if volatile and not scalar_projection(tree):
-        return _plan(storage, columns, query)
     if (
         compose
+        and (not volatile or volatile_cte(tree))
         and (
             (tree.find(exp.SetOperation) and not set_inputs(tree, dependencies))
             or (tree.find(exp.Pivot) and not direct_reshape(tree, dependencies))
@@ -53,6 +52,9 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         and (composed := compose(tree, columns))
     ):
         return composed
+    aggregate_draws = volatile and draw_sum(tree)
+    if volatile and not aggregate_draws and not scalar_projection(tree):
+        return _plan(storage, columns, query)
     if isinstance(tree, exp.SetOperation):
         plan = _plan(storage, columns, query)
         inputs = set_inputs(tree, dependencies)
@@ -216,12 +218,12 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                     augmented = capture_frame_order(cursor, augmented, aliases, witnesses)
                 if witnesses and augmented.find(*NAVIGATION):
                     augmented = capture_navigation(cursor, augmented, aliases, witnesses, kinds)
-                if volatile:
+                if volatile and not aggregate_draws:
                     if not scalar_projection(augmented) or any(
                         v.name.upper() == "ALL" for v in augmented.find_all(exp.Var)
                     ):
                         return _plan(storage, columns, query)
-                    augmented, captures = capture_values(augmented, columns)
+                    augmented, captures, choices = capture_values(augmented, columns)
                 if selector:
                     index, aggregate = selector
                     alias, data = next(iter(aliases.items()))
@@ -231,9 +233,10 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                 instrumented = sql(augmented)
                 if _binds_columns(cursor, instrumented, bindings, columns, len(augmented.expressions)):
                     if volatile:
-                        return _plan(storage, columns, instrumented, witnesses) | {
-                            "volatile_values": captures
-                        }
+                        plan = _plan(storage, columns, instrumented, witnesses, groups)
+                        if not aggregate_draws:
+                            plan.update(volatile_values=captures, volatile_branches=choices)
+                        return plan
                     query = instrumented
                 else:
                     # Losing this node's lineage is better than publishing shifted columns.

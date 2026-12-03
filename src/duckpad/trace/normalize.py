@@ -12,7 +12,7 @@ from ..reshape import dedup_window, reshape_input
 from ..sql_groups import parse_query
 from ..sql_windows import qualify_query
 from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, nested_reads, sql
-from ..volatile import scalar_projection
+from ..volatile import draw_sum, scalar_projection
 from . import builders as b
 from .coverage import Coverage, OutsideCellLineage, metadata_rows
 from .step import check_supported
@@ -51,7 +51,11 @@ def parse(dataset):
         raise OutsideCellLineage("DESCRIBE returns schema metadata without source cells.")
     if tree.find(exp.TableSample) and (not dataset.witnesses or tree.find(exp.Window, exp.AggFunc)):
         raise Coverage("This sample needs the input occurrences selected during execution.")
-    if is_volatile(tree) and not (dataset.volatile_values or generated_draws(tree)):
+    if is_volatile(tree) and not (
+        dataset.volatile_values
+        or generated_draws(tree)
+        or (draw_sum(tree) and (not tree.args.get("group") or dataset.groups))
+    ):
         reason = OutsideCellLineage if scalar_projection(tree) else Coverage
         raise reason(
             "Volatile expressions need their original values and input rows. This execution did not capture them."

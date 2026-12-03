@@ -17,6 +17,7 @@ from .sql_subqueries import Unsupported, capture_subqueries, recursive_member
 from .sql_windows import RANKING
 from .sqlast import is_volatile, sql
 from .util import qi, uid
+from .volatile import volatile_cte
 
 
 def view_identity(cursor, query, plan, inputs):
@@ -94,7 +95,7 @@ def projection_view(plan, name, identity):
 
 
 def capture_stages(cursor, statement, tree, columns, dependencies, create_dataset, created):
-    if is_volatile(tree) or any(d.disk for d in dependencies.values()):
+    if (is_volatile(tree) and not volatile_cte(tree)) or any(d.disk for d in dependencies.values()):
         return None
     tables = dict(dependencies)
     stages, commands = [], []
@@ -152,6 +153,8 @@ def capture_stages(cursor, statement, tree, columns, dependencies, create_datase
             column_map=mapping,
             witnesses=plan["witnesses"],
             groups=plan["groups"],
+            volatile_values=plan.get("volatile_values", []),
+            volatile_branches=plan.get("volatile_branches", {}),
             append_boundary=plan.get("append_boundary"),
         )
         tables[name] = data

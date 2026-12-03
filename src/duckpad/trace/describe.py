@@ -3,8 +3,9 @@
 from sqlglot import exp
 
 from ..reshape import filtering_join
-from ..sqlast import explained, sql, volatile_call
+from ..sqlast import explained, is_volatile, sql, volatile_call
 from ..util import Problem, qi
+from ..volatile import draw_comparison
 from . import builders as b
 from .filtering_join import verdict
 from .step import captured_keys
@@ -28,6 +29,12 @@ def describe(tracer, response):
         and tracer.kind in {"projection", "filter", "join", "semi", "anti"}
         and response["total"] == 1,
     }
+    if step.branch_predicates or ((where := step.tree.args.get("where")) and is_volatile(where)):
+        calculation["context_role"] = "selection"
+    elif draw_comparison(step.target) or (
+        isinstance(step.target, exp.Sum) and isinstance(step.target.this, exp.Rand)
+    ):
+        calculation["context_role"] = "draws"
     join = filtering_join(step.tree)
     selection = [
         f"{join.kind} JOIN ON {explained(display(p))}"
@@ -43,7 +50,7 @@ def describe(tracer, response):
             if join and predicate is join.args["on"]:
                 evaluated_selection.append(verdict(join.kind))
                 continue
-            if predicate.find(exp.Window):
+            if predicate.find(exp.Window) or is_volatile(predicate):
                 continue
             operands = {
                 (c.table, c.name): captured_operand(tracer, c, response.get("context", []))
@@ -165,6 +172,10 @@ def evaluate(tracer, step, response):
     Only uniquely identified operands of a scalar expression are substituted. Aggregates,
     windows, paginated operands and ambiguous self-joins keep their formula.
     """
+    # Removing a CASE arm can also remove its implicit cast from the equation.
+    # The predicate outcomes and original formula describe the branch safely.
+    if step.selected is not None:
+        return None
     target = step.target
     if tracer.operands:
         replacements = {
@@ -177,9 +188,11 @@ def evaluate(tracer, step, response):
         or (response["total"] != len(response["contributions"]) and not tracer.dataset.witnesses)
     ):
         return None
-    if tracer.dataset.volatile_values:
-        index = next(i for i, expr in enumerate(step.expressions) if expr is target)
+    if tracer.dataset.volatile_values and is_volatile(target):
+        index = next(i for i, expr in enumerate(step.expressions) if expr is step.target)
         names = tracer.dataset.volatile_values[index]
+        if not names:
+            return None
         target = target.copy()
         for call, name in zip(filter(volatile_call, list(target.dfs())), names, strict=True):
             stored = name or tracer.dataset.stored(response["column"])
