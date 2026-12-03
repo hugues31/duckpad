@@ -8,6 +8,7 @@ from ..util import uid
 from . import builders as b
 from .aggregate_rule import AggregateRule
 from .coverage import Coverage
+from .describe import Display
 from .rejection import cell_refs
 from .step import Cells, Trace
 
@@ -24,6 +25,23 @@ class NestedProof:
         self.witness = witness["column"]
         self.data = data
 
+    def display(self, owner, expression):
+        """Readable SQL: input node names instead of storage relations and generation IDs."""
+        relations = {data.relation: data for data in owner.sources.values()}
+
+        def public(node):
+            if isinstance(node, exp.Table) and (data := relations.get(node.name)):
+                node.set("this", exp.to_identifier(data.node))
+            elif (
+                isinstance(node, exp.Column)
+                and (data := owner.sources.get(node.table))
+                and node.table == data.table
+            ):
+                node.set("table", exp.to_identifier(data.node))
+            return node
+
+        return explained(Display(owner, self.read.tree)(expression).transform(public, copy=False))
+
     def comparison(self):
         read = self.read
         if read.kind == "all":
@@ -37,13 +55,12 @@ class NestedProof:
             return read.predicate.copy()
         negative = read.kind in {"not_exists", "not_in"}
         if read.kind in {"exists", "not_exists"}:
-            # When no row matches, local filters restrict the comparison domain.
+            # When no row matches, the terms local to either side restrict the comparison
+            # domain: a false outer-only term leaves no inner row that could change it.
             if mark != negative:
                 return read.predicate.copy()
             terms = read.predicate.flatten() if isinstance(read.predicate, exp.And) else [read.predicate]
-            return b.every(
-                t.copy() for t in terms if all(c.table == self.inner for c in t.find_all(exp.Column))
-            )
+            return b.every(t.copy() for t in terms if len({c.table for c in t.find_all(exp.Column)}) <= 1)
         compare = self.comparison()
         if mark is None:
             compare = exp.Is(this=compare, expression=exp.Null())
@@ -53,13 +70,19 @@ class NestedProof:
             compare = exp.not_(compare)
         return exp.and_(read.predicate.copy(), compare)
 
-    def comparison_rows(self):
+    def group_filter(self):
+        """Inner rows of the groups that passed HAVING, or None without GROUP BY."""
         read = self.read
-        rows = exp.select("*").from_(read.inner)
         if read.select.args.get("group"):
             # Distinct native groups can compare equal after the outer operand's
             # implicit cast or collation. Only groups which passed HAVING count.
-            rows.where(read.value.copy().isin(query=read.select.copy()), copy=False)
+            return read.value.copy().isin(query=read.select.copy())
+        return None
+
+    def comparison_rows(self):
+        rows = exp.select("*").from_(self.read.inner)
+        if (group := self.group_filter()) is not None:
+            rows.where(group, copy=False)
         return rows
 
     def fields(self):
@@ -77,7 +100,7 @@ class NestedProof:
     def origin(self, tracer, index, all_context):
         read = self.read
         field = read.tree.expressions[index].unalias()
-        tracer.expression = explained(field)
+        tracer.expression = self.display(tracer, field)
         row = tracer.lookup(self.data.relation, self.witness, tracer.row)
         pinned = exp.select("*").from_(read.outer).where(b.rowid(self.outer).eq(row))
         active = read.index in (None, index)
@@ -125,7 +148,10 @@ class NestedProof:
                     values = AggregateRule(tracer).trace(value, rows, context).contributions
                 else:
                     values = tracer.contributions(value.find_all(exp.Column), rows)
-            tracer.calculation = {"selection": [explained(read.expression)], "context_role": "selection"}
+            tracer.calculation = {
+                "selection": [self.display(tracer, read.expression)],
+                "context_role": "selection",
+            }
             if read.kind not in {"array", "scalar"}:
                 tracer.calculation["selection_evaluated"] = ["NULL" if mark is None else str(mark).upper()]
         return Trace(context if all_context else values, context)
@@ -177,23 +203,34 @@ class NestedProof:
 
     def rejection(self, matcher):
         read = self.read
+        condition = self.display(matcher, read.expression)
         evidence = []
         detail = "The input occurrence reaches no retained output."
-        if self.outer in matcher.aliases and read.index is None:
-            left_row = b.rowid(self.outer).eq(matcher.row)
-            pinned = exp.select("*").from_(read.outer).where(left_row)
+        if self.outer in matcher.aliases:
+            pinned = exp.select("*").from_(read.outer).where(b.rowid(self.outer).eq(matcher.row))
+            if read.index is not None:
+                # A projected nested value keeps every row: only the outer WHERE discards.
+                where = read.tree.args.get("where")
+                verdict = where and matcher.predicate(where.this, pinned, "where", evidence=True)
+                if not verdict:
+                    raise Coverage("No captured output row matches; this SQL selection is not yet covered.")
+                return verdict
             mark = matcher.cursor.execute(sql(b.project(pinned, [read.expression.copy()]))).fetchone()[0]
             detail = "The nested predicate evaluated to " + (
                 "NULL." if mark is None else str(mark).upper() + "."
             )
             pairs = pinned.join(read.inner, on=self.evidence(mark))
+            if (group := self.group_filter()) is not None:
+                pairs.where(group, copy=False)
             record = matcher.cursor.execute(sql(b.project(pairs, [b.rowid(self.inner)]).limit(1))).fetchone()
             evidence = cell_refs(
-                matcher, self.fields(), {self.outer: matcher.row, self.inner: record[0] if record else None}
+                matcher,
+                list(dict.fromkeys(self.fields())),
+                {self.outer: matcher.row, self.inner: record[0] if record else None},
             )
         return {
             "kind": "rejection",
-            "condition": explained(read.expression),
+            "condition": condition,
             "result": False,
             "evaluated": detail,
             "cells": evidence,

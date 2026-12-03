@@ -1,5 +1,7 @@
 """Static SQL column dependencies. Never execute SQL or inspect row values."""
 
+from contextlib import suppress
+
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
@@ -103,9 +105,11 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
             for key, name in names.items()
         ]
 
-    try:
-        if tree.find(exp.Lateral):
+    if tree.find(exp.Lateral):
+        # Other LATERAL forms keep their own incomplete reason below.
+        with suppress(Unsupported):
             tree = inline_lateral(tree, schema)
+    try:
         static_recursion(tree)
     except Unsupported as error:
         raise Incomplete("recursive_reference") from error

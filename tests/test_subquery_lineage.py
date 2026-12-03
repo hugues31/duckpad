@@ -517,3 +517,41 @@ def test_data_dependent_recursive_history_keeps_native_survivors(services, key_c
         if c["expression"] == ("USING KEY" if key_clause else "UNION DISTINCT")
     )
     assert ("lhs", "id") in selection["refs"]
+
+
+NESTED_INPUTS = {
+    "lhs": "SELECT * FROM (VALUES (1,7,1),(2,7,5),(3,NULL,6),(4,9,3),(5,8,9)) t(id,k,v)",
+    "rhs": "SELECT * FROM (VALUES (8),(7),(9),(9)) t(k)",
+}
+
+
+def test_projected_membership_blames_the_outer_where_for_a_discarded_row(services):
+    query = "SELECT id, k IN (SELECT b.k FROM rhs b) AS m FROM lhs a WHERE a.v > 2 ORDER BY id"
+    wt, engine, _, data = run_set(services, NESTED_INPUTS, query)
+    reason = trace(engine, wt, "dev", data["lhs"].id, 0)["steps"][0]["reason"]
+    assert (reason["condition"], reason["evaluated"], reason["result"]) == ("v > 2", "1 > 2", False)
+    assert [(c["node"], c["row"], c["column"]) for c in reason["cells"]] == [("lhs", 0, "v")]
+    # Explanations name the inputs, never their storage relations or generation IDs.
+    origin = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "m")
+    assert origin["calculation"]["formula"] == 'a.k IN (SELECT b.k AS "k" FROM rhs AS "b")'
+
+
+def test_grouped_membership_rejection_reads_a_group_that_passed_having(services):
+    query = "SELECT a.id FROM lhs a WHERE a.k IN (SELECT b.k FROM rhs b GROUP BY b.k HAVING count(*) > 1)"
+    wt, engine, _, data = run_set(services, NESTED_INPUTS, query)
+    reason = trace(engine, wt, "dev", data["lhs"].id, 0)["steps"][0]["reason"]
+    assert "data_" not in reason["condition"] and reason["evaluated"].endswith("FALSE.")
+    # Row 1 (k=7) is its own group, which HAVING removed; row 2 (k=9) belongs to the kept group.
+    assert [(c["node"], c["row"]) for c in reason["cells"]] == [("lhs", 0), ("rhs", 2)]
+
+
+def test_false_outer_only_exists_term_needs_no_inner_row(services):
+    query = "SELECT id, EXISTS (SELECT 1 FROM rhs b WHERE b.k=a.k AND a.v > 3) AS m FROM lhs a ORDER BY id"
+    wt, engine, _, data = run_set(services, NESTED_INPUTS, query)
+    origin = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "m", page_size=100)
+    assert origin["complete"] and origin["value"] is False
+    assert {c["node"] for c in origin["context"]} == {"lhs"}
+    # rhs row 1 (k=7) matches id 2 and is compared for id 3 (NULL key). Ids 1 and 4
+    # fail `a.v > 3` on their own, and id 5 matches rhs row 0 only.
+    impact = trace(engine, wt, "dev", data["rhs"].id, 1)
+    assert impact["complete"] and [r["row"] for r in impact["steps"][0]["rows"]] == [1, 2]
