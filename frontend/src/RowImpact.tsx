@@ -381,16 +381,20 @@ export function RowImpact({
             <div className="row-impact-reason">
               <code>{step.reason.condition}</code>
               <p>{reason(step.reason)}</p>
-              {step.reason.cells?.map((cell) => (
-                <button
-                  key={JSON.stringify(cell)}
-                  className="text-button"
-                  onClick={() => onCell(cell)}
-                >
-                  {name(cell.node)} · {cell.column} · {t("lineageRow")}{" "}
-                  {cell.row + 1}
-                </button>
-              ))}
+              {step.reason.cells?.length ? (
+                <div className="row-impact-evidence">
+                  {step.reason.cells.map((cell) => (
+                    <button
+                      key={JSON.stringify(cell)}
+                      className="text-button"
+                      onClick={() => onCell(cell)}
+                    >
+                      {name(cell.node)} · {cell.column} · {t("lineageRow")}{" "}
+                      {cell.row + 1}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           )}
           {step.conditions

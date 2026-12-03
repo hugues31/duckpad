@@ -1146,6 +1146,14 @@ button.lineage-crumb:not(:disabled):hover {
 .row-impact-reason p {
   margin: 2px 0 0;
 }
+.row-impact-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.row-impact-evidence .text-button {
+  padding: 2px 0;
+}
 .row-impact-step code {
   font-family: var(--mono);
   font-size: 11px;
