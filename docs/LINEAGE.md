@@ -10,7 +10,7 @@ The **Lineage** side panel replaces the inspector while it is open. The canvas a
 
 The analysis uses compiled saved SQL, with the selected environment's parameters and variables. It reuses the schemas of valid results; without a result, or once the definitions changed, it describes the saved code against empty typed relations in a database with external access disabled. Expressions are shown as written: a column is qualified by its input only when two inputs share its name. Column names keep their written case. A join whose inputs share column names needs one run, since the stored names of the duplicates exist only then. It never reads source files or output rows, runs a node, or changes results. If a schema cannot be determined, the panel names the node to run. Analysis is cached by definitions, environment, computed variable metadata and schemas; configuration edits invalidate it.
 
-Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. UNION BY NAME aligns branch columns by DuckDB identifier spelling and includes right-only columns in composed queries. Correlation resolves references in the enclosing SELECT. Linear recursion follows column dependencies across iterations. Other recursive forms, named windows, side-by-side UNNEST projections, and materialized table aliases with column lists (`FROM t AS x(a, b)`) are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
+Static coverage includes qualified joins, aliases, SELECT stars with EXCLUDE/REPLACE, CTEs, derived tables, scalar subqueries and positional UNION, INTERSECT and EXCEPT. UNION BY NAME aligns branch columns by DuckDB identifier spelling and includes right-only columns in composed queries. Correlation resolves references in the enclosing SELECT. Linear recursion follows column dependencies across iterations. Other recursive forms, named windows and materialized table aliases with column lists (`FROM t AS x(a, b)`) are explicitly incomplete. Python is opaque and lists its input tables. These static limits are separate from the value replay limits below. The assistant's `explain_column` tool returns bounded pages of the same analysis, including when data reading is disabled.
 
 **Column Impact** lists references to edit, outputs that carry the name, derived columns and exports. It includes SQL outputs, tests, messages, expression parameters, saved views, chart fields, computed variable sources and partition keys. Unaffected downstream nodes and documentation mentions appear separately. The canvas highlights affected nodes with edit, follows, calculation and file badges. The assistant's `column_impact` tool returns the same groups without reading data, including when assistant data access is disabled.
 
@@ -160,9 +160,9 @@ or input-cell mapping. Guided templates are counted separately.
 | [Grouping sets and aggregates](#grouping-sets-and-aggregates) | 10 | 8 | 10 | 10 |
 | [CTEs and subqueries](#cte-and-subquery-lineage) | 26 | 26 | 26 | 26 |
 | [SEMI and ANTI joins](#semi-and-anti-join-lineage) | 9 | 8 | 8 | 9 |
-| [Table functions and expanding projections](#table-functions-and-expanding-projections) | 8 | 5 | 5 | 6 |
+| [Table functions and expanding projections](#table-functions-and-expanding-projections) | 10 | 9 | 9 | 10 |
 | [Volatile projections](#volatile-projections) | 8 | 7 | 7 | 8 |
-| **Total** | **96** | **89/96 (92.71%)** | **91/96 (94.79%)** | **94/96 (97.92%)** |
+| **Total** | **98** | **93/98 (94.9%)** | **95/98 (96.94%)** | **98/98 (100%)** |
 
 Each family has its own native DuckDB comparisons. These percentages measure
 the listed fixtures. Combinations of clauses can introduce further limits,
@@ -180,15 +180,15 @@ outside the SELECT template contract. The SELECT over DESCRIBE is included.
 
 | Inventory | Dimension | Exact / all (raw) | Ambiguous | Outside cell lineage | Exact / eligible |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Construct fixtures | Origin | 89/96 (92.7%) | 2 | 3 | 89/91 (97.8%) |
-| Construct fixtures | Impact | 91/96 (94.8%) | 0 | 3 | 91/93 (97.8%) |
-| Construct fixtures | Column | 94/96 (97.9%) | 0 | 0 | 94/96 (97.9%) |
-| Extended | Origin | 209/224 (93.3%) | 3 | 1 | 209/220 (95.0%) |
-| Extended | Impact | 212/224 (94.6%) | 0 | 1 | 212/223 (95.1%) |
-| Extended | Column | 212/224 (94.6%) | 0 | 1 | 212/223 (95.1%) |
-| Combined | Origin | 298/320 (93.1%) | 5 | 4 | 298/311 (95.8%) |
-| Combined | Impact | 303/320 (94.7%) | 0 | 4 | 303/316 (95.9%) |
-| Combined | Column | 306/320 (95.6%) | 0 | 1 | 306/319 (95.9%) |
+| Construct fixtures | Origin | 93/98 (94.9%) | 2 | 3 | 93/93 (100.0%) |
+| Construct fixtures | Impact | 95/98 (96.9%) | 0 | 3 | 95/95 (100.0%) |
+| Construct fixtures | Column | 98/98 (100.0%) | 0 | 0 | 98/98 (100.0%) |
+| Extended | Origin | 220/224 (98.2%) | 3 | 1 | 220/220 (100.0%) |
+| Extended | Impact | 223/224 (99.6%) | 0 | 1 | 223/223 (100.0%) |
+| Extended | Column | 223/224 (99.6%) | 0 | 1 | 223/223 (100.0%) |
+| Combined | Origin | 313/322 (97.2%) | 5 | 4 | 313/313 (100.0%) |
+| Combined | Impact | 318/322 (98.8%) | 0 | 4 | 318/318 (100.0%) |
+| Combined | Column | 321/322 (99.7%) | 0 | 1 | 321/321 (100.0%) |
 
 An incomplete response includes a machine-readable `coverage_category` and a panel
 message. A **not_covered** operation stays in the eligible denominator. An **ambiguous**
@@ -564,8 +564,10 @@ into a downstream filter.
 | UNNEST of a list column in SELECT or CROSS JOIN | List cell | Yes | List column |
 | COLUMNS with a pattern, name predicate or EXCLUDE | Selected cell | Yes | Selected column |
 | Struct star, UNNEST of a struct, field access and struct_extract | Struct cell | Yes | Struct column |
-| Side-by-side list expansions with possible NULL padding | Incomplete | Incomplete | Incomplete |
-| Whole-row reference or star pattern | Incomplete | Incomplete | Incomplete |
+| Side-by-side list expansions with NULL padding | List cell or padding | Yes | List columns |
+| List constructed from multiple cells | Selected element expression | Yes | Element columns |
+| Recursive UNNEST of nested lists | Nested element path | Yes | List columns |
+| Whole-row reference or star pattern | Public fields | Yes | Public columns |
 | Result stored without its input witness | Incomplete | Incomplete | Yes |
 
 For a materialized input, each emitted row carries its input occurrence ID.
@@ -573,8 +575,21 @@ A constant range supplies its own values. A correlated range identifies the
 cells used for its bounds. Expanding one list identifies the whole list cell,
 including for a NULL member. Impact can return zero, one or several output
 rows for the same input. A standalone generator stores no private witness.
-The browser test in `frontend/e2e/lineage.spec.ts` checks the list cell,
-the independent range formula and the warning for padded expansions.
+A computed single-cell list such as `string_split(s, ',')` needs only the
+input occurrence. Zipped lists share one output position. An input NULL at
+that position points to the list cell. Padding beyond the length of that
+list has no contributing cell. For an array constructor or concatenation,
+the position identifies the contributing element expression. A recursive
+list expands in depth-first order. The panel displays its one-based path.
+Older results missing a required position need a new run.
+
+Duckpad resolves COLUMNS name predicates, unpacked function arguments,
+aggregates over COLUMNS and ORDER BY ALL against the public schema. Ordering
+excludes private fields. A filter, join predicate or group can consume an
+internal expansion stage within the same SQL node. The extended inventory
+checks each combination against native DuckDB. The browser test in
+`frontend/e2e/lineage.spec.ts` exercises the list cell, generated range
+and padded element in the panel.
 [Expansion benchmark](BENCHMARKS.md#table-functions-and-expanding-projections)
 
 ### Volatile projections
@@ -701,10 +716,11 @@ These constructs remain executable when they satisfy the template contract, but 
   Whole-row references, positional columns and ORDER BY ALL need the
   public-only layout when adding private fields.
   Project a draw in its own node to reuse the materialized value in later SQL.
-- Side-by-side or recursive list expansions and lists assembled from several
-  value cells can require element positions. Multiple table functions and
-  expansions combined with grouping need separate projection steps. Rerun an
-  older materialized expansion if its input occurrence witness is missing.
+- Multiple table functions, recursive struct expansion, and multiple recursive
+  lists in one projection need further field or occurrence mappings. A
+  computed list whose elements read different cells needs a resolvable
+  constructor or concatenation. An older result can lack its occurrence or
+  element position.
 - Indistinguishable duplicate occurrences in a composed CTE/derived projection when no original row witness was captured. Rerunning a supported shape captures its witnesses.
 
 The response sets `complete: false` and identifies the unsupported step. The UI shows a coverage warning instead of presenting a partial search as complete. An unsupported construct does not modify the computed query values.

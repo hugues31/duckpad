@@ -6,6 +6,7 @@ import duckdb
 from sqlglot import exp
 
 from ..datasets import Dataset
+from ..element_positions import element_refs, positioned
 from ..materialize import drop_relations, plan_materialization, publish_view, to_physical
 from ..projection import dataset_projection, expanding, lineage_source
 from ..reshape import dedup_window, reshape_input
@@ -53,6 +54,7 @@ class TraceQuery:
             )
         # The explained row's witnesses and group values, read together.
         self.captured = [w["column"] for w in dataset.witnesses.values()] + list(dataset.groups.values())
+        self.captured.extend(w["position"] for w in dataset.witnesses.values() if w.get("position"))
 
     def normalize(self, dataset):
         return normalize(self, dataset)
@@ -115,17 +117,23 @@ class TraceQuery:
             return Trace(Cells(), Cells())
         data = inputs[layout.table]
         self.sources["d"] = data
-        rows = (
-            exp.select("*")
-            .from_(b.table(data.relation, "d"))
-            .where(b.rowid("d").eq(b.value(witness_row(self, data))))
-        )
+        input_row = witness_row(self, data)
+        rows = exp.select("*").from_(b.table(data.relation, "d")).where(b.rowid("d").eq(b.value(input_row)))
 
         def cells(refs):
             return self.contributions([b.column(data.stored(n), "d") for _, n in dict.fromkeys(refs)], rows)
 
         context = cells(ref for item in definition["selection"] for ref in item["refs"])
-        return Trace(context if all_context else cells(definition["refs"]), context)
+        refs = definition["refs"]
+        if layout.fields[index].find(exp.Explode) and positioned(layout):
+            position = self.dataset.witnesses["input"].get("position")
+            if position is None:
+                raise Coverage("This generation has no captured element positions.")
+            ordinal = self.lookup(self.dataset.relation, position, self.row)
+            refs, details = element_refs(self, data, layout.fields[index], input_row, ordinal)
+            if details:
+                self.calculation["elements"] = details
+        return Trace(context if all_context else cells(refs), context)
 
     def split(self, step, operand):
         """Operands and their captured values, or none: the whole expression is then traced as on a plain step."""

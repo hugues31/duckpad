@@ -6,9 +6,11 @@ explainable relations. The remaining SELECT is qualified and reads physical stor
 
 from sqlglot import exp
 
+from ..expansion_sql import trace_columns
 from ..materialize import outer_aggregates
 from ..projection import expanding, generated_draws
 from ..reshape import dedup_window, reshape_input
+from ..reshape_columns import UnsupportedReshape
 from ..sql_groups import parse_query
 from ..sql_subqueries import constant_recursion
 from ..sql_windows import qualify_query
@@ -27,6 +29,10 @@ def normalize(tracer, dataset):
         if reshape_input(tree):
             return tree
         raise Coverage("Cell lineage for composed or dynamic pivot and unpivot queries is not yet supported.")
+    try:
+        tree = trace_columns(tree, tracer.context.datasets, dataset)
+    except UnsupportedReshape as error:
+        raise Coverage(str(error)) from error
     if expanding(tree) or dedup_window(tree) is not None:
         return tree
     tree = materialize_ctes(tracer, tree, dataset)

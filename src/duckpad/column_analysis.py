@@ -6,6 +6,7 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from .column_reshape import MissingPivotSchema, project_reshape
+from .expansion_sql import has_selectors, scalar_columns, split_expansion
 from .projection import expanding, resolve_projection
 from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
@@ -35,6 +36,38 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
     for field in list(tree.expressions):
         if volatile_call(field):
             field.replace(field.as_(sql(field), quoted=True))
+    if has_selectors(tree) and (source := tree.args.get("from_")) and source.this.name in schema:
+        try:
+            tree = scalar_columns(tree, schema[source.this.name], output_names)
+        except UnsupportedReshape as error:
+            raise Incomplete(str(error)) from error
+    if expanding(tree) and (split := split_expansion(tree, schema)):
+        inner, original, outer, names = split
+        stage = "_dp_expansion"
+        while stage in schema:
+            stage += "_"
+        outputs = analyze(sql(inner), schema, output_names=names)
+        mapping = {o["name"]: o for o in outputs}
+        outer.args["from_"].set(
+            "this", exp.alias_(exp.to_table(stage), original.alias_or_name, table=True, quoted=True)
+        )
+        result = analyze(
+            sql(outer),
+            {**schema, stage: dict.fromkeys(names, "UNKNOWN")},
+            labels,
+            bindings,
+            output_names=output_names,
+        )
+
+        def resolve(refs):
+            return unique(r for t, n in refs for r in (mapping[n]["refs"] if t == stage else [(t, n)]))
+
+        for field in result:
+            field["refs"] = resolve(field["refs"])
+            field["selection"] = [{**c, "refs": resolve(c["refs"])} for c in field["selection"]] + outputs[0][
+                "selection"
+            ]
+        return result
     if expanding(tree):
         try:
             return resolve_projection(tree, schema, output_names).definitions()

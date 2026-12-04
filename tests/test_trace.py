@@ -424,12 +424,17 @@ def test_source_columns_named_with_spaces_stand_for_whole_rows(context, explain)
             "Recursive CTE",
         ),
         ("SELECT DISTINCT a.id FROM src a SEMI JOIN src b ON a.id = b.id", "SEMI/ANTI join"),
-        ("SELECT UNNEST([id, value]) AS v FROM src", "element position"),
     ],
 )
 def test_steps_without_exact_provenance_are_refused(explain, query, message):
     with pytest.raises(Coverage, match=message):
         explain(query)
+
+
+def test_assembled_list_traces_the_selected_occurrence(explain):
+    query = "SELECT unnest([id, value]) AS v FROM src"
+    assert explain(query, row=0).contributions == [("src", 0, "id")]
+    assert explain(query, row=1).contributions == [("src", 0, "value")]
 
 
 def test_description_reads_null_group_keys(context, explain):

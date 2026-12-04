@@ -1426,10 +1426,11 @@ test("list occurrences, generated values and padded expansions in the lineage pa
   await page.goto(`/worktrees/${project.id}/flow?node=lists`);
   panel = await explain(page, "id");
   await panel.getByRole("button", { name: "Impact", exact: true }).click();
-  await expect(panel.locator(".row-impact-duplicated")).toHaveCount(2);
+  await expect(panel.locator(".row-impact-duplicated")).toHaveCount(3);
   await page.goto(`/worktrees/${project.id}/flow?node=padded`);
-  panel = await explain(page, "n");
-  await expect(panel).toContainText("element positions");
+  panel = await explain(page, "v", 4);
+  await expect(panel).toContainText("NULL padding at position 2");
+  await expect(panel.locator(".lineage-step")).toHaveCount(1);
 });
 
 test("volatile formulas retain the evaluated draw and the selected input row", async ({

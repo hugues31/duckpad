@@ -6,19 +6,13 @@ from functools import lru_cache
 import sqlglot
 from sqlglot import exp
 
+from .element_positions import identifiable_list
+from .expansion_sql import expand_selectors, generator, generator_fields, public_order
 from .reshape import identifier_key, only, plain_table
-from .reshape_columns import UnsupportedReshape, expand_columns, unalias
+from .reshape_columns import UnsupportedReshape, unalias
 from .sql_groups import parse_query
 from .sql_windows import qualify_query
 from .sqlast import is_volatile, sql, volatile_call
-
-
-def generator(relation):
-    if isinstance(relation, exp.Unnest):
-        return "unnest"
-    if isinstance(relation, exp.Table) and isinstance(relation.this, exp.GenerateSeries):
-        return "range" if relation.this.args.get("is_end_exclusive") else "generate_series"
-    return None
 
 
 def expanding(tree):
@@ -65,10 +59,9 @@ def bind_generator(query, function, source, inputs):
         return None, None
     kind = generator(function)
     aliases = function.alias_column_names
-    if not kind or len(aliases) > 1 or function.args.get("offset") or function.args.get("ordinality"):
+    if not kind or len(aliases) > 1:
         raise UnsupportedReshape("This table function has no exact generated-column mapping.")
     generated = function.alias or kind
-    field = aliases[0] if aliases else generated
     function_call = function.copy()
     function_call.set("alias", None)
     formula = function_call.this if isinstance(function_call, exp.Table) else function_call
@@ -76,47 +69,49 @@ def bind_generator(query, function, source, inputs):
         raise UnsupportedReshape("This UNNEST needs a single input list.")
     if isinstance(formula, exp.Unnest):
         arg = formula.expressions[0]
-        if not isinstance(arg, exp.Column) and arg.find(exp.Column):
+        if not identifiable_list(arg):
             raise UnsupportedReshape(
                 "This UNNEST needs an element position to identify the contributing input cell."
             )
         formula = exp.Explode(this=arg.copy())
     if source and generated.casefold() == source.alias_or_name.casefold():
         raise UnsupportedReshape("Give the table function a distinct alias.")
-    # Give the qualifier the single public column DuckDB binds at this table function.
+    # Give the qualifier the public columns bound at this table function.
     virtual = "_dp_function"
     while virtual in inputs:
         virtual += "_"
-    inputs[virtual] = {field: "UNKNOWN"}
+    inputs[virtual] = dict.fromkeys(generator_fields(function), "UNKNOWN")
     fake = exp.alias_(exp.to_table(virtual), generated, table=True, quoted=True)
     (query.args["joins"][0] if query.args.get("joins") else query.args["from_"]).set("this", fake)
 
     return generated, formula
 
 
-def expand_selectors(items, columns, joined):
-    expanded = []
-    for item in items:
-        selectors = list(item.find_all(exp.Columns))
-        if selectors:
-            if len(selectors) != 1 or joined or item.alias:
-                raise UnsupportedReshape("This COLUMNS projection has no unambiguous output mapping.")
-            selector = selectors[0]
-            for name in expand_columns(selector, columns):
-                expr = item.transform(
-                    lambda e, n=name, target=selector: exp.column(n, quoted=True) if e == target else e
+def public_projection(tree, source, columns):
+    query = tree.copy()
+    query.set("expressions", expand_selectors(query.expressions, columns, bool(query.args.get("joins"))))
+    if source and identifier_key(source.alias_or_name) not in {identifier_key(n) for n in columns}:
+        for col in list(query.find_all(exp.Column)):
+            if not col.table and identifier_key(col.name) == identifier_key(source.alias_or_name):
+                col.replace(
+                    exp.Struct(
+                        expressions=[
+                            exp.PropertyEQ(
+                                this=exp.to_identifier(n, quoted=True),
+                                expression=exp.column(n, table=source.alias_or_name, quoted=True),
+                            )
+                            for n in columns
+                        ]
+                    )
                 )
-                expanded.append(expr.as_(name, quoted=True))
-        else:
-            expanded.append(item)
-    return expanded
+    return query
 
 
 def capture_projection(tree, columns, hidden):
     """Keep the original SQL bindings and exclude the private witness from public stars."""
     source = tree.args["from_"].this
-    items = expand_selectors(tree.expressions, columns, bool(tree.args.get("joins")))
-    for item in items:
+    query = public_projection(tree, source, columns)
+    for item in query.expressions:
         if isinstance(item, exp.Star):
             star = item
         elif (
@@ -128,7 +123,7 @@ def capture_projection(tree, columns, hidden):
         else:
             continue
         star.append("except_", exp.column(hidden, quoted=True))
-    return items
+    return query
 
 
 def expand_structs(items, columns):
@@ -139,11 +134,11 @@ def expand_structs(items, columns):
         struct_star = isinstance(value, exp.Dot) and value.expression.is_star
         if struct_star or isinstance(value, exp.Explode):
             arg = value.this
-            if isinstance(value, exp.Explode) and value.expressions:
-                raise UnsupportedReshape("Recursive UNNEST needs a captured nested field or element path.")
             if isinstance(arg, exp.Column) and identifier_key(arg.name) in names:
                 dtype = exp.DataType.build(columns[names[identifier_key(arg.name)]], dialect="duckdb")
                 if dtype.is_type(exp.DataType.Type.STRUCT):
+                    if value.expressions:
+                        raise UnsupportedReshape("Recursive struct fields need a nested field mapping.")
                     if struct_star and any(value.expression.args.values()):
                         raise UnsupportedReshape("This struct star has unsupported field modifiers.")
                     for child in dtype.expressions:
@@ -167,10 +162,7 @@ def resolve_projection(tree, schema, output_names=None):
     ):
         raise UnsupportedReshape("This expansion needs a separate projection step to trace its occurrences.")
     for clause in (tree.args.get("where"), tree.args.get("order")):
-        if clause and (
-            clause.find(exp.Star, exp.Columns)
-            or any(v.name.upper() == "ALL" for v in clause.find_all(exp.Var))
-        ):
+        if clause and clause.find(exp.Star, exp.Columns):
             raise UnsupportedReshape("Name the expansion's filter and ordering columns explicitly.")
     relation = tree.args["from_"].this if tree.args.get("from_") else None
     source = relation if relation and plain_table(relation) else None
@@ -180,7 +172,8 @@ def resolve_projection(tree, schema, output_names=None):
         if (
             len(joins) != 1
             or not source
-            or not only(joins[0], "this", "kind")
+            or not only(joins[0], "this", "kind", "on")
+            or (joins[0].args.get("on") and joins[0].args["on"] != exp.true())
             or joins[0].kind not in ("", "CROSS")
         ):
             raise UnsupportedReshape("Trace a single CROSS JOIN expansion in its own step.")
@@ -189,19 +182,9 @@ def resolve_projection(tree, schema, output_names=None):
         raise UnsupportedReshape("The expansion needs the materialized input schema.")
     columns = schema[source.name] if source else {}
     names = {identifier_key(n): n for n in columns}
-    # The captured input relation carries a private witness: a whole-row reference
-    # or a star nested in an expression would publish it or hide its fields.
-    row = identifier_key(source.alias_or_name) if source else None
-    if any(
-        not c.table and identifier_key(c.name) == row and row not in names for c in tree.find_all(exp.Column)
-    ) or any(
-        not isinstance(s.parent, (exp.Select, exp.Column, exp.Columns)) for s in tree.find_all(exp.Star)
-    ):
-        raise UnsupportedReshape("Whole-row references and star patterns need their own projection step.")
-    query = tree.copy()
+    query = public_projection(tree, source, columns)
     inputs = {source.name: columns} if source else {}
     generated, formula = bind_generator(query, function, source, inputs)
-    query.set("expressions", expand_selectors(query.expressions, columns, function is not None))
     try:
         query = qualify_query(query, inputs)
         if formula is not None:
@@ -213,12 +196,19 @@ def resolve_projection(tree, schema, output_names=None):
         raise UnsupportedReshape("The input columns of this expansion could not be resolved.") from error
 
     public = expand_structs(query.expressions, columns)
+    public_order(query, len(public))
     if output_names is not None and len(public) != len(output_names):
         raise UnsupportedReshape("The expansion does not match the stored output columns.")
 
     def resolve(node):
         if isinstance(node, exp.Column):
             if formula is not None and generated and identifier_key(node.table) == identifier_key(generated):
+                if (
+                    function
+                    and node.name == generator_fields(function)[-1]
+                    and len(generator_fields(function)) == 2
+                ):
+                    return exp.Anonymous(this="ordinality")
                 return formula.transform(resolve_input)
             return resolve_input(node)
         return node
@@ -241,15 +231,11 @@ def resolve_projection(tree, schema, output_names=None):
     if formula is not None:
         selection.append(("expansion", formula.transform(resolve_input)))
     explodes = [e for item in public for e in item.find_all(exp.Explode)]
-    if len(explodes) > 1 or (explodes and function):
-        raise UnsupportedReshape(
-            "Side-by-side expansions need the element positions that distinguish padding from input NULLs."
-        )
+    if explodes and function:
+        raise UnsupportedReshape("Nested table and SELECT expansions need separate element positions.")
     for explode in explodes:
-        if not isinstance(explode.this, (exp.Column, exp.GenerateSeries)) and explode.this.find(exp.Column):
-            raise UnsupportedReshape(
-                "This UNNEST needs an element position to identify the contributing input cell."
-            )
+        if not identifiable_list(explode.this):
+            raise UnsupportedReshape("The element layout of this computed list is unresolved.")
         selection.append(("expansion", explode.transform(resolve)))
     for key in ("where", "order"):
         clause = query.args.get(key)
@@ -263,7 +249,14 @@ def resolve_projection(tree, schema, output_names=None):
                         return unalias(field_item).copy()
             return resolve(node)
 
-        selection.append((key, clause.transform(clause_column)))
+        resolved = clause.transform(clause_column)
+        if key == "order":
+            for term in resolved.expressions:
+                if isinstance(term.this, exp.Literal) and term.this.is_int:
+                    position = int(term.this.this)
+                    if 1 <= position <= len(fields):
+                        term.set("this", unalias(fields[position - 1]).copy())
+        selection.append((key, resolved))
     return Projection(source.name if source else None, fields, selection)
 
 

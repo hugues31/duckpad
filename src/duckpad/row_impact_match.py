@@ -2,8 +2,9 @@
 
 from sqlglot import exp
 
+from .expansion_sql import trace_columns
 from .materialize import outer_aggregates, to_physical
-from .projection import dataset_projection, expanding, lineage_source
+from .projection import dataset_projection, expanding, generated_source, lineage_source
 from .reshape import dedup_window, filtering_join, reshape_input, set_inputs
 from .reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout
 from .sql_groups import mask_bit, parse_query
@@ -58,6 +59,10 @@ class Matcher:
             self.tree = tree
             self.context = context
             return
+        try:
+            tree = trace_columns(tree, dependencies, data)
+        except UnsupportedReshape as error:
+            raise Coverage(str(error)) from error
         if expanding(tree):
             try:
                 layout = dataset_projection(tree, dependencies, data.columns)
@@ -544,7 +549,7 @@ class Matcher:
                     stage.member = exp.or_(*(b.rowid(alias).isin(query=probe) for alias in stage.aliases))
                     matched, _, _ = stage.match()
                     predicates.append(f"o.rowid IN ({matched})")
-        elif not tree.find(exp.Table):
+        elif generated_source(tree) or not tree.find(exp.Table):
             return None
         else:
             raise Coverage("This nested query has no captured row mapping.")
@@ -742,7 +747,8 @@ class Matcher:
         conditions = []
         for join in self.tree.args.get("joins") or []:
             predicate = join.args.get("on")
-            if predicate is not None:
+            # A comma join with a table function is stored as `ON TRUE`.
+            if predicate is not None and predicate != exp.true():
                 conditions.append(sql(predicate))
         if not conditions:
             return {}

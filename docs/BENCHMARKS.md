@@ -684,6 +684,81 @@ At 10M inputs each of the 20M outputs stores a four-byte occurrence ID. The
 generator requires no private column of its own. Larger input identities use
 eight bytes when they exceed the signed 32-bit range.
 
+### Element positions and downstream stages
+
+Pass `--case expansion --factor 1` or `--factor 10` to
+`scripts/benchmark_subquery_lineage.py`. The `--rows` argument counts input
+occurrences. A source feeds three SQL nodes. One expands a two-cell array,
+one zips a range with a one-element list, and one groups expanded values
+into lists by input ID. For these expansion pipelines, the size below is the
+number of zipped rows. The two-cell constructor always emits twice the
+input count. The grouped output has one row per input. The reference pipeline
+uses the input size and the twelve nodes in `scripts/benchmark_lineage_capture.py`.
+
+Four main/change pairs at each size alternate execution order on eight DuckDB
+threads. Each process warms the pipeline before measuring it. CPU is the sum
+of child processes' user and system time from psutil. The table gives median
+run CPU, median retained DuckDB memory and the slowest successful candidate
+Origin and Impact. Origin opens an output cell. Expansion Impact follows the
+middle input occurrence through all three consumers. Main (`94ab99c8`)
+reported incomplete traces for these expansion nodes.
+
+| Pipeline | Size | Worker CPU, main / change (s) | Retained, main / change (MiB) | Candidate Origin / Impact (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Expansion ×1 | 100,000 | 0.20 / 0.24 | 7.03 / 11.81 | 0.327 / 0.353 |
+| Expansion ×1 | 1,000,000 | 0.68 / 1.56 | 60.46 / 101.40 | 0.421 / 0.761 |
+| Expansion ×1 | 10,000,000 | 12.48 / 10.84 | 568.43 / 959.68 | 0.265 / 0.500 |
+| Expansion ×10 | 100,000 | 0.13 / 0.22 | 3.78 / 7.06 | 0.403 / 0.420 |
+| Expansion ×10 | 1,000,000 | 0.37 / 0.52 | 25.78 / 54.49 | 0.096 / 0.170 |
+| Expansion ×10 | 10,000,000 | 1.93 / 2.83 | 248.18 / 520.30 | 0.100 / 0.202 |
+| Reference | 100,000 | 0.51 / 0.77 | 22.43 / 22.43 | 0.434 / 0.309 |
+| Reference | 1,000,000 | 3.42 / 2.36 | 175.02 / 175.00 | 0.555 / 0.386 |
+| Reference | 10,000,000 | 24.81 / 22.52 | 1,700.80 / 1,700.53 | 2.015 / 0.900 |
+
+At 10M zipped outputs, the retained allocations were measured by releasing
+each node's relations in reverse order. The grouped node includes its
+expansion stage.
+
+| Factor | Node | Worker CPU, main / change (s) | Retained, main / change (MiB) |
+| --- | --- | ---: | ---: |
+| ×1 | facts | 1.04 / 0.49 | 91.76 / 91.76 |
+| ×1 | position | 1.42 / 2.12 | 102.32 / 245.46 |
+| ×1 | side_by_side | 1.54 / 1.92 | 143.39 / 205.03 |
+| ×1 | grouped | 8.48 / 6.33 | 230.97 / 417.44 |
+| ×10 | facts | 0.05 / 0.06 | 9.26 / 9.26 |
+| ×10 | position | 0.09 / 0.23 | 10.29 / 24.86 |
+| ×10 | side_by_side | 0.44 / 0.82 | 132.57 / 203.89 |
+| ×10 | grouped | 1.35 / 1.71 | 96.06 / 282.29 |
+
+The zipped node stores a four-byte source occurrence and a two-byte position
+for each output in both workloads. The positions therefore occupy 20,000,000
+logical bytes at 10M outputs for both 10M ×1 and 1M ×10 inputs. A maximum
+length of 32,768 selects INTEGER. A single list cell, including a string split
+from one cell, stores only its source occurrence. For a ten-row expansion,
+Impact returned ten as its total and five rows on the first page. In a separate
+run, one occurrence emitted 10M rows through `UNNEST(range(n))`. Origin took
+0.352 s. Impact returned the total and the first five rows in 0.472 s.
+
+On a 200-column input, compiling the two-name IN predicate, unpacked COALESCE
+and MIN over 199 selected names took median 0.23, 1.09 and 3.31 ms respectively
+over 21 compilations of each parsed SELECT (maximum 26.56 ms).
+The names bind in input order. For an aligned scalar projection or the MIN
+aggregate the materialization uses the native public query with zero private
+column bytes.
+
+EXPLAIN ANALYZE at 1M inputs and 10M outputs compared slicing a shared vector
+of SMALLINT ordinals alongside native SELECT-list UNNEST with a lateral
+UNNEST WITH ORDINALITY. The summed operator times were 6.09 and 108.82 s,
+respectively. The sliced vector keeps DuckDB's native zip and padding order.
+
+The capture-disabled 10M reference control used 23.26 s of worker CPU and
+1,474.95 MiB. Relative to that control, capture used +6.7% CPU on main and
+-3.2% on the change. Memory overhead was +15.3% and +15.3%.
+All twelve reference nodes produced identical physical plans on main and
+the change in a separate 100k-row EXPLAIN comparison. The slowest Origin on
+the 10M reference pipeline was the existing grouped aggregate at 1.194 s
+on main and 2.015 s on the change. The shared host's CPU timings varied
+between runs.
 
 ## Volatile projections
 

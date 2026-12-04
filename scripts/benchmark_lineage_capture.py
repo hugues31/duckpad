@@ -135,7 +135,7 @@ def retained_by_node(context, nodes):
     return node_memory
 
 
-def benchmark(instance, variant, rows, repeats, choices=False):
+def benchmark(instance, variant, rows, repeats, choices=False, *, workers_only=False):
     queries, edges, cells, impact_nodes = SQL, EDGES, CELLS, ("a", "b")
     if choices:
         queries = {
@@ -152,7 +152,9 @@ def benchmark(instance, variant, rows, repeats, choices=False):
         edges = [("facts", n) for n in CHOICE_QUERIES] + [("seed", "scalar")]
         cells = dict.fromkeys(CHOICE_QUERIES, "v")
         impact_nodes = ("facts",)
-    benchmark_pipeline(instance, variant, rows, repeats, queries, edges, cells, impact_nodes)
+    benchmark_pipeline(
+        instance, variant, rows, repeats, queries, edges, cells, impact_nodes, workers_only=workers_only
+    )
 
 
 def benchmark_pipeline(
@@ -224,6 +226,7 @@ def benchmark_pipeline(
         data = context.outputs[node]["result"]
         types = {row[0]: row[1] for row in db.execute(f"DESCRIBE {qi(data.relation)}").fetchall()}
         hidden[node] = sorted(types[w["column"]] for w in data.witnesses.values() if w["column"] != "rowid")
+        hidden[node].extend(types[w["position"]] for w in data.witnesses.values() if w.get("position"))
         hidden[node].extend(types[n] for n in getattr(data, "volatile_branches", {}).values())
         hidden[node].extend(types[n] for fields in getattr(data, "volatile_values", ()) for n in fields if n)
         started = time.perf_counter()
@@ -237,6 +240,8 @@ def benchmark_pipeline(
             "s": time.perf_counter() - started,
             "complete": result["complete"],
             "states": {step["node"]: step["state"] for step in result["steps"]},
+            "totals": {step["node"]: step.get("total", 0) for step in result["steps"]},
+            "page_sizes": {step["node"]: len(step.get("rows", [])) for step in result["steps"]},
         }
     node_memory = retained_by_node(context, queries)
     print(
@@ -265,12 +270,22 @@ if __name__ == "__main__":
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--variant", help="Label of the measured revision, for the output records.")
     parser.add_argument("--choices", action="store_true", help="Measure the SQL choice fixtures.")
+    parser.add_argument(
+        "--workers-only", action="store_true", help="Attribute only child-process CPU to each node."
+    )
     args = parser.parse_args()
     if args.capture == "off":
         nodes.plan_materialization = uninstrumented(nodes.plan_materialization)
     with tempfile.TemporaryDirectory() as directory:
         services = Services.open(Path(directory), isolated=False, enforce_access=False)
         try:
-            benchmark(services, args.variant or args.capture, args.rows, args.repeats, args.choices)
+            benchmark(
+                services,
+                args.variant or args.capture,
+                args.rows,
+                args.repeats,
+                args.choices,
+                workers_only=args.workers_only,
+            )
         finally:
             services.close()

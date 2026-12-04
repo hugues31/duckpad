@@ -4,6 +4,7 @@ import duckdb
 import sqlglot
 from sqlglot import exp
 
+from .expansion_sql import generator, split_expansion
 from .materialize import (
     direct_reshape,
     drop_relations,
@@ -115,7 +116,7 @@ def capture(cursor, statement, tree, columns, dependencies, create_dataset, crea
     def plan_for(query, name):
         text = sql(query)
         params = {p.name: statement["bindings"][p.name] for p in query.find_all(exp.Placeholder)}
-        inputs = {t.name: tables[t.name] for t in query.find_all(exp.Table)}
+        inputs = {t.name: tables[t.name] for t in query.find_all(exp.Table) if not generator(t)}
         plan = plan_materialization(cursor, {"table": name, "sql": text, "bindings": params}, inputs)
         names = [identifier_key(c["name"]) for c in plan["columns"]]
         if len(names) != len(set(names)):
@@ -377,6 +378,16 @@ def capture(cursor, statement, tree, columns, dependencies, create_dataset, crea
                     identifier_key(t.name) == name for t in cte.this.find_all(exp.Table)
                 )
                 scope[name] = [cte, dict(scope), recursive, None]
+        if not scope and query.args.get("joins"):
+            schema = {n: [c["name"] for c in d.columns] for n, d in tables.items()}
+            if split := split_expansion(query, schema):
+                inner, original, outer, _ = split
+                data = store(inner, "expansion")
+                alias = original.alias_or_name
+                outer.args["from_"].set(
+                    "this", exp.alias_(exp.to_table(data.table), alias, table=True, quoted=True)
+                )
+                return outer
         shape = reshape_input(query)
         if shape:
             source, operation = shape

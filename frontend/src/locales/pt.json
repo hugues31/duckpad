@@ -1788,6 +1788,8 @@
   "lineageNoEndpoints": "Nenhum recurso externo neste caminho",
   "lineageUpstream": "Caminho, mais próximo primeiro",
   "lineageDownstream": "Nós a jusante",
+  "lineageListElement": "Elemento da lista {path}",
+  "lineageNullPadding": "Preenchimento NULL na posição {position}",
   "lineageOpenCanvas": "Abrir no canvas",
   "lineageUnchanged": "inalterado",
   "lineageMore": "+ {count} mais",

@@ -1,10 +1,14 @@
 """DuckDB result and occurrence oracles for table functions and expanding projections."""
 
+import duckdb
 import pytest
 from test_set_lineage import run_set
+from test_trace import materialize
 
-from duckpad.column_analysis import Incomplete, analyze
+from duckpad.column_analysis import analyze
+from duckpad.datasets import Context
 from duckpad.lineage import Lineage
+from duckpad.materialize import plan_materialization
 from duckpad.projection import expanding, generated_query
 from duckpad.row_impact import trace
 from duckpad.sql_groups import parse_query
@@ -92,19 +96,60 @@ def test_generated_source_has_no_input_cell(services, function, expected):
         assert function.split("(")[0].upper() in r["calculation"]["formula"]
 
 
-def test_padded_expansions_report_missing_positions(services):
-    query = "SELECT unnest(vals) AS v, unnest([NULL,1]) AS n FROM items ORDER BY id"
+def test_padded_expansions_distinguish_nulls_and_empty_lists(services):
+    query = "SELECT id, unnest(vals) AS v, unnest([NULL,1]) AS n FROM items ORDER BY id"
     wt, engine, ctx, data = run_set(services, INPUTS, query)
+    output = data["result"]
+    witness = output.witnesses["input"]
     assert (
-        ctx.db.execute(query.replace("items", qi(data["items"].table))).fetchall()
-        == ctx.db.execute(f"SELECT * FROM {qi(data['result'].table)}").fetchall()
+        dict(row[:2] for row in ctx.db.execute(f"DESCRIBE {qi(output.relation)}").fetchall())[
+            witness["position"]
+        ]
+        == "SMALLINT"
     )
-    with pytest.raises(Incomplete, match="element positions"):
-        analyze(query, SCHEMA)
-    result = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "n")
-    assert not result["complete"] and "element positions" in result["warnings"][0]
-    impact = trace(engine, wt, "dev", data["items"].id, 0)
-    assert not impact["complete"] and "element positions" in impact["steps"][0]["warning"]
+    native = ctx.db.execute(query.replace("items", qi(data["items"].table))).fetchall()
+    assert native == ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall()
+    for i, (identifier, _, _) in enumerate(native):
+        pos = sum(1 for r in native[: i + 1] if r[0] == identifier)
+        padded = pos > {1: 3, 2: 1, 3: 0, 4: 0}[identifier]
+        result = Lineage(engine).explain(wt, "dev", output.id, i, "v")
+        assert result["complete"], result
+        assert [(c["row"], c["column"]) for c in result["contributions"]] == (
+            [] if padded else [(identifier - 1, "vals")]
+        )
+        assert ("padding" in result["calculation"]["elements"][0]) == padded
+    assert analyze(query, SCHEMA)[1]["refs"] == [("items", "vals")]
+    del witness["position"]
+    legacy = Lineage(engine).explain(wt, "dev", output.id, 0, "v")
+    assert not legacy["complete"] and "element positions" in legacy["warnings"][0]
+
+
+@pytest.mark.parametrize(
+    ("expression", "nested"),
+    [
+        ("[id,id+1,vals[1]]", False),
+        ("[coalesce(id,vals[2]),id+1,vals[1]]", False),
+        ("[[id,id+1],[vals[1]]]", True),
+    ],
+)
+def test_assembled_list_follows_only_the_selected_cell(services, expression, nested):
+    recursive = ", recursive := true" if nested else ""
+    query = f"SELECT id, unnest({expression}{recursive}) AS v FROM items ORDER BY id"
+    wt, engine, ctx, data = run_set(services, INPUTS, query)
+    output = data["result"]
+    native = ctx.db.execute(query.replace("items", qi(data["items"].table))).fetchall()
+    assert native == ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall()
+    for i, (identifier, _) in enumerate(native):
+        result = Lineage(engine).explain(wt, "dev", output.id, i, "v")
+        assert result["complete"], result
+        assert [(c["row"], c["column"]) for c in result["contributions"]] == [
+            (identifier - 1, "vals" if i % 3 == 2 else "id")
+        ]
+        if nested:
+            assert result["calculation"]["elements"] == [{"path": ([1, 1], [1, 2], [2, 1])[i % 3]}]
+    assert set(analyze(query, SCHEMA)[1]["refs"]) == {("items", "id"), ("items", "vals")}
+    step = trace(engine, wt, "dev", data["items"].id, 1, page_size=2)["steps"][0]
+    assert step["total"] == 3 and len(step["rows"]) == 2
 
 
 @pytest.mark.parametrize("function", ["range(4)", "unnest([0,1,2,3])"])
@@ -140,9 +185,50 @@ def test_row_references_and_star_patterns_keep_native_output(services, fields, c
     native = ctx.db.execute(query.replace("FROM items", f"FROM {qi(data['items'].table)}")).fetchall()
     rows = ctx.db.execute(f"SELECT * FROM {qi(data['result'].table)}").fetchall()
     assert sorted(map(repr, rows)) == sorted(map(repr, native))
-    with pytest.raises(Incomplete, match="Whole-row"):
-        analyze(query, SCHEMA)
-    assert not Lineage(engine).explain(wt, "dev", data["result"].id, 0, column)["complete"]
+    refs = {("items", n) for n in SCHEMA["items"]} if column == "j" else {("items", "vals")}
+    static = analyze(query, SCHEMA, output_names=[c["name"] for c in data["result"].columns])
+    assert set(next(f["refs"] for f in static if f["name"] == column)) == refs
+    result = Lineage(engine).explain(wt, "dev", data["result"].id, 0, column)
+    assert result["complete"], result
+    assert {(c["node"], c["column"]) for c in result["contributions"]} == refs
+    assert trace(engine, wt, "dev", data["items"].id, 0)["complete"]
+
+
+@pytest.mark.parametrize(("size", "width"), [(32767, "SMALLINT"), (32768, "INTEGER")])
+def test_position_width_depends_on_longest_list(size, width):
+    with duckdb.connect(config={"threads": 1}) as db:
+        ctx = Context("worktree", "dev", db)
+        materialize(ctx, "items", f"SELECT range({size}) AS vals", source=True)
+        for name, query in [
+            ("single", "SELECT unnest(vals) AS v FROM items"),
+            ("zipped", "SELECT unnest(vals) AS v, unnest([NULL]) AS other FROM items"),
+        ]:
+            out = materialize(ctx, name, query)
+            assert out.count == size
+            witness = out.witnesses["input"]
+            if name == "single":
+                assert "position" not in witness
+            else:
+                position = qi(witness["position"])
+                assert db.execute(
+                    f"SELECT max({position}), typeof(max({position})) FROM {qi(out.relation)}"
+                ).fetchone() == (size, width)
+
+
+@pytest.mark.parametrize("expression", ["list_concat(vals,[id])", "array_append(vals,id)"])
+def test_concatenated_lists_follow_only_the_selected_operand(services, expression):
+    query = f"SELECT id, unnest({expression}) AS v FROM items ORDER BY id"
+    wt, engine, ctx, data = run_set(services, INPUTS, query)
+    native = ctx.db.execute(query.replace("items", qi(data["items"].table))).fetchall()
+    assert native == ctx.db.execute(f"SELECT * FROM {qi(data['result'].table)}").fetchall()
+    for i, (identifier, _) in enumerate(native):
+        final = i + 1 == len(native) or native[i + 1][0] != identifier
+        out = Lineage(engine).explain(wt, "dev", data["result"].id, i, "v")
+        assert out["complete"]
+        assert [(c["row"], c["column"]) for c in out["contributions"]] == [
+            (identifier - 1, "id" if final else "vals")
+        ]
+    assert set(analyze(query, SCHEMA)[1]["refs"]) == {("items", "id"), ("items", "vals")}
 
 
 def test_expansion_detection_and_generated_sources():
@@ -161,3 +247,85 @@ def test_expansion_without_witness_is_incomplete(services):
     assert not origin["complete"] and "no captured input row" in origin["warnings"][0]
     impact = trace(engine, wt, "dev", data["items"].id, 0)
     assert not impact["complete"] and "no captured input row" in impact["steps"][0]["warning"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "COLUMNS(lambda c: c IN ('v','k'))",
+        "coalesce(*COLUMNS(['k','v'])) AS c",
+        "min(COLUMNS(* EXCLUDE (x)))",
+    ],
+)
+def test_name_binding_adds_no_private_column_or_runtime_projection(fields):
+    with duckdb.connect(config={"threads": 1}) as db:
+        ctx = Context("worktree", "dev", db)
+        source = materialize(ctx, "items", "SELECT 1 AS k, 2 AS v, 3 AS x", source=True)
+        query = f"SELECT {fields} FROM items"
+        plan = plan_materialization(db, {"sql": query, "table": "output", "bindings": {}}, {"items": source})
+        assert plan["query"] == query
+        assert all(w["column"] == "rowid" for w in plan["witnesses"].values())
+
+
+@pytest.mark.parametrize("fields", ["u.x", "u.pos, u.x"])
+def test_table_function_assembled_list_records_native_ordinality(services, fields):
+    offset = " WITH ORDINALITY" if "pos" in fields else ""
+    columns = "(x,pos)" if offset else "(x)"
+    query = f"SELECT id, {fields} FROM items i, unnest([id, vals[1]]){offset} u{columns} ORDER BY id, x"
+    wt, engine, ctx, data = run_set(services, INPUTS, query)
+    output = data["result"]
+    native = ctx.db.execute(query.replace("FROM items", f"FROM {qi(data['items'].table)}")).fetchall()
+    assert native == ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall()
+    for i, record in enumerate(native):
+        identifier, value = record[0], record[-1]
+        r = Lineage(engine).explain(wt, "dev", output.id, i, "x")
+        assert r["complete"], r
+        assert [(c["row"], c["column"]) for c in r["contributions"]] == [
+            (identifier - 1, "id" if value == identifier else "vals")
+        ]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT i.id, t.x FROM items i, unnest(i.vals) t(x)",
+        "SELECT to_json(i) AS j, t.x FROM items i, unnest(i.vals) t(x) WHERE t.x > 0",
+    ],
+)
+def test_unsplit_comma_expansion_impact_has_no_join_condition(services, query):
+    wt, engine, _, data = run_set(services, INPUTS, query)
+    step = trace(engine, wt, "dev", data["items"].id, 0)["steps"][0]
+    assert step["state"] in ("duplicated", "unknown"), step
+    assert "conditions" not in step
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT DISTINCT ON (k) COLUMNS(['id', 'k']) FROM items i",
+        "SELECT COLUMNS(['id', 'k']) FROM items QUALIFY row_number() OVER (PARTITION BY k) = 1",
+        "SELECT COLUMNS(['id', 'k']), row_number() OVER (ORDER BY k DESC) AS rn FROM items i",
+    ],
+)
+def test_reordered_selector_rows_never_reuse_input_rowids(services, query):
+    inputs = {"items": "SELECT * FROM (VALUES (1, 18), (2, NULL), (3, 38), (4, 48), (5, 18)) t(id, k)"}
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    rows = ctx.db.execute(f"SELECT id FROM {qi(data['result'].table)}").fetchall()
+    for i, (identifier,) in enumerate(rows):
+        result = Lineage(engine).explain(wt, "dev", data["result"].id, i, "id")
+        if result["complete"]:
+            assert [(c["row"], c["column"]) for c in result["contributions"]] == [(identifier - 1, "id")]
+    for row in range(5):
+        step = trace(engine, wt, "dev", data["items"].id, row)["steps"][0]
+        if step["state"] in ("kept", "duplicated"):
+            assert all(r["values"][0] == row + 1 for r in step["rows"]), step
+
+
+@pytest.mark.parametrize("fields", ["* LIKE 'v%'", "* NOT LIKE 's%'", "id, * SIMILAR TO 'v.*'"])
+def test_star_patterns_follow_the_selected_cell(services, fields):
+    wt, engine, _, data = run_set(services, INPUTS, f"SELECT {fields} FROM items ")
+    for row in range(4):
+        result = Lineage(engine).explain(wt, "dev", data["result"].id, row, "vals")
+        assert result["complete"], result
+        assert [(c["row"], c["column"]) for c in result["contributions"]] == [(row, "vals")]
+    assert trace(engine, wt, "dev", data["items"].id, 1)["steps"][0]["rows"][0]["row"] == 1

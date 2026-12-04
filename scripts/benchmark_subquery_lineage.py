@@ -44,6 +44,64 @@ OUTPUT_ROWS = {
 }
 
 
+def benchmark_expansions(instance, inputs, factor):
+    # Each source emits exactly factor elements. Use values with few distinct
+    # list contents so the correlated table function can share its native plan.
+    projections = {
+        "position": "SELECT unnest([k, id]) AS v FROM {{ facts }}",
+        "side_by_side": f"SELECT unnest(range({factor})) AS slot, unnest([k]) AS v FROM {{{{ facts }}}}",
+        "grouped": f"SELECT id, list(x) AS v FROM {{{{ facts }}}}, unnest(range(k, k+{factor})) t(x) GROUP BY id",
+    }
+    queries = {
+        "facts": f"-- @output result\nSELECT i::INTEGER AS id, (i%37)::INTEGER AS k FROM range({inputs}) t(i)",
+        **{name: "-- @input facts\n-- @output result\n" + text for name, text in projections.items()},
+    }
+    benchmark_pipeline(
+        instance,
+        f"expansion-x{factor}",
+        inputs,
+        1,
+        queries,
+        [("facts", n) for n in projections],
+        dict.fromkeys(projections, "v"),
+        ["facts"],
+        workers_only=True,
+    )
+
+
+def profile_expansion(outputs, factor):
+    with duckdb.connect(config={"threads": 8}) as db:
+        db.execute(
+            f"CREATE TABLE facts AS SELECT range(i%37, i%37+{factor}) AS xs FROM range(?) t(i)",
+            [outputs // factor],
+        )
+        vector = f"(SELECT list(pos::SMALLINT ORDER BY pos) FROM range({factor}) WITH ORDINALITY t(i,pos))"
+        shapes = {
+            "ordinal_vector": f"SELECT unnest(xs) AS v, unnest(list_slice({vector}, 1, len(xs))) AS pos FROM facts",
+            "lateral": "SELECT v, pos::SMALLINT AS pos FROM facts, unnest(xs) WITH ORDINALITY u(v,pos)",
+        }
+        for label, query in shapes.items():
+            db.execute("CREATE TEMP TABLE warm AS " + query)
+            db.execute("DROP TABLE warm")
+            _, raw = db.execute(
+                "EXPLAIN (ANALYZE, FORMAT JSON) CREATE TEMP TABLE result AS " + query
+            ).fetchone()
+            profile = json.loads(raw)["query"]
+            print(
+                json.dumps(
+                    {
+                        "case": label,
+                        "outputs": outputs,
+                        "factor": factor,
+                        "cpu_s": profile["cpu_time"],
+                        "seconds": profile["total_time"],
+                    }
+                ),
+                flush=True,
+            )
+            db.execute("DROP TABLE result")
+
+
 def benchmark_membership(instance, rows):
     inner_rows = max(1, rows // 10)
     queries = {
@@ -384,13 +442,27 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rows", type=int, required=True)
     parser.add_argument(
+        "--factor", type=int, choices=[1, 10], help="Run the position, zipped and grouped expansion fixtures."
+    )
+    parser.add_argument(
         "--case",
-        choices=[*QUERIES, *RECURSIONS, "volatile", "membership", "membership-plan", "survivors"],
+        choices=[
+            *QUERIES,
+            *RECURSIONS,
+            "volatile",
+            "membership",
+            "membership-plan",
+            "expansion-plan",
+            "survivors",
+        ],
         default="cte",
     )
     args = parser.parse_args()
     if args.rows < 1:
         parser.error("--rows must be positive")
+    if args.case == "expansion-plan":
+        profile_expansion(args.rows, args.factor or 10)
+        raise SystemExit
     if args.case == "membership-plan":
         profile_membership(args.rows)
         raise SystemExit
@@ -400,7 +472,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         services = Services.open(Path(directory), isolated=False, enforce_access=False)
         try:
-            if args.case == "volatile":
+            if args.case == "expansion" and args.factor:
+                benchmark_expansions(services, args.rows, args.factor)
+            elif args.case == "volatile":
                 benchmark_volatile(services, args.rows)
             elif args.case == "membership":
                 benchmark_membership(services, args.rows)

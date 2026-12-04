@@ -98,6 +98,18 @@ def expand_columns(entry, columns):
     if isinstance(selector, exp.Star) and only(selector, "except_"):
         omitted = {identifier_key(c.name) for c in selector.args.get("except_") or []}
         return [n for n in columns if identifier_key(n) not in omitted]
+    # Name lists are case-insensitive identifiers. The strings tested by a
+    # lambda are case-sensitive values. Both forms retain input schema order.
+    if isinstance(selector, exp.Array) and all(v.is_string for v in selector.expressions):
+        names = {identifier_key(v.this) for v in selector.expressions}
+        if names and names <= {identifier_key(n) for n in columns}:
+            return [n for n in columns if identifier_key(n) in names]
+    if isinstance(selector, exp.Lambda) and isinstance(selector.this, exp.In):
+        predicate = selector.this
+        if selector.expressions == [predicate.this] and all(v.is_string for v in predicate.expressions):
+            names = {v.this for v in predicate.expressions}
+            if selected := [n for n in columns if n in names]:
+                return selected
     # Let the native binder expand RE2 patterns, name lists and name predicates
     # over empty columns. The selector can only refer to names and literals.
     expressions = (
@@ -116,6 +128,7 @@ def expand_columns(entry, columns):
         exp.Not,
         exp.EQ,
         exp.NEQ,
+        exp.In,
     )
     if not all(isinstance(node, expressions) for node in selector.walk()):
         raise UnsupportedReshape("This COLUMNS selector has no captured column expansion.")
