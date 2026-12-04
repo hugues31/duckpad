@@ -8,10 +8,13 @@ Public views expose exactly the original columns, including a user column named
 rowid. Hidden storage identities never become inputs to SELECT *.
 """
 
+from contextvars import ContextVar
+
 import duckdb
 import sqlglot
 from sqlglot import exp
 
+from .nested_sql import nested_read
 from .projection import capture_projection, dataset_projection, expanding
 from .reshape import dedup_window, filtering_join, identifier_key, reshape_input, set_inputs
 from .reshape_columns import (
@@ -52,6 +55,10 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
         and (composed := compose(tree, columns))
     ):
         return composed
+    if dependencies and nested_reads(tree, exp.Subquery, exp.Exists):
+        nested = nested_plan(cursor, tree, dependencies, storage, columns, bindings)
+        if nested:
+            return nested
     aggregate_draws = volatile and draw_sum(tree)
     if volatile and not aggregate_draws and not scalar_projection(tree):
         return _plan(storage, columns, query)
@@ -246,6 +253,41 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     return _plan(storage, columns, query, witnesses, groups)
 
 
+def nested_plan(cursor, tree, dependencies, storage, columns, bindings):
+    """Append the outer identity while preserving the original subquery and its native plan."""
+    if any(data.disk for data in dependencies.values()):
+        return None
+    schema = {name: {c["name"]: c["type"] for c in data.columns} for name, data in dependencies.items()}
+    try:
+        qualified = qualify_query(tree.copy(), schema)
+        nested = nested_read(qualified)
+        if not nested or len(columns) != len(qualified.expressions):
+            return None
+        data = dependencies[nested.outer.name]
+        alias = nested.outer.alias_or_name
+        if identity_type(cursor, data) != "INTEGER":
+            return None
+        to_physical(qualified, dependencies)
+        hidden = uid("__dp_witness_")
+        rowid = stored_identity("INTEGER", exp.column("rowid", table=alias))
+        qualified.set(
+            "expressions",
+            [
+                e.unalias().as_(c["name"], quoted=True)
+                for e, c in zip(qualified.expressions, columns, strict=True)
+            ],
+        )
+        qualified.append("expressions", rowid.as_(hidden, quoted=True))
+        augmented = sql(qualified)
+        if _binds_columns(cursor, augmented, bindings, columns, len(columns) + 1):
+            return _plan(
+                storage, columns, augmented, {alias: {"column": hidden, "dataset": data.id, "nested": True}}
+            )
+    except (sqlglot.errors.SqlglotError, KeyError, ValueError):
+        pass
+    return None
+
+
 def selected_aggregate(tree):
     """One direct selection per output row fits the single-identity storage budget."""
     found = []
@@ -367,12 +409,17 @@ def witness_source(data, names, hidden, rowid="rowid"):
 
 # Row identities below this bound fit in an INTEGER.
 INTEGER_IDENTITIES = 2**31
+# Identity bounds by relation, while the relations read cannot change.
+identity_bounds: ContextVar[dict[str, int] | None] = ContextVar("identity_bounds", default=None)
 
 
 def identity_type(cursor, data):
     """INTEGER when every row identity of `data` fits in 32 bits, BIGINT otherwise."""
+    bounds = identity_bounds.get()
     if data.row_span is not None:
         bound = data.row_span
+    elif bounds is not None and data.relation in bounds:
+        bound = bounds[data.relation]
     else:
         # A transaction-local table can have large rowids even when it has few rows.
         # Check the stored identities rather than the row count.
@@ -384,6 +431,8 @@ def identity_type(cursor, data):
             raise
         except duckdb.Error:
             return "BIGINT"
+        if bounds is not None:
+            bounds[data.relation] = bound
     return narrowest_identity(bound)
 
 

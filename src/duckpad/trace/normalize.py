@@ -10,6 +10,7 @@ from ..materialize import outer_aggregates
 from ..projection import expanding, generated_draws
 from ..reshape import dedup_window, reshape_input
 from ..sql_groups import parse_query
+from ..sql_subqueries import constant_recursion
 from ..sql_windows import qualify_query
 from ..sqlast import VARIABLE_LABEL, expand_group_by_all, is_volatile, labeled, nested_reads, sql
 from ..volatile import draw_sum, scalar_projection
@@ -20,6 +21,8 @@ from .step import check_supported
 
 def normalize(tracer, dataset):
     tree = parse(dataset)
+    if not dataset.dependencies and constant_recursion(tree):
+        return tree
     if tree.find(exp.Pivot):
         if reshape_input(tree):
             return tree
@@ -30,6 +33,8 @@ def normalize(tracer, dataset):
     materialize_derived_tables(tracer, tree, dataset)
     if isinstance(tree, exp.SetOperation):
         return tree
+    if any(w.get("nested") for w in dataset.witnesses.values()):
+        return tracer.bind(qualify_columns(tree, tracer.context.datasets))
     if nested_reads(tree, exp.Subquery, exp.Exists):
         raise Coverage("This subquery has no captured mapping between its inner and outer occurrences.")
     check_supported(tree, dataset.witnesses)

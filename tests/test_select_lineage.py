@@ -128,7 +128,7 @@ def test_values_relation_is_a_source(services):
     assert column["complete"] and column["steps"][0]["kind"] == "source"
 
 
-def test_correlated_lateral_relation_needs_inner_occurrences(services):
+def test_correlated_lateral_projection_follows_its_outer_occurrence(services):
     query = "SELECT l.v FROM items a CROSS JOIN LATERAL (SELECT a.k+1 AS v) l ORDER BY a.id"
     wt, engine, ctx, data = run_set(services, INPUTS, query)
     native = query.replace("FROM items", f"FROM {qi(data['items'].table)}")
@@ -137,10 +137,10 @@ def test_correlated_lateral_relation_needs_inner_occurrences(services):
         == ctx.db.execute(f"SELECT * FROM {qi(data['result'].table)}").fetchall()
     )
     result = Lineage(engine).explain(wt, "dev", data["result"].id, 0, "v")
-    assert not result["complete"] and "LATERAL" in result["warnings"][0]
+    assert result["complete"] and [(c["row"], c["column"]) for c in result["contributions"]] == [(0, "k")]
     impact = trace(engine, wt, "dev", data["items"].id, 0)
-    assert not impact["complete"] and "LATERAL" in impact["steps"][0]["warning"]
-    assert not engine.column_lineage.describe(wt, "dev", "result", "result", "v")["complete"]
+    assert impact["complete"] and [r["row"] for r in impact["steps"][0]["rows"]] == [0]
+    assert engine.column_lineage.describe(wt, "dev", "result", "result", "v")["complete"]
 
 
 def test_published_inventory_totals_match_the_construct_matrices():

@@ -1,5 +1,7 @@
 """Static SQL column dependencies. Never execute SQL or inspect row values."""
 
+from contextlib import suppress
+
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
@@ -8,7 +10,7 @@ from .projection import expanding, resolve_projection
 from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
 from .sql_groups import parse_query, selection_key
-from .sql_subqueries import Unsupported, static_recursion
+from .sql_subqueries import Unsupported, inline_lateral, static_recursion
 from .sql_windows import NAVIGATION, qualify_query
 from .sqlast import expand_group_by_all, sql, volatile_call
 
@@ -103,6 +105,10 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
             for key, name in names.items()
         ]
 
+    if tree.find(exp.Lateral):
+        # Other LATERAL forms keep their own incomplete reason below.
+        with suppress(Unsupported):
+            tree = inline_lateral(tree, schema)
     try:
         static_recursion(tree)
     except Unsupported as error:
@@ -185,8 +191,10 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
             if isinstance(item, exp.Exists):
                 # Presence depends on the inner row conditions, not its SELECT list.
                 return item.copy()
-            if isinstance(item, exp.Subquery):
-                nested = scopes.get(id(item.this))
+            if isinstance(item, exp.Subquery) or (
+                isinstance(item, exp.Select) and isinstance(item.parent, (exp.All, exp.Array))
+            ):
+                nested = scopes.get(id(item.this if isinstance(item, exp.Subquery) else item))
                 if (
                     nested is None
                     or not isinstance(nested.expression, exp.Query)
@@ -294,6 +302,10 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
         if isinstance(query, exp.SetOperation):
             for child in scope.set_operation_scopes:
                 selection(child)
+            if keys := query.meta.get("recursive_keys"):
+                operator, names = keys
+                refs = unique([ref for name in names for ref in projection(scope, name)[0]])
+                conditions.append({"kind": "union", "expression": operator, "refs": refs})
             if not isinstance(query, exp.Union) or query.args.get("distinct"):
                 refs = unique(
                     [

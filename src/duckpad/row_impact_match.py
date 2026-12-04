@@ -13,6 +13,7 @@ from .trace import builders as b
 from .trace.coverage import OutsideCellLineage
 from .trace.describe import Display
 from .trace.filtering_join import FilteringJoin, verdict
+from .trace.nested import NestedProof
 from .trace.normalize import parse, qualify_columns
 from .trace.rejection import cell_refs, cells, combine, exists, join_failures, page_reason
 from .trace.rejection import reason as rejection_reason
@@ -46,6 +47,13 @@ class Matcher:
         self.composed = data.set_query is not None and not stage
         self.stage = stage
         self.filtering = None
+        self.nested = None
+        if any(w.get("nested") for w in data.witnesses.values()):
+            self.tree = qualify_columns(tree, dependencies)
+            self.sources = to_physical(self.tree, dependencies)
+            self.nested = NestedProof(self.tree, data, self.sources)
+            self.aliases = [alias for alias, source in self.sources.items() if source.id == parent.id]
+            return
         if self.composed:
             self.tree = tree
             self.context = context
@@ -216,6 +224,8 @@ class Matcher:
         }
 
     def rejection(self):
+        if self.nested:
+            return self.nested.rejection(self)
         if expanding(self.tree):
             condition = "The input occurrence produces a retained row of the projection"
             return {"kind": "expansion", "condition": condition, "evaluated": condition, "result": False}
@@ -404,9 +414,19 @@ class Matcher:
         raise Coverage("No captured output row matches; this SQL selection is not yet covered.")
 
     def match(self):
+        if self.nested:
+            return self.nested.output_rows(dict.fromkeys(self.aliases, f"SELECT {int(self.row)}")), [], {}
         if self.composed:
+            self.stages = {}
             query = self.stage_rows(self.data)
-            return query or "SELECT NULL::BIGINT AS rowid WHERE FALSE", [], {}
+            if not query:
+                return "SELECT NULL::BIGINT AS rowid WHERE FALSE", [], {}
+            # Each stage is evaluated once and read by name: a recursive CTE chains
+            # every iteration to the previous one, and inlining would repeat the chain.
+            ctes = ", ".join(
+                f"{name} AS MATERIALIZED ({rows})" for name, rows in self.stages.values() if rows
+            )
+            return (f"WITH {ctes} {query}" if ctes else query), [], {}
         if reshape_input(self.tree):
             query = self.reshape_rows(self.data, self.reshape_source, self.reshape, f"SELECT {int(self.row)}")
             return query, [], {"grouped": not isinstance(self.reshape, UnpivotColumns)}
@@ -453,6 +473,16 @@ class Matcher:
 
     def stage_rows(self, data):
         """Compose row-id relations through the stages executed for this generation."""
+        if data.id == self.parent.id or not data.id.startswith("set_stage_"):
+            return self.composed_rows(data)
+        if data.id not in self.stages:
+            # Inputs are composed first, so that each definition only reads earlier ones.
+            rows = self.composed_rows(data)
+            self.stages[data.id] = (f"_dp_stage_{len(self.stages)}", rows)
+        name, rows = self.stages[data.id]
+        return f"SELECT rowid FROM {name}" if rows else None
+
+    def composed_rows(self, data):
         if data.id == self.parent.id:
             return f"SELECT {int(self.row)}::BIGINT AS rowid"
         if data is not self.data and not data.id.startswith("set_stage_"):
@@ -462,6 +492,11 @@ class Matcher:
             source, spec = self.layout(shape)
             rows = self.stage_rows(source)
             return self.reshape_rows(data, source, spec, rows) if rows else None
+        if any(w.get("nested") for w in data.witnesses.values()):
+            tree = qualify_columns(tree, self.context.datasets)
+            sources = to_physical(tree, self.context.datasets)
+            rows = {alias: self.stage_rows(source) for alias, source in sources.items()}
+            return NestedProof(tree, data, sources).output_rows(rows) if any(rows.values()) else None
         if filtering_join(tree):
             tree = qualify_columns(tree, self.context.datasets)
             sources = to_physical(tree, self.context.datasets)
@@ -472,6 +507,8 @@ class Matcher:
             check_supported(tree, data.witnesses)
         inputs = set_inputs(tree, self.context.datasets)
         predicates = []
+        if appended := self.appended_view(data, tree, inputs):
+            return appended
         if data.witnesses and not any(w.get("selector") for w in data.witnesses.values()):
             for witness in data.witnesses.values():
                 rows = self.stage_rows(self.context.datasets[witness["dataset"]])
@@ -514,6 +551,30 @@ class Matcher:
         if predicates:
             return f"SELECT o.rowid FROM {qi(data.relation)} o WHERE " + " OR ".join(predicates)
         return None
+
+    def appended_view(self, data, tree, inputs):
+        """Rows of a UNION ALL view, offset from each operand's rows as the view numbers them.
+
+        The view computes each identity from its operand's row ID. Reading it would
+        evaluate every operand, such as each iteration of a recursive CTE.
+        """
+        if (
+            data.row_span is None
+            or not inputs
+            or not isinstance(tree, exp.Union)
+            or tree.args.get("distinct") is not False
+            or set(data.witnesses) != set(inputs)
+        ):
+            return None
+        parts, offset = [], 0
+        for source in inputs.values():
+            rows = self.stage_rows(source)
+            if rows:
+                parts.append(f"SELECT rowid + {offset} AS rowid FROM ({rows}) operand")
+            offset += source.count if source.row_span is None else source.row_span
+        if offset != data.row_span:
+            raise Coverage("The union view numbers its rows differently from its operands.")
+        return " UNION ALL ".join(parts) or None
 
     def set_operation(self):
         bag = self.tree.args.get("distinct") is False
@@ -663,6 +724,8 @@ class Matcher:
         }
 
     def join_details(self, row):
+        if self.nested:
+            return {}
         if self.composed:
             return {}
         if join := self.filtering:

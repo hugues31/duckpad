@@ -8,8 +8,9 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+import duckdb
 import psutil
-from benchmark_lineage_capture import benchmark_pipeline, cpu_time
+from benchmark_lineage_capture import benchmark_pipeline, cpu_time, memory, record_cpu, retained_by_node
 
 from duckpad.execution.nodes import NodeExecutor
 from duckpad.row_impact import trace
@@ -41,6 +42,217 @@ OUTPUT_ROWS = {
     "join": lambda rows: min(rows, 37),
     "window": lambda rows: sum(min(3, (rows - k + 36) // 37) for k in range(min(rows, 37))),
 }
+
+
+def benchmark_membership(instance, rows):
+    inner_rows = max(1, rows // 10)
+    queries = {
+        "facts": f"-- @output result\nSELECT i::INTEGER AS id, (i % {inner_rows})::INTEGER AS k FROM range({rows}) t(i)",
+        "keys": f"-- @output result\nSELECT i::INTEGER AS k FROM range({inner_rows}) t(i)",
+        "member": "-- @input facts\n-- @input keys\n-- @output result\n"
+        "SELECT a.id, a.k IN (SELECT b.k FROM {{ keys }} b) AS member FROM {{ facts }} a",
+    }
+    benchmark_pipeline(
+        instance,
+        "membership",
+        rows,
+        1,
+        queries,
+        [("facts", "member"), ("keys", "member")],
+        {"member": "member"},
+        ["facts", "keys"],
+        workers_only=True,
+    )
+
+
+def profile_membership(rows):
+    with duckdb.connect() as db:
+        db.execute("SET threads=8")
+        size = max(1, rows // 10)
+        db.execute("CREATE TABLE keys AS SELECT i::INTEGER k FROM range(?) t(i)", [size])
+        db.execute(
+            "CREATE TABLE facts AS SELECT i::INTEGER id, (i%?)::INTEGER k FROM range(?) t(i)", [size, rows]
+        )
+        mark = "SELECT id, k IN (SELECT k FROM keys) AS member"
+        queries = {
+            "native": mark + " FROM facts",
+            "outer_identity": mark + ", rowid::INTEGER AS outer_id FROM facts",
+            "grouped_keys": "SELECT id, CASE WHEN hits.n IS NOT NULL THEN TRUE "
+            "WHEN stats.n=0 THEN FALSE WHEN a.k IS NULL OR stats.has_null THEN NULL ELSE FALSE END member, "
+            "a.rowid::INTEGER AS outer_id FROM facts a LEFT JOIN "
+            "(SELECT k, count(*) n FROM keys GROUP BY k) hits ON a.k=hits.k "
+            "CROSS JOIN (SELECT count(*) n, count(*)<>count(k) has_null FROM keys) stats",
+        }
+        for label, query in queries.items():
+            db.execute("CREATE TEMP TABLE warm AS " + query)
+            db.execute("DROP TABLE warm")
+            _, profile = db.execute(
+                "EXPLAIN (ANALYZE, FORMAT JSON) CREATE TEMP TABLE result AS " + query
+            ).fetchone()
+            profile = json.loads(profile)
+
+            def operators(node):
+                for child in node.get("children", []):
+                    yield [child["name"], child.get("extra_info", {}).get("Join Type")]
+                    yield from operators(child)
+
+            print(
+                json.dumps(
+                    {
+                        "case": label,
+                        "rows": rows,
+                        "seconds": profile["query"]["total_time"],
+                        "cpu_s": profile["query"]["cpu_time"],
+                        "operators": list(operators({"children": profile["operator"]})),
+                    }
+                )
+            )
+            db.execute("DROP TABLE result")
+
+
+def benchmark_survivors(rows):
+    """Measure the extra parent identities for 32 replacements of every key."""
+    results = []
+    for capture in (False, True):
+        with duckdb.connect() as db:
+            db.execute("SET threads=8")
+            db.execute(
+                "CREATE TABLE level_0 AS SELECT i::INTEGER AS k, 0 AS depth FROM range(?) t(i)", [rows]
+            )
+            start = memory(db)
+            witness = ", rowid::INTEGER AS parent_id" if capture else ""
+            for depth in range(1, 33):
+                db.execute(
+                    f"CREATE TABLE level_{depth} AS SELECT ((k::BIGINT + 1) % ?)::INTEGER AS k, "
+                    f"depth + 1 AS depth{witness} FROM level_{depth - 1}",
+                    [rows],
+                )
+            assert db.execute("SELECT count(*), min(depth), max(depth) FROM level_32").fetchone() == (
+                rows,
+                32,
+                32,
+            )
+            results.append(memory(db) - start)
+            if capture:
+                native = db.execute(
+                    "WITH RECURSIVE r(k,depth) USING KEY(k) AS (SELECT * FROM level_0 UNION "
+                    "SELECT ((k::BIGINT+1)%?)::INTEGER,depth+1 FROM r WHERE depth<32) "
+                    "SELECT count(*) FROM (SELECT * FROM r EXCEPT ALL SELECT k,depth FROM level_32)",
+                    [rows],
+                ).fetchone()
+                assert native == (0,)
+
+    print(
+        json.dumps(
+            {
+                "case": "survivors",
+                "rows": rows,
+                "iterations": 32,
+                "levels_mib": results[0],
+                "levels_with_witness_mib": results[1],
+                "extra_mib": results[1] - results[0],
+                "witness_bytes": rows * 32 * 4,
+            }
+        )
+    )
+
+
+RECURSIONS = {
+    # Every key is replaced in each of 31 iterations: the seed and 31 levels of `rows` rows.
+    "recursion-key": (
+        "SELECT i::INT AS k, 0 AS depth FROM range({rows}) t(i)",
+        "WITH RECURSIVE r(k, depth) USING KEY (k) AS (SELECT k, depth FROM {{ input }} UNION "
+        "SELECT ((k::BIGINT + 1) % {rows})::INT, depth + 1 FROM r WHERE depth < 31) SELECT k, depth AS v FROM r",
+    ),
+    # The same iterations under UNION ALL, which main already captures: the cost reference.
+    "recursion-all": (
+        "SELECT i::INT AS k, 0 AS depth FROM range({rows}) t(i)",
+        "WITH RECURSIVE r(k, depth) AS (SELECT k, depth FROM {{ input }} UNION ALL "
+        "SELECT ((k::BIGINT + 1) % {rows})::INT, depth + 1 FROM r WHERE depth < 31) SELECT k, depth AS v FROM r",
+    ),
+    # Breadth-first reachability along two out-edges per node, from 1,000 nodes.
+    "recursion-walk": (
+        "SELECT i::INT AS src, ((i * 2 + 1) % {rows})::INT AS dst FROM range({rows}) t(i) UNION ALL "
+        "SELECT i::INT, ((i * 3 + 7) % {rows})::INT FROM range({rows}) t(i)",
+        "WITH RECURSIVE g(n) AS (SELECT src FROM {{ input }} WHERE src < 1000 UNION "
+        "SELECT e.dst FROM g JOIN {{ input }} e ON e.src = g.n) SELECT n AS v FROM g",
+    ),
+}
+
+
+def benchmark_recursion(instance, rows, case):
+    """Node CPU, retained memory and the full Origin chain of a recursive CTE."""
+    source, recursive = RECURSIONS[case]
+    cpu = {}
+    processes = [psutil.Process()]
+    record_cpu(NodeExecutor, processes, cpu)
+    engine = instance.engine
+    engine.configure_sql_resources({"threads": 8})
+    worktree = instance.projects.create(
+        "Recursive survivors",
+        {
+            "flow": {
+                "nodes": [{"id": "source"}, {"id": "recursive"}],
+                "edges": [
+                    {
+                        "id": "edge",
+                        "source": "source",
+                        "sourceHandle": "result",
+                        "target": "recursive",
+                        "targetHandle": "input",
+                    }
+                ],
+            },
+            "node_sql": {
+                "nodes/source.sql": "-- @output result\n" + source.replace("{rows}", str(rows)),
+                "nodes/recursive.sql": "-- @input input\n-- @output result\n"
+                + recursive.replace("{rows}", str(rows)),
+            },
+        },
+    )["id"]
+    for iteration in range(2):
+        cpu.clear()
+        started = time.perf_counter()
+        run = engine.launch(worktree, "dev")["id"]
+        for worker in threading.enumerate():
+            if worker.name == run:
+                worker.join()
+        seconds = time.perf_counter() - started
+        assert instance.store.get("run", run)["status"] == "success"
+        if not iteration:
+            # SQL runs in worker processes, listed once after they start.
+            processes.extend(processes[0].children(recursive=True))
+    context = engine.context(worktree, "dev")
+    output = context.outputs["recursive"]["result"]
+    stages = [d for d in context.datasets.values() if d.node == "recursive" and d.id != output.id]
+    started = time.perf_counter()
+    cell, hops = (output.id, output.count // 2, "v"), 0
+    while context.datasets[cell[0]].node != "source":
+        result = instance.lineage.explain(worktree, "dev", *cell)
+        if not result["complete"] or not result["contributions"]:
+            break
+        ref = result["contributions"][0]
+        cell, hops = (ref["dataset"], ref["row"], ref["column"]), hops + 1
+    complete = context.datasets[cell[0]].node == "source"
+    origin = time.perf_counter() - started
+    started = time.perf_counter()
+    impact = trace(engine, worktree, "dev", context.outputs["source"]["result"].id, 0)
+    impact_s = time.perf_counter() - started
+    retained = retained_by_node(context, ["source", "recursive"])
+    return {
+        "case": case,
+        "rows": rows,
+        "run_s": seconds,
+        "node_cpu_s": cpu["recursive"],
+        "output_rows": output.count,
+        "stages": len(stages),
+        "stage_rows": sum(d.count for d in stages if d.row_span is None),
+        "origin_s": origin if complete else None,
+        "origin_hops": hops,
+        "impact_s": impact_s if impact["complete"] else None,
+        "impact_rows": impact["steps"][0].get("total", 0) if impact["complete"] else None,
+        "retained_mib": retained,
+    }
 
 
 def benchmark_volatile(instance, rows):
@@ -171,15 +383,29 @@ def benchmark(instance, rows, case):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rows", type=int, required=True)
-    parser.add_argument("--case", choices=[*QUERIES, "volatile"], default="cte")
+    parser.add_argument(
+        "--case",
+        choices=[*QUERIES, *RECURSIONS, "volatile", "membership", "membership-plan", "survivors"],
+        default="cte",
+    )
     args = parser.parse_args()
     if args.rows < 1:
         parser.error("--rows must be positive")
+    if args.case == "membership-plan":
+        profile_membership(args.rows)
+        raise SystemExit
+    if args.case == "survivors":
+        benchmark_survivors(args.rows)
+        raise SystemExit
     with tempfile.TemporaryDirectory() as directory:
         services = Services.open(Path(directory), isolated=False, enforce_access=False)
         try:
             if args.case == "volatile":
                 benchmark_volatile(services, args.rows)
+            elif args.case == "membership":
+                benchmark_membership(services, args.rows)
+            elif args.case in RECURSIONS:
+                print(json.dumps(benchmark_recursion(services, args.rows, args.case)))
             else:
                 print(json.dumps(benchmark(services, args.rows, args.case)))
         finally:

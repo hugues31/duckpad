@@ -4,7 +4,7 @@ from sqlglot import exp
 
 from .reshape import identifier_key, only, plain_table
 from .sql_windows import qualify_query
-from .sqlast import sql
+from .sqlast import has_expanding_macro, is_volatile, sql
 from .util import qi, uid
 
 
@@ -12,15 +12,18 @@ class Unsupported(Exception):
     """Splitting this query has no proven native-equivalent occurrence mapping."""
 
 
-def recursive_member(cte):
-    """A linear UNION ALL, with one reference to the preceding iteration."""
+def recursive_member(cte, *, column_dependencies=False):
+    """A linear recursive term with one reference to the preceding iteration."""
     union = cte.this
     name = identifier_key(cte.alias)
     if (
         not isinstance(union, exp.Union)
-        or union.args.get("distinct") is not False
+        or (
+            not column_dependencies
+            and (union.args.get("distinct") is not False or cte.args.get("key_expressions"))
+        )
         or not only(union, "this", "expression", "distinct")
-        or not only(cte, "this", "alias", "materialized")
+        or not only(cte, "this", "alias", "materialized", "key_expressions")
     ):
         raise Unsupported
     seed, term = union.this, union.expression
@@ -37,6 +40,57 @@ def recursive_member(cte):
     ):
         raise Unsupported
     return seed, term, name
+
+
+def constant_recursion(tree):
+    """A linear recursion whose seed and transitions have no external input cells."""
+    with_ = tree.args.get("with_")
+    if not with_ or not with_.args.get("recursive") or len(with_.expressions) != 1:
+        return False
+    (cte,) = with_.expressions
+    if not (cte.args.get("key_expressions") or cte.this.args.get("distinct")):
+        return False
+    try:
+        _, _, name = recursive_member(cte, column_dependencies=True)
+    except Unsupported:
+        return False
+    return all(plain_table(t) and identifier_key(t.name) == name for t in tree.find_all(exp.Table))
+
+
+def inline_lateral(tree, schema):
+    """Inline a lateral scalar projection evaluated once per outer occurrence."""
+    joins = tree.args.get("joins") or []
+    if len(joins) != 1 or joins[0].kind != "CROSS" or not isinstance(joins[0].this, exp.Lateral):
+        raise Unsupported
+    tree = qualify_query(tree.copy(), schema)
+    join = tree.args["joins"][0]
+    lateral = join.this
+    if not isinstance(lateral.this, exp.Subquery) or lateral.alias_column_names:
+        raise Unsupported
+    inner = lateral.this.this
+    if not isinstance(inner, exp.Select) or not only(inner, "expressions"):
+        raise Unsupported
+    if (
+        len(list(tree.find_all(exp.Select))) != 2
+        or is_volatile(inner)
+        or has_expanding_macro(inner)
+        or any(
+            field.find(exp.Query, exp.AggFunc, exp.Window, exp.Explode, exp.Unnest, exp.Anonymous)
+            for field in inner.expressions
+        )
+    ):
+        raise Unsupported
+    fields = {e.alias_or_name: e.unalias() for e in inner.expressions}
+    if len(fields) != len(inner.expressions) or not all(fields):
+        raise Unsupported
+    tree.set("joins", None)
+    return tree.transform(
+        lambda c: (
+            exp.Paren(this=fields[c.name].copy())
+            if isinstance(c, exp.Column) and c.table == lateral.alias_or_name
+            else c
+        )
+    )
 
 
 def capture_subqueries(query, tables, store, cursor):
@@ -227,7 +281,7 @@ def static_recursion(tree):
             if not any(identifier_key(t.name) == name for t in cte.this.find_all(exp.Table)):
                 definitions.append(cte)
                 continue
-            seed, term, reference = recursive_member(cte)
+            seed, term, reference = recursive_member(cte, column_dependencies=True)
             names = cte.alias_column_names or seed.named_selects
             if not names or "*" in names or len(names) != len(seed.expressions) or len(names) > 32:
                 raise Unsupported
@@ -248,6 +302,12 @@ def static_recursion(tree):
                 if i < len(names):
                     previous = uid("rec_step_")
                     alias.set("this", exp.to_identifier(previous))
+                if i == len(names):
+                    keys = cte.args.get("key_expressions")
+                    if keys and all(isinstance(k, exp.Identifier) for k in keys):
+                        body.meta["recursive_keys"] = ("USING KEY", [k.name for k in keys])
+                    elif cte.this.args.get("distinct"):
+                        body.meta["recursive_keys"] = ("UNION DISTINCT", names)
                 body.meta["recursive_origin"] = cte.alias
                 definitions.append(exp.CTE(this=body, alias=alias))
         with_.set("recursive", False)

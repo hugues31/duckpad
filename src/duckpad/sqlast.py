@@ -41,7 +41,7 @@ def nested_reads(tree, *kinds):
     `ARRAY(SELECT ...)` holds its query without a Subquery node and counts as one.
     """
     if exp.Subquery in kinds:
-        kinds = (*kinds, exp.Array)
+        kinds = (*kinds, exp.Array, exp.All)
     return [
         node
         for node in tree.find_all(*kinds)
