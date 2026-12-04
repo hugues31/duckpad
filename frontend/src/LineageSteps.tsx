@@ -15,6 +15,7 @@ import { countLabel, useT } from "./i18n";
 import {
   cellId,
   coverageMessage,
+  evaluatedSelection,
   type Cell,
   type ContributingRows,
   type Entry,
@@ -649,10 +650,10 @@ function StepDetails({
         <p className="lineage-selection">
           <Filter size={11} aria-hidden="true" />
           <span>{result.calculation.selection.join(" · ")}</span>
-          {!!result.calculation.selection_evaluated?.length && (
+          {!!evaluatedSelection(t, result.calculation).length && (
             <span className="evaluated">
               <ArrowRight size={10} aria-hidden="true" />
-              {result.calculation.selection_evaluated.join(" · ")}
+              {evaluatedSelection(t, result.calculation).join(" · ")}
             </span>
           )}
         </p>

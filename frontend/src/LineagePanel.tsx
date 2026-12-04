@@ -24,6 +24,7 @@ import { useT } from "./i18n";
 import {
   buildLineageGraph,
   cellId,
+  evaluatedSelection,
   requestId,
   type ContributingRows,
   type Explanation,
@@ -551,7 +552,7 @@ function ValueLineage({
               (p) => `${p.formula} = ${formatValue(p.value)} (${p.total})`,
             ),
             ...(result.calculation?.selection || []),
-            ...(result.calculation?.selection_evaluated || []),
+            ...evaluatedSelection(t, result.calculation),
             ...result.warnings,
           ].join("\n"),
         ),

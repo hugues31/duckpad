@@ -1788,6 +1788,8 @@
   "lineageNoEndpoints": "No external resources on this path",
   "lineageUpstream": "Path, nearest first",
   "lineageDownstream": "Downstream nodes",
+  "lineageListElement": "List element {path}",
+  "lineageNullPadding": "NULL padding at position {position}",
   "lineageOpenCanvas": "Open on the canvas",
   "lineageUnchanged": "unchanged",
   "lineageMore": "+ {count} more",

@@ -1,4 +1,4 @@
-import type { TranslationKey } from "./i18n";
+import type { Translate, TranslationKey } from "./i18n";
 import type { VariableValue } from "./types";
 import type {
   PartitionContext,
@@ -75,6 +75,8 @@ export type Explanation = Input & {
     evaluated?: string;
     selection?: string[];
     selection_evaluated?: string[];
+    /** The list element selected by each expansion, or its NULL padding position. */
+    elements?: ({ path: number[] } | { padding: number })[];
     context_role?: "selection" | "draws";
     passthrough: boolean;
   };
@@ -127,6 +129,22 @@ export type LineageGraph = {
   /** False while steps are still being read: the entries then hold the path traced so far. */
   complete: boolean;
 };
+/** The evaluated selection of a cell, with each expanded element described. */
+export const evaluatedSelection = (
+  t: Translate,
+  calculation: Explanation["calculation"],
+) => [
+  ...(calculation?.selection_evaluated || []),
+  ...(calculation?.elements || []).map((e) =>
+    "path" in e
+      ? t("lineageListElement").replace(
+          "{path}",
+          e.path.map((i) => `[${i}]`).join(""),
+        )
+      : t("lineageNullPadding").replace("{position}", String(e.padding)),
+  ),
+];
+
 export const cellId = (cell: Cell) =>
   JSON.stringify([cell.dataset, cell.row, cell.column]);
 export const requestId = (query: Query) =>

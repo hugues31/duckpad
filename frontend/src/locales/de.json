@@ -1788,6 +1788,8 @@
   "lineageNoEndpoints": "Keine externen Ressourcen auf diesem Pfad",
   "lineageUpstream": "Pfad, nächste zuerst",
   "lineageDownstream": "Nachgelagerte Knoten",
+  "lineageListElement": "Listenelement {path}",
+  "lineageNullPadding": "NULL-Auffüllung an Position {position}",
   "lineageOpenCanvas": "Auf der Arbeitsfläche öffnen",
   "lineageUnchanged": "unverändert",
   "lineageMore": "+ {count} weitere",

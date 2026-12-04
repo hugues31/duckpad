@@ -132,7 +132,7 @@ class TraceQuery:
             ordinal = self.lookup(self.dataset.relation, position, self.row)
             refs, details = element_refs(self, data, layout.fields[index], input_row, ordinal)
             if details:
-                self.calculation["selection_evaluated"] = details
+                self.calculation["elements"] = details
         return Trace(context if all_context else cells(refs), context)
 
     def split(self, step, operand):

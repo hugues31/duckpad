@@ -117,7 +117,7 @@ def test_padded_expansions_distinguish_nulls_and_empty_lists(services):
         assert [(c["row"], c["column"]) for c in result["contributions"]] == (
             [] if padded else [(identifier - 1, "vals")]
         )
-        assert ("padding" in result["calculation"]["selection_evaluated"][0]) == padded
+        assert ("padding" in result["calculation"]["elements"][0]) == padded
     assert analyze(query, SCHEMA)[1]["refs"] == [("items", "vals")]
     del witness["position"]
     legacy = Lineage(engine).explain(wt, "dev", output.id, 0, "v")
@@ -146,9 +146,7 @@ def test_assembled_list_follows_only_the_selected_cell(services, expression, nes
             (identifier - 1, "vals" if i % 3 == 2 else "id")
         ]
         if nested:
-            assert result["calculation"]["selection_evaluated"] == [
-                "List element " + ("[1][1]", "[1][2]", "[2][1]")[i % 3]
-            ]
+            assert result["calculation"]["elements"] == [{"path": ([1, 1], [1, 2], [2, 1])[i % 3]}]
     assert set(analyze(query, SCHEMA)[1]["refs"]) == {("items", "id"), ("items", "vals")}
     step = trace(engine, wt, "dev", data["items"].id, 1, page_size=2)["steps"][0]
     assert step["total"] == 3 and len(step["rows"]) == 2

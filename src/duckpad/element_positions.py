@@ -183,9 +183,9 @@ def element_refs(tracer, data, field, row, position):
         else:
             path = (position,) if position <= length(arg) else None
         if path is None:
-            details.append(f"NULL padding at position {position}")
+            details.append({"padding": position})
             return exp.Null()
-        details.append("List element " + "".join(f"[{i}]" for i in path))
+        details.append({"path": list(path)})
         for index in path:
             arg = element(arg, index)
         return arg.copy()
