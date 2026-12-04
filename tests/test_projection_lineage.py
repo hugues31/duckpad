@@ -283,3 +283,49 @@ def test_table_function_assembled_list_records_native_ordinality(services, field
         assert [(c["row"], c["column"]) for c in r["contributions"]] == [
             (identifier - 1, "id" if value == identifier else "vals")
         ]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT i.id, t.x FROM items i, unnest(i.vals) t(x)",
+        "SELECT to_json(i) AS j, t.x FROM items i, unnest(i.vals) t(x) WHERE t.x > 0",
+    ],
+)
+def test_unsplit_comma_expansion_impact_has_no_join_condition(services, query):
+    wt, engine, _, data = run_set(services, INPUTS, query)
+    step = trace(engine, wt, "dev", data["items"].id, 0)["steps"][0]
+    assert step["state"] in ("duplicated", "unknown"), step
+    assert "conditions" not in step
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT DISTINCT ON (k) COLUMNS(['id', 'k']) FROM items i",
+        "SELECT COLUMNS(['id', 'k']) FROM items QUALIFY row_number() OVER (PARTITION BY k) = 1",
+        "SELECT COLUMNS(['id', 'k']), row_number() OVER (ORDER BY k DESC) AS rn FROM items i",
+    ],
+)
+def test_reordered_selector_rows_never_reuse_input_rowids(services, query):
+    inputs = {"items": "SELECT * FROM (VALUES (1, 18), (2, NULL), (3, 38), (4, 48), (5, 18)) t(id, k)"}
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    rows = ctx.db.execute(f"SELECT id FROM {qi(data['result'].table)}").fetchall()
+    for i, (identifier,) in enumerate(rows):
+        result = Lineage(engine).explain(wt, "dev", data["result"].id, i, "id")
+        if result["complete"]:
+            assert [(c["row"], c["column"]) for c in result["contributions"]] == [(identifier - 1, "id")]
+    for row in range(5):
+        step = trace(engine, wt, "dev", data["items"].id, row)["steps"][0]
+        if step["state"] in ("kept", "duplicated"):
+            assert all(r["values"][0] == row + 1 for r in step["rows"]), step
+
+
+@pytest.mark.parametrize("fields", ["* LIKE 'v%'", "* NOT LIKE 's%'", "id, * SIMILAR TO 'v.*'"])
+def test_star_patterns_follow_the_selected_cell(services, fields):
+    wt, engine, _, data = run_set(services, INPUTS, f"SELECT {fields} FROM items ")
+    for row in range(4):
+        result = Lineage(engine).explain(wt, "dev", data["result"].id, row, "vals")
+        assert result["complete"], result
+        assert [(c["row"], c["column"]) for c in result["contributions"]] == [(row, "vals")]
+    assert trace(engine, wt, "dev", data["items"].id, 1)["steps"][0]["rows"][0]["row"] == 1

@@ -362,13 +362,17 @@ def aligned_rows(cursor, select, aliases):
     """Whether the CTAS of `select` stores input row i at output rowid i.
 
     An insertion-ordered CTAS writes the rows of one base table, read without
-    filters, joins, ordering, sampling or expansion, in their scan (rowid) order.
+    filters, joins, ordering, deduplication, windows, sampling or expansion, in
+    their scan (rowid) order.
     The input's rowids must be exactly 0..count-1, as for any committed CTAS.
     """
     if (
         len(aliases) != 1
-        or any(select.args.get(k) for k in ("joins", "where", "order", "limit", "offset", "sample"))
-        or select.find(exp.TableSample, exp.Explode, exp.Unnest)
+        or any(
+            select.args.get(k)
+            for k in ("joins", "where", "order", "limit", "offset", "sample", "distinct", "qualify")
+        )
+        or select.find(exp.TableSample, exp.Explode, exp.Unnest, exp.Window)
         or has_expanding_macro(select)
     ):
         return False

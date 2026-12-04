@@ -6,7 +6,7 @@ from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from .column_reshape import MissingPivotSchema, project_reshape
-from .expansion_sql import scalar_columns, split_expansion
+from .expansion_sql import has_selectors, scalar_columns, split_expansion
 from .projection import expanding, resolve_projection
 from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
@@ -36,7 +36,7 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
     for field in list(tree.expressions):
         if volatile_call(field):
             field.replace(field.as_(sql(field), quoted=True))
-    if tree.find(exp.Columns) and (source := tree.args.get("from_")) and source.this.name in schema:
+    if has_selectors(tree) and (source := tree.args.get("from_")) and source.this.name in schema:
         try:
             tree = scalar_columns(tree, schema[source.this.name], output_names)
         except UnsupportedReshape as error:

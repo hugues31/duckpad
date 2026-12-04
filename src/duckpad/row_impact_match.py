@@ -747,7 +747,8 @@ class Matcher:
         conditions = []
         for join in self.tree.args.get("joins") or []:
             predicate = join.args.get("on")
-            if predicate is not None:
+            # A comma join with a table function is stored as `ON TRUE`.
+            if predicate is not None and predicate != exp.true():
                 conditions.append(sql(predicate))
         if not conditions:
             return {}

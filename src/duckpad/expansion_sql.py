@@ -39,10 +39,19 @@ def public_order(query, width):
         order.set("expressions", expanded)
 
 
+def star_pattern(item):
+    """`* LIKE`, `* NOT LIKE` or `* SIMILAR TO` (parsed as a full regular-expression match)."""
+    return isinstance(item, (exp.Like, exp.ILike, exp.RegexpFullMatch)) and isinstance(item.this, exp.Star)
+
+
+def has_selectors(tree):
+    return bool(tree.find(exp.Columns)) or any(star_pattern(f) for f in tree.expressions)
+
+
 def expand_selectors(items, columns, joined):
     result = []
     for item in items:
-        if isinstance(item, (exp.Like, exp.ILike, exp.SimilarTo)) and isinstance(item.this, exp.Star):
+        if star_pattern(item):
             if joined or not isinstance(item.expression, exp.Literal):
                 raise UnsupportedReshape("The star pattern needs a single bound input schema.")
             result.extend(exp.column(n, quoted=True) for n in bind_columns(sql(item), tuple(columns)))
@@ -100,11 +109,7 @@ def expand_selectors(items, columns, joined):
 
 def scalar_columns(tree, columns, output_names):
     """Compile name selectors into a regular scalar or aggregate SELECT."""
-    if (
-        not isinstance(tree, exp.Select)
-        or tree.args.get("joins")
-        or not any(f.find(exp.Columns) for f in tree.expressions)
-    ):
+    if not isinstance(tree, exp.Select) or tree.args.get("joins") or not has_selectors(tree):
         return tree
     source = tree.args.get("from_")
     if not source or not plain_table(source.this) or tree.find(exp.Subquery, exp.With):
@@ -180,7 +185,7 @@ def split_expansion(tree, schema):
 
 
 def compiled_columns(tree, dependencies, output):
-    if not tree.find(exp.Columns) or not (source := tree.args.get("from_")):
+    if not has_selectors(tree) or not (source := tree.args.get("from_")):
         return tree
     data = dependencies.get(source.this.name)
     if data is None:
