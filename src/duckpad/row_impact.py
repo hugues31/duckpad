@@ -213,24 +213,33 @@ class Walk:
                     self.visited[captured.id] = captured
                 matcher = Matcher(self.context, self.cursor, data, parent, row)
                 query, parameters, metadata = matcher.match()
-                total = self.cursor.execute(f"SELECT count(*) FROM ({query}) matched", parameters).fetchone()[
-                    0
-                ]
+                offset = max(0, self.offsets.get(identity, 0))
+                selected = self.choices.get(identity)
+                total, first = self.cursor.execute(
+                    f"SELECT count(*), min(rid, ?) FROM ({query}) matched(rid)", [self.size, *parameters]
+                ).fetchone()
                 if total:
-                    selected = self.choices.get(identity)
                     if selected is None:
-                        selected = self.cursor.execute(
-                            query + " ORDER BY rowid LIMIT 1", parameters
-                        ).fetchone()[0]
-                    elif not self.cursor.execute(
-                        f"SELECT rowid FROM ({query}) matched WHERE rowid=?", [*parameters, selected]
-                    ).fetchone():
+                        selected = first[0]
+                    elif (
+                        selected not in first
+                        and not self.cursor.execute(
+                            f"SELECT rid FROM ({query}) matched(rid) WHERE rid=?", [*parameters, selected]
+                        ).fetchone()
+                    ):
                         raise Problem("The chosen row does not belong to this impact step", 422)
-                    offset = max(0, self.offsets.get(identity, 0))
+                    # The count and first page come from the same scan of the
+                    # matching occurrences, including for a high-fanout input.
+                    if offset:
+                        page = f"{query} ORDER BY rowid LIMIT ? OFFSET ?"
+                        args = [*parameters, self.size, offset]
+                    else:
+                        page = ", ".join("?" for _ in first)
+                        args = first
                     projection = ", ".join(f"o.{qi(data.stored(c['name']))}" for c in data.columns)
                     records = self.cursor.execute(
-                        f"SELECT o.rowid, {projection} FROM {qi(data.relation)} o WHERE o.rowid IN ({query}) ORDER BY o.rowid LIMIT ? OFFSET ?",
-                        [*parameters, self.size, offset],
+                        f"SELECT o.rowid, {projection} FROM {qi(data.relation)} o WHERE o.rowid IN ({page}) ORDER BY o.rowid",
+                        args,
                     ).fetchall()
                     entry.update(
                         state="duplicated" if total > 1 else "grouped" if metadata.get("grouped") else "kept",

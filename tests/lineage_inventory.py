@@ -304,18 +304,7 @@ AMBIGUOUS = "ambiguous"
 ALL_EXACT = (EXACT, EXACT, EXACT)
 
 DISTINCT_ROWS = {
-    "select-list-05": (GAP, GAP, GAP),
-    "select-list-06": (GAP, GAP, GAP),
-    "select-list-07": (GAP, GAP, GAP),
     "statements-00": (OUTSIDE, OUTSIDE, OUTSIDE),
-    "table-functions-00": (GAP, GAP, GAP),
-    "table-functions-01": (GAP, GAP, GAP),
-    "table-functions-02": (GAP, GAP, GAP),
-    "table-functions-03": (GAP, GAP, GAP),
-    "table-functions-04": (GAP, GAP, GAP),
-    "table-functions-05": (GAP, GAP, GAP),
-    "table-functions-06": (GAP, GAP, GAP),
-    "table-functions-08": (GAP, GAP, GAP),
 }
 
 DUPLICATE_ROWS = {

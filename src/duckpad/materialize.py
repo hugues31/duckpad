@@ -14,6 +14,8 @@ import duckdb
 import sqlglot
 from sqlglot import exp
 
+from .element_positions import capture_position
+from .expansion_sql import compiled_columns, public_order, split_expansion
 from .nested_sql import nested_read
 from .projection import capture_projection, dataset_projection, expanding
 from .reshape import dedup_window, filtering_join, identifier_key, reshape_input, set_inputs
@@ -28,7 +30,15 @@ from .reshape_columns import (
 )
 from .sql_groups import grouping_keys, grouping_mask, parse_query
 from .sql_windows import NAVIGATION, capture_frame_order, capture_navigation, qualify_query
-from .sqlast import expand_group_by_all, has_filtering_join, has_grouping_sets, is_volatile, nested_reads, sql
+from .sqlast import (
+    expand_group_by_all,
+    has_expanding_macro,
+    has_filtering_join,
+    has_grouping_sets,
+    is_volatile,
+    nested_reads,
+    sql,
+)
 from .util import qi, uid
 from .volatile import capture_values, draw_sum, scalar_projection, volatile_cte
 
@@ -43,7 +53,17 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     columns = [{"name": c[0], "type": c[1]} for c in cursor.execute("DESCRIBE " + query, bindings).fetchall()]
     witnesses, groups = {}, {}
     tree = parse_query(query)
+    try:
+        compiled = compiled_columns(tree, dependencies, columns)
+    except UnsupportedReshape:
+        return _plan(storage, columns, query)
+    selectors = compiled is not tree
+    tree = compiled
     volatile = is_volatile(tree)
+    if compose and not volatile and tree.args.get("joins") and expanding(tree):
+        schema = {n: [c["name"] for c in d.columns] for n, d in dependencies.items()}
+        if split_expansion(tree, schema) and (plan := compose(tree, columns)):
+            return plan
     if (
         compose
         and (not volatile or volatile_cte(tree))
@@ -110,17 +130,20 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
             inputs = witness_source(
                 data, [c["name"] for c in data.columns], hidden, stored_identity(identity_type(cursor, data))
             )
-            augmented = tree.copy().from_(f"{inputs} AS {qi(original.alias_or_name)}", dialect="duckdb")
-            augmented.set(
-                "expressions", capture_projection(tree.copy(), [c["name"] for c in data.columns], hidden)
-            )
+            augmented = capture_projection(tree, [c["name"] for c in data.columns], hidden)
+            augmented = augmented.from_(f"{inputs} AS {qi(original.alias_or_name)}", dialect="duckdb")
+            public_order(augmented, len(columns))
             augmented.append("expressions", exp.column(hidden, table=original.alias_or_name, quoted=True))
+            witness = {"column": hidden, "dataset": data.id}
+            capture_position(cursor, augmented, layout, data, witness, bindings)
             statement_sql = sql(augmented)
-            if _binds_columns(cursor, statement_sql, bindings, columns, len(columns) + 1):
-                return _plan(
-                    storage, columns, statement_sql, {"input": {"column": hidden, "dataset": data.id}}
-                )
-        except (UnsupportedReshape, sqlglot.errors.SqlglotError, ValueError):
+            if _binds_columns(
+                cursor, statement_sql, bindings, columns, len(columns) + 1 + int("position" in witness)
+            ):
+                return _plan(storage, columns, statement_sql, {"input": witness})
+        except duckdb.InterruptException:
+            raise
+        except (UnsupportedReshape, sqlglot.errors.SqlglotError, ValueError, duckdb.Error):
             pass
         return plan
     occurrence = winner_query(cursor, tree, dependencies)
@@ -210,7 +233,7 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                 # One scan per input, even when a self-join reads it under two aliases.
                 types = {}
                 kinds = {}
-                aligned = volatile and aligned_rows(cursor, augmented, aliases)
+                aligned = (volatile or selectors) and aligned_rows(cursor, augmented, aliases)
                 for alias, witness in witnesses.items():
                     if aligned:
                         # Output row i is input row i: its own rowid is the witness, with no stored column.
@@ -239,6 +262,8 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
                     witnesses[str(index)] = {"column": hidden, "dataset": data.id, "selector": True}
                 instrumented = sql(augmented)
                 if _binds_columns(cursor, instrumented, bindings, columns, len(augmented.expressions)):
+                    if selectors and aligned and not volatile:
+                        return _plan(storage, columns, query, witnesses, groups)
                     if volatile:
                         plan = _plan(storage, columns, instrumented, witnesses, groups)
                         if not aggregate_draws:
@@ -344,6 +369,7 @@ def aligned_rows(cursor, select, aliases):
         len(aliases) != 1
         or any(select.args.get(k) for k in ("joins", "where", "order", "limit", "offset", "sample"))
         or select.find(exp.TableSample, exp.Explode, exp.Unnest)
+        or has_expanding_macro(select)
     ):
         return False
     (data,) = aliases.values()

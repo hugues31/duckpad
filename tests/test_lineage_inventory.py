@@ -222,6 +222,21 @@ def test_extended_inventory(inventory, name, sql):
                 drop_relations(ctx.db, d.table, d.relation)
 
 
+@pytest.mark.parametrize(
+    ("family", "index"),
+    [
+        *(("select-list", i) for i in [5, 6, 7]),
+        *(("table-functions", i) for i in [0, 1, 2, 3, 4, 5, 6, 8]),
+    ],
+)
+def test_expansion_inventory_with_a_null_element(family, index):
+    with duckdb.connect(config={"threads": 1}) as db:
+        ctx = Context("inventory", "dev", db)
+        # Keep the exact duplicate rows, repeated elements, empty and NULL lists.
+        materialize(ctx, "items", inputs(True)["items"].replace("[3]", "[NULL]"), source=True)
+        verify(ctx, f"{family}-{index:02}", RAW[family][index], True)
+
+
 def test_extended_inventory_rates():
     names = {f"{family}-{n:02}" for family, entries in RAW.items() for n in range(len(entries))}
     assert len(names) == 224

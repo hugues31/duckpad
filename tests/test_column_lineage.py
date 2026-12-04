@@ -77,6 +77,11 @@ def test_expressions_read_as_written_and_qualify_decides_rows():
     assert kept["selection"][0]["refs"] == [("a", "region"), ("a", "amount")]
 
 
+def test_literal_list_element_adds_no_static_input():
+    (field,) = analyze("SELECT UNNEST([amount, 1]) FROM a", SCHEMA)
+    assert field["refs"] == [("a", "amount")]
+
+
 def test_unknown_semantics_are_incomplete():
     with pytest.raises(Incomplete):
         analyze("SELECT x.id AS amount FROM (SELECT * FROM a) x QUALIFY amount > 1", SCHEMA)
@@ -86,8 +91,6 @@ def test_unknown_semantics_are_incomplete():
             "WITH RECURSIVE t(x) AS (SELECT 1 UNION SELECT a.x+b.x FROM t a, t b WHERE a.x<5) SELECT x FROM t",
             {},
         )
-    with pytest.raises(Incomplete, match="element position"):
-        analyze("SELECT UNNEST([amount, 1]) FROM a", SCHEMA)
     # A table alias column list renames by position: `x.amount` below is `a.id`.
     with pytest.raises(Incomplete):
         analyze("SELECT x.amount AS y FROM a AS x(amount)", SCHEMA)
