@@ -511,7 +511,9 @@ result row is its last forwarded row, found once after the last iteration. No
 parent IDs or survivor history are stored. A key that receives different rows
 in one iteration runs natively: DuckDB keeps the last of them in the order of
 its working table and key table, which stored iterations cannot reproduce.
-Equal candidates of a key are interchangeable and all trace. Text compared
+Equal candidates of a key are interchangeable and all trace. Under USING KEY
+with UNION ALL, equal candidates still present in the key's last iteration run
+natively, because the result row keeps a single identity. Text compared
 under a collation also runs natively, because DuckDB compares the working
 table's tuples by bytes. [Recursive survivors benchmark](BENCHMARKS.md#recursive-survivors)
 

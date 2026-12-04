@@ -638,6 +638,9 @@ def test_keyed_recursion_compares_a_returning_key_with_its_current_row(services,
         # Two different seed rows for key 1.
         "WITH RECURSIVE c(id,v) USING KEY (id) AS (SELECT 1, v FROM lhs a UNION ALL "
         "SELECT id, v FROM c WHERE FALSE) SELECT id,v FROM c ORDER BY id",
+        # REPLACE maps keys 2 and 3 to key 1 with different rows.
+        "WITH RECURSIVE c(id,v) USING KEY (id) AS (SELECT id,v FROM lhs a UNION "
+        "SELECT * REPLACE (id // 2 AS id, v + 1 AS v) FROM c WHERE v < 7) SELECT id,v FROM c ORDER BY id",
     ],
 )
 def test_keyed_recursion_with_different_candidates_for_a_key_runs_natively(services, query):
@@ -709,8 +712,16 @@ WALK = "SELECT e.dst FROM g JOIN {{ edges }} e ON e.src = g.n"
             "n, m",
             True,
         ),
+        # UNION ALL forwards both equal seed rows of key 1 to the last iteration,
+        # whose result row could keep only one of them.
         (
             "WITH RECURSIVE r(k, v) USING KEY (k) AS (SELECT n, 0 FROM start s UNION ALL "
+            "SELECT r.k, r.v + 1 FROM r WHERE r.v < 2) SELECT * FROM r ORDER BY k",
+            "k, v",
+            False,
+        ),
+        (
+            "WITH RECURSIVE r(k, v) USING KEY (k) AS (SELECT DISTINCT n, 0 FROM start s UNION ALL "
             "SELECT r.k, r.v + 1 FROM r WHERE r.v < 2) SELECT * FROM r ORDER BY k",
             "k, v",
             True,

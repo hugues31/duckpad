@@ -14,7 +14,8 @@ the key's last forwarded row, found once after the last iteration.
 
 The last candidate of a key follows DuckDB's working-table and key-table order,
 which stored iterations cannot reproduce. Candidates of one key with different
-rows therefore run natively. Equal candidates are interchangeable and all trace.
+rows therefore run natively. Equal candidates are interchangeable and all trace,
+except under UNION ALL when several remain in the key's last iteration.
 """
 
 from dataclasses import dataclass
@@ -61,6 +62,7 @@ def keeps_keys(term, reference, names, keys):
         term.args.get("joins")
         or not isinstance(source, exp.Table)
         or identifier_key(source.name) != reference
+        or source.args.get("pivots")
         or term.find(exp.Explode, exp.Unnest)
     ):
         return False
@@ -74,7 +76,8 @@ def keeps_keys(term, reference, names, keys):
         )
 
     if len(term.expressions) == 1 and isinstance(term.expressions[0], exp.Star):
-        return True
+        # REPLACE can rewrite a key; EXCLUDE and RENAME shift the column positions.
+        return not any(term.expressions[0].args.values())
     return len(term.expressions) == len(names) and all(
         own(term.expressions[i].unalias(), names[i]) for i in keys
     )
@@ -341,7 +344,8 @@ class Survivors:
         for data in self.forwarded:
             values = ", ".join(f"{f} AS _dp_c{i}" for i, f in enumerate(fields(data, "f")))
             branches.append(
-                f"SELECT {values}, f.rowid::BIGINT + {offset} AS _dp_union FROM {qi(data.relation)} f"
+                f"SELECT {values}, f.rowid::BIGINT + {offset} AS _dp_union, {len(branches)} AS _dp_level "
+                f"FROM {qi(data.relation)} f"
             )
             offset += data.count if data.row_span is None else data.row_span
         return " UNION ALL ".join(branches)
@@ -361,8 +365,16 @@ class Survivors:
                 f"_dp_c{i}" if i in self.mode.keys else f"arg_max_null(_dp_c{i}, _dp_union) AS _dp_c{i}"
                 for i in range(width)
             )
-            query = f"SELECT {values}, max(_dp_union) AS _dp_union FROM ({self.narrow()}) u GROUP BY {keys}"
+            # The levels of the two last forwarded rows of each key.
+            levels = ", max_by(_dp_level, _dp_union, 2) AS _dp_levels" if self.mode.kind == "key_all" else ""
+            query = f"SELECT {values}, max(_dp_union) AS _dp_union{levels} FROM ({self.narrow()}) u GROUP BY {keys}"
         self.cursor.execute(f"CREATE TABLE {qi(state)} AS {query}")
+        if self.mode.kind == "key_all" and self.exists(
+            f"SELECT 1 FROM {qi(state)} WHERE len(_dp_levels) = 2 AND _dp_levels[1] = _dp_levels[2]"
+        ):
+            # UNION ALL forwards every equal candidate of a key, and the result row keeps one
+            # identity: it could not list the other candidates of the key's last iteration.
+            raise Unsupported
         return state
 
     def walk(self, keys_bitmap):
