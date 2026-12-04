@@ -194,5 +194,9 @@ def element_refs(tracer, data, field, row, position):
     while choice := value.find(*CONDITIONALS):
         arms, default = branches(choice)
         index = evaluate(branch_index(arms))
-        choice.replace(arms[index][1].copy() if index < len(arms) else default.copy())
+        selected_arm = (arms[index][1] if index < len(arms) else default).copy()
+        if choice is value:
+            value = selected_arm
+        else:
+            choice.replace(selected_arm)
     return [(data.table, c.name) for c in value.find_all(exp.Column)], details

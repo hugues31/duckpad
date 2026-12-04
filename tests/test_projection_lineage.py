@@ -125,7 +125,12 @@ def test_padded_expansions_distinguish_nulls_and_empty_lists(services):
 
 
 @pytest.mark.parametrize(
-    ("expression", "nested"), [("[id,id+1,vals[1]]", False), ("[[id,id+1],[vals[1]]]", True)]
+    ("expression", "nested"),
+    [
+        ("[id,id+1,vals[1]]", False),
+        ("[coalesce(id,vals[2]),id+1,vals[1]]", False),
+        ("[[id,id+1],[vals[1]]]", True),
+    ],
 )
 def test_assembled_list_follows_only_the_selected_cell(services, expression, nested):
     recursive = ", recursive := true" if nested else ""
