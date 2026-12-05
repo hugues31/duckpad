@@ -229,6 +229,20 @@ their rows together. Filesystem and Git actions are outside SQLite's guarantees;
 their cleanup remains explicit in the project services. Account lookup, expiration cleanup
 and run visibility/filtering use SQL predicates and indexed columns.
 
+A commit waits for the disk to hold it (`synchronous=FULL`), with one exception:
+the progress updates of a run. A run rewrites its record several times per node,
+and on a disk where a sync takes tens of milliseconds those waits can exceed the
+computation itself. `Store.transaction(durable=False)` commits such an update
+with `synchronous=NORMAL`: it survives a stopped or killed server, while an
+operating system crash or a power loss can undo the latest of these updates. The
+database stays consistent, and no earlier commit is lost. A run's record is
+still synced when the run is admitted, each time a node that writes outside
+Duckpad starts or ends, and when the run ends. After a power loss, an unfinished
+run is therefore closed as interrupted from a record that names every external
+write that may have happened; only the progress of its other nodes can be older
+than what the interface last displayed. JSON columns are written compactly;
+earlier indented values are read the same way.
+
 ## Evolving the schema
 
 Use a stopped, disposable development instance. During v0, keep a single baseline

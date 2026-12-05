@@ -97,17 +97,16 @@ class Exports:
             previous = self.store.get("export_result", identity)
             if previous and previous.get("artifact") not in (None, state.get("artifact")):
                 replaced.append(previous["artifact"])
-            self.store.put(
-                "export_result",
-                identity,
-                {
-                    **{k: state.get(k) for k in ("status", "fingerprint", "artifact")},
-                    **{k: run[k] for k in ("worktree", "environment", "commit", "started")},
-                    "node": key,
-                    "run": run["id"],
-                    "run_status": run["status"],
-                },
-            )
+            result = {
+                **{k: state.get(k) for k in ("status", "fingerprint", "artifact")},
+                **{k: run[k] for k in ("worktree", "environment", "commit", "started")},
+                "node": key,
+                "run": run["id"],
+                "run_status": run["status"],
+            }
+            # A run writes its record many times between two changes of an export.
+            if previous is None or any(previous.get(k) != value for k, value in result.items()):
+                self.store.put("export_result", identity, result)
         return replaced
 
     def discard(self, artifacts: Iterable[str]) -> None:

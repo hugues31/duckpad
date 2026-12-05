@@ -136,3 +136,64 @@ def test_new_project_files_cannot_read_symlink_targets(services, tmp_path, name)
     path.symlink_to(target)
     with pytest.raises(Problem, match="symbolic links"):
         projects.snapshot(worktree["id"])
+
+
+def test_project_files_cannot_be_reached_through_a_folder_linked_outside(services, tmp_path):
+    _, projects, _, _ = services
+    worktree = projects.create("Linked folder")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.sql").write_text("SELECT 'private'")
+    Path(worktree["path"], "nodes").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(Problem, match="symbolic links"):
+        projects.read_files(worktree)
+
+
+def test_worktree_files_are_read_by_declared_name_in_a_stable_order(services, tmp_path):
+    _, projects, _, _ = services
+    worktree = projects.create("Reading", example_bundle(tmp_path / "input.csv"))
+    path = Path(worktree["path"])
+    before = projects.read_files(worktree)
+    assert list(before) == [
+        "flow.json",
+        "documentation.json",
+        "README.md",
+        "pyproject.toml",
+        "templates/filter.sql",
+        "templates/source.sql",
+        "templates/total.sql",
+    ]
+    for name, content in {
+        "modules/pricing/rates.py": "RATE = 2\n",
+        "modules/shared.py": "VALUE = 1\n",
+        "components/tour/clean.sql": "SELECT 1;\n",
+        "components/tour.json": "{}",
+        "nodes/b.py": "# Python node\n",
+        "nodes/a.sql": "SELECT 'é';\n",
+        # Not project definitions: an undeclared name, an undeclared location, a folder named as a file.
+        "nodes/not a node.sql": "SELECT 1;\n",
+        "notes.txt": "Private notes",
+        "templates/folder.sql/inside.sql": "SELECT 1;\n",
+    }.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_text(content, encoding="utf-8")
+    (path / "README.md").unlink()
+    files = projects.read_files(worktree)
+    assert list(files) == [
+        "flow.json",
+        "documentation.json",
+        "pyproject.toml",
+        "templates/filter.sql",
+        "templates/source.sql",
+        "templates/total.sql",
+        "nodes/a.sql",
+        "nodes/b.py",
+        "components/tour.json",
+        "components/tour/clean.sql",
+        "modules/pricing/rates.py",
+        "modules/shared.py",
+    ]
+    assert files["nodes/a.sql"] == "SELECT 'é';\n" and files["modules/pricing/rates.py"] == "RATE = 2\n"
+    assert {name: files[name] for name in before if name != "README.md"} == {
+        name: text for name, text in before.items() if name != "README.md"
+    }

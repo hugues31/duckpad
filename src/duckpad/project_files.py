@@ -80,16 +80,18 @@ def is_declarative(path):
 
 
 def definition_names(path):
-    return [
-        *ROOT_FILES,
-        *(
-            p.relative_to(path).as_posix()
-            for spec in FILES
-            if spec.pattern
-            for p in sorted(path.glob(spec.path))
-            if spec.matches(p.relative_to(path).as_posix())
-        ),
-    ]
+    """The files a project folder can hold, relative to it: root files, then each pattern's matches."""
+    depth = len(path.parts)
+    names = list(ROOT_FILES)
+    for spec in FILES:
+        if spec.pattern:
+            for found in sorted(path.glob(spec.path)):
+                # The watcher lists every worktree several times a second: join the parts
+                # of each match instead of building its relative path.
+                name = "/".join(found.parts[depth:])
+                if spec.matches(name):
+                    names.append(name)
+    return names
 
 
 def entries(bundle):

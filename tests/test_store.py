@@ -248,6 +248,52 @@ def test_nested_rollback_and_thread_local_sessions(store):
     assert store.get("settings", "counter") == 20
 
 
+def synchronous(session):
+    return session.connection().exec_driver_sql("PRAGMA synchronous").scalar()
+
+
+def test_only_a_transaction_that_asks_for_it_commits_without_waiting_for_the_disk(store):
+    full, normal = 2, 1
+    with store.transaction() as session:
+        assert synchronous(session) == full
+    with store.transaction(durable=False) as session:
+        assert synchronous(session) == normal
+        store.put("settings", "progress", 1)
+        # A nested operation commits with the outermost one, whatever it asks for.
+        with store.transaction() as nested:
+            assert synchronous(nested) == normal
+    # The pooled connection waits again for the next transaction, also after a failure.
+    with store.transaction() as session:
+        assert synchronous(session) == full
+        with store.transaction(durable=False) as nested:
+            assert synchronous(nested) == full
+    with pytest.raises(RuntimeError, match="rollback"), store.transaction(durable=False):
+        raise RuntimeError("rollback")
+    with store.transaction() as session:
+        assert synchronous(session) == full
+    assert store.get("settings", "progress") == 1
+    store.close()
+    reopened = Store(store.home)
+    try:
+        assert reopened.get("settings", "progress") == 1
+    finally:
+        reopened.close()
+
+
+def test_json_columns_are_written_compactly_and_read_in_any_layout(store):
+    value = {"b": [1, {"name": "Zoé"}], "a": None}
+    store.put("settings", "layout", value)
+    with closing(sqlite3.connect(store.paths.database)) as connection, connection:
+        text = connection.execute("SELECT value FROM setting WHERE id = 'layout'").fetchone()[0]
+        assert text == '{"a":null,"b":[1,{"name":"Zoé"}]}'
+        # Earlier versions indented these documents.
+        connection.execute(
+            "UPDATE setting SET value = ? WHERE id = 'layout'",
+            ('{\n  "a": null,\n  "b": [\n    1,\n    {\n      "name": "Zoé"\n    }\n  ]\n}',),
+        )
+    assert store.get("settings", "layout") == value
+
+
 def test_project_delete_cascades_without_deleting_shared_catalog_or_accounts(store):
     auth = Auth(store)
     user = auth.create_user("member", "test-password-123")
