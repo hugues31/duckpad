@@ -138,6 +138,14 @@ test("the project reads as a document with an outline, its pipeline and every no
       .getByRole("row", { name: /amount/ }),
   ).toContainText("Gross order amount in EUR before refunds.");
 
+  const carried = orders.getByRole("row", { name: /^amount / });
+  await expect(carried).toContainText(
+    "Gross order amount in EUR before refunds.",
+  );
+  await expect(carried).toContainText(
+    "Inherited from orders / result / amount",
+  );
+
   // A component shows the nodes it contains; their columns unfold on request.
   const report = documentation.locator("#doc-node-report");
   await expect(report.locator(".doc-node-kind").first()).toHaveText(

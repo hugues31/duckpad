@@ -8,6 +8,10 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, withQuery } from "./api";
+import {
+  inheritedDescription,
+  useInheritedColumns,
+} from "./columnDocumentation";
 import type { ColumnOrigins } from "./ColumnLineage";
 import { useT } from "./i18n";
 import {
@@ -23,6 +27,7 @@ import type {
   Documentation,
   ResultStatistics,
   Snapshot,
+  Statuses,
 } from "./types";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
@@ -35,6 +40,7 @@ import { usePartitionQuery } from "./worktree";
 export default function ResultsColumns({
   snapshot,
   environment,
+  statuses,
   target,
   dataset,
   canEdit,
@@ -44,6 +50,7 @@ export default function ResultsColumns({
 }: {
   snapshot: Snapshot;
   environment: string;
+  statuses: Statuses;
   target: ResultsTarget;
   dataset?: Dataset;
   canEdit: boolean;
@@ -58,6 +65,7 @@ export default function ResultsColumns({
   const worktree = snapshot.worktree.id;
   const key = outputKey(target);
   const documentation = snapshot.bundle?.documentation;
+  const inherited = useInheritedColumns(snapshot, environment, statuses)?.[key];
   const descriptions = documentation?.columns?.[key] || {};
   const endpoint = withQuery(
     `/worktrees/${worktree}/statistics/${encodeURIComponent(target.node)}`,
@@ -85,7 +93,10 @@ export default function ResultsColumns({
     dataset?.columns ||
     (described?.length ? described : null) ||
     // Without a result or a description from code, documented columns are all the tab can list.
-    Object.keys(descriptions).map((name) => ({ name, type: "" }));
+    Object.keys({ ...inherited, ...descriptions }).map((name) => ({
+      name,
+      type: "",
+    }));
   const schema = info?.schema;
   const changes = schema
     ? schema.added.length + schema.removed.length + schema.retyped.length
@@ -250,6 +261,10 @@ export default function ResultsColumns({
                     value={descriptions[column.name] || ""}
                     canEdit={canEdit}
                     label={column.name}
+                    inherited={inheritedDescription(
+                      snapshot,
+                      inherited?.[column.name],
+                    )}
                     onSave={(text) =>
                       onSaveDocumentation((value) => {
                         const entries = ((value.columns ??= {})[key] ??= {});
@@ -351,23 +366,33 @@ function DatasetDescription({
 function ColumnDescription({
   value,
   label,
+  inherited,
   canEdit,
   onSave,
 }: {
   value: string;
   label: string;
+  inherited?: { text: string; source: string };
   canEdit: boolean;
   onSave: (text: string) => Promise<unknown>;
 }) {
   const t = useT();
   return (
-    <InlineText
-      value={value}
-      canEdit={canEdit}
-      label={`${t("columnDocs")}: ${label}`}
-      placeholder={t("addDescription")}
-      onSave={onSave}
-    />
+    <>
+      <InlineText
+        value={value}
+        canEdit={canEdit}
+        label={`${t("columnDocs")}: ${label}`}
+        placeholder={t("addDescription")}
+        fallback={inherited?.text}
+        onSave={onSave}
+      />
+      {!value && inherited && (
+        <small className="muted">
+          {t("partitionInheritedFrom").replace("{node}", inherited.source)}
+        </small>
+      )}
+    </>
   );
 }
 
@@ -376,12 +401,14 @@ function InlineText({
   value,
   label,
   placeholder,
+  fallback,
   canEdit,
   onSave,
 }: {
   value: string;
   label: string;
   placeholder: string;
+  fallback?: string;
   canEdit: boolean;
   onSave: (text: string) => Promise<unknown>;
 }) {
@@ -401,6 +428,7 @@ function InlineText({
           autoFocus
           aria-label={label}
           value={draft}
+          placeholder={fallback}
           rows={2}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(event) => {
@@ -430,8 +458,8 @@ function InlineText({
     );
   return (
     <span className="inline-text">
-      <span className={value ? "" : "muted"}>
-        {value || (canEdit ? placeholder : "")}
+      <span className={value || fallback ? "" : "muted"}>
+        {value || fallback || (canEdit ? placeholder : "")}
       </span>
       {canEdit && (
         <button

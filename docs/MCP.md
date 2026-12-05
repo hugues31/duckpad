@@ -239,6 +239,13 @@ Responses have a size limit; use smaller pages when a response is too large.
    `read_schemas`, `preview_output` and `explain_value` read results and lineage.
    `cancel_run` requests cancellation through the same service as the UI.
 
+For business questions, read the project overview with `read_documentation`
+and `section="project"`. Use `section="datasets"` for the meaning and grain of
+each documented output. `section="effective_columns"` pages through documented
+fields in the selected environment, including their node, output port, dataset
+description and the source of any inherited field description. For a calculated
+field, `explain_column` provides its expression and dependencies.
+
 `preview_output` reads already materialized data; it never starts a run. To compute
 a preview, request an approved run scoped to its node. Existing data and lineage
 remain subject to current project connection grants. Connection credentials are

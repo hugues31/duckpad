@@ -69,6 +69,7 @@ it("rounds long decimals in the range and shows the exact bounds on hover", asyn
   render(
     <MemoryRouter>
       <ResultsColumns
+        statuses={{ nodes: {}, active: null }}
         snapshot={{ worktree: { id: "tree" }, bundle: null } as Snapshot}
         environment="dev"
         target={{ node: "regional", port: "result" }}

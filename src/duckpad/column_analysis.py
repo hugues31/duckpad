@@ -63,6 +63,9 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
             return unique(r for t, n in refs for r in (mapping[n]["refs"] if t == stage else [(t, n)]))
 
         for field in result:
+            # A direct reference to the expansion stage still computes a value if that
+            # stage extracted a field or generated an element.
+            field["passthrough"] &= all(mapping[n]["passthrough"] for t, n in field["refs"] if t == stage)
             field["refs"] = resolve(field["refs"])
             field["selection"] = [{**c, "refs": resolve(c["refs"])} for c in field["selection"]] + outputs[0][
                 "selection"

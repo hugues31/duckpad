@@ -190,6 +190,14 @@ function Output({
                   <MarkdownText headingOffset={5}>
                     {column.description}
                   </MarkdownText>
+                  {column.inheritedFrom && (
+                    <small className="muted">
+                      {t("partitionInheritedFrom").replace(
+                        "{node}",
+                        column.inheritedFrom,
+                      )}
+                    </small>
+                  )}
                 </td>
               </tr>
             ))}

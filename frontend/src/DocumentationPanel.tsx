@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
+import type { InheritedColumns } from "./columnDocumentation";
 import GeneratedDocumentation, {
   documentationSections,
 } from "./GeneratedDocumentation";
@@ -281,7 +282,9 @@ export default function DocumentationPanel({
   statuses,
   environment,
   environments,
+  inherited,
 }: {
+  inherited?: InheritedColumns;
   readOnly?: boolean;
   snapshot: Snapshot;
   statuses: Statuses;
@@ -295,8 +298,8 @@ export default function DocumentationPanel({
   const language = useLanguage();
   const page = useRef<HTMLElement>(null);
   const documentation = useMemo(
-    () => projectDocumentation(snapshot, statuses, t),
-    [snapshot, statuses, t],
+    () => projectDocumentation(snapshot, statuses, t, inherited),
+    [snapshot, statuses, t, inherited],
   );
   const entries = useMemo(
     () => (documentation ? outline(documentation, t) : []),

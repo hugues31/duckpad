@@ -360,6 +360,71 @@ def test_definitions_are_masked_before_pagination_and_truncation(instance):
         assert fragment not in text
 
 
+def test_business_definitions_follow_projections_through_component_ports(instance, tmp_path):
+    from helpers import example_bundle
+
+    from duckpad.bundle import bundle_to_files
+    from duckpad.components import group
+
+    app, browser, tree, _, _ = instance
+    projects = app.state.services.projects
+    bundle = example_bundle(tmp_path / "orders.csv")
+    bundle["templates"]["source"] = "-- @output result\nSELECT 7 AS amount, 2 AS units;"
+    bundle["templates"]["filter"] = (
+        "-- @input source\n-- @output result\nSELECT amount AS gross, units * 2 AS units FROM {{ source }};"
+    )
+    bundle["templates"]["total"] = "-- @input source\n-- @output result\nSELECT * FROM {{ source }};"
+    bundle["documentation"] = {
+        "project": "Sales operations",
+        "datasets": {"total:result": "One row per order."},
+        "columns": {"source:result": {"amount": "Gross order amount in EUR.", "units": "Items ordered."}},
+    }
+    bundle, component = group(bundle, ["filter"], "Gross amounts")
+    worktree = tree["id"]
+
+    def save():
+        return projects.write(worktree, projects.snapshot(worktree)["revision"], bundle_to_files(bundle))
+
+    save()
+    assert result(instance, "read_documentation", section="project")["text"] == "Sales operations"
+    assert result(instance, "read_documentation", section="datasets")["items"] == [
+        {"id": "total:result", "description": "One row per order."}
+    ]
+    assert result(instance, "read_documentation", section="effective_columns", limit=1)["next_offset"] == 1
+
+    def effective():
+        return [
+            v
+            for v in result(instance, "read_documentation", section="effective_columns")["items"]
+            if v["node"] == "total"
+        ]
+
+    origin = {"node": "source", "port": "result", "column": "amount"}
+    assert effective() == [
+        {
+            "node": "total",
+            "port": "result",
+            "column": "gross",
+            "dataset_description": "One row per order.",
+            "description": "Gross order amount in EUR.",
+            "inherited_from": origin,
+        }
+    ]
+    response = browser.get(f"/api/worktrees/{worktree}/documentation/inherited-columns").json()
+    assert response["columns"]["total:result"] == {"gross": origin}
+    assert response["columns"][f"{component}:output_1"] == {"gross": origin}
+    bundle["documentation"]["columns"][f"{component}:output_1"] = {"gross": "Invoice amount."}
+    save()
+    assert effective()[0]["inherited_from"] == {"node": component, "port": "output_1", "column": "gross"}
+    assert effective()[0]["description"] == "Invoice amount."
+    del bundle["documentation"]["columns"][f"{component}:output_1"]
+    bundle["documentation"]["columns"]["source:result"]["amount"] = "Amount before discounts."
+    save()
+    assert effective()[0]["description"] == "Amount before discounts."
+    assert "total:result" not in projects.snapshot(worktree)["bundle"]["documentation"]["columns"]
+    assert not app.state.services.store.all("run")
+
+
 def test_numeric_secret_redaction_preserves_json():
     from duckpad.agent_tools import redact
 

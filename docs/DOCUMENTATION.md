@@ -47,9 +47,21 @@ have a description of their own.
 ![Paid orders in the generated reference: links, parameters, tests and columns](images/project-documentation-node.png)
 
 A confirmed schema removal deletes the missing column's description in a
-versioned save. Renamed columns start undocumented. Invalid SQL, failed runs
+versioned save. Invalid SQL, failed runs
 and backend restarts do not delete descriptions. Earlier versions remain in
 [Git history](GIT.md).
+
+When a query selects a column unchanged, its output inherits the nearest
+upstream description. This follows aliases, stars, filters and component
+outputs wherever column lineage can identify the field. For example, if
+`amount` is described as “Gross order amount in EUR”, `amount AS gross_eur`
+shows that definition and its source. An expression such as `amount * 100`
+needs its own description. For file-backed inputs, run the source if its
+schema is still unknown.
+
+Edit the child's description to give it a more specific meaning. Clear that
+override to use the upstream text again. Inherited text follows upstream edits
+without a run or an extra Git commit.
 
 ## Export as PDF
 

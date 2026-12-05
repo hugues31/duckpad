@@ -356,6 +356,22 @@ it("combines retained schemas with descriptions and reports tests with their lat
   });
 });
 
+it("shows inherited definitions before a run and counts authored coverage separately", () => {
+  const origin = { node: "revenue", port: "result", column: "amount" };
+  const doc = projectDocumentation(snapshot, empty, t, {
+    "report:totals": { gross: origin },
+  })!;
+  expect(doc.transformations[1].outputs[0].columns).toEqual([
+    {
+      name: "gross",
+      type: "",
+      description: "Gross amount",
+      inheritedFrom: "revenue / result / amount",
+    },
+  ]);
+  expect(doc.coverage.columns).toEqual({ documented: 1, total: 2 });
+});
+
 it("renders the document: cover, outline, overview, pipeline and reference", () => {
   const { container } = render(panel({ statuses: ran }));
   expect(screen.getByRole("heading", { level: 1, name: "Sales" })).toBeTruthy();

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import RunContext
 
 from .. import variables, views
+from ..column_documentation import inherited_columns
 from ..components import expand_for
 from ..execution.samples import Sample
 from ..graph import connection_references, reachable
@@ -478,17 +479,21 @@ def read_sql(
 @tool
 def read_documentation(
     ctx: RunContext[Dependencies],
-    section: Literal["project", "nodes", "datasets", "columns", "variables", "files"],
+    section: Literal["project", "nodes", "datasets", "columns", "effective_columns", "variables", "files"],
     offset: int = 0,
     limit: int = 20,
     worktree: str = "",
 ) -> dict:
     """Read project README, descriptions, variable declarations or definition file names.
 
+    For business questions, effective_columns lists each documented field with its node, port,
+    dataset description and the origin of any inherited definition in the selected environment.
+    The columns section lists the authored descriptions grouped by output.
     For Duckpad syntax and product help use read_guide instead. Use read_variables to page a
     particular variable's usages before deleting it or changing its bindings.
     """
-    snapshot = reading(ctx, worktree).snapshot()
+    branch = reading(ctx, worktree)
+    snapshot = branch.snapshot()
     bundle = snapshot["bundle"] or {}
     if section == "files":
         items = [{"path": p} for p in snapshot["files"]]
@@ -501,6 +506,34 @@ def read_documentation(
         ]
     elif section == "project":
         return read_file(ctx, "README.md", offset, worktree)
+    elif section == "effective_columns":
+        branch.require_results()
+        docs = bundle.get("documentation", {})
+        authored = docs.get("columns", {})
+        inherited = inherited_columns(ctx.deps.services.engine, branch.worktree, branch.environment, snapshot)
+        items = []
+        for output in sorted(authored.keys() | inherited.keys()):
+            node, separator, port = output.rpartition(":")
+            if not separator:
+                continue
+            for column in sorted(authored.get(output, {}).keys() | inherited.get(output, {}).keys()):
+                origin = inherited.get(output, {}).get(column)
+                description = (
+                    authored[f"{origin['node']}:{origin['port']}"][origin["column"]]
+                    if origin
+                    else authored[output][column]
+                )
+                if description:
+                    items.append(
+                        {
+                            "node": node,
+                            "port": port,
+                            "column": column,
+                            "dataset_description": docs.get("datasets", {}).get(output, ""),
+                            "description": description,
+                            **({"inherited_from": origin} if origin else {}),
+                        }
+                    )
     else:
         items = [
             {"id": k, "description": v} for k, v in bundle.get("documentation", {}).get(section, {}).items()

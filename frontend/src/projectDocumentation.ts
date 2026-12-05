@@ -1,3 +1,7 @@
+import {
+  inheritedDescription,
+  type InheritedColumns,
+} from "./columnDocumentation";
 import { exposedSource, nodeInterface } from "./graph";
 import { nodeLabel, templateLabel, type Translate } from "./i18n";
 import { nodeIconKind } from "./nodeAppearance";
@@ -20,6 +24,7 @@ import type {
 } from "./types";
 
 export interface DocumentedColumn {
+  inheritedFrom?: string;
   name: string;
   type: string;
   description: string;
@@ -213,6 +218,7 @@ export function projectDocumentation(
   snapshot: Snapshot,
   statuses: Statuses,
   t: Translate,
+  inherited?: InheritedColumns,
 ): ProjectDocumentation | null {
   const bundle = snapshot.bundle;
   if (!bundle) return null;
@@ -384,11 +390,22 @@ export function projectDocumentation(
             description: docs.datasets?.[key] || "",
             columns: (
               dataset?.columns ||
-              Object.keys(descriptions).map((name) => ({ name, type: "" }))
-            ).map((column) => ({
-              ...column,
-              description: descriptions[column.name] || "",
-            })),
+              Object.keys({ ...inherited?.[key], ...descriptions }).map(
+                (name) => ({ name, type: "" }),
+              )
+            ).map((column) => {
+              const upstream = inheritedDescription(
+                snapshot,
+                inherited?.[key]?.[column.name],
+              );
+              return {
+                ...column,
+                description: descriptions[column.name] || upstream?.text || "",
+                inheritedFrom: descriptions[column.name]
+                  ? undefined
+                  : upstream?.source,
+              };
+            }),
             charts: savedNames(bundle!.charts, outputKey(source)),
             views: savedNames(bundle!.views, outputKey(source)),
           };
@@ -484,7 +501,9 @@ export function projectDocumentation(
         total: nodes.length,
       },
       columns: {
-        documented: columns.filter((column) => column.description).length,
+        documented: columns.filter(
+          (column) => column.description && !column.inheritedFrom,
+        ).length,
         total: columns.length,
       },
     },
