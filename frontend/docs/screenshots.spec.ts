@@ -448,6 +448,10 @@ test("capture the generated project documentation", async ({ page }) => {
   await expect(
     documentation.locator("#doc-node-validated .doc-test-status").first(),
   ).toHaveText("OK");
+  // Inherited definitions arrive after the page: the capture shows them.
+  await expect(documentation.locator(".doc-coverage")).toContainText(
+    "inherited",
+  );
   await capture(page, "project-documentation");
   await documentation
     .locator(".doc-diagram a", { hasText: "Paid orders" })
