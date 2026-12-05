@@ -164,16 +164,22 @@ const printedPages = (title: string) =>
 /** The share of described items, for the project's authors. */
 function Coverage({
   label,
+  note,
   documented,
   total,
 }: {
   label: string;
+  /** A detail of the count, such as the definitions taken from upstream. */
+  note?: string;
   documented: number;
   total: number;
 }) {
   return (
     <div className="doc-coverage-item">
-      <span>{label}</span>
+      <span>
+        {label}
+        {note && <small> · {note}</small>}
+      </span>
       <span
         className="doc-meter"
         role="meter"
@@ -474,7 +480,16 @@ export default function DocumentationPanel({
                         String(coverage.columns.documented),
                       )
                       .replace("{total}", String(coverage.columns.total))}
-                    {...coverage.columns}
+                    note={
+                      coverage.columns.inherited
+                        ? t("docCoverageInherited").replace(
+                            "{count}",
+                            String(coverage.columns.inherited),
+                          )
+                        : undefined
+                    }
+                    documented={coverage.columns.documented}
+                    total={coverage.columns.total}
                   />
                 )}
               </div>

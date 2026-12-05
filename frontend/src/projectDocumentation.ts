@@ -1,6 +1,7 @@
 import {
   inheritedDescription,
   type InheritedColumns,
+  type InheritedDescription,
 } from "./columnDocumentation";
 import { exposedSource, nodeInterface } from "./graph";
 import { nodeLabel, templateLabel, type Translate } from "./i18n";
@@ -24,10 +25,11 @@ import type {
 } from "./types";
 
 export interface DocumentedColumn {
-  inheritedFrom?: string;
   name: string;
   type: string;
   description: string;
+  /** Set when the description comes from an upstream column carried unchanged. */
+  inherited?: InheritedDescription;
 }
 
 export interface DocumentedOutput {
@@ -144,7 +146,8 @@ export interface ProjectDocumentation {
   /** How much of the project its authors described. */
   coverage: {
     nodes: { documented: number; total: number };
-    columns: { documented: number; total: number };
+    /** Described columns, of which `inherited` take their definition from upstream. */
+    columns: { documented: number; inherited: number; total: number };
   };
 }
 
@@ -394,16 +397,18 @@ export function projectDocumentation(
                 (name) => ({ name, type: "" }),
               )
             ).map((column) => {
-              const upstream = inheritedDescription(
-                snapshot,
-                inherited?.[key]?.[column.name],
-              );
+              const upstream = descriptions[column.name]
+                ? undefined
+                : inheritedDescription(
+                    snapshot,
+                    column.name,
+                    inherited?.[key]?.[column.name],
+                    t,
+                  );
               return {
                 ...column,
                 description: descriptions[column.name] || upstream?.text || "",
-                inheritedFrom: descriptions[column.name]
-                  ? undefined
-                  : upstream?.source,
+                ...(upstream ? { inherited: upstream } : {}),
               };
             }),
             charts: savedNames(bundle!.charts, outputKey(source)),
@@ -501,9 +506,8 @@ export function projectDocumentation(
         total: nodes.length,
       },
       columns: {
-        documented: columns.filter(
-          (column) => column.description && !column.inheritedFrom,
-        ).length,
+        documented: columns.filter((column) => column.description).length,
+        inherited: columns.filter((column) => column.inherited).length,
         total: columns.length,
       },
     },

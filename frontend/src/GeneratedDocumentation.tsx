@@ -20,6 +20,7 @@ import {
   type Translate,
   type TranslationKey,
 } from "./i18n";
+import InheritedFrom from "./InheritedFrom";
 import MarkdownText from "./MarkdownText";
 import { worktreeUrl } from "./navigation";
 import { colorClass } from "./nodeAppearance";
@@ -190,13 +191,15 @@ function Output({
                   <MarkdownText headingOffset={5}>
                     {column.description}
                   </MarkdownText>
-                  {column.inheritedFrom && (
-                    <small className="muted">
-                      {t("partitionInheritedFrom").replace(
-                        "{node}",
-                        column.inheritedFrom,
+                  {column.inherited && (
+                    <InheritedFrom
+                      origin={column.inherited}
+                      link={(name) => (
+                        <a href={"#" + nodeAnchor(column.inherited!.node)}>
+                          {name}
+                        </a>
                       )}
-                    </small>
+                    />
                   )}
                 </td>
               </tr>

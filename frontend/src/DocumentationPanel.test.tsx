@@ -274,7 +274,7 @@ it("describes the project in pipeline order, by role", () => {
   });
   expect(documentation.coverage).toEqual({
     nodes: { documented: 1, total: 4 },
-    columns: { documented: 1, total: 1 },
+    columns: { documented: 1, inherited: 0, total: 1 },
   });
 });
 
@@ -356,20 +356,48 @@ it("combines retained schemas with descriptions and reports tests with their lat
   });
 });
 
-it("shows inherited definitions before a run and counts authored coverage separately", () => {
-  const origin = { node: "revenue", port: "result", column: "amount" };
-  const doc = projectDocumentation(snapshot, empty, t, {
-    "report:totals": { gross: origin },
-  })!;
+const inherited = {
+  "report:totals": {
+    gross: { node: "revenue", port: "result", column: "amount" },
+  },
+};
+
+it("shows inherited definitions before a run and counts them as described", () => {
+  const doc = projectDocumentation(snapshot, empty, t, inherited)!;
   expect(doc.transformations[1].outputs[0].columns).toEqual([
     {
       name: "gross",
       type: "",
       description: "Gross amount",
-      inheritedFrom: "revenue / result / amount",
+      // The node is named as on the canvas; the column only because it was renamed.
+      inherited: {
+        text: "Gross amount",
+        node: "revenue",
+        source: "Revenue",
+        column: "amount",
+      },
     },
   ]);
-  expect(doc.coverage.columns).toEqual({ documented: 1, total: 2 });
+  expect(doc.coverage.columns).toEqual({
+    documented: 2,
+    inherited: 1,
+    total: 2,
+  });
+});
+
+it("links an inherited definition to the node it was written on", () => {
+  render(panel({ inherited }));
+  const row = within(document.getElementById("doc-node-report")!).getByRole(
+    "row",
+    { name: /^gross/ },
+  );
+  expect(row.textContent).toContain("Inherited from amount in Revenue");
+  expect(
+    within(row).getByRole("link", { name: "Revenue" }).getAttribute("href"),
+  ).toBe("#doc-node-revenue");
+  expect(screen.getByText("2 of 2 columns described").textContent).toContain(
+    "1 inherited",
+  );
 });
 
 it("renders the document: cover, outline, overview, pipeline and reference", () => {

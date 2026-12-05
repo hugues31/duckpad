@@ -7,13 +7,17 @@ import {
   Pencil,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { Link } from "react-router";
 import { api, withQuery } from "./api";
 import {
   inheritedDescription,
   useInheritedColumns,
+  type InheritedDescription,
 } from "./columnDocumentation";
 import type { ColumnOrigins } from "./ColumnLineage";
 import { useT } from "./i18n";
+import InheritedFrom from "./InheritedFrom";
+import { worktreeUrl } from "./navigation";
 import {
   clock,
   outputKey,
@@ -263,8 +267,13 @@ export default function ResultsColumns({
                     label={column.name}
                     inherited={inheritedDescription(
                       snapshot,
+                      column.name,
                       inherited?.[column.name],
+                      t,
                     )}
+                    originUrl={(node) =>
+                      worktreeUrl(worktree, "flow", environment, { node })
+                    }
                     onSave={(text) =>
                       onSaveDocumentation((value) => {
                         const entries = ((value.columns ??= {})[key] ??= {});
@@ -367,12 +376,15 @@ function ColumnDescription({
   value,
   label,
   inherited,
+  originUrl,
   canEdit,
   onSave,
 }: {
   value: string;
   label: string;
-  inherited?: { text: string; source: string };
+  inherited?: InheritedDescription;
+  /** The address that shows a node in the flow. */
+  originUrl: (node: string) => string;
   canEdit: boolean;
   onSave: (text: string) => Promise<unknown>;
 }) {
@@ -388,9 +400,10 @@ function ColumnDescription({
         onSave={onSave}
       />
       {!value && inherited && (
-        <small className="muted">
-          {t("partitionInheritedFrom").replace("{node}", inherited.source)}
-        </small>
+        <InheritedFrom
+          origin={inherited}
+          link={(name) => <Link to={originUrl(inherited.node)}>{name}</Link>}
+        />
       )}
     </>
   );

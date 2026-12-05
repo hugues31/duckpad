@@ -387,3 +387,27 @@ a.button {
     transform: rotate(360deg);
   }
 }
+/* Under a column definition taken from upstream: where it was written. */
+.inherited-from {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.inherited-from svg {
+  flex: none;
+  align-self: center;
+}
+.inherited-from a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 2px;
+}
+.inherited-from a:hover {
+  color: var(--accent);
+}
+.inherited-from code {
+  font-size: inherit;
+}

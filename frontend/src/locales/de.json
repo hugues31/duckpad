@@ -2131,5 +2131,8 @@
   "scheduleInvalid": "Ungültiger Cron-Ausdruck",
   "everyDayPrefix": "Täglich ",
   "minutesShowAll": "Alle Minuten anzeigen",
-  "minutesShowFives": "Nur Vielfache von 5 anzeigen"
+  "minutesShowFives": "Nur Vielfache von 5 anzeigen",
+  "inheritedDefinition": "Geerbt von {node}",
+  "inheritedDefinitionColumn": "Geerbt von {column} in {node}",
+  "docCoverageInherited": "{count} geerbt"
 }
