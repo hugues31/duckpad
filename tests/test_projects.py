@@ -499,6 +499,59 @@ def test_column_documentation_is_removed_only_after_confirmed_schema_change(serv
     assert docs == {"region": "Sales region"}
 
 
+def test_documentation_pruning_reads_components_and_fingerprints_only_when_needed(
+    services, tmp_path, monkeypatch
+):
+    _, projects, _, _ = services
+    described = {"amount": "Order amount", "region": "Sales region"}
+    bundle = example_bundle(tmp_path / "input.csv")
+    bundle["documentation"]["columns"] = {"filter:result": dict(described), "total:result": {"total": "Sum"}}
+    worktree = projects.create("Pruning", bundle)["id"]
+
+    def documentation():
+        return projects.snapshot(worktree)["bundle"]["documentation"]["columns"]
+
+    asked = []
+
+    def outdated(bundle):
+        asked.append(bundle)
+        return False
+
+    with monkeypatch.context() as patch:
+        # No documented component output can expose a port of this node.
+        patch.setattr(project_module, "expand", lambda *args, **kwargs: pytest.fail("Components expanded"))
+        unchanged = {"result": ["id", "region", "amount"]}
+        projects.prune_column_documentation(worktree, "filter", unchanged, outdated)
+        assert not asked
+        # The documentation of a result that no longer matches the files is kept.
+        projects.prune_column_documentation(worktree, "filter", {"result": ["id", "region"]}, outdated)
+        assert len(asked) == 1 and documentation()["filter:result"] == described
+        projects.prune_column_documentation(worktree, "filter", {"result": ["id", "region"]}, lambda _: True)
+    assert documentation() == {"filter:result": {"region": "Sales region"}, "total:result": {"total": "Sum"}}
+
+    snapshot = projects.snapshot(worktree)
+    grouped, instance = group(snapshot["bundle"], ["filter"], "Qualifying orders")
+    inner = instance + "::filter"
+    grouped["documentation"]["columns"] = {
+        inner + ":result": dict(described),
+        instance + ":output_1": dict(described),
+        "total:result": {"total": "Sum"},
+    }
+    projects.write(worktree, snapshot["revision"], bundle_to_files(grouped))
+    projects.prune_column_documentation(worktree, "total", {"result": ["region", "count"]}, lambda _: True)
+    assert documentation() == {
+        inner + ":result": described,
+        instance + ":output_1": described,
+        "total:result": {},
+    }
+    projects.prune_column_documentation(worktree, inner, {"result": ["id", "amount"]}, lambda _: True)
+    assert documentation() == {
+        inner + ":result": {"amount": "Order amount"},
+        instance + ":output_1": {"amount": "Order amount"},
+        "total:result": {},
+    }
+
+
 def test_group_import_and_explicit_deletion_preserve_documentation_lifecycle(services, tmp_path):
     _store, projects, _, _ = services
     bundle = example_bundle(tmp_path / "docs.csv")

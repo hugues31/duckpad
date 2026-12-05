@@ -6,6 +6,7 @@ import copy
 import io
 import logging
 import shutil
+import stat
 import tarfile
 import tempfile
 import threading
@@ -333,18 +334,30 @@ class Projects:
         return cast(Record, result)
 
     def read_files(self, worktree: Mapping[str, str]) -> Files:
+        """The declarative files of a worktree folder; none may be, or be reached through, a symbolic link.
+
+        Runs, saves and the watcher read these files continuously: each file costs one
+        `lstat` and each folder one resolution.
+        """
         path = Path(worktree["path"])
-        names = definition_names(path)
-        if any(
-            (path / name).is_symlink() or not (path / name).resolve().is_relative_to(path.resolve())
-            for name in names
-        ):
-            raise Problem("Project definitions cannot be symbolic links", 422)
-        return {
-            name: decode(name, (path / name).read_bytes())
-            for name in names
-            if is_declarative(name) and (path / name).is_file()
-        }
+        root = path.resolve()
+        inside: dict[Path, bool] = {}
+        regular = []
+        for name in definition_names(path):
+            location = path / name
+            try:
+                mode = location.lstat().st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                mode = None
+            # A file that is not a link resolves inside the worktree when its folder does.
+            folder = location.parent
+            if folder not in inside:
+                inside[folder] = folder.resolve().is_relative_to(root)
+            if (mode is not None and stat.S_ISLNK(mode)) or not inside[folder]:
+                raise Problem("Project definitions cannot be symbolic links", 422)
+            if mode is not None and stat.S_ISREG(mode) and is_declarative(name):
+                regular.append((name, location))
+        return {name: decode(name, location.read_bytes()) for name, location in regular}
 
     def commit(
         self,
@@ -743,33 +756,37 @@ class Projects:
                 return
             snapshot = self.snapshot(worktree_id)
             bundle = snapshot["bundle"]
-            if not bundle or not current(bundle):
+            if not bundle:
                 return
             documentation = bundle["documentation"].get("columns", {})
             schemas = {f"{node}:{port}": set(names) for port, names in columns.items()}
-            try:
-                _, _, boundaries = expand(bundle, tolerant=True)
-                for parent, boundary in boundaries.items():
-                    for port, target in boundary["outputs"].items():
-                        if target[0] == node and target[1] in columns:
-                            schemas[f"{parent}:{port}"] = schemas[f"{node}:{target[1]}"]
-            except Problem:
-                pass
-            changed = False
+            # Only an instance that contains the node can expose its ports.
+            if any(node.startswith(key.rpartition(":")[0] + "::") for key in documentation):
+                try:
+                    _, _, boundaries = expand(bundle, tolerant=True)
+                    for parent, boundary in boundaries.items():
+                        for port, target in boundary["outputs"].items():
+                            if target[0] == node and target[1] in columns:
+                                schemas[f"{parent}:{port}"] = schemas[f"{node}:{target[1]}"]
+                except Problem:
+                    pass
+            pruned = {}
             for key, names in schemas.items():
                 if key in documentation:
-                    pruned = {name: text for name, text in documentation[key].items() if name in names}
-                    if pruned != documentation[key]:
-                        documentation[key] = pruned
-                        changed = True
-            if changed:
-                self.write(
-                    worktree_id,
-                    snapshot["revision"],
-                    bundle_to_files(bundle),
-                    message="docs(schema): remove documentation for removed columns",
-                    relock=False,
-                )
+                    kept = {name: text for name, text in documentation[key].items() if name in names}
+                    if kept != documentation[key]:
+                        pruned[key] = kept
+            # Most results remove nothing: only a removal has the files fingerprinted.
+            if not pruned or not current(bundle):
+                return
+            documentation.update(pruned)
+            self.write(
+                worktree_id,
+                snapshot["revision"],
+                bundle_to_files(bundle),
+                message="docs(schema): remove documentation for removed columns",
+                relock=False,
+            )
 
     def _write_files(self, worktree: Record, files: Files, previous: Files) -> None:
         """Write merged files, whose names come from the checked proposal and the project files."""
