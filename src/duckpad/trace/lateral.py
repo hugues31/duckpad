@@ -12,6 +12,13 @@ from .describe import Display
 from .step import Cells, Trace
 
 
+def result_key(values):
+    """Compare results by spelling: collated text, -0.0 and intervals stay distinct."""
+    return exp.Array(
+        expressions=[exp.Anonymous(this="encode", expressions=[exp.cast(v, "VARCHAR")]) for v in values]
+    )
+
+
 class LateralProof:
     def __init__(self, tree, data, sources):
         self.read = read = lateral_read(tree)
@@ -27,7 +34,9 @@ class LateralProof:
     def replay(self, outer_rows):
         """Replay the native page only for candidate outer occurrences."""
         read = lateral_read(self.read.tree.copy())
-        inner_id = read.order_occurrences()
+        read.break_ties()
+        inner_id = read.expose_inner()
+        read.tree.set("order", None)
         # A filter outside the lateral join can run after decorrelation. Restrict its
         # left input explicitly, exposing the same physical rowid in the derived table.
         outer_id = b.rowid(self.outer)
@@ -35,15 +44,28 @@ class LateralProof:
         read.outer.replace(pinned.subquery(self.outer))
         return read.tree, outer_id, inner_id
 
+    def stored_key(self):
+        return result_key(exp.column(c["name"], quoted=True) for c in self.data.columns)
+
     def member(self, tracer, row):
-        # The preceding rows of this outer occurrence give a zero-based offset
-        # in exactly the order used to publish the relation, even for equal tuples.
+        # Stored rows keep DuckDB's order. Among the equal results of one outer
+        # occurrence, the nth stored row stands for the nth inner occurrence.
+        key = self.stored_key()
+        recorded = f"(SELECT {sql(key)} FROM {qi(self.data.relation)} WHERE rowid={int(tracer.row)})"
         position = tracer.cursor.execute(
-            f"SELECT count(*) FROM {qi(self.data.relation)} WHERE {qi(self.witness)}=? AND rowid<?",
+            f"SELECT count(*) FROM {qi(self.data.relation)} "
+            f"WHERE {qi(self.witness)}=? AND rowid<? AND {sql(key)}={recorded}",
             [row, tracer.row],
         ).fetchone()[0]
         replay, _, member = self.replay(b.rowid(self.outer).eq(row))
-        query = b.project(replay, [member]).limit(1).offset(position)
+        produced = result_key(e.unalias() for e in replay.expressions)
+        query = (
+            b.project(replay, [member])
+            .where(produced.eq(exp.maybe_parse(recorded, dialect="duckdb")))
+            .order_by(member.copy())
+            .limit(1)
+            .offset(position)
+        )
         record = tracer.cursor.execute(sql(query)).fetchone()
         if record is None:
             raise Coverage("The selected LATERAL occurrence could not be replayed.")
@@ -134,17 +156,23 @@ class LateralProof:
                 candidates_name = "_dp_lateral_candidates"
                 ids = exp.select("id").from_(candidates_name)
                 replay, outer_id, member = self.replay(b.rowid(self.outer).isin(query=ids))
+                produced = result_key(e.unalias() for e in replay.expressions)
                 rank = exp.Window(
-                    this=exp.RowNumber(), partition_by=[outer_id.copy()], order=replay.args.pop("order")
+                    this=exp.RowNumber(),
+                    partition_by=[outer_id.copy(), produced.copy()],
+                    order=exp.Order(expressions=[exp.Ordered(this=member.copy())]),
                 )
-                replay = b.project(replay, [outer_id.as_("id"), member.as_("member"), rank.as_("pos")])
+                replay = b.project(
+                    replay, [outer_id.as_("id"), produced.as_("k"), member.as_("member"), rank.as_("pos")]
+                )
+                key = sql(self.stored_key())
                 parts.append(
                     f"(WITH {candidates_name}(id) AS MATERIALIZED ({sql(candidates)}), "
                     f"matches AS ({sql(replay)}), retained AS ("
-                    f"SELECT rowid, {witness} AS id, row_number() OVER "
-                    f"(PARTITION BY {witness} ORDER BY rowid) AS pos FROM {output} "
+                    f"SELECT rowid, {witness} AS id, {key} AS k, row_number() OVER "
+                    f"(PARTITION BY {witness}, {key} ORDER BY rowid) AS pos FROM {output} "
                     f"WHERE {witness} IN (SELECT id FROM {candidates_name})) "
-                    f"SELECT retained.rowid FROM retained JOIN matches USING (id,pos) "
+                    f"SELECT retained.rowid FROM retained JOIN matches USING (id,k,pos) "
                     f"WHERE matches.member IN ({rows}))"
                 )
         return " UNION ".join(parts) or "SELECT NULL::BIGINT AS rowid WHERE FALSE"

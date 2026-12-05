@@ -138,3 +138,24 @@ def test_lateral_count_rows_includes_null_members(services, function):
     assert ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall() == [(4,), (4,), (1,), (0,), (0,)]
     result = Lineage(engine).explain(wt, "dev", output.id, 2, "n")
     assert result["complete"] and [(c["node"], c["row"]) for c in result["contributions"]] == [("others", 4)]
+
+
+def test_lateral_equal_results_keep_their_own_occurrence(services):
+    # -0.0 and 0.0 compare equal; each output must still open the inner row it shows.
+    inputs = {
+        "items": "SELECT * FROM (VALUES (1,1)) t(id,k)",
+        "others": "SELECT * FROM (VALUES (1,'-0.0'::DOUBLE,2),(1,0.0::DOUBLE,1)) t(k,v,w)",
+    }
+    query = "SELECT a.id,l.v FROM items a, LATERAL (SELECT v,w FROM others b WHERE b.k=a.k) l ORDER BY l.w"
+    wt, engine, ctx, data = run_set(services, inputs, query)
+    output = data["result"]
+    assert [str(r[1]) for r in ctx.db.execute(f"SELECT * FROM {qi(output.table)}").fetchall()] == [
+        "0.0",
+        "-0.0",
+    ]
+    for index, inner in enumerate([1, 0]):
+        result = Lineage(engine).explain(wt, "dev", output.id, index, "v")
+        assert result["complete"], result
+        assert [(c["node"], c["row"]) for c in result["contributions"]] == [("others", inner)]
+        impact = trace(engine, wt, "dev", data["others"].id, inner)
+        assert [r["row"] for r in impact["steps"][0]["rows"]] == [index]

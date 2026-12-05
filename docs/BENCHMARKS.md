@@ -475,16 +475,18 @@ both downstream queries. Main (`fc3e3919`) reported incomplete traces.
 
 | Outer / inner rows | Page CPU, main / change (s) | SUM CPU, main / change (s) | Origin, page / SUM (s) | Impact, outer / inner (s) | Retained memory, main / change (MiB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 100k / 10k | 0.040 / 0.100 | 0.060 / 0.065 | 0.202 / 0.097 | 0.151 / 0.177 | 5.28 / 6.55 |
-| 1M / 100k | 0.120 / 0.395 | 0.250 / 0.255 | 0.093 / 0.088 | 0.068 / 0.096 | 47.61 / 58.59 |
-| 10M / 1M | 1.790 / 5.450 | 3.960 / 3.020 | 0.655 / 0.195 | 0.152 / 0.557 | 441.14 / 559.38 |
+| 100k / 10k | 0.020 / 0.030 | 0.035 / 0.035 | 0.047 / 0.023 | 0.037 / 0.059 | 5.28 / 6.54 |
+| 1M / 100k | 0.105 / 0.145 | 0.245 / 0.275 | 0.080 / 0.029 | 0.049 / 0.078 | 47.75 / 60.42 |
+| 10M / 1M | 1.270 / 1.435 | 2.825 / 3.115 | 0.157 / 0.046 | 0.071 / 0.451 | 440.52 / 554.08 |
 
 At 10M outer rows, inner occurrence 500,000 falls outside the page and belongs
 to ten SUM outputs. An additional Impact request for occurrence 499,999 found
-ten page outputs and ten SUM outputs in 0.169 s. Each output stores a single
-INTEGER outer ID. The page pays for the output sort that makes equal occurrences
-individually traceable. The SUM emits one row per outer occurrence and needs
-no additional sort. Native and instrumented EXPLAIN plans in the occurrence
+ten page outputs and ten SUM outputs in 0.40 to 0.86 s across two runs. Each
+output stores a single INTEGER outer ID and keeps DuckDB's output order. An
+earlier version sorted the page output by outer and inner ID so that a trace
+could pair equal occurrences by position; that sort raised the page CPU to
+4.395 s at 10M in the same alternating runs. Pairing equal results at trace
+time removed it. Native and instrumented EXPLAIN plans in the occurrence
 tests have the same join operators, including DuckDB's decorrelated hash joins.
 
 ### CTEs and scalar subqueries

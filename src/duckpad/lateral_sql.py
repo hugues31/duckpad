@@ -28,25 +28,26 @@ class LateralRead:
         where = self.select.args.get("where")
         return where.this if where else exp.true()
 
-    def order_occurrences(self):
-        """Use physical identities only to break ties left unspecified by the SQL.
+    def break_ties(self):
+        """Make an inner page select the same occurrences at capture and replay.
 
-        The outer sort orders equal public results as well. Thus the nth stored
-        row for an outer occurrence corresponds to its nth replayed inner row.
-        Only the outer identity survives CTAS.
+        Only the LIMIT needs a deterministic order. The output keeps DuckDB's
+        native order: a trace pairs equal results of one outer occurrence with
+        its inner occurrences by position, which needs no sorted storage.
         """
         resolve_order(self.select)
         resolve_order(self.tree)
-        inner_id = exp.column("rowid", table=self.inner.alias_or_name, quoted=True)
         if self.select.args.get("limit"):
-            self.select.order_by(inner_id.copy(), copy=False)
+            self.select.order_by(self.inner_id(), copy=False)
+
+    def inner_id(self):
+        return exp.column("rowid", table=self.inner.alias_or_name, quoted=True)
+
+    def expose_inner(self):
+        """Project the inner identity of each produced row for a trace-time replay."""
         hidden = uid("__dp_inner_")
-        self.select.append("expressions", inner_id.as_(hidden, quoted=True))
-        within = exp.column(hidden, table=self.lateral.alias_or_name, quoted=True)
-        self.tree.order_by(
-            exp.column("rowid", table=self.outer.alias_or_name, quoted=True), within.copy(), copy=False
-        )
-        return within
+        self.select.append("expressions", self.inner_id().as_(hidden, quoted=True))
+        return exp.column(hidden, table=self.lateral.alias_or_name, quoted=True)
 
 
 def resolve_order(select):

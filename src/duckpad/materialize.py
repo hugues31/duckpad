@@ -296,9 +296,7 @@ def nested_plan(cursor, tree, dependencies, storage, columns, bindings):
             return None
         to_physical(qualified, dependencies)
         if lateral and not lateral.aggregate:
-            if not cursor.execute("SELECT current_setting('preserve_insertion_order')").fetchone()[0]:
-                return None
-            lateral.order_occurrences()
+            lateral.break_ties()
         hidden = uid("__dp_witness_")
         rowid = stored_identity("INTEGER", exp.column("rowid", table=alias))
         qualified.set(

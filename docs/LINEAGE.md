@@ -491,15 +491,17 @@ No membership pairs or lists of input identities are stored.
 
 For a correlated LATERAL projection over one materialized table, each output
 retains a four-byte outer row ID. A multi-row projection breaks ties in an inner
-LIMIT with the inner physical row ID. After the requested output ordering,
-capture orders peers by outer and inner ID. Origin replays the page for the
-selected outer occurrence and opens its inner row at the same position. Impact
-first finds candidate outer occurrences and ranks only their retained results.
+LIMIT with the inner physical row ID; the output keeps DuckDB's order. A trace
+replays the page for the selected outer occurrences and pairs equal results by
+position: the nth stored row with a given result stands for the nth inner row,
+by physical ID, producing that result. Results are compared by their text
+spelling, so collated strings, -0.0 and intervals that compare equal stay apart.
+Impact first finds candidate outer occurrences and ranks only their retained results.
 A padded LEFT JOIN row has no inner cells. An ungrouped SUM, AVG, MIN, MAX or
 COUNT reads its matching members on demand. The occurrence mapping requires
-distinct relation aliases, an outer identity that fits an INTEGER and, for
-multi-row projections, insertion-ordered CTAS. Grouped LATERAL relations,
-volatile projections and additional join predicates still lack an exact mapping.
+distinct relation aliases and an outer identity that fits an INTEGER. Grouped
+LATERAL relations, volatile projections and additional join predicates still
+lack an exact mapping.
 
 For an ordinary
 scalar lookup, capture checks uniqueness before replacing the subquery with a
