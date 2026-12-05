@@ -1,7 +1,8 @@
 import threading
+from itertools import pairwise
 
 import pytest
-from helpers import example_bundle, pipeline, wait_run
+from helpers import example_bundle, join_run, pipeline, wait_run
 
 from duckpad.bundle import bundle_to_files
 
@@ -172,6 +173,59 @@ def test_startup_loads_only_unfinished_runs(services, monkeypatch):
         assert "external_outcome" not in run["nodes"]["later"]
     for status in completed:
         assert store.get("run", status)["status"] == status
+
+
+def test_run_progress_waits_for_the_disk_only_around_external_writes(services, tmp_path, monkeypatch):
+    from duckpad.execution.journal import UNFINISHED_RUN_STATUSES, external_writes
+
+    store, projects, _, engine = services
+    bundle = example_bundle(tmp_path / "input.csv")
+    destination = tmp_path / "totals.csv"
+    bundle["templates"]["export"] = (
+        f"-- @input source\nCOPY (SELECT * FROM {{{{ source }}}}) TO '{destination}' (FORMAT csv);"
+    )
+    bundle["flow"]["nodes"].append({"id": "export", "template": "export", "params": {}})
+    bundle["flow"]["edges"].append(
+        {
+            "id": "c",
+            "source": "filter",
+            "sourceHandle": "result",
+            "target": "export",
+            "targetHandle": "source",
+        }
+    )
+    worktree = projects.create("Durability", bundle)["id"]
+    writes, results = [], []
+    original = store.put
+
+    def put(kind, key, value):
+        if kind == "run":
+            with store.session() as session:
+                mode = session.connection().exec_driver_sql("PRAGMA synchronous").scalar()
+            writes.append((mode == 2, value["status"], external_writes(value)))
+        if kind == "export_result":
+            results.append(dict(value))
+        return original(kind, key, value)
+
+    monkeypatch.setattr(store, "put", put)
+    run = join_run(store, engine.launch(worktree, "dev")["id"])
+    assert run["status"] == "success", run
+    assert run["nodes"]["export"]["external_outcome"] == "completed"
+    waited = [write[0] for write in writes]
+    # The admission, every change of an external write and the end of the run are synced.
+    assert waited == [
+        index == 0 or status not in UNFINISHED_RUN_STATUSES or external != writes[index - 1][2]
+        for index, (_, status, external) in enumerate(writes)
+    ]
+    synced = [external["export"] for durable, _, external in writes if durable and external]
+    assert ("running", None, "unknown", None) in synced
+    assert synced[-1][0] == "success" and synced[-1][2] == "completed"
+    # The progress of the nodes that write nothing outside does not wait.
+    assert waited.count(False) > waited.count(True)
+    assert not engine.runs.journal.synced
+    # The export's result is written when it changes, not with every progress update.
+    assert all(first != second for first, second in pairwise(results))
+    assert [result["status"] for result in results][-1] == "success" and len(results) < len(writes) / 2
 
 
 def test_final_persistence_failure_releases_worktree_for_runs_and_cleanup(services, monkeypatch):

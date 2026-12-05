@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
+from collections.abc import Callable
 
 import duckdb
 
@@ -96,9 +97,23 @@ def executable(definition):
 
 def redact(text: str, secrets: list[str]) -> str:
     """Mask secret values, including their SQL-escaped form, in displayed text."""
-    for value in sorted((str(v) for v in secrets if v is not None and str(v)), key=len, reverse=True):
-        text = text.replace(value, MASK).replace(value.replace("'", "''"), MASK)
-    return text
+    mask = redactor(secrets)
+    return mask(text) if mask else text
+
+
+def redactor(secrets: list[str]) -> Callable[[str], str] | None:
+    """`redact` for many texts, with the secret values prepared once; None when there is none to mask."""
+    values = sorted((str(v) for v in secrets if v is not None and str(v)), key=len, reverse=True)
+    if not values:
+        return None
+    forms = [(value, value.replace("'", "''")) for value in values]
+
+    def mask(text: str) -> str:
+        for value, escaped in forms:
+            text = text.replace(value, MASK).replace(escaped, MASK)
+        return text
+
+    return mask
 
 
 class Catalog:

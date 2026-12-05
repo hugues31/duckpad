@@ -21,7 +21,7 @@ from . import models as m
 from .migrations import upgrade
 from .paths import InstancePaths
 from .sealing import MasterKeys, sealed_fields, sealed_with
-from .util import Problem, dumps
+from .util import Problem, dumps, json_default
 
 MODELS = {
     "assistant_conversation": m.AssistantConversation,
@@ -77,15 +77,34 @@ def configure_connection(connection, _record):
     cursor.close()
 
 
-def metadata_engine(path):
+def compact_json(value):
+    """The text of a JSON column: nothing reads its layout, so the C encoder writes it compactly."""
+    return json.dumps(value, default=json_default, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def metadata_engine(path, durable=lambda: True):
+    """The SQLite engine of an instance.
+
+    `durable` tells, when a transaction begins, whether its commit waits for the disk.
+    """
     engine = create_engine(
         URL.create("sqlite", database=str(path)),
         connect_args={"check_same_thread": False, "timeout": 30},
-        json_serializer=dumps,
+        json_serializer=compact_json,
         hide_parameters=True,
     )
+
+    def begin(connection):
+        # A pooled connection keeps its last mode: every transaction states its own.
+        # SQLite refuses to change it once the transaction has begun.
+        mode = "FULL" if durable() else "NORMAL"
+        if connection.info.get("synchronous") != mode:
+            connection.exec_driver_sql("PRAGMA synchronous=" + mode)
+            connection.info["synchronous"] = mode
+        connection.exec_driver_sql("BEGIN")
+
     event.listen(engine, "connect", configure_connection)
-    event.listen(engine, "begin", lambda connection: connection.exec_driver_sql("BEGIN"))
+    event.listen(engine, "begin", begin)
     return engine
 
 
@@ -100,7 +119,7 @@ class Store:
         path = self.paths.database
         path.touch(mode=0o600, exist_ok=True)
         path.chmod(0o600)
-        self.engine = metadata_engine(path)
+        self.engine = metadata_engine(path, lambda: getattr(self._local, "durable", True))
         try:
             upgrade(self.engine)
             records = self._sealed_records()
@@ -172,20 +191,31 @@ class Store:
         return record
 
     @contextmanager
-    def transaction(self):
-        """Commit a metadata operation together; nested operations use savepoints."""
+    def transaction(self, *, durable=True):
+        """Commit a metadata operation together; nested operations use savepoints.
+
+        A commit waits for the disk to hold it. Without `durable` it does not: the
+        operation survives a stopped process, but an operating system crash or a power
+        loss can undo it, together with the non-durable operations before it. The
+        database stays consistent either way. A nested operation commits with the
+        outermost one.
+        """
         with self.lock:
             current = getattr(self._local, "session", None)
             if current is not None:
                 with current.begin_nested():
                     yield current
                 return
-            with Session(self.engine, expire_on_commit=False) as session, session.begin():
-                self._local.session = session
-                try:
-                    yield session
-                finally:
-                    self._local.session = None
+            self._local.durable = durable
+            try:
+                with Session(self.engine, expire_on_commit=False) as session, session.begin():
+                    self._local.session = session
+                    try:
+                        yield session
+                    finally:
+                        self._local.session = None
+            finally:
+                self._local.durable = True
 
     @contextmanager
     def session(self):

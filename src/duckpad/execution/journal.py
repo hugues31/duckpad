@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
-from ..catalog import redact
+from ..catalog import redactor
 from ..partition_runs import PartitionRun
 from ..partition_storage import PartitionStorage
 from ..store import Store
@@ -29,12 +29,26 @@ def run_outcome(statuses: set[str], canceled: bool) -> str:
     return "failed" if failed else "success"
 
 
+EXTERNAL_WRITE_FIELDS = ("status", "external_started", "external_outcome", "artifact")
+
+
+def external_writes(run: Record) -> dict[str, tuple[Any, ...]]:
+    """Where each node that writes outside Duckpad stands in a run."""
+    return {
+        key: tuple(state.get(field) for field in EXTERNAL_WRITE_FIELDS)
+        for key, state in run["nodes"].items()
+        if state.get("writes_external")
+    }
+
+
 class RunJournal:
     def __init__(
         self, store: Store, pool: ContextPool, exports: Exports, active: dict[str, RunToken]
     ) -> None:
         self.store, self.pool, self.exports, self.active = store, pool, exports, active
         self.partitions: dict[str, PartitionRun] = {}
+        # The external writes last synced to disk, by unfinished run.
+        self.synced: dict[str, dict[str, tuple[Any, ...]]] = {}
 
     def recover(self) -> None:
         """Close runs left unfinished by a stopped backend; nothing is replayed."""
@@ -63,6 +77,13 @@ class RunJournal:
             self.persist(run, [])
 
     def persist(self, run: Record, secrets: list[str], *, idempotency: Record | None = None) -> None:
+        """Write a run's record, which the interface reads and a restart recovers.
+
+        The write waits for the disk when the run is admitted, when one of its external
+        writes starts or ends, and when the run ends: after a power loss, the record still
+        tells which external writes could have happened. The other progress updates
+        commit without waiting, as nothing is recovered from them.
+        """
         if run.get("partition_attempt"):
             if run["partition_attempt"] != "empty":
                 self.partitions[run["id"]].persist(run)
@@ -70,30 +91,42 @@ class RunJournal:
         run["warning_count"] = sum(
             result_counts(state.get("results", []))["warning"] for state in run["nodes"].values()
         )
+        mask = redactor(secrets)
 
         def sanitize(value: Any) -> Any:
             if isinstance(value, str):
-                return redact(value, secrets)
+                assert mask is not None
+                return mask(value)
             if isinstance(value, dict):
                 return {key: sanitize(item) for key, item in value.items()}
             if isinstance(value, list):
                 return [sanitize(item) for item in value]
             return value
 
-        with self.store.transaction():
-            # Check inside the write, which serializes with a cancellation request's own update.
-            token = self.active.get(run["worktree"])
-            if (
-                token
-                and token["id"] == run["id"]
-                and token["cancel"].is_set()
-                and run["status"] in ("preparing", "running")
-            ):
-                run["status"] = "canceling"
-            self.store.put("run", run["id"], sanitize(run))
-            if idempotency is not None:
-                self.store.remember_job_launch(idempotency, run["id"], time.time())
-            replaced = self.exports.record(run)
+        writes = external_writes(run)
+        finished = run["status"] not in UNFINISHED_RUN_STATUSES
+        durable = finished or idempotency is not None or self.synced.get(run["id"]) != writes
+        try:
+            with self.store.transaction(durable=durable):
+                # Check inside the write, which serializes with a cancellation request's own update.
+                token = self.active.get(run["worktree"])
+                if (
+                    token
+                    and token["id"] == run["id"]
+                    and token["cancel"].is_set()
+                    and run["status"] in ("preparing", "running")
+                ):
+                    run["status"] = "canceling"
+                # Without a secret to mask, the store serializes the record as it is.
+                self.store.put("run", run["id"], sanitize(run) if mask else run)
+                if idempotency is not None:
+                    self.store.remember_job_launch(idempotency, run["id"], time.time())
+                replaced = self.exports.record(run)
+        finally:
+            if finished:
+                self.synced.pop(run["id"], None)
+        if durable and not finished:
+            self.synced[run["id"]] = writes
         self.exports.discard(replaced)
         context = self.pool.find(run["worktree"], run["environment"])
         if context:
