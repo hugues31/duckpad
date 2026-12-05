@@ -125,6 +125,23 @@ class Display:
             table=node.table if len(self.aliases.get(node.name, set())) > 1 else None,
         )
 
+    def nested(self, expression):
+        """Readable SQL: input node names instead of storage relations and generation IDs."""
+        relations = {data.relation: data for data in self.tracer.sources.values()}
+
+        def public(node):
+            if isinstance(node, exp.Table) and (data := relations.get(node.name)):
+                node.set("this", exp.to_identifier(data.node))
+            elif (
+                isinstance(node, exp.Column)
+                and (data := self.tracer.sources.get(node.table))
+                and node.table == data.table
+            ):
+                node.set("table", exp.to_identifier(data.node))
+            return node
+
+        return explained(self(expression).transform(public, copy=False))
+
 
 def group_selection(tracer, step, display):
     """The group key values of the explained row, read from its captured group columns."""

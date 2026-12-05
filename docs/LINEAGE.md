@@ -158,11 +158,11 @@ or input-cell mapping. Guided templates are counted separately.
 | [PIVOT and UNPIVOT](#pivot-and-unpivot) | 5 | 5 | 5 | 5 |
 | [QUALIFY and windows](#qualify-and-windows) | 6 | 6 | 6 | 6 |
 | [Grouping sets and aggregates](#grouping-sets-and-aggregates) | 10 | 8 | 10 | 10 |
-| [CTEs and subqueries](#cte-and-subquery-lineage) | 26 | 26 | 26 | 26 |
+| [CTEs and subqueries](#cte-and-subquery-lineage) | 30 | 30 | 30 | 30 |
 | [SEMI and ANTI joins](#semi-and-anti-join-lineage) | 9 | 8 | 8 | 9 |
 | [Table functions and expanding projections](#table-functions-and-expanding-projections) | 10 | 9 | 9 | 10 |
 | [Volatile projections](#volatile-projections) | 8 | 7 | 7 | 8 |
-| **Total** | **98** | **93/98 (94.9%)** | **95/98 (96.94%)** | **98/98 (100%)** |
+| **Total** | **102** | **97/102 (95.1%)** | **99/102 (97.06%)** | **102/102 (100%)** |
 
 Each family has its own native DuckDB comparisons. These percentages measure
 the listed fixtures. Combinations of clauses can introduce further limits,
@@ -241,8 +241,8 @@ discarded it, Impact needs separate evidence to attribute the rejection. A
 group or window over a sample needs all sampled input occurrences.
 Single-input DISTINCT ON stores its winning row ID in the result projection.
 A CROSS JOIN LATERAL containing a scalar SELECT without a FROM clause
-uses the outer occurrence directly. A lateral relation that reads another
-table or emits several rows still needs both occurrence identities.
+uses the outer occurrence directly. Table-reading LATERAL relations are covered
+in the [CTE and subquery matrix](#cte-and-subquery-lineage).
 
 #### Set operations
 
@@ -462,11 +462,12 @@ DISTINCT and USING KEY forms.
 | Equality ANY and greater-than ALL (2 cases) | Yes | Yes | Yes |
 | EXISTS and IN as projected booleans (2 cases) | Yes | Yes | Yes |
 | IN over a key with GROUP BY and HAVING | Yes | Yes | Yes |
+| LATERAL page, LEFT page, ungrouped aggregate and unrestricted projection (4 cases) | Yes | Yes | Yes |
 | Scalar lookup correlated on an expression | Yes | Yes | Yes |
 | Collated VARCHAR, DECIMAL, TIMESTAMP and UUID lookups (4 cases) | Yes | Yes | Yes |
 | Data-dependent recursive UNION DISTINCT introducing new tuples | Yes | Yes | Yes |
 | Data-dependent recursive USING KEY replacing tuples | Yes | Yes | Yes |
-| **Covered fixtures** | **26/26** | **26/26** | **26/26** |
+| **Covered fixtures** | **30/30** | **30/30** | **30/30** |
 
 Each retained stage belongs to the output generation. A deterministic scalar
 projection can expose the previous row ID through a view. Joins record an ID
@@ -487,6 +488,18 @@ keys. UNKNOWN opens the comparisons that yielded NULL. When the inner relation
 is empty, NOT IN and ALL are true even for an outer NULL. ARRAY reads its elements
 from the immutable inner input and applies the inner ordering when tracing.
 No membership pairs or lists of input identities are stored.
+
+For a correlated LATERAL projection over one materialized table, each output
+retains a four-byte outer row ID. A multi-row projection breaks ties in an inner
+LIMIT with the inner physical row ID. After the requested output ordering,
+capture orders peers by outer and inner ID. Origin replays the page for the
+selected outer occurrence and opens its inner row at the same position. Impact
+first finds candidate outer occurrences and ranks only their retained results.
+A padded LEFT JOIN row has no inner cells. An ungrouped SUM, AVG, MIN, MAX or
+COUNT reads its matching members on demand. The occurrence mapping requires
+distinct relation aliases, an outer identity that fits an INTEGER and, for
+multi-row projections, insertion-ordered CTAS. Grouped LATERAL relations,
+volatile projections and additional join predicates still lack an exact mapping.
 
 For an ordinary
 scalar lookup, capture checks uniqueness before replacing the subquery with a

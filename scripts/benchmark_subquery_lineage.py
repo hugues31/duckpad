@@ -123,6 +123,31 @@ def benchmark_membership(instance, rows):
     )
 
 
+def benchmark_lateral(instance, rows):
+    size = max(1, rows // 10)
+    queries = {
+        "facts": f"-- @output result\nSELECT i::INTEGER id, (i%{size})::INTEGER k FROM range({rows}) t(i)",
+        "other": f"-- @output result\nSELECT (i//3)::INTEGER k, (i%3)::INTEGER v FROM range({size}) t(i)",
+        "page": "-- @input facts\n-- @input other\n-- @output result\n"
+        "SELECT a.id,l.v FROM {{ facts }} a LEFT JOIN LATERAL "
+        "(SELECT v FROM {{ other }} b WHERE b.k=a.k ORDER BY v LIMIT 2) l ON TRUE",
+        "total": "-- @input facts\n-- @input other\n-- @output result\n"
+        "SELECT a.id,l.v FROM {{ facts }} a CROSS JOIN LATERAL "
+        "(SELECT sum(v) AS v FROM {{ other }} b WHERE b.k=a.k) l",
+    }
+    benchmark_pipeline(
+        instance,
+        "lateral",
+        rows,
+        1,
+        queries,
+        [(source, target) for source in ("facts", "other") for target in ("page", "total")],
+        {"page": "v", "total": "v"},
+        ["facts", "other"],
+        workers_only=True,
+    )
+
+
 def profile_membership(rows):
     with duckdb.connect() as db:
         db.execute("SET threads=8")
@@ -452,6 +477,7 @@ if __name__ == "__main__":
             "volatile",
             "membership",
             "membership-plan",
+            "lateral",
             "expansion-plan",
             "survivors",
         ],
@@ -476,6 +502,8 @@ if __name__ == "__main__":
                 benchmark_expansions(services, args.rows, args.factor)
             elif args.case == "volatile":
                 benchmark_volatile(services, args.rows)
+            elif args.case == "lateral":
+                benchmark_lateral(services, args.rows)
             elif args.case == "membership":
                 benchmark_membership(services, args.rows)
             elif args.case in RECURSIONS:
