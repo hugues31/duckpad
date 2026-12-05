@@ -8,18 +8,18 @@ import resource
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 import duckdb
 
-from duckpad.catalog import Catalog
-from duckpad.engine import Engine
+from duckpad.builtin_templates import BUILTINS
 from duckpad.lineage import Lineage
-from duckpad.projects import Projects
-from duckpad.store import Store
-from duckpad.templates import BUILTINS
+from duckpad.services import Services
 from duckpad.util import dumps, literal
+
+RUN_TIMEOUT = 600
 
 
 def generate(folder, rows):
@@ -50,9 +50,8 @@ def generate(folder, rows):
 
 
 def worker(folder):
-    store = Store(folder / "instance")
-    projects, catalog = Projects(store), Catalog(store)
-    engine = Engine(store, projects, catalog)
+    instance = Services.open(folder / "instance", isolated=False, enforce_access=False)
+    projects, engine = instance.projects, instance.engine
     nodes = [
         {"id": "facts", "template": "load_parquet", "params": {"file": str(folder / "facts.parquet")}},
         {"id": "customers", "template": "load_csv", "params": {"file": str(folder / "customers.csv")}},
@@ -94,10 +93,12 @@ def worker(folder):
     try:
         start = time.perf_counter()
         run = engine.launch(worktree, "dev")
-        while engine.active:
-            time.sleep(0.005)
+        for thread in threading.enumerate():
+            if thread.name == run["id"]:
+                thread.join(RUN_TIMEOUT)
+                assert not thread.is_alive(), "Performance reference timed out"
+        result = instance.store.get("run", run["id"])
         pipeline_seconds = time.perf_counter() - start
-        result = store.get("run", run["id"])
         assert result["status"] == "success", {
             k: v.get("error") for k, v in result["nodes"].items() if v.get("error")
         }
@@ -124,6 +125,10 @@ def worker(folder):
         native = duckdb.connect()
         expected = native.execute(
             f"SELECT region, SUM(amount), AVG(amount), COUNT(*), COUNT(DISTINCT f.customer_id) FROM read_parquet({literal(str(folder / 'facts.parquet'))}) f JOIN read_csv({literal(str(folder / 'customers.csv'))}) c USING (customer_id) GROUP BY region ORDER BY region"
+        ).fetchall()
+        extensions = native.execute(
+            "SELECT extension_name, extension_version FROM duckdb_extensions() "
+            "WHERE loaded AND extension_name IN ('core_functions', 'parquet') ORDER BY extension_name"
         ).fetchall()
         native.close()
         observed = sorted([row["values"] for row in preview["rows"]])
@@ -163,17 +168,16 @@ def worker(folder):
             "node_seconds": {k: v.get("duration") for k, v in result["nodes"].items()},
             "flow": "Read 50-column Parquet facts and CSV dimension; one-to-many join; grouped SUM, AVG, COUNT and COUNT DISTINCT; CSV export",
             "distribution": "10,000 customer keys; uniform fact multiplicity (100 at 1M rows); dimension contains 12,000 rows, with two matches for keys 0..1999 and one for remaining keys; 8 regions; 16-character numeric strings; amounts in 0.00..999.99",
-            "extensions": ["core_functions 2.0.0", "parquet 2.0.0"],
+            "extensions": [f"{name} {version}" for name, version in extensions],
         }
     finally:
-        engine.close()
-        store.close()
+        instance.close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--rows", type=int, default=1_000_000)
-    parser.add_argument("--output", type=Path, default=Path("docs/validation/benchmark.json"))
+    parser.add_argument("--output", type=Path, default=Path(".duckpad-dev/benchmark-wide.json"))
     parser.add_argument("--worker", type=Path)
     args = parser.parse_args()
     if args.worker:
