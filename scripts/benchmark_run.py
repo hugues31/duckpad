@@ -61,7 +61,7 @@ import duckpad.execution.nodes as nodes
 from duckpad import sandbox
 from duckpad.auth import Auth
 from duckpad.bundle import bundle_to_files
-from duckpad.example import create_example
+from duckpad.example import CUSTOMER_NAMES, create_example
 from duckpad.execution.journal import RunJournal
 from duckpad.execution.publication import Publication
 from duckpad.services import Services
@@ -80,26 +80,12 @@ OWN = {
     "export": "export",
     "retire": "drop",
 }
-NAMES = [
-    "Juniper Studio",
-    "Atlas Bikes",
-    "Cedar & Co",
-    "Northwind Labs",
-    "Lumen Books",
-    "Harbor Supply",
-    "Willow Market",
-    "Fieldwork",
-    "Paper Plane",
-    "Summit Goods",
-    "Olive Workshop",
-    "Bluebird Design",
-]
 
 
 def write_samples(folder, orders):
     """The dev samples of `example.write_samples`, with `orders` orders and a tenth as many customers."""
     customers = max(12, orders // 10)
-    names = "[" + ", ".join("'" + name.replace("'", "''") + "'" for name in NAMES) + "]"
+    names = "[" + ", ".join("'" + name.replace("'", "''") + "'" for name in CUSTOMER_NAMES) + "]"
     with duckdb.connect() as db:
         db.execute(
             f"""COPY (

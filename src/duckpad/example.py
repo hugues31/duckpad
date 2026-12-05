@@ -10,6 +10,21 @@ from .node_code import code_path
 from .types import Record
 from .util import literal, uid
 
+CUSTOMER_NAMES = (
+    "Juniper Studio",
+    "Atlas Bikes",
+    "Cedar & Co",
+    "Northwind Labs",
+    "Lumen Books",
+    "Harbor Supply",
+    "Willow Market",
+    "Fieldwork",
+    "Paper Plane",
+    "Summit Goods",
+    "Olive Workshop",
+    "Bluebird Design",
+)
+
 README = """# Northstar · Revenue operations
 
 A complete example of a documented, tested and reusable sales pipeline.
@@ -90,23 +105,7 @@ def write_samples(root):
                         ["North", "South", "East", "West"][(i - 1) % 4],
                         "Business" if i % 3 == 0 else "Consumer",
                     )
-                    for i, name in enumerate(
-                        [
-                            "Juniper Studio",
-                            "Atlas Bikes",
-                            "Cedar & Co",
-                            "Northwind Labs",
-                            "Lumen Books",
-                            "Harbor Supply",
-                            "Willow Market",
-                            "Fieldwork",
-                            "Paper Plane",
-                            "Summit Goods",
-                            "Olive Workshop",
-                            "Bluebird Design",
-                        ],
-                        1,
-                    )
+                    for i, name in enumerate(CUSTOMER_NAMES, 1)
                 ],
             )
             db.execute(f"COPY customers TO {literal(str(folder / 'customers.parquet'))} (FORMAT PARQUET)")
