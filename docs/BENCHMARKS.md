@@ -155,6 +155,78 @@ excluding environment installation. Its reference budget, 30 seconds and 512 MiB
 of incremental RSS for this narrow three-column fixture, is a regression check,
 not a limit or promise for arbitrary Python.
 
+## Run time by node and activity
+
+`uv run python scripts/benchmark_run.py --orders 10000000` runs the Northstar
+example on a 10M-row `orders.csv` (395 MiB) and one million customers, the way
+a server does: isolated SQL worker with DuckDB's default resources, metadata
+database on disk and project file watcher. After one warm-up it times three
+runs of the sixteen nodes and prints elapsed and CPU seconds by node and by
+activity; the script's docstring defines the activities. `--tour` adds the
+fifteen nodes of the Preparation tour component, and `--no-capture` runs every
+node without lineage capture. The temporary instance lives under `--home`. The
+run journal waits for that disk, so use the kind of disk a server would.
+Select another revision's `src` with `PYTHONPATH` to compare two revisions.
+
+The first profile showed that a run spent a third to a half of its duration
+outside SQL, waiting for the metadata database. Each node rewrote the run
+record about five times, and every commit waited for a disk sync: 60 ms on
+the mirrored hard disks of the test machine, more when other processes write.
+Progress updates now commit without that wait;
+`docs/PERSISTENCE.md` describes which writes still do. The server process also
+used CPU that the run did not need: the file watcher resolved every project
+file ten times per second, the run record went through the pure-Python JSON
+encoder, and each node expanded the components and fingerprinted the project
+files to check for removed columns.
+
+Two alternating rounds compared the revision before these changes with the one
+after them, three timed runs per process, with DuckDB 2.0.1 on eight cores.
+A last process ran without capture. Other workloads shared the machine, with
+a load average of 8 to 21, so durations are given with their range and the
+comparison relies on CPU times.
+
+| Northstar, 10M orders | Before | After | After, no capture |
+| --- | ---: | ---: | ---: |
+| Duration (s), median (range) | 32.1 (22.1 to 42.2) | 14.4 (12.7 to 40.2) | 11.2 (11.2 to 16.0) |
+| CPU time of the server process (s) | 7.0 | 1.8 | 1.5 |
+| CPU time of the SQL worker (s) | 44.2 | 43.7 | 40.0 |
+| Peak worker memory (MiB) | 6,000 | 6,118 | 6,102 |
+| Retained worker memory (MiB) | 4,786 | 4,924 | 4,699 |
+
+Seconds inside the nodes, by activity (medians):
+
+| Activity | Elapsed before | Elapsed after | CPU before | CPU after |
+| --- | ---: | ---: | ---: | ---: |
+| read | 2.84 | 2.00 | 9.23 | 9.13 |
+| compute | 12.34 | 7.33 | 29.89 | 29.56 |
+| tests, messages | 0.98 | 0.70 | 3.56 | 3.62 |
+| plan, count | 0.75 | 0.49 | 1.43 | 1.41 |
+| export | 0.22 | 0.53 | 0.02 | 0.02 |
+| view, drop, other | 0.38 | 0.20 | 0.30 | 0.24 |
+| journal | 10.98 | 2.14 | 0.83 | 0.31 |
+| docs | 0.71 | 0.19 | 0.66 | 0.17 |
+| publish | 0.35 | 0.18 | 0.19 | 0.15 |
+| compile, python | 0.29 | 0.20 | 0.23 | 0.19 |
+
+The run writes its record 83 times. All of them waited for the disk before;
+seven still do: the admission, the node list, the start and the end of each
+of the two exports, and the end of the run. Those seven syncs are the 2.1 s
+that remain; in the 40 s run they took 21 s behind other processes' writes.
+On a disk that syncs in a millisecond the journal costs little either way;
+the CPU savings do not depend on the disk.
+
+The SQL work is unchanged: the worker uses the same CPU time, and its elapsed
+time follows the load of the machine. The worker now accounts for 96 % of the
+CPU time of a run, against 86 % before. Reading the CSV file takes 9.1 s of
+it. Then come the `validated` filter (5.9 s), the two joins (4.6 and 3.9 s)
+and the two `eligible` filters of the report components, which copy 8.9M and
+3.7M rows (3.5 and 2.9 s). The data tests take 3.6 s.
+
+Lineage capture costs 3.7 s of worker CPU on this flow (+9 %) and 225 MiB of
+retained memory (+5 %): about 2 s in the statements that store witnesses,
+0.8 s to count the staged inputs of the set operations of `reach`, and 0.4 s
+of planning.
+
 ## Set-operation lineage
 
 `uv run python scripts/benchmark_set_lineage.py` runs a five-node pipeline with

@@ -199,9 +199,10 @@ remain completed, and interrupted writes can have partial or unknown outcomes.
 Run records persist at admission and node/status transitions with SQL, timings,
 redacted configuration and write outcomes. The record is synced to disk at
 admission, whenever a node that writes outside Duckpad starts or ends, and when
-the run ends; other progress updates commit without waiting for the disk (see
-[persistence](PERSISTENCE.md#transactions-and-queries)). Startup marks unfinished
-records interrupted; it never resumes computations or repeats exports automatically.
+the run ends. Other progress updates commit without waiting for the disk: an
+operating system crash or a power loss can undo the latest of them, never an
+external write outcome. Startup marks unfinished records interrupted; it never
+resumes computations or repeats exports automatically.
 
 ### Scheduling decision
 
