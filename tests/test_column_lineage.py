@@ -82,6 +82,14 @@ def test_literal_list_element_adds_no_static_input():
     assert field["refs"] == [("a", "amount")]
 
 
+def test_only_unchanged_columns_are_carried_through_list_expansion():
+    fields = analyze(
+        "SELECT id, element FROM a CROSS JOIN UNNEST(amounts) AS u(element) WHERE id > 0",
+        {"a": {"id": "INTEGER", "amounts": "INTEGER[]"}},
+    )
+    assert [(field["name"], field["passthrough"]) for field in fields] == [("id", True), ("element", False)]
+
+
 def test_unknown_semantics_are_incomplete():
     with pytest.raises(Incomplete):
         analyze("SELECT x.id AS amount FROM (SELECT * FROM a) x QUALIFY amount > 1", SCHEMA)

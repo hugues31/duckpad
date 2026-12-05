@@ -2131,5 +2131,8 @@
   "scheduleInvalid": "Invalid cron expression",
   "everyDayPrefix": "Every day ",
   "minutesShowAll": "Show every minute",
-  "minutesShowFives": "Show multiples of 5 only"
+  "minutesShowFives": "Show multiples of 5 only",
+  "inheritedDefinition": "Inherited from {node}",
+  "inheritedDefinitionColumn": "Inherited from {column} in {node}",
+  "docCoverageInherited": "{count} inherited"
 }

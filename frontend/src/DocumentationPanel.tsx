@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
+import type { InheritedColumns } from "./columnDocumentation";
 import GeneratedDocumentation, {
   documentationSections,
 } from "./GeneratedDocumentation";
@@ -163,16 +164,22 @@ const printedPages = (title: string) =>
 /** The share of described items, for the project's authors. */
 function Coverage({
   label,
+  note,
   documented,
   total,
 }: {
   label: string;
+  /** A detail of the count, such as the definitions taken from upstream. */
+  note?: string;
   documented: number;
   total: number;
 }) {
   return (
     <div className="doc-coverage-item">
-      <span>{label}</span>
+      <span>
+        {label}
+        {note && <small> · {note}</small>}
+      </span>
       <span
         className="doc-meter"
         role="meter"
@@ -281,7 +288,9 @@ export default function DocumentationPanel({
   statuses,
   environment,
   environments,
+  inherited,
 }: {
+  inherited?: InheritedColumns;
   readOnly?: boolean;
   snapshot: Snapshot;
   statuses: Statuses;
@@ -295,8 +304,8 @@ export default function DocumentationPanel({
   const language = useLanguage();
   const page = useRef<HTMLElement>(null);
   const documentation = useMemo(
-    () => projectDocumentation(snapshot, statuses, t),
-    [snapshot, statuses, t],
+    () => projectDocumentation(snapshot, statuses, t, inherited),
+    [snapshot, statuses, t, inherited],
   );
   const entries = useMemo(
     () => (documentation ? outline(documentation, t) : []),
@@ -471,7 +480,16 @@ export default function DocumentationPanel({
                         String(coverage.columns.documented),
                       )
                       .replace("{total}", String(coverage.columns.total))}
-                    {...coverage.columns}
+                    note={
+                      coverage.columns.inherited
+                        ? t("docCoverageInherited").replace(
+                            "{count}",
+                            String(coverage.columns.inherited),
+                          )
+                        : undefined
+                    }
+                    documented={coverage.columns.documented}
+                    total={coverage.columns.total}
                   />
                 )}
               </div>

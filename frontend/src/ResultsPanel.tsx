@@ -660,6 +660,7 @@ export default function ResultsPanel({
         </>
       ) : shown === "columns" ? (
         <ResultsColumns
+          statuses={statuses}
           key={datasetKey}
           snapshot={snapshot}
           environment={environment}

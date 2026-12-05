@@ -138,6 +138,20 @@ test("the project reads as a document with an outline, its pipeline and every no
       .getByRole("row", { name: /amount/ }),
   ).toContainText("Gross order amount in EUR before refunds.");
 
+  const carried = orders.getByRole("row", { name: /^amount / });
+  await expect(carried).toContainText(
+    "Gross order amount in EUR before refunds.",
+  );
+  // The definition names the node it was written on, and leads to it.
+  await expect(carried.locator(".inherited-from")).toHaveText(
+    "Inherited from Orders",
+  );
+  await carried.getByRole("link", { name: "Orders" }).click();
+  await expect.poll(() => inView(page, "#doc-node-orders")).toBe(true);
+  await expect(documentation.locator(".doc-coverage")).toContainText(
+    /\d+ of \d+ columns described · \d+ inherited/,
+  );
+
   // A component shows the nodes it contains; their columns unfold on request.
   const report = documentation.locator("#doc-node-report");
   await expect(report.locator(".doc-node-kind").first()).toHaveText(

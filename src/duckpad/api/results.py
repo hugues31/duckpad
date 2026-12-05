@@ -14,6 +14,7 @@ from starlette.background import BackgroundTask
 
 from .. import column_impact, row_impact, schema_impact, schemas, table_lineage
 from ..artifacts import CHUNK_SIZE
+from ..column_documentation import inherited_columns
 from ..execution.launch import launch_worktree
 from ..execution.samples import Sample
 from ..partition_storage import run_manifest
@@ -45,6 +46,18 @@ def router(ctx: Context) -> APIRouter:
     )
     def status(worktree: str, environment: str) -> Record:
         return engine.statuses(worktree, environment)
+
+    @api.get(
+        "/api/worktrees/{worktree}/documentation/inherited-columns",
+        response_model=None,
+        dependencies=[Depends(worktree_role("reader"))],
+    )
+    def inherited_documentation(worktree: str, environment: str = "dev") -> Record:
+        snapshot = services.projects.snapshot(worktree, committed=True)
+        return {
+            "revision": snapshot["revision"],
+            "columns": inherited_columns(engine, worktree, environment, snapshot),
+        }
 
     @api.get(
         "/api/worktrees/{worktree}/lineage/tables",

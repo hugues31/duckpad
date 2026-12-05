@@ -360,6 +360,141 @@ def test_definitions_are_masked_before_pagination_and_truncation(instance):
         assert fragment not in text
 
 
+def test_business_definitions_follow_projections_through_component_ports(instance, tmp_path):
+    from helpers import example_bundle
+
+    from duckpad.bundle import bundle_to_files
+    from duckpad.components import group
+
+    app, browser, tree, _, _ = instance
+    projects = app.state.services.projects
+    bundle = example_bundle(tmp_path / "orders.csv")
+    bundle["templates"]["source"] = "-- @label Orders\n-- @output result\nSELECT 7 AS amount, 2 AS units;"
+    bundle["templates"]["filter"] = (
+        "-- @input source\n-- @output result\nSELECT amount AS gross, units * 2 AS units FROM {{ source }};"
+    )
+    bundle["templates"]["total"] = (
+        "-- @label Order totals\n-- @input source\n-- @output result\nSELECT * FROM {{ source }};"
+    )
+    bundle["documentation"] = {
+        "project": "Sales operations",
+        "datasets": {"total:result": "One row per order."},
+        "columns": {"source:result": {"amount": "Gross order amount in EUR.", "units": "Items ordered."}},
+    }
+    bundle, component = group(bundle, ["filter"], "Gross amounts")
+    worktree = tree["id"]
+
+    def save():
+        return projects.write(worktree, projects.snapshot(worktree)["revision"], bundle_to_files(bundle))
+
+    save()
+    assert result(instance, "read_documentation", section="project")["text"] == "Sales operations"
+    assert result(instance, "read_documentation", section="datasets")["items"] == [
+        {"id": "total:result", "node_name": "Order totals", "description": "One row per order."}
+    ]
+    assert result(instance, "read_documentation", section="effective_columns", limit=1)["next_offset"] == 1
+
+    def effective():
+        return [
+            v
+            for v in result(instance, "read_documentation", section="effective_columns")["items"]
+            if v["node"] == "total"
+        ]
+
+    origin = {"node": "source", "port": "result", "column": "amount"}
+    assert effective() == [
+        {
+            "node": "total",
+            "node_name": "Order totals",
+            "port": "result",
+            "column": "gross",
+            "type": "INTEGER",
+            "dataset_description": "One row per order.",
+            "description": "Gross order amount in EUR.",
+            "inherited_from": origin,
+        }
+    ]
+    response = browser.get(f"/api/worktrees/{worktree}/documentation/inherited-columns").json()
+    assert response["columns"]["total:result"] == {"gross": origin}
+    assert response["columns"][f"{component}:output_1"] == {"gross": origin}
+    bundle["documentation"]["columns"][f"{component}:output_1"] = {"gross": "Invoice amount."}
+    save()
+    assert effective()[0]["inherited_from"] == {"node": component, "port": "output_1", "column": "gross"}
+    assert effective()[0]["description"] == "Invoice amount."
+    del bundle["documentation"]["columns"][f"{component}:output_1"]
+    bundle["documentation"]["columns"]["source:result"]["amount"] = "Amount before discounts."
+    save()
+    assert effective()[0]["description"] == "Amount before discounts."
+    assert "total:result" not in projects.snapshot(worktree)["bundle"]["documentation"]["columns"]
+
+    # A business term finds its fields whatever the case, by column, definition or node name.
+    def found(query):
+        items = result(instance, "read_documentation", section="effective_columns", query=query)["items"]
+        return {(v["node_name"], v["column"]) for v in items}
+
+    assert ("Order totals", "gross") in found("before DISCOUNTS")
+    assert found("order totals") == {("Order totals", "gross")}
+    assert found("items") == {("Orders", "units")}
+    assert not found("discounts units")
+    assert result(instance, "read_documentation", section="nodes", query="anything")["items"] == []
+    # Lineage steps carry the definition of the column they pass on.
+    steps = result(instance, "explain_column", node="total", column="gross")["items"]
+    assert [(v["node"], v["column"], v["description"]) for v in steps] == [
+        ("total", "gross", "Amount before discounts."),
+        (f"{component}::filter", "gross", "Amount before discounts."),
+        ("source", "amount", "Amount before discounts."),
+    ]
+    assert steps[0]["inherited_from"] == steps[1]["inherited_from"] == origin
+    assert "inherited_from" not in steps[2]
+    assert not app.state.services.store.all("run")
+
+
+def test_schemas_carry_names_and_business_definitions(instance, tmp_path):
+    from helpers import example_bundle, wait_run
+
+    from duckpad.bundle import bundle_to_files
+    from duckpad.components import group
+
+    app, browser, tree, _, _ = instance
+    services = app.state.services
+    bundle = example_bundle(tmp_path / "orders.csv")
+    bundle["templates"]["total"] = (
+        "-- @label Regional totals\n-- @input source\n-- @output result\n"
+        "SELECT region, SUM(amount) AS total FROM {{ source }} GROUP BY region;"
+    )
+    bundle["documentation"] = {
+        "datasets": {"total:result": "One row per region."},
+        "columns": {"source:result": {"region": "Sales region of the customer."}},
+    }
+    bundle, component = group(bundle, ["filter"], "Kept orders")
+    worktree = tree["id"]
+    services.projects.write(
+        worktree, services.projects.snapshot(worktree)["revision"], bundle_to_files(bundle)
+    )
+    run = browser.post(f"/api/worktrees/{worktree}/runs", json={"environment": "dev"}).json()
+    assert wait_run(services.store, run)["status"] == "success"
+
+    (schema,) = result(instance, "read_schemas", node="total")["items"]
+    assert schema["node_name"] == "Regional totals"
+    assert schema["description"] == "One row per region."
+    assert schema["columns"] == [
+        {"name": "region", "type": "VARCHAR", "description": "Sales region of the customer."},
+        {"name": "total", "type": "HUGEINT"},
+    ]
+    # The retained schema itself is left as the run stored it.
+    context = services.engine.pool.find(worktree, "dev")
+    assert context.outputs["total"]["result"].columns == [
+        {"name": "region", "type": "VARCHAR"},
+        {"name": "total", "type": "HUGEINT"},
+    ]
+    # A component instance lists the outputs of the nodes it contains.
+    (inner,) = result(instance, "read_schemas", node=component)["items"]
+    assert (inner["node"], inner["node_name"]) == (f"{component}::filter", "Kept orders / SQL template")
+    assert {"name": "region", "type": "VARCHAR", "description": "Sales region of the customer."} in inner[
+        "columns"
+    ]
+
+
 def test_numeric_secret_redaction_preserves_json():
     from duckpad.agent_tools import redact
 

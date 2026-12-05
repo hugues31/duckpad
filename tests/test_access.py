@@ -99,6 +99,7 @@ ROUTE_ACCESS = {
         "GET /api/worktrees/{worktree}/connections/{connection}/objects",
         "GET /api/worktrees/{worktree}/source-files",
         "POST /api/worktrees/{worktree}/lineage",
+        "GET /api/worktrees/{worktree}/documentation/inherited-columns",
         "GET /api/worktrees/{worktree}/lineage/tables",
         "GET /api/worktrees/{worktree}/lineage/columns",
         "GET /api/worktrees/{worktree}/lineage/impact",

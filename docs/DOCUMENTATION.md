@@ -41,15 +41,31 @@ Columns come from the latest retained results in the current environment, or
 from documented columns before a run. Stale schemas are marked; run an output to
 discover its schema. Python checks appear after they have executed.
 
-**Documentation coverage**, shown to editors, counts the nodes and columns that
-have a description of their own.
+**Documentation coverage**, shown to editors, counts the nodes that have a
+description of their own, and the columns that have a description, stating how
+many of them are inherited.
 
 ![Paid orders in the generated reference: links, parameters, tests and columns](images/project-documentation-node.png)
 
 A confirmed schema removal deletes the missing column's description in a
-versioned save. Renamed columns start undocumented. Invalid SQL, failed runs
-and backend restarts do not delete descriptions. Earlier versions remain in
-[Git history](GIT.md).
+versioned save. A column renamed by editing its code starts without the
+description written on that output; **Rename…** in
+[Column Impact](LINEAGE.md) carries the description to the new name. Invalid
+SQL, failed runs and backend restarts do not delete descriptions. Earlier
+versions remain in [Git history](GIT.md).
+
+When a query selects a column unchanged, its output inherits the nearest
+upstream description. This follows aliases, stars, filters and component
+outputs wherever column lineage can identify the field. For example, if
+`amount` is described as “Gross order amount in EUR”, `amount AS gross_eur`
+shows that definition and **Inherited from amount in Orders**: select the node
+name to open it. An expression such as `amount * 100`, a cast or a column
+combined from several inputs needs its own description. For file-backed inputs,
+run the source if its schema is still unknown.
+
+Edit the child's description to give it a more specific meaning. Clear that
+override to use the upstream text again. Inherited text follows upstream edits
+without a run or an extra Git commit.
 
 ## Export as PDF
 

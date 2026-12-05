@@ -17,10 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import RunContext
 
 from .. import variables, views
+from ..column_documentation import column_types, described_columns
 from ..components import expand_for
 from ..execution.samples import Sample
 from ..graph import connection_references, reachable
 from ..node_code import code_path, find_node, template_path
+from ..node_names import node_name
 from ..search import node_entries
 from ..services import Services
 from ..util import Problem, clean
@@ -475,21 +477,44 @@ def read_sql(
     return read_file(ctx, path, offset, worktree)
 
 
+def searched(items, query):
+    """The items whose text holds every word of the query, whatever its case."""
+    words = query.casefold().split()
+
+    def text(value):
+        if isinstance(value, dict):
+            return " ".join(text(v) for v in value.values())
+        if isinstance(value, list):
+            return " ".join(text(v) for v in value)
+        return str(value)
+
+    return [item for item in items if all(word in text(item).casefold() for word in words)]
+
+
 @tool
 def read_documentation(
     ctx: RunContext[Dependencies],
-    section: Literal["project", "nodes", "datasets", "columns", "variables", "files"],
+    section: Literal["project", "nodes", "datasets", "columns", "effective_columns", "variables", "files"],
     offset: int = 0,
     limit: int = 20,
+    query: str = "",
     worktree: str = "",
 ) -> dict:
     """Read project README, descriptions, variable declarations or definition file names.
 
+    For business questions, read project for the overview, then datasets for the meaning and
+    grain of each documented output. effective_columns is the data dictionary: each documented
+    field with its node, node_name (the name people see), port, type, dataset description and
+    business definition; inherited_from names the upstream column a definition comes from.
+    Set query to keep the items that mention every word of a business term, column or node name.
+    The columns section lists the authored descriptions grouped by output.
     For Duckpad syntax and product help use read_guide instead. Use read_variables to page a
     particular variable's usages before deleting it or changing its bindings.
     """
-    snapshot = reading(ctx, worktree).snapshot()
+    branch = reading(ctx, worktree)
+    snapshot = branch.snapshot()
     bundle = snapshot["bundle"] or {}
+    docs = bundle.get("documentation", {})
     if section == "files":
         items = [{"path": p} for p in snapshot["files"]]
     elif section == "variables":
@@ -501,11 +526,43 @@ def read_documentation(
         ]
     elif section == "project":
         return read_file(ctx, "README.md", offset, worktree)
-    else:
+    elif section == "effective_columns":
+        branch.require_results()
+        engine = ctx.deps.services.engine
+        described = described_columns(engine, branch.worktree, branch.environment, snapshot)
+        types = column_types(engine, branch.worktree, branch.environment, snapshot)
+        items = []
+        for output in sorted(described):
+            node, separator, port = output.rpartition(":")
+            if not separator:
+                continue
+            for column, entry in sorted(described[output].items()):
+                kind = types.get(output, {}).get(column)
+                items.append(
+                    {
+                        "node": node,
+                        "node_name": node_name(bundle, node),
+                        "port": port,
+                        "column": column,
+                        **({"type": kind} if kind else {}),
+                        "dataset_description": docs.get("datasets", {}).get(output, ""),
+                        **entry,
+                    }
+                )
+    elif section == "nodes":
         items = [
-            {"id": k, "description": v} for k, v in bundle.get("documentation", {}).get(section, {}).items()
+            {"id": k, "node_name": node_name(bundle, k), "description": v}
+            for k, v in docs.get("nodes", {}).items()
         ]
-    return page(items, offset, limit)
+    elif section == "datasets":
+        # An output is documented under node:port.
+        items = [
+            {"id": k, "node_name": node_name(bundle, k.rpartition(":")[0]), "description": v}
+            for k, v in docs.get("datasets", {}).items()
+        ]
+    else:
+        items = [{"id": k, "description": v} for k, v in docs.get(section, {}).items()]
+    return page(searched(items, query) if query.strip() else items, offset, limit)
 
 
 def variable_usages(bundle):
@@ -561,14 +618,37 @@ def read_variables(
 
 @tool
 def read_schemas(ctx: RunContext[Dependencies], node: str = "", offset: int = 0, worktree: str = "") -> dict:
-    """Read materialized output schemas and generation IDs, without reading any row values."""
+    """Read materialized output schemas and generation IDs, without reading any row values.
+
+    Each output carries its node_name (the name people see), its dataset description and the
+    business definition of its documented columns, including inherited ones. Set node to one
+    node, or to a component instance to list the outputs of the nodes it contains.
+    """
     branch = reading(ctx, worktree)
     branch.require_results()
-    context = ctx.deps.services.engine.pool.find(branch.worktree, branch.environment)
+    engine = ctx.deps.services.engine
+    context = engine.pool.find(branch.worktree, branch.environment)
     if not context:
         return {"items": [], "next_offset": None}
     with context.lock:
-        items = [data.public() for data in context.datasets.values() if not node or data.node == node]
+        # Copies: the definitions below must not reach the retained schemas.
+        items = [
+            deepcopy(data.public())
+            for data in context.datasets.values()
+            if not node or data.node == node or data.node.startswith(node + "::")
+        ]
+    snapshot = branch.snapshot()
+    bundle = snapshot["bundle"]
+    datasets = bundle.get("documentation", {}).get("datasets", {})
+    described = described_columns(engine, branch.worktree, branch.environment, snapshot)
+    for item in items:
+        output = f"{item['node']}:{item['port']}"
+        item["node_name"] = node_name(bundle, item["node"])
+        if datasets.get(output):
+            item["description"] = datasets[output]
+        for column in item["columns"]:
+            if entry := described.get(output, {}).get(column["name"]):
+                column["description"] = entry["description"]
     return page(items, offset)
 
 
@@ -676,7 +756,8 @@ def explain_column(
     """Explain a column's origin from saved SQL without reading data or running the flow.
 
     Returns a bounded page of steps, expressions, source columns, row-selection conditions
-    and explicit limitations. Follow next_offset for remaining steps. Works with data access off.
+    and explicit limitations, each with the column's business definition when it has one.
+    Follow next_offset for remaining steps. Works with data access off.
 
     Args:
         node: Node ID, with `instance::inner` paths for nodes inside components.
@@ -687,9 +768,16 @@ def explain_column(
     """
     branch = reading(ctx, worktree)
     branch.require_results()
-    result = ctx.deps.services.engine.column_lineage.describe(
-        branch.worktree, branch.environment, node, port, column, snapshot=branch.snapshot()
+    engine, snapshot = ctx.deps.services.engine, branch.snapshot()
+    result = engine.column_lineage.describe(
+        branch.worktree, branch.environment, node, port, column, snapshot=snapshot
     )
+    # A step that carries a column unchanged means what its upstream definition says.
+    described = described_columns(engine, branch.worktree, branch.environment, snapshot)
+    for step in result.get("steps", []):
+        entry = described.get(f"{step['node']}:{step['port']}", {}).get(step["column"])
+        if entry and not step.get("description"):
+            step.update(entry)
     return {
         "node": node,
         "column": column,

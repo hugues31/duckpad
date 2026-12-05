@@ -69,6 +69,7 @@ it("rounds long decimals in the range and shows the exact bounds on hover", asyn
   render(
     <MemoryRouter>
       <ResultsColumns
+        statuses={{ nodes: {}, active: null }}
         snapshot={{ worktree: { id: "tree" }, bundle: null } as Snapshot}
         environment="dev"
         target={{ node: "regional", port: "result" }}
@@ -83,4 +84,51 @@ it("rounds long decimals in the range and shows the exact bounds on hover", asyn
   expect(average.getAttribute("title")).toBe("245.5 … 280.11764705882354");
   // Bounds shown in full need no hover text.
   expect(screen.getByText("8823 … 11742").hasAttribute("title")).toBe(false);
+});
+
+it("names the node an inherited definition comes from and links to it", async () => {
+  const origin = { node: "node_1a2b", port: "result", column: "amount" };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes("/documentation/inherited-columns")
+          ? { revision: "r1", columns: { "net:result": { gross: origin } } }
+          : { outputs: [] },
+      ),
+    ),
+  );
+  render(
+    <MemoryRouter>
+      <ResultsColumns
+        statuses={{ nodes: {}, active: null }}
+        snapshot={
+          {
+            worktree: { id: "tree" },
+            revision: "r1",
+            node_names: { node_1a2b: [{ label: "Orders" }] },
+            bundle: {
+              documentation: {
+                columns: { "node_1a2b:result": { amount: "Gross amount." } },
+              },
+            },
+          } as unknown as Snapshot
+        }
+        environment="dev"
+        target={{ node: "net", port: "result" }}
+        canEdit
+        onSaveDocumentation={async () => undefined}
+        onColumn={() => {}}
+      />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("Gross amount.")).toBeTruthy();
+  // Readers see the name on the canvas, never the node's identifier.
+  const link = screen.getByRole("link", { name: "Orders" });
+  expect(link.getAttribute("href")).toBe(
+    "/worktrees/tree/flow?environment=dev&node=node_1a2b",
+  );
+  expect(link.closest("small")?.textContent).toBe(
+    "Inherited from amount in Orders",
+  );
 });
