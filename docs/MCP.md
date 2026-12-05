@@ -241,10 +241,15 @@ Responses have a size limit; use smaller pages when a response is too large.
 
 For business questions, read the project overview with `read_documentation`
 and `section="project"`. Use `section="datasets"` for the meaning and grain of
-each documented output. `section="effective_columns"` pages through documented
-fields in the selected environment, including their node, output port, dataset
-description and the source of any inherited field description. For a calculated
-field, `explain_column` provides its expression and dependencies.
+each documented output. `section="effective_columns"` is the data dictionary:
+it pages through documented fields in the selected environment with their
+node, the name people see (`node_name`), output port, type, dataset description
+and business definition. `inherited_from` names the upstream column an
+inherited definition was written on. Set `query` to keep the items that mention
+every word of a business term, a column or a node name, whatever its case.
+`read_schemas` lists the columns of each materialized output with the same
+definitions, and `explain_column` gives a calculated field's expression and
+dependencies, with the definition of each column on the way.
 
 `preview_output` reads already materialized data; it never starts a run. To compute
 a preview, request an approved run scoped to its node. Existing data and lineage

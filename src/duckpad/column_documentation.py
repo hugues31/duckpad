@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .components import component_paths
 from .types import Record
+from .util import Problem
 
 if TYPE_CHECKING:
     from .engine import Engine
@@ -87,3 +88,41 @@ def inherited_columns(engine: Engine, worktree: str, environment: str, snapshot:
                 "column": origin[2],
             }
     return result
+
+
+def described_columns(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
+    """Output -> column -> its definition as readers see it, with the origin of an inherited one."""
+    authored = (snapshot["bundle"] or {}).get("documentation", {}).get("columns", {})
+    try:
+        inherited = inherited_columns(engine, worktree, environment, snapshot)
+    except Problem:
+        # Definitions that cannot be analyzed still have the descriptions written on them.
+        inherited = {}
+    result: Record = {}
+    for output in authored.keys() | inherited.keys():
+        for column in authored.get(output, {}).keys() | inherited.get(output, {}).keys():
+            origin = inherited.get(output, {}).get(column)
+            text = (
+                authored[f"{origin['node']}:{origin['port']}"][origin["column"]]
+                if origin
+                else authored[output][column]
+            )
+            if text:
+                result.setdefault(output, {})[column] = {
+                    "description": text,
+                    **({"inherited_from": origin} if origin else {}),
+                }
+    return result
+
+
+def column_types(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
+    """Output -> column -> type, as far as saved code and retained schemas tell without a run."""
+    outputs, _, boundaries = engine.column_lineage.analysis(worktree, environment, snapshot=snapshot)
+    types = {
+        f"{node}:{port}": {column["name"]: column["type"] for column in output["columns"]}
+        for (node, port), output in outputs.items()
+    }
+    for instance, boundary in boundaries.items():
+        for port, leaf in boundary["outputs"].items():
+            types.setdefault(f"{instance}:{port}", types.get(f"{leaf[0]}:{leaf[1]}", {}))
+    return types

@@ -20,11 +20,13 @@ from .client import LOCAL_SERVER
 # Sent to the client when it connects; agents read it before choosing tools.
 INSTRUCTIONS = (
     "Duckpad tools inspect and edit data-flow projects on a Duckpad server, within the permissions "
-    "of the API token. Start with list_projects and read_guide. Edit on a branch from create_branch: "
-    "pass the revision returned by validate_project or by the previous edit, then validate again. "
-    "Every run needs a human decision: request_run returns a review_path on the same Duckpad server; "
-    "ask a signed-in Duckpad editor to open it, poll read_approval, then call launch_approved_run. "
-    "Never ask for, store or print credentials."
+    "of the API token. Start with list_projects and read_guide. To answer what the data means, use "
+    "read_documentation (project overview, dataset descriptions, business definitions of columns) and "
+    "read_schemas (each output's columns with their types and definitions) before reading values. "
+    "Edit on a branch from create_branch: pass the revision returned by validate_project or by the "
+    "previous edit, then validate again. Every run needs a human decision: request_run returns a "
+    "review_path on the same Duckpad server; ask a signed-in Duckpad editor to open it, poll "
+    "read_approval, then call launch_approved_run. Never ask for, store or print credentials."
 )
 
 
