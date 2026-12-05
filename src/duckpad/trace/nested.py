@@ -3,14 +3,21 @@
 from sqlglot import exp
 
 from ..nested_sql import nested_read
-from ..sqlast import explained, sql
+from ..sqlast import sql
 from ..util import uid
 from . import builders as b
 from .aggregate_rule import AggregateRule
 from .coverage import Coverage
 from .describe import Display
+from .lateral import LateralProof
 from .rejection import cell_refs
 from .step import Cells, Trace
+
+
+def nested_proof(tree, data, sources):
+    if tree.find(exp.Lateral):
+        return LateralProof(tree, data, sources)
+    return NestedProof(tree, data, sources)
 
 
 class NestedProof:
@@ -26,21 +33,7 @@ class NestedProof:
         self.data = data
 
     def display(self, owner, expression):
-        """Readable SQL: input node names instead of storage relations and generation IDs."""
-        relations = {data.relation: data for data in owner.sources.values()}
-
-        def public(node):
-            if isinstance(node, exp.Table) and (data := relations.get(node.name)):
-                node.set("this", exp.to_identifier(data.node))
-            elif (
-                isinstance(node, exp.Column)
-                and (data := owner.sources.get(node.table))
-                and node.table == data.table
-            ):
-                node.set("table", exp.to_identifier(data.node))
-            return node
-
-        return explained(Display(owner, self.read.tree)(expression).transform(public, copy=False))
+        return Display(owner, self.read.tree).nested(expression)
 
     def comparison(self):
         read = self.read

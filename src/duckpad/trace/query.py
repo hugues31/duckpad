@@ -18,7 +18,7 @@ from . import builders as b
 from .aggregate import AggregateVisitor
 from .coverage import Coverage
 from .describe import describe
-from .nested import NestedProof
+from .nested import nested_proof
 from .normalize import normalize
 from .operands import trace_parts, values
 from .reshape import deduplicate, reshape, witness_row
@@ -66,7 +66,7 @@ class TraceQuery:
             self.expression = explained(tree)
             return Trace(Cells(), Cells())
         if any(w.get("nested") for w in self.dataset.witnesses.values()):
-            return NestedProof(tree, self.dataset, self.sources).origin(self, column_index, all_context)
+            return nested_proof(tree, self.dataset, self.sources).origin(self, column_index, all_context)
         if isinstance(tree, exp.SetOperation):
             return SetOperationVisitor(self).visit(tree, column_index, all_context)
         if shape := reshape_input(tree):

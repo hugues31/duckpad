@@ -16,6 +16,7 @@ from sqlglot import exp
 
 from .element_positions import capture_position
 from .expansion_sql import compiled_columns, public_order, split_expansion
+from .lateral_sql import lateral_read
 from .nested_sql import nested_read
 from .projection import capture_projection, dataset_projection, expanding
 from .reshape import dedup_window, filtering_join, identifier_key, reshape_input, set_inputs
@@ -285,7 +286,8 @@ def nested_plan(cursor, tree, dependencies, storage, columns, bindings):
     schema = {name: {c["name"]: c["type"] for c in data.columns} for name, data in dependencies.items()}
     try:
         qualified = qualify_query(tree.copy(), schema)
-        nested = nested_read(qualified)
+        lateral = lateral_read(qualified)
+        nested = lateral or nested_read(qualified)
         if not nested or len(columns) != len(qualified.expressions):
             return None
         data = dependencies[nested.outer.name]
@@ -293,6 +295,8 @@ def nested_plan(cursor, tree, dependencies, storage, columns, bindings):
         if identity_type(cursor, data) != "INTEGER":
             return None
         to_physical(qualified, dependencies)
+        if lateral and not lateral.aggregate:
+            lateral.break_ties()
         hidden = uid("__dp_witness_")
         rowid = stored_identity("INTEGER", exp.column("rowid", table=alias))
         qualified.set(

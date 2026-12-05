@@ -461,6 +461,36 @@ asks it for the two positions it interpolates. The same Origins took 0.27,
 
 ## Nested SQL lineage
 
+### Table-reading LATERAL relations
+
+`uv run python scripts/benchmark_subquery_lineage.py --case lateral --rows N` runs a LEFT
+LATERAL page ordered by value with LIMIT 2 and a CROSS LATERAL SUM. The
+inner input has one tenth as many rows as the outer input, with three values
+per populated key. Repeated outer keys include matches and empty lookups.
+Four alternating main/change pairs per size used DuckDB 2.0.1, eight threads,
+a fresh process per revision and one warm-up per process. CPU is the median
+worker user plus system time measured by psutil for each query node. Trace
+times are the slowest of the four changed runs. Each Impact request visits
+both downstream queries. Main (`fc3e3919`) reported incomplete traces.
+
+| Outer / inner rows | Page CPU, main / change (s) | SUM CPU, main / change (s) | Origin, page / SUM (s) | Impact, outer / inner (s) | Retained memory, main / change (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100k / 10k | 0.020 / 0.030 | 0.035 / 0.035 | 0.047 / 0.023 | 0.037 / 0.059 | 5.28 / 6.54 |
+| 1M / 100k | 0.105 / 0.145 | 0.245 / 0.275 | 0.080 / 0.029 | 0.049 / 0.078 | 47.75 / 60.42 |
+| 10M / 1M | 1.270 / 1.435 | 2.825 / 3.115 | 0.157 / 0.046 | 0.071 / 0.451 | 440.52 / 554.08 |
+
+At 10M outer rows, inner occurrence 500,000 falls outside the page and belongs
+to ten SUM outputs. An additional Impact request for occurrence 499,999 found
+ten page outputs and ten SUM outputs in 0.40 to 0.86 s across two runs. Each
+output stores a single INTEGER outer ID and keeps DuckDB's output order. An
+earlier version sorted the page output by outer and inner ID so that a trace
+could pair equal occurrences by position; that sort raised the page CPU to
+4.395 s at 10M in the same alternating runs. Pairing equal results at trace
+time removed it. Native and instrumented EXPLAIN plans in the occurrence
+tests have the same join operators, including DuckDB's decorrelated hash joins.
+
+### CTEs and scalar subqueries
+
 Run `uv run python scripts/benchmark_subquery_lineage.py --case cte --rows 10000000`
 or choose `--case scalar`, `join` or `window`. The first two pipelines keep one
 row in five. The CTE and

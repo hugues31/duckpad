@@ -197,6 +197,15 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                 refs.extend(projection(child, found)[0])
             refs = unique(refs)
             result = (refs, query.copy(), False)
+        elif (
+            isinstance(query, exp.Lateral)
+            and isinstance(query.this, exp.Subquery)
+            and not query.alias_column_names
+        ):
+            child = scopes.get(id(query.this.this))
+            if child is None:
+                raise Incomplete("unsupported_scope")
+            result = projection(child, name)
         elif isinstance(query, exp.Values):
             names = {identifier_key(n): n for n in query.alias_column_names}
             if identifier_key(name) not in names:
