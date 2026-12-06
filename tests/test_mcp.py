@@ -360,6 +360,20 @@ def test_definitions_are_masked_before_pagination_and_truncation(instance):
         assert fragment not in text
 
 
+def test_northstar_region_definition_is_searchable_before_a_run(instance):
+    app, browser, _, actor, _ = instance
+    tree = browser.post("/api/example", json={}).json()
+    app.state.access.member(tree["project"], actor["id"], "reader")
+    response = result(
+        instance, "read_documentation", worktree=tree["id"], section="effective_columns", query="region"
+    )
+    region = next(
+        item for item in response["items"] if item["node"] == "customers" and item["column"] == "region"
+    )
+    assert "sales region" in region["description"]
+    assert "inherited_from" not in region
+
+
 def test_business_definitions_follow_projections_through_component_ports(instance, tmp_path):
     from helpers import example_bundle
 

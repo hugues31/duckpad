@@ -354,14 +354,6 @@ test("capture the results panel: samples, columns, tests, log and chart", async 
     ...snapshot.bundle.documentation.datasets,
     "validated:orders": "Paid orders only; each row is one order.",
   };
-  snapshot.bundle.documentation.columns = {
-    ...snapshot.bundle.documentation.columns,
-    "validated:orders": {
-      order_id: "Unique order identifier.",
-      amount: "Gross order amount in EUR before refunds.",
-      region: "Customer region at the time of the run.",
-    },
-  };
   const saved = await page.request.put(url, {
     data: { revision: snapshot.revision, bundle: snapshot.bundle },
   });
@@ -394,6 +386,9 @@ test("capture the results panel: samples, columns, tests, log and chart", async 
     .getByRole("button", { name: "Compute statistics", exact: true })
     .click();
   await expect(panel.locator(".statistics-note")).toBeVisible();
+  await expect(
+    panel.getByRole("row", { name: /order_id/ }).locator(".inherited-from"),
+  ).toHaveText("Inherited from Orders");
   await capture(page, "results-columns", panel);
   await panel.getByRole("tab", { name: /^Tests/ }).click();
   await panel
@@ -448,10 +443,13 @@ test("capture the generated project documentation", async ({ page }) => {
   await expect(
     documentation.locator("#doc-node-validated .doc-test-status").first(),
   ).toHaveText("OK");
-  // Inherited definitions arrive after the page: the capture shows them.
-  await expect(documentation.locator(".doc-coverage")).toContainText(
-    "inherited",
-  );
+  // Wait for the source definitions to reach Paid orders before capturing coverage.
+  await expect(
+    documentation
+      .locator("#doc-node-validated")
+      .getByRole("row", { name: /^region / })
+      .locator(".inherited-from"),
+  ).toHaveText("Inherited from Customers");
   await capture(page, "project-documentation");
   await documentation
     .locator(".doc-diagram a", { hasText: "Paid orders" })

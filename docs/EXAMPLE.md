@@ -71,6 +71,12 @@ For an overview without executing anything, use a node's **Lineage** action. **O
 Write project and node descriptions in their **Documentation** tabs; edit
 dataset and column descriptions in **Results → Columns**.
 
+In **Documentation**, open **Paid orders** to see where its fields come from.
+The definitions for `region` and `segment` link to Customers. Those for
+`status` and `channel` link to Orders. In both regional reports,
+`net_revenue` links to Revenue by region, which sums the net order amounts,
+and `net_share` links to Rank regions, which calculates each region’s percentage.
+
 ## Inspect the SQL
 
 Open the **Code** tab and select `templates/sql.sql` in the project file tree.

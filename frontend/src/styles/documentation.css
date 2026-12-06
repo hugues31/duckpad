@@ -731,11 +731,11 @@
 .doc-table td > p {
   margin: 0;
 }
-.doc-table td a:not(.doc-links a) {
+.doc-table td a:not(.doc-links a, .inherited-from a) {
   color: var(--accent);
   text-decoration: none;
 }
-.doc-table td a:not(.doc-links a):hover {
+.doc-table td a:not(.doc-links a, .inherited-from a):hover {
   text-decoration: underline;
 }
 .doc-strong {

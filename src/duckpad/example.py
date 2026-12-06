@@ -502,8 +502,18 @@ SELECT 'The report has no rows' AS problem FROM {{ source }} HAVING COUNT(*) = 0
         },
         "columns": {
             "orders:result": {
-                "amount": "Gross order amount in EUR before refunds.",
                 "order_id": "Unique order identifier.",
+                "customer_id": "Identifier of the customer who placed the order.",
+                "order_date": "Date the order was placed, used to determine the reporting month.",
+                "amount": "Gross order amount in EUR before refunds.",
+                "status": "Payment status. Only paid orders count toward revenue.",
+                "channel": "Sales channel used for the order (Web, Retail or Partner). Determines the fee rate.",
+            },
+            "customers:result": {
+                "customer_id": "Unique customer identifier used to match orders to customers.",
+                "customer_name": "Customer name shown on enriched orders.",
+                "region": "Customer's sales region (North, South, East or West), used to group revenue.",
+                "segment": "Customer category for sales analysis (Business or Consumer).",
             },
             "period:result": {"month": "Reporting month, as YYYY-MM; names the exported files."},
             "fees:result": {
@@ -513,22 +523,17 @@ SELECT 'The report has no rows' AS problem FROM {{ source }} HAVING COUNT(*) = 0
             "net:result": {
                 "net_amount": "Gross order amount multiplied by (1 - fee_rate), rounded to cents, in EUR.",
             },
-            "report:report": {
-                "revenue": "Sum of qualifying order amounts, in EUR.",
-                "customers": "Distinct customers with at least one qualifying order.",
-                "net_revenue": "Sum of qualifying net order amounts after channel fees, in EUR.",
-                "net_share": "Percentage of total net revenue for this region, rounded to one decimal place.",
-            },
         },
     }
     for instance in ("report", "premium"):
         documentation["columns"][f"{instance}::summary::metrics:result"] = {
-            "net_revenue": documentation["columns"]["report:report"]["net_revenue"],
+            "revenue": "Sum of qualifying order amounts, in EUR.",
+            "customers": "Distinct customers with at least one qualifying order.",
+            "net_revenue": "Sum of qualifying net order amounts after channel fees, in EUR.",
         }
         documentation["columns"][f"{instance}::rank:result"] = {
-            key: documentation["columns"]["report:report"][key] for key in ("net_revenue", "net_share")
+            "net_share": "Percentage of total net revenue for this region, rounded to one decimal place.",
         }
-    documentation["columns"]["premium:report"] = documentation["columns"]["report:report"].copy()
     bundle: Record = {
         "flow": {
             "name": name or "Northstar analytics",

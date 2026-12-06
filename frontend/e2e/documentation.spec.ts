@@ -56,6 +56,10 @@ test("the project reads as a document with an outline, its pipeline and every no
     "3Variables",
     "1Connections",
   ]);
+  // Inherited definitions expand the tables above the outline's scroll targets.
+  await expect(documentation.locator(".doc-coverage")).toContainText(
+    "72 of 93 columns described · 58 inherited",
+  );
   // The overview is read first; its own headings sit under the page's.
   await expect(
     documentation.getByRole("heading", {
@@ -146,11 +150,20 @@ test("the project reads as a document with an outline, its pipeline and every no
   await expect(carried.locator(".inherited-from")).toHaveText(
     "Inherited from Orders",
   );
+  for (const [column, source] of [
+    ["status", "Orders"],
+    ["channel", "Orders"],
+    ["region", "Customers"],
+    ["segment", "Customers"],
+  ]) {
+    await expect(
+      orders
+        .getByRole("row", { name: new RegExp(`^${column} `) })
+        .locator(".inherited-from"),
+    ).toHaveText(`Inherited from ${source}`);
+  }
   await carried.getByRole("link", { name: "Orders" }).click();
   await expect.poll(() => inView(page, "#doc-node-orders")).toBe(true);
-  await expect(documentation.locator(".doc-coverage")).toContainText(
-    /\d+ of \d+ columns described · \d+ inherited/,
-  );
 
   // A component shows the nodes it contains; their columns unfold on request.
   const report = documentation.locator("#doc-node-report");
@@ -167,6 +180,24 @@ test("the project reads as a document with an outline, its pipeline and every no
   await expect(rank.getByRole("row", { name: /net_share/ })).toContainText(
     "Percentage of total net revenue for this region",
   );
+  for (const [id, label] of [
+    ["report", "Regional revenue"],
+    ["premium", "High-value orders"],
+  ]) {
+    const output = documentation
+      .locator(`#doc-node-${id} > .doc-output`)
+      .filter({
+        has: page.locator("summary code", { hasText: /^report$/ }),
+      });
+    await expect(
+      output.getByRole("row", { name: /^net_revenue / }),
+    ).toContainText(
+      `Inherited from ${label} / Regional summary / Revenue by region`,
+    );
+    await expect(
+      output.getByRole("row", { name: /^net_share / }),
+    ).toContainText(`Inherited from ${label} / Rank regions`);
+  }
 
   const accessibility = await new AxeBuilder({ page })
     .include(".documentation-page")
