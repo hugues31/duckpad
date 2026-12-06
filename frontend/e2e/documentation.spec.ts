@@ -56,6 +56,10 @@ test("the project reads as a document with an outline, its pipeline and every no
     "3Variables",
     "1Connections",
   ]);
+  // Inherited definitions expand the tables above the outline's scroll targets.
+  await expect(documentation.locator(".doc-coverage")).toContainText(
+    "72 of 93 columns described · 58 inherited",
+  );
   // The overview is read first; its own headings sit under the page's.
   await expect(
     documentation.getByRole("heading", {
@@ -160,9 +164,6 @@ test("the project reads as a document with an outline, its pipeline and every no
   }
   await carried.getByRole("link", { name: "Orders" }).click();
   await expect.poll(() => inView(page, "#doc-node-orders")).toBe(true);
-  await expect(documentation.locator(".doc-coverage")).toContainText(
-    /\d+ of \d+ columns described · \d+ inherited/,
-  );
 
   // A component shows the nodes it contains; their columns unfold on request.
   const report = documentation.locator("#doc-node-report");
