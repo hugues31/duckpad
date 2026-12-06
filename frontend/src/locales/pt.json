@@ -481,6 +481,7 @@
   "nodeDocs": "Documentação do nó",
   "datasetDocs": "Documentação do conjunto de dados",
   "columnDocs": "Documentação da coluna",
+  "filterColumnNames": "Filtrar nomes de colunas",
   "chooseColumn": "Escolha uma coluna",
   "documentationPlaceholder": "Descreva o significado, a origem, as regras e as premissas…",
   "import": "Importar cópia independente",

@@ -133,6 +133,107 @@ test("drop CSV and JSON, preview before a run, edit types and reuse a project fi
   }
 });
 
+test("a wide CSV can be sampled, browsed and documented through its last column", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  await signIn(page);
+  const worktree = await (
+    await page.request.post("/api/projects", { data: { name: "Wide CSV" } })
+  ).json();
+  const names = Array.from({ length: 321 }, (_, i) => `field_${i + 1}`);
+  const csv = [
+    names.join(","),
+    ...Array.from({ length: 105 }, (_, r) =>
+      names.map((_, c) => 1000 * r + c + 1).join(","),
+    ),
+  ].join("\n");
+  try {
+    await page.goto(`/worktrees/${worktree.id}/flow`);
+    await drop(page, [{ name: "wide.csv", content: csv }]);
+    const source = page.locator(".source-preview");
+    const filter = { name: "Filter column names" };
+    // Import detects the CSV settings before the inspector reads its sample.
+    await expect(source.locator(".source-types select")).toHaveCount(20, {
+      timeout: 45000,
+    });
+    await source.getByRole("searchbox", filter).fill("FIELD_321");
+    await expect(source.locator(".source-sample tbody tr").first()).toHaveText(
+      "321",
+    );
+    await expect(source.getByLabel("Data type: field_321")).toBeVisible();
+
+    const launched = await page.request.post(
+      `/api/worktrees/${worktree.id}/runs`,
+      {
+        data: { environment: "dev" },
+      },
+    );
+    expect(launched.ok()).toBe(true);
+    const results = page.getByRole("region", { name: "Results", exact: true });
+    const grid = results.locator(".data-table");
+    await expect(grid.locator("tbody tr")).toHaveCount(100);
+    await expect(grid.locator("th[data-column]")).toHaveCount(20);
+    await results.getByRole("tab", { name: /^Columns/ }).click();
+    await expect(results.locator(".columns-table tbody tr")).toHaveCount(20);
+    await results.getByRole("searchbox", filter).fill("field_321");
+    await results
+      .getByRole("button", { name: "field_321", exact: true })
+      .click();
+    await expect(grid.locator("th[data-column]")).toHaveCount(1);
+    await expect(
+      grid.getByRole("button", {
+        name: "Explain this value: field_321, rows 1, 321",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await results
+      .locator(".preview-footer")
+      .getByRole("button", { name: "Next" })
+      .click();
+    await expect(grid.locator("tbody tr").first()).toContainText("100321");
+    await grid
+      .getByRole("columnheader", { name: /field_321/ })
+      .getByRole("button")
+      .click();
+    await grid
+      .getByRole("columnheader", { name: /field_321/ })
+      .getByRole("button")
+      .click();
+    await expect(
+      grid.locator("tbody tr").first().getByRole("button"),
+    ).toHaveText("104321");
+
+    await page.goto(`/worktrees/${worktree.id}/documentation`);
+    const output = page.locator(".doc-output");
+    await expect(output.locator("summary")).toContainText("321 columns");
+    await expect(output.locator("tbody tr")).toHaveCount(0);
+    await output.locator("summary").click();
+    await expect(output.locator("tbody tr")).toHaveCount(20);
+    await output.getByRole("button", { name: "Next" }).click();
+    await expect(output.locator("tbody tr").first()).toContainText("field_21");
+    await output.getByRole("searchbox", filter).fill("field_321");
+    const last = output.locator("tbody tr");
+    await expect(last).toHaveCount(1);
+    await last
+      .getByRole("button", { name: "Edit: Column documentation: field_321" })
+      .click();
+    await last.getByRole("textbox").fill("Final measurement");
+    await last.getByRole("textbox").press("Enter");
+    await expect(last).toContainText("Final measurement");
+    const printed = await page.evaluate(() => {
+      window.dispatchEvent(new Event("beforeprint"));
+      const count = document.querySelectorAll(".doc-columns tbody tr").length;
+      window.dispatchEvent(new Event("afterprint"));
+      return count;
+    });
+    expect(printed).toBe(321);
+    await expect(last).toHaveCount(1);
+  } finally {
+    await page.request.delete(`/api/projects/${worktree.project}`);
+  }
+});
+
 test("Load table gives an administrator a route to create and authorize a connection", async ({
   page,
 }, testInfo) => {

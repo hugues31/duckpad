@@ -481,6 +481,7 @@
   "nodeDocs": "Documentation du nœud",
   "datasetDocs": "Documentation du jeu de données",
   "columnDocs": "Documentation de la colonne",
+  "filterColumnNames": "Filtrer les noms de colonnes",
   "chooseColumn": "Choisir une colonne",
   "documentationPlaceholder": "Décrivez le sens, la source, les règles et les hypothèses…",
   "import": "Importer une copie indépendante",

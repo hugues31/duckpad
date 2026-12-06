@@ -481,6 +481,7 @@
   "nodeDocs": "Knotendokumentation",
   "datasetDocs": "Datensatzdokumentation",
   "columnDocs": "Spaltendokumentation",
+  "filterColumnNames": "Spaltennamen filtern",
   "chooseColumn": "Spalte wählen",
   "documentationPlaceholder": "Beschreiben Sie Bedeutung, Quelle, Regeln und Annahmen…",
   "import": "Unabhängige Kopie importieren",

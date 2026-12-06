@@ -37,6 +37,7 @@ import {
   type DocumentedTest,
   type ProjectDocumentation,
 } from "./projectDocumentation";
+import { COLUMNS_PER_PAGE, useColumnPage } from "./useColumnPage";
 import { outputKey } from "./results";
 import type { Environment } from "./types";
 import { formatVariableValue } from "./variables";
@@ -131,7 +132,12 @@ function Output({
   t: Translate;
 }) {
   const { dataset } = output;
-  const [expanded, setExpanded] = useState(initiallyOpen);
+  const wide = output.columns.length > COLUMNS_PER_PAGE;
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const expanded = userExpanded ?? (initiallyOpen && !wide);
+  const { items, controls } = useColumnPage(output.columns, {
+    all: context.printing,
+  });
   const key = outputKey({ node, port: output.port });
   const descriptionProps = {
     output: key,
@@ -145,7 +151,8 @@ function Output({
       // Follows every toggle, the browser's find-in-page included; printing
       // unfolds the section without changing what the reader chose.
       onToggle={(event) => {
-        if (!context.printing) setExpanded(event.currentTarget.open);
+        if (!context.printing && event.currentTarget.open !== expanded)
+          setUserExpanded(event.currentTarget.open);
       }}
     >
       <summary>
@@ -200,42 +207,45 @@ function Output({
           ))}
         </p>
       )}
-      {output.columns.length ? (
-        <table className="doc-table doc-columns">
-          <thead>
-            <tr>
-              <th>{t("column")}</th>
-              <th>{t("columnType")}</th>
-              <th>{t("description")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {output.columns.map((column) => (
-              <tr key={column.name}>
-                <td>
-                  <code>{column.name}</code>
-                </td>
-                <td>{column.type ? <code>{column.type}</code> : "—"}</td>
-                <td>
-                  <ColumnDescription
-                    {...descriptionProps}
-                    column={column.name}
-                    value={column.inherited ? "" : column.description}
-                    inherited={column.inherited}
-                    linkOrigin={(node, name) => (
-                      <a href={"#" + nodeAnchor(node)}>{name}</a>
-                    )}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        !dataset && (
-          <p className="muted small">{t("documentationSchemaHint")}</p>
-        )
-      )}
+      {output.columns.length
+        ? (!wide || expanded || context.printing) && (
+            <>
+              {controls}
+              <table className="doc-table doc-columns">
+                <thead>
+                  <tr>
+                    <th>{t("column")}</th>
+                    <th>{t("columnType")}</th>
+                    <th>{t("description")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map(({ column }) => (
+                    <tr key={column.name}>
+                      <td>
+                        <code>{column.name}</code>
+                      </td>
+                      <td>{column.type ? <code>{column.type}</code> : "—"}</td>
+                      <td>
+                        <ColumnDescription
+                          {...descriptionProps}
+                          column={column.name}
+                          value={column.inherited ? "" : column.description}
+                          inherited={column.inherited}
+                          linkOrigin={(node, name) => (
+                            <a href={"#" + nodeAnchor(node)}>{name}</a>
+                          )}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )
+        : !dataset && (
+            <p className="muted small">{t("documentationSchemaHint")}</p>
+          )}
     </details>
   );
 }

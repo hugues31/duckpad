@@ -46,6 +46,7 @@ export default function ResultsData({
   onFailing,
   onExplain,
   selectedCell,
+  initialColumn,
   onSave,
   onAddFilter,
   onEditCode,
@@ -64,6 +65,7 @@ export default function ResultsData({
   onFailing: (failing: FailingRows | null) => void;
   onExplain: (cell: Cell) => void;
   selectedCell?: Cell;
+  initialColumn?: string;
   onSave: SaveProject;
   onAddFilter: (condition: string) => Promise<unknown>;
   onEditCode: () => void;
@@ -159,6 +161,7 @@ export default function ResultsData({
         <div className="stale-reason">{staleVariables.join(" ")}</div>
       )}
       <DataGrid
+        initialColumn={initialColumn}
         columns={columns}
         rows={(page || rows)?.rows || []}
         offset={offset}

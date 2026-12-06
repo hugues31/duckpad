@@ -5,6 +5,7 @@ import {
   GitBranch,
   Loader2,
 } from "lucide-react";
+import { useColumnPage } from "./useColumnPage";
 import { useRef } from "react";
 import { Link } from "react-router";
 import { api, withQuery } from "./api";
@@ -100,6 +101,7 @@ export default function ResultsColumns({
       name,
       type: "",
     }));
+  const { items, controls } = useColumnPage(columns);
   const schema = info?.schema;
   const changes = schema
     ? schema.added.length + schema.removed.length + schema.retyped.length
@@ -204,6 +206,7 @@ export default function ResultsColumns({
       {!dataset && (
         <p className="muted small results-note">{t("columnsWithoutResult")}</p>
       )}
+      {controls}
       <div className="data-scroll">
         <table className="columns-table">
           <thead>
@@ -223,7 +226,7 @@ export default function ResultsColumns({
             </tr>
           </thead>
           <tbody>
-            {columns.map((column, index) => (
+            {items.map(({ column, index }) => (
               <tr key={column.name}>
                 <td className="muted">{index + 1}</td>
                 <td>

@@ -481,6 +481,7 @@
   "nodeDocs": "Node documentation",
   "datasetDocs": "Dataset documentation",
   "columnDocs": "Column documentation",
+  "filterColumnNames": "Filter column names",
   "chooseColumn": "Choose a column",
   "documentationPlaceholder": "Describe the meaning, source, rules and assumptions…",
   "import": "Import independent copy",

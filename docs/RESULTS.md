@@ -76,6 +76,10 @@ value to [explain it](LINEAGE.md); filtered, sorted and random rows keep their
 identity, so lineage works on any cell of a valid result. **Search all columns**
 finds text in every column. Clicking a column header sorts by that column.
 
+For outputs wider than 20 columns, use **Filter column names** in **Data** or
+**Columns** to find a field, or page through the columns in schema order. The
+column controls also appear in the source preview when importing a wide file.
+
 **Sample** chooses which rows are displayed:
 
 - **Rows:** all rows, the first rows, or a random sample with a seed, up to
