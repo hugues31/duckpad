@@ -151,6 +151,7 @@ READS = (
     tools.read_runs,
     tools.read_history,
     tools.preview_output,
+    tools.aggregate_output,
     tools.explain_column,
     tools.explain_value,
     runs.inspect_run,

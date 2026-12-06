@@ -226,6 +226,10 @@ def test_secrets_redacted_in_definitions_results_and_errors(instance):
     run = result(instance, "launch_approved_run", approval=pending["id"])
     assert result(instance, "wait_for_run", run=run["id"], seconds=10)["status"] == "success"
     assert secret not in json.dumps(result(instance, "preview_output", node="answer"))
+    aggregate = result(
+        instance, "aggregate_output", node="answer", measures=[{"function": "min", "column": "value"}]
+    )
+    assert aggregate["rows"] == [{"min_value": "[redacted]"}]
 
 
 def test_approval_token_binding_and_environment_change(instance):
@@ -372,6 +376,101 @@ def test_northstar_region_definition_is_searchable_before_a_run(instance):
     )
     assert "sales region" in region["description"]
     assert "inherited_from" not in region
+
+
+def test_reader_aggregates_northstar_revenue_in_one_call(instance):
+    from helpers import wait_run
+
+    app, browser, _, actor, _ = instance
+    tree = browser.post("/api/example", json={}).json()
+    app.state.access.member(tree["project"], actor["id"], "reader")
+    services = app.state.services
+    args = {
+        "worktree": tree["id"],
+        "node": "net",
+        "group_by": ["region"],
+        "measures": [{"function": "sum", "column": "net_amount", "alias": "revenue"}],
+        "order": [["revenue", "desc"]],
+        "filter": "AMOUNT >= 0",
+    }
+    missing = call(instance, "aggregate_output", **args)
+    assert missing["error"]["status"] == 404 and not services.store.all("run")
+    run = browser.post(f"/api/worktrees/{tree['id']}/runs", json={"environment": "dev", "node": "net"}).json()
+    assert wait_run(services.store, run)["status"] == "success"
+
+    totals = result(instance, "aggregate_output", **args)
+    assert totals["next_offset"] is None
+    assert [r["region"] for r in totals["rows"]] == ["South", "West", "North", "East"]
+    assert [float(r["revenue"]) for r in totals["rows"]] == pytest.approx(
+        [6643.32, 6535.16, 6510.92, 6270.59]
+    )
+    sources = totals["source_columns"]
+    assert set(sources) == {"region", "net_amount", "amount"}
+    assert "sales region" in sources["region"]["description"]
+    assert "rounded to cents" in sources["net_amount"]["description"]
+    assert sources["amount"]["inherited_from"]["node"] == "orders"
+
+    app.state.access.grant_connections(tree["project"], [])
+    assert not call(instance, "aggregate_output", **args)["ok"]
+    assert [r["id"] for r in services.store.all("run")] == [run["id"]]
+
+
+def test_aggregate_measures_and_group_pagination(instance, monkeypatch):
+    from helpers import wait_run
+
+    app, browser, tree, _, _ = instance
+    seed(
+        instance,
+        '-- @output result\nSELECT i AS rowid, nullif(i % 3, 0) AS "order size" FROM range(55) t(i);',
+    )
+    run = browser.post(f"/api/worktrees/{tree['id']}/runs", json={"environment": "dev"}).json()
+    assert wait_run(app.state.services.store, run)["status"] == "success"
+    counts = [{"function": "count"}]
+    measures = counts + [
+        {"function": f, "column": "order size"}
+        for f in ("count", "count_distinct", "sum", "avg", "min", "max")
+    ]
+    total = result(instance, "aggregate_output", node="answer", measures=measures, filter="rowid < 6")
+    assert total["rows"] == [
+        {
+            "count": 6,
+            "count_order size": 4,
+            "count_distinct_order size": 2,
+            "sum_order size": 6,
+            "avg_order size": 1.5,
+            "min_order size": 1,
+            "max_order size": 2,
+        }
+    ]
+    args = {
+        "node": "answer",
+        "measures": counts,
+        "group_by": ["rowid"],
+        "order": [["count", "desc"]],
+        "limit": 1000,
+    }
+    first = result(instance, "aggregate_output", **args)
+    assert first["next_offset"] == 50
+    last = result(instance, "aggregate_output", **args, offset=first["next_offset"])
+    assert last["next_offset"] is None
+    assert [r["rowid"] for r in first["rows"] + last["rows"]] == list(range(55))
+    empty = result(instance, "aggregate_output", **args, filter="rowid < 0")
+    assert empty["rows"] == [] and empty["next_offset"] is None
+
+    # Invalid requests are rejected before opening a SQL reader.
+    monkeypatch.setattr("duckpad.execution.results.reading", lambda *_: pytest.fail("opened a reader"))
+    for changes, message in [
+        ({"group_by": ["unknown"]}, "Unknown aggregate column"),
+        ({"measures": [{"function": "sum", "column": "unknown"}]}, "Unknown aggregate column"),
+        ({"measures": [{"function": "median", "column": "rowid"}]}, "measures.0.function"),
+        ({"measures": [{"function": "avg"}]}, "requires a column"),
+        ({"measures": []}, "at least one measure"),
+        ({"order": [["unknown", "desc"]]}, "Unknown sort column"),
+        ({"filter": "missing = 42"}, "Unknown column"),
+        ({"measures": [{"function": "count", "alias": "ROWID"}]}, "must be distinct"),
+    ]:
+        response = call(instance, "aggregate_output", **(args | changes))
+        assert not response["ok"] and message in json.dumps(response["error"])
 
 
 def test_business_definitions_follow_projections_through_component_ports(instance, tmp_path):
@@ -539,7 +638,9 @@ async def agent_workflow(session, instance):
     """Discover, branch, edit, validate, run after a human decision, then read results and lineage."""
     app, browser, tree, actor, _ = instance
     listing = await session.list_tools()
-    assert {"edit_flow", "request_run", "explain_value"} <= {t.name for t in listing.tools}
+    assert {"edit_flow", "request_run", "aggregate_output", "explain_value"} <= {
+        t.name for t in listing.tools
+    }
     worktree = tree["id"]
 
     async def tool(name, /, **arguments):
@@ -577,6 +678,8 @@ async def agent_workflow(session, instance):
     assert lineage["contributions"]
     app.state.access.member(tree["project"], actor["id"], "reader")
     try:
+        total = await tool("aggregate_output", node="answer", measures=[{"function": "count"}])
+        assert total["rows"] == [{"count": 1}]
         refused = await session.call_tool("request_run", {"worktree": worktree})
         assert refused.is_error
         assert refused.structured_content["error"]["status"] == 403

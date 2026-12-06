@@ -27,6 +27,7 @@ from ..templates import VARIABLE_REFERENCE
 from ..trace.normalize import rename_tables
 from ..types import Record, RunToken, SQLCursor
 from ..util import Problem, clean, now, qi
+from .aggregates import Measure, aggregate_query
 from .contexts import ContextPool, interrupt
 from .samples import (
     READ_TIMEOUT,
@@ -307,6 +308,58 @@ class Results:
             raise Problem("No materialized result. Run this node to preview its output.", 404)
         return context, dataset
 
+    def _output_filter(
+        self, worktree: str, environment: str, text: str, columns: list[str]
+    ) -> tuple[str, Record, set[str]]:
+        bundle = self.projects.snapshot(worktree)["bundle"] if VARIABLE_REFERENCE.search(text) else None
+        return sample_condition(
+            text,
+            columns,
+            bundle,
+            environment,
+            computed=self.pool.computed(worktree, environment, bundle) if bundle else None,
+        )
+
+    def aggregate(
+        self,
+        worktree: str,
+        environment: str,
+        node: str,
+        port: str,
+        group_by: list[str],
+        measures: list[Measure],
+        filter: str,
+        order: list[list[str]],
+        limit: int,
+        offset: int,
+    ) -> Record:
+        context, dataset = self.find_dataset(worktree, environment, node, port)
+        condition, bindings, used = self._output_filter(
+            worktree, environment, filter, [c["name"] for c in dataset.columns]
+        )
+        query, fields = aggregate_query(dataset, group_by, measures, condition, order)
+        page = max(1, min(limit, MAX_PREVIEW_ROWS))
+        offset = max(0, offset)
+        with reading(context, [dataset]) as cursor:
+            try:
+                rows = cursor.execute(f"{query} LIMIT {page + 1} OFFSET {offset}", bindings).fetchall()
+            except duckdb.InterruptException:
+                raise
+            except duckdb.Error as error:
+                raise Problem(f"Cannot aggregate this output: {error}", 422) from error
+        used.update(group_by)
+        used.update(m.column for m in measures if m.column is not None)
+        return {
+            "dataset": dataset.id,
+            "status": dataset.status,
+            "node": node,
+            "port": port,
+            "offset": offset,
+            "next_offset": offset + page if len(rows) > page else None,
+            "rows": [dict(zip(fields, clean(row), strict=True)) for row in rows[:page]],
+            "source_columns": {c["name"]: {"type": c["type"]} for c in dataset.columns if c["name"] in used},
+        }
+
     def preview(
         self,
         worktree: str,
@@ -327,16 +380,7 @@ class Results:
         sample = sample or Sample()
         sample.order = sample_order(sample.order, columns)
         check_sample(sample.method, sample.rows, sample.seed)
-        bundle = (
-            self.projects.snapshot(worktree)["bundle"] if VARIABLE_REFERENCE.search(sample.filter) else None
-        )
-        condition, bindings = sample_condition(
-            sample.filter,
-            columns,
-            bundle,
-            environment,
-            computed=self.pool.computed(worktree, environment, bundle) if bundle else None,
-        )
+        condition, bindings, _ = self._output_filter(worktree, environment, sample.filter, columns)
         common, row, ordering = sample_query(dataset, sample, condition)
         bindings = sample_bindings(sample, bindings)
         projection = ", ".join(qi(c) for c in columns)

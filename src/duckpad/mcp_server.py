@@ -23,6 +23,7 @@ INSTRUCTIONS = (
     "of the API token. Start with list_projects and read_guide. To answer what the data means, use "
     "read_documentation (project overview, dataset descriptions, business definitions of columns) and "
     "read_schemas (each output's columns with their types and definitions) before reading values. "
+    "For totals, counts and comparisons across groups, call aggregate_output on the materialized output. "
     "Edit on a branch from create_branch: pass the revision returned by validate_project or by the "
     "previous edit, then validate again. Every run needs a human decision: request_run returns a "
     "review_path on the same Duckpad server; ask a signed-in Duckpad editor to open it, poll "

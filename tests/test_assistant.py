@@ -299,7 +299,9 @@ def test_policy_change_does_not_resend_previous_values(instance):
     new = conversation(client)
     assert turn(client, new, context)[-1]["turn"]["status"] == "complete"
     tools = app.state.assistant.configuration.model_override.last_model_request_parameters.function_tools
-    assert {t.name for t in tools}.isdisjoint({"preview_output", "explain_value", "trace_row"})
+    assert {t.name for t in tools}.isdisjoint(
+        {"preview_output", "aggregate_output", "explain_value", "trace_row"}
+    )
     assert "explain_column" in {t.name for t in tools}
     assert "column_impact" in {t.name for t in tools}
 
@@ -436,8 +438,9 @@ def test_tools_paginate_sql_documentation_and_never_write(instance):
 def test_preview_limit_lineage_and_connection_revocation(instance):
     from helpers import join_run
 
-    from duckpad.assistant.tools import explain_value, preview_output, read_schemas
+    from duckpad.assistant.tools import aggregate_output, explain_value, preview_output, read_schemas
     from duckpad.bundle import bundle_to_files
+    from duckpad.execution.aggregates import Measure
 
     app, client = instance
     configure(client, max_rows=1)
@@ -458,6 +461,9 @@ def test_preview_limit_lineage_and_connection_revocation(instance):
     ctx = dependencies(app, client, context)
     preview = preview_output(ctx, "source", limit=5000)
     assert len(preview["rows"]) == 1
+    counts = [Measure(function="count")]
+    groups = aggregate_output(ctx, "source", counts, group_by=["value"], limit=5000)
+    assert groups["rows"] == [{"value": 0, "count": 1}] and groups["next_offset"] == 1
     filtered = preview_output(ctx, "source", limit=5000, filter="value >= 98")
     assert [row["values"] for row in filtered["rows"]] == [[98]]
     assert filtered["filtered_count"] == 2
@@ -478,6 +484,9 @@ def test_preview_limit_lineage_and_connection_revocation(instance):
         preview_output(ctx, "source")
     with pytest.raises(Problem, match="Connection is not authorized"):
         read_schemas(ctx, "source")
+    configure(client, allow_data=False)
+    with pytest.raises(Problem, match="cannot read data"):
+        aggregate_output(dependencies(app, client, context), "source", counts)
 
 
 def test_each_tool_rechecks_membership_and_session(instance):

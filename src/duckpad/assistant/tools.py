@@ -19,6 +19,7 @@ from pydantic_ai import RunContext
 from .. import variables, views
 from ..column_documentation import column_types, described_columns
 from ..components import expand_for
+from ..execution.aggregates import Measure
 from ..execution.samples import Sample
 from ..graph import connection_references, reachable
 from ..node_code import code_path, find_node, template_path
@@ -742,6 +743,50 @@ def preview_output(
         },
         "next_offset": end if end < result["filtered_count"] else None,
     }
+
+
+@tool(needs="data")
+def aggregate_output(
+    ctx: RunContext[Dependencies],
+    node: str,
+    measures: list[Measure],
+    port: str = "result",
+    group_by: list[str] | None = None,
+    filter: str = "",
+    order: list[list[str]] | None = None,
+    offset: int = 0,
+    limit: int = 50,
+    worktree: str = "",
+) -> dict:
+    """Aggregate all matching rows of a materialized output without starting a run.
+
+    Group by exact column names, or omit group_by for a single total. Each measure takes a
+    function and column. Count without a column counts rows. Sort by [group key or measure
+    name, asc or desc] pairs. Measure names default to function_column or count. Set alias
+    to override one. The filter uses preview_output syntax and applies before grouping.
+    Follow next_offset for more groups. Source columns include their business definitions.
+    These ad hoc rows have no lineage. For a durable metric, use a SQL node and an approved run.
+    """
+    branch = reading(ctx, worktree)
+    branch.require_results(data=True)
+    engine = ctx.deps.services.engine
+    result = engine.results.aggregate(
+        branch.worktree,
+        branch.environment,
+        node,
+        port,
+        group_by or [],
+        measures,
+        filter,
+        order or [],
+        min(limit, ctx.deps.configuration.get()["max_rows"]),
+        offset,
+    )
+    described = described_columns(engine, branch.worktree, branch.environment, branch.snapshot())
+    definitions = described.get(f"{node}:{port}", {})
+    for name, column in result["source_columns"].items():
+        column.update(definitions.get(name, {}))
+    return result
 
 
 @tool
