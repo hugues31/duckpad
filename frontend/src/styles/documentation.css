@@ -646,6 +646,10 @@
 .doc-output .inline-text > div > :last-child {
   margin-bottom: 0;
 }
+/* The pencil does not push the "Inherited from" line below one-line text. */
+.doc-output .inline-text > .icon {
+  margin-block: -4px;
+}
 .doc-saved {
   display: flex;
   flex-wrap: wrap;

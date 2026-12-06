@@ -139,13 +139,16 @@ function Output({
     onSave: context.onSaveDocumentation,
   };
   return (
-    <details className="doc-output" open={expanded || context.printing}>
-      <summary
-        onClick={(event) => {
-          event.preventDefault();
-          setExpanded(!expanded);
-        }}
-      >
+    <details
+      className="doc-output"
+      open={expanded || context.printing}
+      // Follows every toggle, the browser's find-in-page included; printing
+      // unfolds the section without changing what the reader chose.
+      onToggle={(event) => {
+        if (!context.printing) setExpanded(event.currentTarget.open);
+      }}
+    >
+      <summary>
         <span className="eyebrow">{t("output")}</span>
         {!(single && output.port === "result") && <code>{output.port}</code>}
         <span className="doc-output-facts">

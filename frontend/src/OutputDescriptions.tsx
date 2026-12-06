@@ -1,5 +1,5 @@
 import { Pencil } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { InheritedDescription } from "./columnDocumentation";
 import { useT } from "./i18n";
 import InheritedFrom from "./InheritedFrom";
@@ -98,6 +98,8 @@ function InlineText({
   const t = useT();
   const [draft, setDraft] = useState<string | null>(null);
   const { pending, error, run } = useAsyncAction();
+  // Closing the editor gives the focus back to the pencil that opened it.
+  const editing = useRef(false);
   const text = value || fallback || "";
   const content = renderText ? renderText(text) : text;
   if (!onSave) return content;
@@ -150,11 +152,20 @@ function InlineText({
         <span className="muted">{placeholder}</span>
       )}
       <button
+        ref={(button) => {
+          if (button && editing.current) {
+            editing.current = false;
+            button.focus();
+          }
+        }}
         type="button"
         className="icon"
         title={`${t("edit")}: ${label}`}
         aria-label={`${t("edit")}: ${label}`}
-        onClick={() => setDraft(value)}
+        onClick={() => {
+          editing.current = true;
+          setDraft(value);
+        }}
       >
         <Pencil size={12} />
       </button>
