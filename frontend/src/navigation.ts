@@ -46,6 +46,7 @@ export type Area =
   | "userSettings"
   | "projectSettings"
   | "appAuthorization"
+  | "runApproval"
   | "notFound";
 /** The `handle` of each page route, which `routes.tsx` defines. */
 export interface PageHandle {
@@ -97,6 +98,10 @@ export function projectPageUrl(
   const query = new URLSearchParams({ worktree, environment });
   return `/projects/${encodeURIComponent(project)}/${page}?${query}`;
 }
+
+/** The page where editors review a run that an agent asks for. */
+export const runApprovalUrl = (id: string) =>
+  `/run-approvals/${encodeURIComponent(id)}`;
 
 export const SSO_RETURN_KEY = "duckpad-sign-in-return";
 

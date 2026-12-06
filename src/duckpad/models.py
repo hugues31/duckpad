@@ -45,10 +45,13 @@ class LoginSession(SQLModel, table=True):
 
 class APIToken(SQLModel, table=True):
     __tablename__ = "api_token"
+    __table_args__ = (CheckConstraint("scope IN ('full', 'agent')", name="api_token_scope"),)
     id: str = Field(primary_key=True)
     user: str = Field(foreign_key="user.id", ondelete="CASCADE", index=True)
     hash: str = Field(unique=True)
     name: str
+    # The whole API with the account's roles, or only the agent API.
+    scope: str
     created: float
     expires: float | None = None
     last_used: float | None = None
@@ -447,3 +450,27 @@ class OAuthCode(SQLModel, table=True):
     expires: float = Field(index=True)
     # Set when the code is exchanged: replaying it revokes that grant.
     grant: str | None = None
+
+
+class RunApproval(SQLModel, table=True):
+    """An agent's request to run a branch, and the decision of the person who reviewed it."""
+
+    __tablename__ = "run_approval"
+    id: str = Field(primary_key=True)
+    worktree: str = Field(foreign_key="worktree.id", ondelete="CASCADE", index=True)
+    branch: str
+    # The commit the reviewer inspects; the approval covers no other.
+    commit: str
+    requester: str = Field(foreign_key="user.id", ondelete="CASCADE", index=True)
+    # The API token or app authorization that asked: no other credential reads or launches the request.
+    owner: str
+    token_name: str
+    plan: dict = Field(sa_type=JSON)
+    created: float
+    expires: float = Field(index=True)
+    decision: bool | None = None
+    reviewer: str | None = Field(default=None, foreign_key="user.id", ondelete="SET NULL")
+    decided: float | None = None
+    # Set before the launch is admitted, so that a lost answer never makes an approval replayable.
+    consumed: bool = False
+    run: str | None = Field(default=None, foreign_key="run.id", ondelete="SET NULL")

@@ -50,6 +50,7 @@ MODELS = {
     "oauth_grant": m.OAuthGrant,
     "oauth_token": m.OAuthToken,
     "oauth_code": m.OAuthCode,
+    "run_approval": m.RunApproval,
 }
 SNAPSHOTS = {"connector": "definition", "conflict": "snapshot", "run": "snapshot", "scenario_run": "snapshot"}
 # Kinds whose records can hold secrets.
@@ -371,6 +372,29 @@ class Store:
             session.exec(
                 delete(m.OAuthClient).where(
                     m.OAuthClient.last_used < idle_since, col(m.OAuthClient.id).not_in(granted)
+                )
+            )
+
+    def waiting_run_approvals(self, now, requester=None):
+        """Run requests that still await a decision, oldest first; optionally those of one account."""
+        statement = select(m.RunApproval).where(
+            col(m.RunApproval.decision).is_(None), m.RunApproval.expires > now
+        )
+        if requester is not None:
+            statement = statement.where(m.RunApproval.requester == requester)
+        with self.session() as session:
+            rows = session.exec(statement.order_by(m.RunApproval.created, m.RunApproval.id))
+            return [row.model_dump() for row in rows]
+
+    def purge_run_approvals(self, now, kept_since):
+        """Delete requests that expired without a decision, and decided ones expired before `kept_since`."""
+        with self.session() as session:
+            session.exec(
+                delete(m.RunApproval).where(
+                    or_(
+                        and_(col(m.RunApproval.decision).is_(None), m.RunApproval.expires <= now),
+                        m.RunApproval.expires <= kept_since,
+                    )
                 )
             )
 

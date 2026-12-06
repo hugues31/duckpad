@@ -302,11 +302,60 @@ export interface User {
   auth_method?: "oidc" | "service";
   description?: string;
 }
+/** The account behind a run request, and the token or app that asked with it. */
+export interface RunApprovalRequester {
+  id: string;
+  username: string;
+  /** A service account asked. */
+  service: boolean;
+  token_name: string;
+}
+/** A run that an agent asks for and that is waiting for a person's decision. */
+export interface WaitingRunApproval {
+  id: string;
+  worktree: string;
+  branch: string;
+  environment: string;
+  /** Seconds since the epoch. */
+  expires: number;
+  requester: RunApprovalRequester;
+}
+/** What a run would execute and change, as shown before it is approved. */
+export interface RunPlan {
+  environment: string;
+  /** The node to run with its inputs, or empty for the entire flow. */
+  node: string;
+  node_count: number;
+  confirm_before_run: boolean;
+  variables: Run["variables"];
+  python_nodes: { node: string; label: string }[];
+  exports: { node: string; label: string; connections: string[] }[];
+}
+/** An agent's run request as its reviewers see it. */
+export interface RunApproval {
+  id: string;
+  worktree: string;
+  branch: string;
+  commit: string;
+  created: number;
+  expires: number;
+  decided: number | null;
+  plan: RunPlan;
+  /** `used`: a launch was refused, or its run is no longer kept. */
+  status: "pending" | "approved" | "declined" | "launched" | "used" | "expired";
+  requester: RunApprovalRequester;
+  reviewer: { id: string; username: string } | null;
+  /** The branch left the requested commit: the request can only be declined. */
+  moved: boolean;
+  run: string | null;
+}
 export interface Workspace {
   assistant?: AssistantOptions;
   user: User;
   projects: Project[];
   worktrees: Worktree[];
+  /** The agents' run requests that this account can approve. */
+  run_approvals: WaitingRunApproval[];
   catalog: {
     environments: string[];
     environment_details: Environment[];
@@ -509,6 +558,8 @@ export interface Run {
     /** A service account asked for the run. */
     service: boolean;
   } | null;
+  /** The agent's request behind this run, and the person who approved it. */
+  approval?: { id: string; reviewer: { id: string; username: string } };
   warning_count?: number;
   id: string;
   project: string;

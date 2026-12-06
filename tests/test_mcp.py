@@ -1,9 +1,8 @@
-"""External-agent workflow, denied access, approval binding and real stdio and HTTP interoperability."""
+"""External-agent workflow, denied access, stored approvals and real stdio and HTTP interoperability."""
 
 import asyncio
 import contextlib
 import json
-import re
 import socket
 import subprocess
 import sys
@@ -14,12 +13,17 @@ import uuid
 import httpx2
 import pytest
 import uvicorn
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from mcp import Client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 
-from duckpad import agent_api
+from duckpad import agent_api, run_approvals
+from duckpad.api.security import PUBLIC_API_PATHS
 from duckpad.app import create_app
+from duckpad.auth import AGENT_ONLY
+
+PASSWORD = "agent-test-password"
 
 
 @pytest.fixture
@@ -33,9 +37,10 @@ def instance(tmp_path):
             == 200
         )
         tree = browser.post("/api/projects", json={"name": "Agent test"}).json()
-        actor = app.state.auth.create_user("agent", "agent-test-password")
+        actor = app.state.auth.create_user("agent", PASSWORD)
         app.state.access.member(tree["project"], actor["id"], "editor")
-        token = app.state.auth.create_api_token(actor, actor["id"], "Agent")
+        # Limited to the agent API, as recommended for agents: every workflow below uses it.
+        token = app.state.auth.create_api_token(actor, actor["id"], "Agent", scope="agent")
         yield app, browser, tree, actor, token
 
 
@@ -63,14 +68,19 @@ def seed(instance, sql="-- @output result\nSELECT 42 AS value;"):
     )
 
 
+def review_api(receipt):
+    """The API behind the page that the review path opens in the application."""
+    assert receipt["review_path"] == "/run-approvals/" + receipt["id"]
+    return "/api" + receipt["review_path"]
+
+
 def approve(browser, receipt, decision="approve"):
-    page = browser.get(receipt["review_path"])
+    page = browser.get(review_api(receipt))
     assert page.status_code == 200, page.text
-    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
-    response = browser.post(
-        receipt["review_path"].replace("/review", "/decision"), data={"csrf": csrf, "decision": decision}
-    )
+    assert page.json()["status"] == "pending"
+    response = browser.post(review_api(receipt) + "/decision", json={"approve": decision == "approve"})
     assert response.status_code == 200, response.text
+    return response.json()
 
 
 def test_edit_validation_revision_and_git_history(instance):
@@ -134,22 +144,42 @@ def test_permissions_tokens_and_hidden_projects(instance):
 
 
 def test_approval_is_human_only_bound_and_consumed(instance):
-    app, browser, _, _, token = instance
+    app, browser, tree, actor, token = instance
     seed(instance)
     pending = result(instance, "request_run", environment="prod")
     assert pending["plan"]["confirm_before_run"]
     assert call(instance, "launch_approved_run", approval=pending["id"])["error"]["status"] == 403
-    assert (
-        browser.get(pending["review_path"], headers={"Authorization": "Bearer " + token["token"]}).status_code
-        == 403
-    )
-    assert (
-        browser.post(
-            pending["review_path"].replace("/review", "/decision"), data={"decision": "approve"}
-        ).status_code
-        == 403
-    )
-    approve(browser, pending)
+    # No token answers for a person: neither the agent's, nor one that opens the whole API.
+    full = app.state.auth.create_api_token(actor, actor["id"], "Automation")
+    for secret, message in ((token["token"], AGENT_ONLY), (full["token"], "sign in interactively")):
+        bearer = {"Authorization": "Bearer " + secret}
+        for response in (
+            browser.get(review_api(pending), headers=bearer),
+            browser.post(review_api(pending) + "/decision", json={"approve": True}, headers=bearer),
+        ):
+            assert response.status_code == 403 and message in response.json()["error"]
+    # Editors of the branch decide; a reader cannot open the request.
+    reader = app.state.auth.create_user("reader", PASSWORD)
+    app.state.access.member(tree["project"], reader["id"], "reader")
+    # Entering a second client would run the application's shutdown when it closes.
+    other = TestClient(app)
+    assert other.post("/api/login", json={"username": "reader", "password": PASSWORD}).is_success
+    assert other.get(review_api(pending)).status_code == 403
+    assert other.post(review_api(pending) + "/decision", json={"approve": True}).status_code == 403
+    assert other.get("/api/workspace").json()["run_approvals"] == []
+    (waiting,) = browser.get("/api/workspace").json()["run_approvals"]
+    assert waiting == {
+        "id": pending["id"],
+        "worktree": tree["id"],
+        "branch": "main",
+        "environment": "prod",
+        "expires": pending["expires"],
+        "requester": {"id": actor["id"], "username": "agent", "service": False, "token_name": "Agent"},
+    }
+    answered = approve(browser, pending)
+    assert (answered["status"], answered["reviewer"]["username"]) == ("approved", "admin")
+    assert browser.get("/api/workspace").json()["run_approvals"] == []
+    assert browser.post(review_api(pending) + "/decision", json={"approve": False}).status_code == 409
     current = result(instance, "validate_project")
     result(
         instance,
@@ -164,8 +194,28 @@ def test_approval_is_human_only_bound_and_consumed(instance):
     declined = result(instance, "request_run")
     approve(browser, declined, "decline")
     assert call(instance, "launch_approved_run", approval=declined["id"])["error"]["status"] == 403
-    app.state.agent_api.pending[declined["id"]]["expires"] = 0
+    store = app.state.services.store
+
+    def expire(receipt, since=1):
+        record = store.get("run_approval", receipt["id"])
+        store.put("run_approval", receipt["id"], {**record, "expires": time.time() - since})
+
+    expire(declined)
     assert call(instance, "read_approval", approval=declined["id"])["error"]["status"] == 404
+    # The agent's request is over, and the decision stays readable.
+    assert browser.get(review_api(declined)).json()["status"] == "declined"
+    # A request nobody answered in time is gone for everyone, and the next request removes it.
+    ignored = result(instance, "request_run")
+    expire(ignored)
+    assert browser.get(review_api(ignored)).status_code == 404
+    assert browser.post(review_api(ignored) + "/decision", json={"approve": True}).status_code == 404
+    result(instance, "request_run")
+    assert store.get("run_approval", ignored["id"]) is None
+    assert store.get("run_approval", declined["id"])["decision"] is False
+    # Answered requests are kept for 30 days after their expiry.
+    expire(declined, run_approvals.RETENTION + 1)
+    result(instance, "request_run")
+    assert store.get("run_approval", declined["id"]) is None
 
 
 def test_busy_cancellation_and_replay(instance, monkeypatch):
@@ -263,12 +313,11 @@ def test_approval_covers_the_reviewed_commit(instance):
         sql=other,
         revision=result(instance, "validate_project")["revision"],
     )
-    page = browser.get(pending["review_path"])
-    assert "branch changed" in page.text and 'value="approve"' not in page.text
-    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
-    decision = pending["review_path"].replace("/review", "/decision")
-    assert browser.post(decision, data={"csrf": csrf, "decision": "approve"}).status_code == 409
-    assert browser.post(decision, data={"csrf": csrf, "decision": "decline"}).status_code == 200
+    assert browser.get(review_api(pending)).json()["moved"]
+    decision = review_api(pending) + "/decision"
+    refused = browser.post(decision, json={"approve": True})
+    assert (refused.status_code, refused.json()["error"]) == (409, run_approvals.MOVED)
+    assert browser.post(decision, json={"approve": False}).json()["status"] == "declined"
     # Changed after the decision, then restored: the content matches, the reviewed commit does not.
     pending = result(instance, "request_run")
     approve(browser, pending)
@@ -276,13 +325,158 @@ def test_approval_covers_the_reviewed_commit(instance):
         revision = result(instance, "validate_project")["revision"]
         result(instance, "write_sql", node="answer", sql=sql, revision=revision)
     refused = call(instance, "launch_approved_run", approval=pending["id"])
-    assert (refused["error"]["status"], refused["error"]["message"]) == (409, agent_api.MOVED)
+    assert (refused["error"]["status"], refused["error"]["message"]) == (409, run_approvals.MOVED)
+    assert browser.get(review_api(pending)).json()["status"] == "used"
+
+
+def api_routes(app):
+    """Every route of the application's API, including those of its included routers."""
+
+    def walk(routes):
+        for route in routes:
+            if isinstance(route, APIRoute):
+                yield from ((method, route.path) for method in route.methods)
+            elif (included := getattr(route, "original_router", None)) is not None:
+                yield from walk(included.routes)
+
+    return sorted({route for route in walk(app.routes) if route[1].startswith("/api/")})
+
+
+def test_agent_token_is_refused_outside_the_agent_api(instance):
+    app, browser, tree, actor, token = instance
+    bearer = {"Authorization": "Bearer " + token["token"], "Cookie": ""}
+    routes = api_routes(app)
+    refused = [r for r in routes if r[1] not in PUBLIC_API_PATHS and not r[1].startswith("/api/agent/")]
+    # The inventory covers what an agent must not reach: launches, tokens and the automation API.
+    assert {
+        ("POST", "/api/worktrees/{worktree}/runs"),
+        ("POST", "/api/api-tokens"),
+        ("DELETE", "/api/users/{identity}/api-tokens/{token}"),
+        ("POST", "/api/v1/jobs/{slug}/runs"),
+        ("POST", "/api/run-approvals/{approval}/decision"),
+        ("GET", "/api/session"),
+    } <= set(refused)
+    assert len(refused) > 150
+    ids = {"worktree": tree["id"], "project": tree["project"], "identity": actor["id"]}
+    for method, path in [*refused, ("GET", "/api/missing"), ("POST", "/api/agent")]:
+        url = path
+        for name in ("worktree", "project", "identity"):
+            url = url.replace("{" + name + "}", ids[name])
+        response = browser.request(
+            method, url, headers=bearer, json=None if method in ("GET", "DELETE") else {}
+        )
+        assert response.status_code == 403, (method, path, response.text)
+        assert response.json()["error"] == AGENT_ONLY, (method, path)
+    assert not app.state.services.store.all("run")
+    # The same account's other token keeps the whole API, and the agent API accepts both.
+    full = app.state.auth.create_api_token(actor, actor["id"], "Automation")
+    everything = {"Authorization": "Bearer " + full["token"], "Cookie": ""}
+    assert browser.get("/api/session", headers=everything).json()["id"] == actor["id"]
+    for headers in (bearer, everything):
+        assert browser.get("/api/agent/tools", headers=headers).status_code == 200
+    assert result(instance, "validate_project")["valid"]
+
+
+def reopened(home, username="admin", password=None):
+    """Start the instance again, as after a server restart, with a signed-in browser."""
+    app = create_app(home, watch=False, trusted_local=True)
+    browser = TestClient(app)
+    browser.__enter__()
+    if password:
+        assert browser.post("/api/login", json={"username": username, "password": password}).is_success
+    return app, browser
+
+
+def test_approvals_survive_a_restart_and_trace_their_run(tmp_path):
+    home = tmp_path / "instance"
+    app, browser = reopened(home)
+    try:
+        auth = app.state.auth
+        admin = auth.public(app.state.services.store.get("user", "admin"))
+        browser.post("/api/login", json={"username": "admin", "password": auth.initial_password})
+        tree = browser.post("/api/projects", json={"name": "Durable"}).json()
+        actor = auth.create_user("agent", PASSWORD)
+        reviewer = auth.create_user("reviewer", PASSWORD)
+        for user in (actor, reviewer):
+            app.state.access.member(tree["project"], user["id"], "editor")
+        token = auth.create_api_token(actor, actor["id"], "Night agent", scope="agent")
+        instance = (app, browser, tree, actor, token)
+        seed(instance)
+        waiting = result(instance, "request_run")
+        moved = result(instance, "request_run")
+        expiring = result(instance, "request_run")
+        approve(browser, moved)
+        approve(browser, expiring)
+        assert admin["id"] == "admin"
+    finally:
+        browser.__exit__(None, None, None)
+
+    app, browser = reopened(home, "reviewer", PASSWORD)
+    try:
+        store = app.state.services.store
+        instance = (app, browser, tree, actor, token)
+        # Still awaiting a decision, visible to the editors of the branch, and decided after the restart.
+        assert [r["id"] for r in browser.get("/api/workspace").json()["run_approvals"]] == [waiting["id"]]
+        assert result(instance, "read_approval", approval=waiting["id"])["decision"] is None
+        assert call(instance, "launch_approved_run", approval=waiting["id"])["error"]["status"] == 403
+        approve(browser, waiting)
+        run = result(instance, "launch_approved_run", approval=waiting["id"])
+        assert result(instance, "wait_for_run", run=run["id"], seconds=10)["status"] == "success"
+        record = store.get("run", run["id"])
+        assert record["approval"] == {
+            "id": waiting["id"],
+            "reviewer": {"id": reviewer["id"], "username": "reviewer"},
+        }
+        assert record["requester"] == {
+            "id": actor["id"],
+            "username": "agent",
+            "token_name": "Night agent",
+            "service": False,
+        }
+        assert browser.get(f"/api/runs/{run['id']}").json()["approval"] == record["approval"]
+        review = browser.get(review_api(waiting)).json()
+        assert (review["status"], review["run"], review["reviewer"]["username"]) == (
+            "launched",
+            run["id"],
+            "reviewer",
+        )
+        assert review["requester"]["token_name"] == "Night agent"
+        assert "signature" not in review["plan"]
+        # Used: another call returns the same run and starts nothing.
+        assert result(instance, "launch_approved_run", approval=waiting["id"])["id"] == run["id"]
+        assert [r["id"] for r in store.all("run")] == [run["id"]]
+        # Expired since its approval, before the restart.
+        store.put(
+            "run_approval",
+            expiring["id"],
+            {**store.get("run_approval", expiring["id"]), "expires": time.time() - 1},
+        )
+        assert call(instance, "launch_approved_run", approval=expiring["id"])["error"]["status"] == 404
+        assert browser.get(review_api(expiring)).json()["status"] == "expired"
+        # Approved before the restart for a commit that the branch has left since.
+        result(
+            instance,
+            "write_sql",
+            node="answer",
+            sql="-- @output result\nSELECT 43 AS value;",
+            revision=result(instance, "validate_project")["revision"],
+        )
+        refused = call(instance, "launch_approved_run", approval=moved["id"])
+        assert (refused["error"]["status"], refused["error"]["message"]) == (409, run_approvals.MOVED)
+        assert [r["id"] for r in store.all("run")] == [run["id"]]
+        # The approver must still be an editor when the agent launches.
+        later = result(instance, "request_run")
+        approve(browser, later)
+        app.state.access.member(tree["project"], reviewer["id"], "reader")
+        assert call(instance, "launch_approved_run", approval=later["id"])["error"]["status"] == 403
+    finally:
+        browser.__exit__(None, None, None)
 
 
 def test_pending_requests_and_concurrent_calls_are_bounded_per_account(instance, monkeypatch):
     app, browser, tree, _, _ = instance
     seed(instance)
-    monkeypatch.setattr(agent_api, "PENDING_PER_ACCOUNT", 2)
+    monkeypatch.setattr(run_approvals, "PENDING_PER_ACCOUNT", 2)
     first = result(instance, "request_run")
     result(instance, "request_run")
     assert call(instance, "request_run")["error"]["status"] == 429

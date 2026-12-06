@@ -20,9 +20,11 @@ Authentication uses an existing Duckpad API token, sent as
 `Authorization: Bearer <token>` (or given to the bridge through `DUCKPAD_TOKEN` or
 `--token-file`), or the access token of an app that a person authorized through
 OAuth. A browser session cannot call the tools. Tokens inherit their account's
-current project
-memberships and roles; they do not have independent scopes. For project-scoped
-access, use a Member account granted only the intended projects. A Reader can
+current project memberships and roles. Their only own limit is chosen at
+creation: **Agent tools only** tokens open `/api/agent` and nothing else, and are
+the ones to give to agents (see [the human decision](#the-human-decision)). For
+project-scoped access, use a Member account granted only the intended projects.
+A Reader can
 inspect definitions and existing results; an Editor can
 create branches, edit and request execution. Revocation and role changes apply
 to every call. The MCP server exposes no account, connection-credential, or
@@ -35,35 +37,51 @@ previous edit. They use the same operation models, validators and Git writer as
 the assistant. A stale revision or invalid edit fails without saving the proposal.
 The resulting commits are visible in Duckpad's history and comparison tools.
 
+### The human decision
+
 Every execution requires a human decision, including previews and environments
 that do not normally ask for confirmation. `request_run` creates a bounded,
-expiring proposal and returns a review path. A human signs in to Duckpad, opens
-that path, reviews the environment, scope, exports and Python nodes, and approves
-or declines. API tokens and MCP tools cannot approve. The approval covers the
-commit shown on the review page: once the branch has a newer commit, even one
-that restores earlier content, the page no longer offers approval and the launch
-is refused. `launch_approved_run` then uses the existing execution service,
-rechecks permissions and the approved configuration, and consumes the approval
-once. Changed definitions, connections, environment settings or Python policy
-require a fresh proposal. A launch refused because another execution holds the
-branch starts nothing and keeps the approval for a later attempt. Pending
-approvals expire after 15 minutes and are revoked on server restart. They are
-bound to the requesting token, branch and configuration. Each account can have
-20 requests awaiting a decision, and each token runs up to 4 tool calls at a
-time. Run records follow normal retention.
+expiring request and returns a review path. An Editor of the branch reviews it in
+Duckpad: the review path opens the request, after sign-in when needed, and the
+top bar shows a button with the requests that await this person's decision. The
+page names the requesting account and token, the branch and commit, the
+environment, scope, variables, exports and Python nodes, opens the comparison
+with the project's main branch, and offers to approve or decline. API tokens and
+MCP tools cannot approve.
 
-This decision governs the MCP tools. An API token also opens Duckpad's HTTP API
-with its account's role, where an Editor can launch runs directly, as automation
-clients do. An agent that can read the token (for example from a configuration
-file on a machine where it runs shell commands) could bypass the review: keep the
-token out of the agent's reach, and give inspection-only agents a Reader's token.
-Tokens that apps receive through OAuth only open `/api/agent`, so for them the
-human decision is a boundary, not only a policy.
+The approval covers the commit shown on the page: once the branch has a newer
+commit, even one that restores earlier content, the page no longer offers
+approval and the launch is refused. `launch_approved_run` then uses the existing
+execution service, rechecks permissions and the approved configuration, and
+consumes the approval once. Changed definitions, connections, environment
+settings or Python policy require a new request. A launch refused because another
+execution holds the branch starts nothing and keeps the approval for a later
+attempt.
+
+Requests are stored with their decision, so they survive a server restart. They
+expire after 15 minutes, approved or not, and are bound to the requesting token,
+branch and configuration. Each account can have 20 requests awaiting a decision,
+and each token runs up to 4 tool calls at a time. The run of an approved request
+records the request and the person who approved it: the execution history shows
+both next to the account and token that asked. Answered requests stay readable
+for 30 days after their expiry; unanswered ones are deleted when they expire. Run
+records follow normal retention.
+
+Give agents a token created with the **Agent tools only** access. Such a token
+opens `/api/agent` and nothing else, like the tokens that apps receive through
+OAuth: every other route answers 403, including run launches, the automation API
+and token management. The human decision is then a boundary, whatever the agent
+does with the token. A **Full API** token also opens Duckpad's HTTP API with its
+account's role, where an Editor can launch runs directly, as automation clients
+do: an agent that can read such a token (for example from a configuration file on
+a machine where it runs shell commands) could bypass the review. Give
+inspection-only agents a Reader's token.
 
 ## Connect a client
 
-Create a token in User settings (or a service-account token as an administrator)
-and keep it outside project Git. Then point the client at the endpoint. For
+Create a token with the **Agent tools only** access in **User settings → API
+tokens** (or for a service account, as an administrator) and keep it outside
+project Git. Then point the client at the endpoint. For
 example, a project `.mcp.json` for Claude Code that reads the token from the
 environment of the client process:
 
@@ -167,7 +185,7 @@ started that connection yourself. Clients that cannot use OAuth keep using an
   answers 403, including token management, run launches and the automation API.
 - The app uses the account's current roles and memberships: a role change or a
   revoked membership applies to its next call. Runs still need a person's
-  approval on the review page; an app cannot approve, even its own requests.
+  approval in Duckpad; an app cannot approve, even its own requests.
   Approvals stay bound to the authorization when the app renews its tokens.
 - The app renews its access with a refresh token that changes at each use. An
   authorization unused for 30 days expires. If an already used refresh token comes
@@ -232,9 +250,9 @@ Responses have a size limit; use smaller pages when a response is too large.
    Both require that revision. Read the returned revision before the next edit.
 6. Validate again, then `request_run` with the worktree, environment and optional
    node. Share the returned review path with a human, who opens it on the same
-   Duckpad address after signing in. Apps connected through OAuth also receive the
-   full `review_url`. Poll `read_approval`, then
-   `launch_approved_run`.
+   Duckpad address; Editors of the branch also find the request in Duckpad's top
+   bar. Apps connected through OAuth also receive the full `review_url`. Poll
+   `read_approval`, then `launch_approved_run`.
 7. `wait_for_run` and `inspect_run` read status and bounded diagnostics.
    `read_schemas`, `preview_output`, `aggregate_output` and `explain_value` read
    results and lineage.
@@ -320,7 +338,7 @@ all existing instructions; do not replace the file or insert instance credential
 - Preserve unrelated nodes, connections, parameters and project instructions.
 - Use the latest revision for each edit and run validate_project afterward.
 - Report the branch, commit and validation errors so a human can review the diff.
-- Request a run only when needed. Ask the human to review its approval page;
+- Request a run only when needed. Ask the human to review the request in Duckpad;
   never approve your own execution request or bypass it with another API.
 - Inspect status, bounded results and lineage after execution. Report failures.
 - Never put credentials in SQL, parameters, comments, instructions or Git.

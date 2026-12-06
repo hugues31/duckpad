@@ -3,9 +3,9 @@ import { useAssistantError } from "./assistantErrors";
 import { api, send } from "./api";
 import type { AssistantTool } from "./assistantTypes";
 import { useT } from "./i18n";
+import RunEffects from "./RunEffects";
 import type { Run } from "./types";
 import { usePolling } from "./usePolling";
-import { VariableValues } from "./VariableFields";
 
 export interface RunControls {
   canApprove?: boolean;
@@ -77,46 +77,7 @@ export function AssistantRun({
           {approval.confirm_before_run && (
             <p className="notice">{t("confirmRunHint")}</p>
           )}
-          {!!Object.keys(approval.variables || {}).length && (
-            <>
-              <h4>
-                {t("variablesUsedByRun").replace(
-                  "{environment}",
-                  approval.environment || "",
-                )}
-              </h4>
-              <VariableValues
-                variables={approval.variables || {}}
-                environment={approval.environment || ""}
-              />
-            </>
-          )}
-          {!!approval.python_nodes?.length && (
-            <div className="notice">
-              <strong>{t("pythonExecution")}</strong>
-              <p>{t("pythonTrustHint")}</p>
-              <ul>
-                {approval.python_nodes.map((node) => (
-                  <li key={node.node}>{node.label}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {!!approval.exports?.length && (
-            <div className="notice error">
-              <strong>{t("assistantIrreversibleExports")}</strong>
-              <ul>
-                {approval.exports.map((item) => (
-                  <li key={item.node}>
-                    {item.label} ({item.node})
-                    {item.connections.length
-                      ? ` · ${item.connections.join(", ")}`
-                      : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          <RunEffects plan={approval} />
         </>
       )}
       {approval.decision === null ? (

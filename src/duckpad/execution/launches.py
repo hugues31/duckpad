@@ -260,6 +260,7 @@ class LaunchPlanner:
             for key in (
                 "started",
                 "requester",
+                "approval",
                 "trigger",
                 "job",
                 "tag",

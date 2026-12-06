@@ -84,6 +84,7 @@ type WorktreeModal = { worktree: string } & (
       kind: "git";
       mode?: "compare" | "branches" | "sync" | "review";
       commit?: string;
+      reference?: string;
       entity?: string;
     }
   | {
@@ -257,6 +258,7 @@ function WorktreeDialog({
           role={snapshot.worktree.read_only ? "reader" : snapshot.role}
           mode={modal.mode}
           commit={modal.commit}
+          reference={modal.reference}
           entity={modal.entity}
           onClose={onClose}
           onChanged={gitChanged}

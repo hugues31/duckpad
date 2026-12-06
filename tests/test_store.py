@@ -65,8 +65,8 @@ def test_initial_migration_matches_models_and_survives_restart(store):
 
 @pytest.mark.parametrize(
     "revision",
-    [None, "", "0002_artifact_storage", "0001_v0_baseline", "0001_v0_oauth", "unknown_revision"],
-    ids=["unversioned", "empty", "previous_baseline", "replaced_baseline", "oauth_baseline", "unknown"],
+    [None, "", "0002_artifact_storage", "0001_v0_baseline", "0001_v0_scenarios", "unknown_revision"],
+    ids=["unversioned", "empty", "previous_baseline", "replaced_baseline", "scenarios_baseline", "unknown"],
 )
 def test_unrecognized_database_is_rejected_without_changes(tmp_path, revision):
     path = tmp_path / "instance.sqlite"
