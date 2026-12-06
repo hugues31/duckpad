@@ -278,6 +278,17 @@ class Score(
   // An unknown name is an error, as for a type checker, and fixed as in SQL.
   await codeSaved(page, () => page.keyboard.type("s"));
   await expect(codePanel(page).locator(".squiggly-error")).not.toHaveCount(0);
+  // The saved error also shows above the page, which shrinks the editor, and
+  // Monaco closes its list of fixes when it lays out again: wait for that layout.
+  await expect(page.locator(".banner.error")).toContainText(
+    "Unknown icon 'chart-bars'",
+  );
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
   await page.keyboard.press("ControlOrMeta+.");
   await expect(
     page.getByRole("listbox", { name: "Action Widget" }),
