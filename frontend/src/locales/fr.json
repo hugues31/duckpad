@@ -1043,6 +1043,7 @@
   "assistantSearch": "Recherche dans le projet",
   "assistantReadHistory": "Lit l’historique Git",
   "assistantPreview": "Lit les valeurs de sortie",
+  "assistantAggregate": "Agrège les valeurs de sortie",
   "assistantLineage": "Explique une valeur",
   "assistantColumnLineage": "Explique l'origine d'une colonne",
   "assistantColumnImpact": "Explique l'impact d'une colonne",

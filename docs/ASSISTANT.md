@@ -127,8 +127,10 @@ descriptions. Try “How does @param work?” or “How do I bind a project vari
 a node?”.
 
 For Northstar, try “How do paid orders reach the regional report?” or, after
-running the flow yourself, “Why does this region have this revenue?” Data tools
-inspect retained results; missing or stale data may require a run.
+running the flow yourself, “Why does this region have this revenue?” or “What is
+net revenue by region?” Data tools inspect retained results, and totals or
+grouped measures are computed on them in one read; missing or stale data may
+require a run.
 
 Choose a model, type a message and press Enter to send; Shift+Enter adds a line
 break. **Stop** cancels the provider request. Closing and reopening the chat
@@ -315,9 +317,9 @@ keeps the answers it gave about a deleted project but cannot continue.
 
 **The assistant can read data** is enabled by default. With it enabled, the model
 can inspect previews and lineage values up to **Maximum rows per tool call**
-(default 50), and execution messages and errors. Turn it off to remove preview
-and value-lineage tools entirely; run message text and error text are also
-withheld because they can contain values. A conversation created with data
+(default 50), and execution messages and errors. Turn it off to remove preview,
+aggregate and value-lineage tools entirely; run message text and error text are
+also withheld because they can contain values. A conversation created with data
 reading enabled cannot resume while the option is disabled: start a new one so
 its previous values are not resent.
 

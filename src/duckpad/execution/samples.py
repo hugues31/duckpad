@@ -85,19 +85,21 @@ def check_sample(method: str, rows: int | None, seed: int) -> None:
 
 def sample_condition(
     text: str, columns: Iterable[str], bundle: Record | None, environment: str, computed: Record | None = None
-) -> tuple[str, Record]:
+) -> tuple[str, Record, set[str]]:
     """A sample filter validated like a Filter condition, with its variables bound, never pasted.
 
+    Returns the SQL condition, parameter bindings and referenced public column names.
     It is one SQL expression on the dataset's columns: no query, statement, table or parameter.
     `{{ var.name }}` references become named parameters holding the environment's typed value.
     """
     text = text.strip()
     if not text:
-        return "", {}
+        return "", {}, set()
     if len(text) > MAX_FILTER_LENGTH:
         raise Problem("The sample filter is too long")
     check_variables("The sample filter", text)
-    names = {column.casefold() for column in columns}
+    names = {column.casefold(): column for column in columns}
+    referenced: set[str] = set()
     try:
         parsed = sqlglot.parse(VARIABLE_REFERENCE.sub("NULL", text), read="duckdb")
     except sqlglot.errors.SqlglotError as error:
@@ -116,7 +118,9 @@ def sample_condition(
     }
     for column in tree.find_all(exp.Column):
         first = column.parts[0].name if column.parts else column.name
-        if first.casefold() not in names | bound:
+        if first.casefold() in names:
+            referenced.add(names[first.casefold()])
+        elif first.casefold() not in bound:
             raise Problem(f"Unknown column in the sample filter: {column.sql(dialect='duckdb')}")
     for function in tree.find_all(exp.Anonymous, exp.Func):
         name = function.name if isinstance(function, exp.Anonymous) else function.sql_name()
@@ -129,7 +133,7 @@ def sample_condition(
         sql = sqlglot.parse_one(substituted, read="duckdb").sql(dialect="duckdb")
     except sqlglot.errors.SqlglotError as error:
         raise Problem(f"Invalid sample filter: {text}") from error
-    return sql, {placeholders[name]: value["value"] for name, value in values.items()}
+    return sql, {placeholders[name]: value["value"] for name, value in values.items()}, referenced
 
 
 def variable_values(

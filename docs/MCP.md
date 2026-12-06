@@ -236,7 +236,8 @@ Responses have a size limit; use smaller pages when a response is too large.
    full `review_url`. Poll `read_approval`, then
    `launch_approved_run`.
 7. `wait_for_run` and `inspect_run` read status and bounded diagnostics.
-   `read_schemas`, `preview_output` and `explain_value` read results and lineage.
+   `read_schemas`, `preview_output`, `aggregate_output` and `explain_value` read
+   results and lineage.
    `cancel_run` requests cancellation through the same service as the UI.
 
 For business questions, read the project overview with `read_documentation`
@@ -256,6 +257,43 @@ a preview, request an approved run scoped to its node. Existing data and lineage
 remain subject to current project connection grants. Connection credentials are
 redacted from all tool outputs, including errors and logs. External writes that
 have already happened cannot be undone by cancellation.
+
+### Aggregate a materialized output
+
+Use `aggregate_output` to answer a numerical question in one call. For example,
+on Northstar's **Net amounts** output, these arguments return net revenue in EUR
+for each region, highest first. Include the branch's `worktree` in the call.
+
+```json
+{
+  "node": "net",
+  "port": "result",
+  "group_by": ["region"],
+  "measures": [{"function": "sum", "column": "net_amount", "alias": "net_revenue"}],
+  "order": [["net_revenue", "desc"]]
+}
+```
+
+Omit `group_by` for one overall total. Measures accept `count`, `count_distinct`,
+`sum`, `avg`, `min` and `max`. A columnless `count` counts all matching rows.
+With a column, the functions ignore null values. Measure names default to
+`function_column` or `count`. Group keys and measure names must be distinct.
+
+The optional `filter` accepts the same condition and project variables as
+`preview_output`. It applies to the full retained output before aggregation.
+Each entry in `rows` contains the group keys and named measures. `source_columns`
+gives the types and available business definitions of the input columns used,
+including filter columns. `dataset` and `status` identify the retained generation.
+
+Sort by group keys or measure names. Group keys break ties in ascending order.
+MCP returns up to 50 groups per page. Pass `next_offset` as `offset` with the same
+arguments to continue. A null `next_offset` marks the last page. The assistant
+uses its configured data-access setting and row limit.
+
+This read creates no run. Its aggregate rows have no cell lineage. For a durable
+metric with lineage, define it in a SQL node on a branch and request an approved run.
+
+### Validate from the command line
 
 Validate without the UI using the same server-side validator. The worktree ID is
 the `worktree_...` segment of the branch's page address, or the `worktree` that
