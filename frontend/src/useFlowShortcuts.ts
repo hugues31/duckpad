@@ -10,7 +10,6 @@ export function useFlowShortcuts({
   selection,
   selected,
   busy,
-  revert,
   safe,
   copy,
   paste,
@@ -24,7 +23,6 @@ export function useFlowShortcuts({
   selection: string[];
   selected: string | null;
   busy: boolean;
-  revert: (direction: "undo" | "redo") => void;
   safe: (action: () => Promise<unknown>) => void;
   copy: (ids: string[]) => Promise<void>;
   paste: (copied: CopiedNodes) => Promise<void>;
@@ -57,13 +55,7 @@ export function useFlowShortcuts({
       if (!event.repeat) safe(() => toggleMute(ids));
       return;
     }
-    if (key === "z" || key === "y") {
-      // Repeated undos queue up behind the one in flight.
-      if (!canEdit || addingNode || !bundle) return;
-      event.preventDefault();
-      if (!event.repeat)
-        revert(key === "y" || event.shiftKey ? "redo" : "undo");
-    } else if (key === "c" && !event.shiftKey && graph) {
+    if (key === "c" && !event.shiftKey && graph) {
       // Selected text is copied as usual.
       if (window.getSelection()?.toString()) return;
       const ids = selection.length ? selection : selected ? [selected] : [];

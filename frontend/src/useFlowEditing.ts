@@ -36,6 +36,7 @@ import { isFileReader, isSourceFile } from "./SourceFileField";
 import { previewFile } from "./SourcePreview";
 import type { Bundle, FlowNode, Graph, Json, Snapshot } from "./types";
 import { useFlowShortcuts } from "./useFlowShortcuts";
+import { useWorktreeUndo } from "./useWorktreeUndo";
 import { useLoadedWorktree } from "./worktree";
 export function useFlowEditing({
   path,
@@ -69,8 +70,6 @@ export function useFlowEditing({
     settle,
     save,
     commit,
-    undo,
-    redo,
   } = useLoadedWorktree();
   const bundle = snapshot.bundle;
   const graph = bundle ? graphAt(bundle, path) : undefined;
@@ -78,7 +77,7 @@ export function useFlowEditing({
   const [addingNode, setAddingNode] = useState(false);
   const additionPending = useRef(false);
   // Undos and redos in flight; editors stay inert so no edit races them.
-  const [reverting, setReverting] = useState(0);
+  const { reverting, revert } = useWorktreeUndo(!addingNode);
   // A reconnection in flight; a second one would plan on the graph it replaces.
   const [removing, setRemoving] = useState(false);
   const removalPending = useRef(false);
@@ -237,28 +236,6 @@ export function useFlowEditing({
       setRemoving(false);
     }
   }
-  /** Undo or redo a change, from a shortcut or a toast, and report it. */
-  function revert(direction: "undo" | "redo", change?: string) {
-    setReverting((count) => count + 1);
-    safe(async () => {
-      try {
-        const done = await (direction === "undo" ? undo(change) : redo());
-        notify(
-          t(
-            direction === "undo"
-              ? done
-                ? "changeUndone"
-                : "nothingToUndo"
-              : done
-                ? "changeRedone"
-                : "nothingToRedo",
-          ),
-        );
-      } finally {
-        setReverting((count) => count - 1);
-      }
-    });
-  }
   /** Copy nodes of the opened graph, with the edits still being saved. */
   async function copy(ids: string[]) {
     let source = bundle!;
@@ -297,7 +274,6 @@ export function useFlowEditing({
     selection,
     selected,
     busy: busy || canvasHidden,
-    revert,
     safe,
     copy,
     paste,

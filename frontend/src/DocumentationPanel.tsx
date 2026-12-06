@@ -20,6 +20,7 @@ import {
   projectDocumentation,
   type ProjectDocumentation,
 } from "./projectDocumentation";
+import type { SaveDocumentation } from "./OutputDescriptions";
 import type { Environment, Snapshot, Statuses } from "./types";
 import { useRevisionDraft } from "./useRevisionDraft";
 
@@ -285,6 +286,7 @@ export default function DocumentationPanel({
   readOnly = false,
   snapshot,
   onSave,
+  onSaveDocumentation,
   statuses,
   environment,
   environments,
@@ -297,8 +299,9 @@ export default function DocumentationPanel({
   /** The environment whose retained results describe the outputs. */
   environment: string;
   environments: Environment[];
-  /** Save the text on top of the given revision; resolve to the saved snapshot. */
+  /** Save the overview on top of the revision where the edit began. */
   onSave: (text: string, base: Snapshot) => Promise<Snapshot>;
+  onSaveDocumentation: SaveDocumentation;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -508,12 +511,19 @@ export default function DocumentationPanel({
               worktree={snapshot.worktree.id}
               environment={environment}
               printing={printing}
+              onSaveDocumentation={
+                readOnly || printing ? undefined : onSaveDocumentation
+              }
             />
           ) : (
             <p className="doc-empty">{t("docNoNodes")}</p>
           )}
           <footer className="doc-footnote">
-            {t("generatedDocumentationHint")}
+            {t(
+              readOnly || printing
+                ? "generatedDocumentationHint"
+                : "docEditDescriptionsHint",
+            )}
           </footer>
         </div>
       </div>

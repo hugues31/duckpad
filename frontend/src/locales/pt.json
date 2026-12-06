@@ -1529,6 +1529,7 @@
   "noJobsAdmin": "Um Job executa uma versão escolhida deste projeto em um ambiente, a partir de um cenário, da API ou da linha de comando.",
   "jobAutomation": "Executar a partir de uma API ou de um agendador",
   "jobAutomationHint": "Use um token de API com permissão para executar este Job. A API devolve o ID da execução; acompanhe o seu estado para identificar falhas. O agendamento é feito fora do Duckpad.",
+  "docEditDescriptionsHint": "Use o lápis junto de uma saída ou coluna para editar a sua descrição.",
   "generatedDocumentationHint": "Referência só de leitura gerada a partir das definições dos nós, da documentação e dos resultados mais recentes deste ambiente.",
   "documentationSchemaHint": "Execute esta saída para descobrir as suas colunas e tipos.",
   "missingFunctionExtensionHint": "Se esta função vem de uma extensão, ative-a nas configurações do projeto.",

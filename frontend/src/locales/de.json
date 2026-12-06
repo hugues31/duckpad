@@ -1529,6 +1529,7 @@
   "noJobsAdmin": "Ein Job führt eine gewählte Version dieses Projekts in einer Umgebung aus, über ein Szenario, die API oder die Befehlszeile.",
   "jobAutomation": "Über eine API oder einen Scheduler ausführen",
   "jobAutomationHint": "Verwenden Sie ein API-Token mit der Berechtigung, diesen Job auszuführen. Die API gibt eine Ausführungs-ID zurück; verfolgen Sie deren Status, um Fehler zu erkennen. Die Zeitplanung erfolgt außerhalb von Duckpad.",
+  "docEditDescriptionsHint": "Mit dem Stift neben einem Ausgang oder einer Spalte können Sie die Beschreibung bearbeiten.",
   "generatedDocumentationHint": "Schreibgeschützte Referenz aus Knotendefinitionen, Dokumentation und den neuesten Ergebnissen in dieser Umgebung.",
   "documentationSchemaHint": "Führen Sie diese Ausgabe aus, um ihre Spalten und Typen zu ermitteln.",
   "missingFunctionExtensionHint": "Wenn diese Funktion aus einer Erweiterung stammt, aktivieren Sie sie in den Projekteinstellungen.",

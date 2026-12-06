@@ -640,6 +640,16 @@
   font-size: 12.5px;
   line-height: 1.6;
 }
+.doc-output .inline-text > div > :first-child {
+  margin-top: 0;
+}
+.doc-output .inline-text > div > :last-child {
+  margin-bottom: 0;
+}
+/* The pencil does not push the "Inherited from" line below one-line text. */
+.doc-output .inline-text > .icon {
+  margin-block: -4px;
+}
 .doc-saved {
   display: flex;
   flex-wrap: wrap;
@@ -845,6 +855,8 @@
   .doc-coverage,
   .doc-node-open,
   .documentation-actions,
+  .doc-output .inline-text :is(button, .muted),
+  .doc-output form.inline-text,
   .documentation-page [data-tooltip]::after {
     display: none;
   }

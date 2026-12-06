@@ -239,6 +239,7 @@ const panel = (
         { id: "prod", label: "Prod", color: "", confirm_before_run: false },
       ]}
       onSave={vi.fn()}
+      onSaveDocumentation={vi.fn()}
       {...props}
     />
   </MemoryRouter>
@@ -432,8 +433,10 @@ it("renders the document: cover, outline, overview, pipeline and reference", () 
   ).toBe("Business context");
   expect(container.querySelector("script")).toBeNull();
   expect(screen.queryByRole("textbox")).toBeNull();
-  // The reference is generated: nothing in it is editable.
-  expect(container.querySelector(".doc-node textarea")).toBeNull();
+  expect(
+    screen.getAllByRole("button", { name: "Edit: Dataset documentation" })
+      .length,
+  ).toBeGreaterThan(0);
   const revenue = container.querySelector<HTMLElement>(
     "#" + nodeAnchor("revenue"),
   )!;
@@ -499,6 +502,12 @@ it("shows only rendered documentation to readers, including after editing access
   expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Edit overview" })).toBeNull();
   expect(screen.queryByText("Documentation coverage")).toBeNull();
+  expect(
+    screen.queryByRole("button", {
+      name: /^Edit: (Column|Dataset) documentation/,
+    }),
+  ).toBeNull();
+  expect(screen.getByText("Gross amount")).toBeTruthy();
   // Readers can still export the document.
   expect(screen.getByRole("button", { name: "Export PDF" })).toBeTruthy();
 });

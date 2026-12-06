@@ -30,9 +30,10 @@ changes can still be saved. Documentation is versioned with the project.
 
 ## Describe nodes, outputs and columns
 
-Describe a node in the inspector's **Documentation** tab. Edit output and column
-descriptions in **Results → Columns**, alongside the schema. These descriptions
-live in `documentation.json`; component imports carry them to the destination.
+Describe a node in the inspector's **Documentation** tab. In **Documentation**
+or **Results → Columns**, select the pencil beside an output or column to edit
+its description. Duckpad saves these descriptions
+in `documentation.json` and includes them in component imports.
 A node without a description shows the one of its template or component.
 
 ![Business documentation for Paid orders alongside its result table](images/node-documentation.png)
