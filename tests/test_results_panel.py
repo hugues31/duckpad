@@ -11,6 +11,7 @@ from helpers import join_run, wait_until
 
 from duckpad.app import create_app
 from duckpad.bundle import bundle_to_files
+from duckpad.components import group
 from duckpad.execution import samples
 from duckpad.execution.samples import Sample
 from duckpad.services import Services
@@ -80,6 +81,28 @@ def project(services, tmp_path):
 
 def ids(page):
     return [row["values"][0] for row in page["rows"]]
+
+
+def test_result_lookup_distinguishes_nodes_ports_and_unrun_outputs(services, tmp_path):
+    store, projects, _, engine = services
+    flow = bundle(tmp_path / "orders.csv", CODE + "\n-- @output summary\nSELECT count(*) FROM {{ result }};")
+    flow, instance = group(flow, ["source"], "Orders")
+    worktree = projects.create("Results", flow)["id"]
+    unrun = "No materialized result. Run this node to preview its output."
+    for node, port, message in [
+        ("unknown", "result", "Node not found"),
+        ("checked", "typo", "Output `typo` not found on `checked`; outputs: `result`, `summary`"),
+        ("checked", "summary", unrun),
+        (instance, "result", f"Output `result` not found on `{instance}`; outputs: `output_1`"),
+        (instance, "output_1", unrun),
+    ]:
+        with pytest.raises(Problem) as error:
+            engine.preview(worktree, "dev", node, port)
+        assert (error.value.status, str(error.value)) == (404, message)
+
+    assert join_run(store, engine.launch(worktree, "dev")["id"])["status"] == "success"
+    exposed = engine.preview(worktree, "dev", instance, "output_1")
+    assert exposed["id"] == engine.preview(worktree, "dev", f"{instance}::source")["id"]
 
 
 def test_sample_filters_sorts_and_searches_without_changing_the_result(services, project):

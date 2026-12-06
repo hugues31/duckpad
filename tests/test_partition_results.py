@@ -58,6 +58,9 @@ def test_explicit_contexts_paging_and_retained_reads(services, monkeypatch):
     with pytest.raises(Problem, match="cursor"):
         engine.partitions.page(worktree, "dev", node="source", cursor=page["next_cursor"])
     selected = {"manifest": manifest, "partition_id": page["entries"][0]["partition_id"]}
+    with pytest.raises(Problem, match="Output `typo` not found on `transform`; outputs: `result`") as error:
+        engine.statistics(worktree, "dev", "transform", "typo", partition_context=selected)
+    assert error.value.status == 404
     rows = engine.preview(worktree, "dev", "transform", partition_context=selected)
     assert [r["values"] for r in rows["rows"]] == [[10, "one"], [10, "one"]]
     assert rows["partition_context"] == selected
