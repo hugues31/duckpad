@@ -44,6 +44,7 @@ def router(ctx: Context) -> APIRouter:
             request.state.user["id"],
             data.name,
             data.expires.timestamp() if data.expires else None,
+            data.scope,
         )
 
     @api.delete(

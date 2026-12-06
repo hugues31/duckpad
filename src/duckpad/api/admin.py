@@ -170,7 +170,11 @@ def router(ctx: Context) -> APIRouter:
     )
     def create_user_api_token(identity: str, data: schemas.NewAPIToken, request: Request) -> Record:
         return auth.create_api_token(
-            request.state.user, identity, data.name, data.expires.timestamp() if data.expires else None
+            request.state.user,
+            identity,
+            data.name,
+            data.expires.timestamp() if data.expires else None,
+            data.scope,
         )
 
     @api.delete(

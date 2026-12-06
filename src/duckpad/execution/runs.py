@@ -64,6 +64,7 @@ class Runner:
         entry_point: str = "api",
         *,
         requester: Record | None = None,
+        approval: Record | None = None,
         job: Record | None = None,
         external_trigger: Record | None = None,
         idempotency: Record | None = None,
@@ -77,6 +78,8 @@ class Runner:
         """Admit a run and start it in a thread; its preparation happens there.
 
         `reuse` keeps the valid results in the scope instead of computing them again.
+
+        `approval` names an agent's run request and the person who approved it.
 
         `guard` runs once the worktree is reserved, outside the engine lock, and can still refuse
         the launch. From the reservation on, changes that reset execution state, such as Python
@@ -111,6 +114,8 @@ class Runner:
         )
         if launch_values:
             run["launch_values"] = copy.deepcopy(launch_values)
+        if approval:
+            run["approval"] = copy.deepcopy(approval)
         # Without a guard, the reservation, visible record and thread registration are atomic with
         # cancellation and close. A guard runs between them, outside the lock.
         with nullcontext() if guard else self.lock:

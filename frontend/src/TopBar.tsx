@@ -15,6 +15,7 @@ import DuckMark from "./DuckMark";
 import GitSyncButton from "./GitSyncButton";
 import { useT } from "./i18n";
 import ResourceMonitor from "./ResourceMonitor";
+import RunApprovalsButton from "./RunApprovalsButton";
 import { searchShortcutLabel } from "./searchShortcuts";
 import { useShell } from "./shell";
 import { useWorktree } from "./worktree";
@@ -205,6 +206,7 @@ export default function TopBar({
             </label>
           </>
         )}
+        {workspace && <RunApprovalsButton workspace={workspace} />}
         {instanceAdmin && <ResourceMonitor />}
         <AccountMenu
           username={workspace?.user.username || ""}

@@ -39,16 +39,16 @@ def admit(request: Request, auth: Auth) -> dict[str, str] | None:
         scheme, _, bearer = request.headers.get("authorization", "").partition(" ")
         request.state.token_name = None
         if scheme.lower() == "bearer" and bearer.startswith(BEARER_PREFIXES):
+            # Apps' tokens, and API tokens created for agents, only open the agent API.
+            agent = request.url.path.startswith(oauth.AGENT_PREFIX)
             audience = None
-            if bearer.startswith(OAUTH_TOKEN_PREFIX):
-                # Apps' tokens are limited to the agent API of the origin they were issued for.
-                if not request.url.path.startswith(oauth.AGENT_PREFIX):
-                    raise Problem("Tokens that apps receive through OAuth only work with the agent API", 403)
+            if agent and bearer.startswith(OAUTH_TOKEN_PREFIX):
+                # An app's token also belongs to the origin it was issued for.
                 base = oauth.origin(request)
                 if base is None:
                     raise Problem("Authentication required", 401)
                 audience = oauth.resource(base)
-            user, request.state.token_name = auth.check_api_token(bearer, audience)
+            user, request.state.token_name = auth.check_api_token(bearer, audience, agent=agent)
         else:
             user = auth.check(session_token(request))
         request.state.user = user
@@ -122,6 +122,12 @@ def run_role(role: str) -> Callable:
             )
 
     return authorize
+
+
+def run_approval_reviewer(approval: str, request: Request) -> None:
+    """Editors of the branch review the runs that agents request on it."""
+    record = request.app.state.run_approvals.reviewable(approval)
+    request.app.state.access.worktree(signed_in(request), record["worktree"], "editor")
 
 
 def conflict_role(conflict: str, request: Request) -> None:

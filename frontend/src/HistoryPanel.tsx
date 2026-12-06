@@ -11,7 +11,7 @@ import ExecutionMessages, {
 import type { GitTag } from "./gitTypes";
 import { countLabel, useT } from "./i18n";
 import { Modal } from "./modals";
-import { worktreeUrl } from "./navigation";
+import { runApprovalUrl, worktreeUrl } from "./navigation";
 import NewTagModal from "./NewTagModal";
 import { displayNodeName } from "./nodeNames";
 import { PartitionHistory } from "./PartitionHistory";
@@ -263,7 +263,7 @@ export default function HistoryPanel({
                 environment={selected.environment}
               />
             )}
-            {selected.entry_point === "assistant" && (
+            {selected.entry_point === "assistant" && !selected.approval && (
               <p className="muted">{t("assistantRunEntryPoint")}</p>
             )}
             <RunDetails
@@ -376,6 +376,15 @@ function RunDetailsContent({
           )}
         </p>
       )}
+      {run.approval && (
+        <p>
+          {t("runApprovedBy")}:{" "}
+          <strong>{run.approval.reviewer.username}</strong> ·{" "}
+          <Link to={runApprovalUrl(run.approval.id)} onClick={onClose}>
+            {t("runApproval")}
+          </Link>
+        </p>
+      )}
       {!!Object.keys(run.variables || {}).length && (
         <section className="run-variables">
           <h4>{t("variables")}</h4>
@@ -400,6 +409,7 @@ function RunDetailsContent({
               tag: run.tag,
               entry_point: run.entry_point,
               requester: run.requester,
+              approval: run.approval,
               started: run.started,
               finished: run.finished,
               connections: run.connections,

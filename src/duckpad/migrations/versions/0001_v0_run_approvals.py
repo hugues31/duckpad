@@ -3,7 +3,7 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0001_v0_scenarios"
+revision = "0001_v0_run_approvals"
 down_revision = None
 branch_labels = None
 depends_on = None
@@ -98,9 +98,11 @@ def upgrade():
         sa.Column("user", sa.String(), nullable=False),
         sa.Column("hash", sa.String(), nullable=False),
         sa.Column("name", sa.String(), nullable=False),
+        sa.Column("scope", sa.String(), nullable=False),
         sa.Column("created", sa.Float(), nullable=False),
         sa.Column("expires", sa.Float(), nullable=True),
         sa.Column("last_used", sa.Float(), nullable=True),
+        sa.CheckConstraint("scope IN ('full', 'agent')", name="api_token_scope"),
         sa.ForeignKeyConstraint(["user"], ["user.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("hash"),
@@ -506,6 +508,32 @@ def upgrade():
     op.create_index(op.f("ix_oauth_code_client"), "oauth_code", ["client"], unique=False)
     op.create_index(op.f("ix_oauth_code_expires"), "oauth_code", ["expires"], unique=False)
     op.create_index(op.f("ix_oauth_code_user"), "oauth_code", ["user"], unique=False)
+    op.create_table(
+        "run_approval",
+        sa.Column("id", sa.String(), nullable=False),
+        sa.Column("worktree", sa.String(), nullable=False),
+        sa.Column("branch", sa.String(), nullable=False),
+        sa.Column("commit", sa.String(), nullable=False),
+        sa.Column("requester", sa.String(), nullable=False),
+        sa.Column("owner", sa.String(), nullable=False),
+        sa.Column("token_name", sa.String(), nullable=False),
+        sa.Column("plan", sa.JSON(), nullable=False),
+        sa.Column("created", sa.Float(), nullable=False),
+        sa.Column("expires", sa.Float(), nullable=False),
+        sa.Column("decision", sa.Boolean(), nullable=True),
+        sa.Column("reviewer", sa.String(), nullable=True),
+        sa.Column("decided", sa.Float(), nullable=True),
+        sa.Column("consumed", sa.Boolean(), nullable=False),
+        sa.Column("run", sa.String(), nullable=True),
+        sa.ForeignKeyConstraint(["requester"], ["user.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["reviewer"], ["user.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["run"], ["run.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["worktree"], ["worktree.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(op.f("ix_run_approval_expires"), "run_approval", ["expires"], unique=False)
+    op.create_index(op.f("ix_run_approval_requester"), "run_approval", ["requester"], unique=False)
+    op.create_index(op.f("ix_run_approval_worktree"), "run_approval", ["worktree"], unique=False)
 
     op.bulk_insert(
         sa.table(
@@ -523,6 +551,10 @@ def upgrade():
 
 
 def downgrade():
+    op.drop_index(op.f("ix_run_approval_worktree"), table_name="run_approval")
+    op.drop_index(op.f("ix_run_approval_requester"), table_name="run_approval")
+    op.drop_index(op.f("ix_run_approval_expires"), table_name="run_approval")
+    op.drop_table("run_approval")
     op.drop_index(op.f("ix_oauth_code_user"), table_name="oauth_code")
     op.drop_index(op.f("ix_oauth_code_expires"), table_name="oauth_code")
     op.drop_index(op.f("ix_oauth_code_client"), table_name="oauth_code")

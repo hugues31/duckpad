@@ -1,9 +1,8 @@
 import { Link } from "react-router";
-import { useEffect, useRef, useState } from "react";
-import { moveMenuFocus } from "./ActionMenu";
 import { Check, LogOut, Settings2 } from "lucide-react";
 import { useT } from "./i18n";
 import { usePreferenceChoices, type Preferences } from "./preferences";
+import { useMenuButton } from "./useMenuButton";
 
 export default function AccountMenu({
   username,
@@ -16,62 +15,24 @@ export default function AccountMenu({
 }) {
   const t = useT();
   const choices = usePreferenceChoices(preferences);
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const close = () => {
-    setOpen(false);
-    trigger.current?.focus();
-  };
-  useEffect(() => {
-    if (!open) return;
-    menu.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
-    const outside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [open]);
+  const { open, close, root, trigger, menu } = useMenuButton();
   return (
     <div className="account" ref={root}>
       <button
-        ref={trigger}
+        {...trigger}
         className="avatar"
         title={t("accountMenu")}
         aria-label={t("accountMenu")}
-        aria-haspopup="menu"
-        aria-expanded={open}
         aria-controls="account-menu"
-        onClick={() => setOpen(!open)}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            setOpen(true);
-          }
-        }}
       >
         {username.slice(0, 1).toUpperCase()}
       </button>
       {open && (
         <div
-          ref={menu}
+          {...menu}
           id="account-menu"
           className="account-menu"
-          role="menu"
           aria-label={t("accountMenu")}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              close();
-            }
-            if (event.key === "Tab") close();
-            moveMenuFocus(event, [
-              ...menu.current!.querySelectorAll<HTMLElement>(
-                '[role^="menuitem"]',
-              ),
-            ]);
-          }}
         >
           {choices.map((choice) => (
             <div key={choice.name} role="group" aria-label={choice.label}>

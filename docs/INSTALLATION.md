@@ -587,9 +587,12 @@ Passwords require at least 12 characters. Users can change their own password in
 The form proposes an expiration date 90 days away; clear it for a token without expiration.
 Copy the `dpk_` secret when it is created: it is shown only once, and the database stores
 only its hash. Send it as `Authorization: Bearer dpk_…` to use the account's current permissions.
+Choose the token's **Access** when you create it: **Full API** opens the whole HTTP API, as automation
+clients need, and **Agent tools only** opens `/api/agent` and nothing else, where every run waits for a
+person's approval in Duckpad. Give agents the second kind; see [external agents](MCP.md#the-human-decision).
 Tokens are never accepted from cookies and do not authorize SSH key management or network Git.
 Creating, listing, or revoking tokens requires an interactive session, even for administrators.
-The list shows creation, expiration and last use (updated at most once per minute), and allows revocation.
+The list shows access, creation, expiration and last use (updated at most once per minute), and allows revocation.
 Changing a password leaves API tokens valid. Deactivation deletes all tokens permanently,
 including after reactivation. An SSO account's tokens work only while SSO is enabled.
 Instance administrators can list and revoke any account's tokens through its **API tokens** button.

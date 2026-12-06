@@ -265,8 +265,8 @@ def test_mcp_client_signs_in_with_oauth_and_runs_after_approval(instance):
                 pending = await tool("request_run")
                 # The token is bound to this origin, so the app gets a link it can show.
                 assert pending["review_url"] == address + pending["review_path"]
-                # Approvals stay human: the app's token cannot open the review page.
-                review = await client.get(address + pending["review_path"])
+                # Approvals stay human: the app's token cannot read or answer the request.
+                review = await client.get(address + "/api" + pending["review_path"])
                 assert review.status_code == 403
                 approve(admin, pending)
                 run = await tool("launch_approved_run", approval=pending["id"])

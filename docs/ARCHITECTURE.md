@@ -254,6 +254,10 @@ handshake routes are public, as are the OAuth registration, token and revocation
 endpoints, where apps present their own credentials. Access tokens that apps
 receive through OAuth (`dpo_`) are refused outside `/api/agent` and on any other
 origin than the one they were issued for; see [external agents](MCP.md#web-apps-and-oauth).
+API tokens created with the agent-only access are refused outside `/api/agent`
+too. The runs that agents request there are stored by `run_approvals.py`, and
+decided by a signed-in Editor of the branch through `/api/run-approvals`, which
+no token can call.
 
 Worktree execution and result operations require an explicit environment:
 

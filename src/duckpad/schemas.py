@@ -60,6 +60,16 @@ class NewAPIToken(BaseModel):
 
     name: str = Field(min_length=1, max_length=128)
     expires: AwareDatetime | None = None
+    # The whole API with the account's roles, or only the agent API.
+    scope: Literal["full", "agent"] = "full"
+
+
+class RunDecision(BaseModel):
+    """A person's answer to an agent's run request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    approve: StrictBool
 
 
 class OAuthDecision(BaseModel):

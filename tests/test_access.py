@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -148,6 +149,8 @@ ROUTE_ACCESS = {
         "POST /api/worktrees/{worktree}/draft-preview/{node}",
         "POST /api/conflicts/{conflict}/resolve",
         "POST /api/runs/{run}/cancel",
+        "GET /api/run-approvals/{approval}",
+        "POST /api/run-approvals/{approval}/decision",
     ],
     PROJECT_ADMIN: [
         "POST /api/projects/{project}/jobs",
@@ -459,7 +462,30 @@ def test_every_api_route_requires_its_classified_access_level(instance):
             "steps": [],
         },
     )
+    instant = time.time()
+    store.put(
+        "run_approval",
+        "approval_probe",
+        {
+            "id": "approval_probe",
+            "worktree": worktree["id"],
+            "branch": "main",
+            "commit": run["commit"],
+            "requester": "admin",
+            "owner": "token:probe",
+            "token_name": "Probe",
+            "plan": {"environment": "dev", "node": ""},
+            "created": instant,
+            "expires": instant + 900,
+            "decision": None,
+            "reviewer": None,
+            "decided": None,
+            "consumed": False,
+            "run": None,
+        },
+    )
     values = {
+        "approval": "approval_probe",
         "scenario": "probe-scenario",
         "scenario_run": "scn_probe",
         "run_id": job_run["id"],

@@ -46,6 +46,7 @@ test("create a personal token once, attribute a run and revoke it", async ({
   const row = section
     .getByRole("row")
     .filter({ hasText: "Browser automation" });
+  await expect(row).toContainText(en.apiTokenScopeFull);
   await expect(row).toContainText(en.apiTokenNoExpiry);
   await row
     .getByRole("button", { name: en.revokeApiToken, exact: true })

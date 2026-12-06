@@ -81,6 +81,7 @@ export default function GitWorkspace({
   role,
   mode = "compare",
   commit,
+  reference,
   entity,
   onClose,
   onChanged,
@@ -91,6 +92,8 @@ export default function GitWorkspace({
   role: string;
   mode?: Mode;
   commit?: string;
+  /** What `commit` is compared with: its parent by default. */
+  reference?: string;
   entity?: string;
   onClose: () => void;
   onChanged: () => Promise<void>;
@@ -107,9 +110,11 @@ export default function GitWorkspace({
   // Tabs stay mounted once shown, keeping their own state and errors.
   const [visited, setVisited] = useState<Mode[]>([mode]);
   const [selection, setSelection] = useState<Selection>(() =>
-    commit ? { a: `${commit}^`, b: commit } : savedSelection(storageKey),
+    commit
+      ? { a: reference || `${commit}^`, b: commit }
+      : savedSelection(storageKey),
   );
-  const [ready, setReady] = useState(!commit);
+  const [ready, setReady] = useState(!commit || !!reference);
   const [review, setReview] = useState<MergeReview | null>(null);
   const automatic = useResource<MergeReview>(
     mode === "review" ? `${base}/review-origin` : null,
@@ -132,7 +137,7 @@ export default function GitWorkspace({
   }, []);
 
   useEffect(() => {
-    if (!commit) return;
+    if (!commit || reference) return;
     const controller = new AbortController();
     const fallback = `${commit}^`;
     api<HistoryPage>(withQuery(`${base}/history`, { ref: commit, limit: 1 }), {
@@ -153,7 +158,7 @@ export default function GitWorkspace({
         if (!controller.signal.aborted) setReady(true);
       });
     return () => controller.abort();
-  }, [base, commit]);
+  }, [base, commit, reference]);
 
   const show = (value: Mode) => {
     setTab(value);

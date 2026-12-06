@@ -13,6 +13,9 @@ from .util import Problem, uid
 
 SESSION_LIFETIME = 7 * 24 * 3600
 API_TOKEN_PREFIX = "dpk_"
+# What an API token opens: the whole API with its account's roles, or only the agent API.
+API_TOKEN_SCOPES = ("full", "agent")
+AGENT_ONLY = "This token only works with the agent API"
 # Access tokens that apps receive through OAuth (see `oauth`); they only open the agent API.
 OAUTH_TOKEN_PREFIX = "dpo_"
 BEARER_PREFIXES = (API_TOKEN_PREFIX, OAUTH_TOKEN_PREFIX)
@@ -258,7 +261,7 @@ class Auth:
 
     @staticmethod
     def public_token(token):
-        return {key: token[key] for key in ("id", "name", "created", "expires", "last_used")}
+        return {key: token[key] for key in ("id", "name", "scope", "created", "expires", "last_used")}
 
     def token_account(self, actor, identity, *, create=False):
         user = self.store.get("user", identity)
@@ -276,9 +279,11 @@ class Auth:
         self.token_account(actor, identity)
         return [self.public_token(token) for token in self.store.api_tokens(identity)]
 
-    def create_api_token(self, actor, identity, name, expires=None):
+    def create_api_token(self, actor, identity, name, expires=None, scope="full"):
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 128:
             raise Problem("Use a token name of 1-128 characters")
+        if scope not in API_TOKEN_SCOPES:
+            raise Problem("Unknown token scope")
         now = time.time()
         if expires is not None and (not math.isfinite(expires) or expires <= now):
             raise Problem("Token expiration must be in the future")
@@ -292,6 +297,7 @@ class Auth:
                 "user": identity,
                 "hash": session_key(secret),
                 "name": name.strip(),
+                "scope": scope,
                 "created": now,
                 "expires": expires,
                 "last_used": None,
@@ -316,13 +322,16 @@ class Auth:
             and not (user.get("oidc") and not self.store.get("settings", "oidc", {}).get("enabled"))
         )
 
-    def check_api_token(self, secret, audience=None):
+    def check_api_token(self, secret, audience=None, *, agent=True):
         """The account and token name behind an API token or an app's OAuth access token.
 
         OAuth access tokens are also checked against `audience`, the resource of the request's
-        origin, when the caller knows it.
+        origin, when the caller knows it. `agent` tells whether the token is presented to the
+        agent API: tokens limited to it are refused everywhere else.
         """
         if secret.startswith(OAUTH_TOKEN_PREFIX):
+            if not agent:
+                raise Problem("Tokens that apps receive through OAuth only work with the agent API", 403)
             return self.check_oauth_token(secret, audience)
         with self.store.transaction():
             token = (
@@ -340,6 +349,8 @@ class Auth:
                 or (user.get("oidc") and not self.store.get("settings", "oidc", {}).get("enabled"))
             ):
                 raise Problem("Authentication required", 401)
+            if token["scope"] == "agent" and not agent:
+                raise Problem(AGENT_ONLY, 403)
             if token["last_used"] is None or token["last_used"] <= now - 60:
                 token["last_used"] = now
                 self.store.put("api_token", token["id"], token)

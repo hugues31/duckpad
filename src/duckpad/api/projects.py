@@ -34,6 +34,7 @@ def router(ctx: Context) -> APIRouter:
     engine = ctx.services.engine
     access = ctx.access
     assistant = ctx.assistant
+    run_approvals = ctx.run_approvals
 
     @api.get("/api/search", response_model=None, dependencies=[Depends(signed_in)])
     def search(
@@ -53,6 +54,8 @@ def router(ctx: Context) -> APIRouter:
             "assistant": assistant.configuration.options(),
             "projects": visible,
             "worktrees": [w for w in store.all("worktree") if w["project"] in ids],
+            # The runs that agents ask for and that this account can approve.
+            "run_approvals": run_approvals.waiting(user),
             "catalog": catalog.public()
             if user["role"] == "admin"
             else {

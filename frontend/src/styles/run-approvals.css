@@ -1,0 +1,179 @@
+/* Agent run requests: the top bar button and the page where an editor decides. */
+.run-approvals {
+  position: relative;
+  flex-shrink: 0;
+}
+.run-approvals-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.run-approvals-button:hover,
+.run-approvals-button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+}
+.run-approvals-menu {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  display: grid;
+  gap: 2px;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  max-height: min(420px, calc(100vh - 80px));
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  box-shadow: var(--glass-shadow);
+  z-index: 50;
+}
+.run-approvals-label {
+  padding: 9px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.run-approvals-menu a {
+  display: grid;
+  gap: 3px;
+  padding: 9px 8px;
+  border-radius: 6px;
+  color: inherit;
+  font-size: 12px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.run-approvals-menu a:hover,
+.run-approvals-menu a:focus-visible {
+  background: var(--surface-alt);
+}
+.run-approvals-menu strong {
+  font-weight: 600;
+}
+.run-approvals-menu small {
+  color: var(--muted);
+}
+
+.run-approval > * {
+  max-width: 1080px;
+  margin-inline: auto;
+}
+.run-approval .page-heading {
+  align-items: flex-start;
+}
+.run-approval .page-heading .badge {
+  margin-top: 6px;
+  padding: 5px 10px;
+  font-size: 11px;
+}
+.run-approval-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  align-items: start;
+  gap: 24px;
+}
+.run-approval-facts {
+  display: grid;
+  margin: 0;
+}
+.run-approval-facts > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 16px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
+}
+.run-approval-facts > div:first-child {
+  padding-top: 0;
+}
+.run-approval-facts > div:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.run-approval-facts dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.run-approval-facts dd {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+}
+.run-approval-facts strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.run-approval-facts small {
+  font-size: 11px;
+  color: var(--muted);
+}
+/* The variables, Python and export blocks of the run, when it has any. */
+.run-approval-effects:not(:empty) {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.run-approval-effects h4 {
+  margin: 0 0 10px;
+}
+.run-approval-effects > :last-child {
+  margin-bottom: 0;
+}
+.run-approval-decision {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 14px;
+}
+.run-approval-decision :is(h2, p) {
+  margin: 0;
+}
+.run-approval-decision .muted {
+  font-size: 11px;
+}
+.run-approval-links,
+.run-approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.run-approval-actions {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.run-approval-links .button,
+.run-approval-actions .button {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.run-approval-decision > a.button {
+  justify-self: start;
+}
+@media (max-width: 860px) {
+  .run-approval-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .run-approval-decision {
+    position: static;
+  }
+}
+@media (max-width: 520px) {
+  .run-approval-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

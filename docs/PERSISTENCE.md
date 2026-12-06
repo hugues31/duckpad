@@ -2,9 +2,10 @@
 
 Duckpad stores instance metadata in SQLite through SQLModel. Alembic applies the
 packaged revisions in `src/duckpad/migrations/versions/` before the application
-starts serving requests. The single `0001_v0_scenarios` revision creates the
+starts serving requests. The single `0001_v0_run_approvals` revision creates the
 business tables, including assistant conversations, API tokens, the OAuth apps,
-authorizations, codes and tokens of agent connectors, Jobs, idempotency keys,
+authorizations, codes and tokens of agent connectors, the run requests of agents,
+Jobs, idempotency keys,
 scenarios and their runs, partitions and explicit artifact storage locations. It seeds
 the `dev` and `prod` environments, but no connector or connection.
 
@@ -46,6 +47,16 @@ codes are exchanged and apps register; apps idle for 30 days without an
 authorization are deleted, and a full table evicts the least recently used app
 without one.
 
+`api_token.scope` is `full` or `agent`; an `agent` token is refused outside
+`/api/agent`. `run_approval` stores each run that an agent requests: the branch
+and commit, the requesting account, the name and owner key of its token or app
+authorization, the reviewed plan, the decision with its reviewer and time, and
+the launched run. It cascades from the worktree and the requesting account;
+deleting the reviewer or the run only clears the reference. Requests without an
+answer are deleted once expired, and answered ones 30 days after their expiry,
+when another request is made. The run snapshot keeps the request identifier and
+the approver's name for the execution history.
+
 Built-in connector definitions come with the release and are not stored: the
 `connector` table holds custom connector types and administrators' overrides of
 built-in ones. A connection can name a built-in connector without a stored row,
@@ -60,6 +71,10 @@ erDiagram
     user ||--o{ project_member : joins
     user ||--o{ git_consent : authorizes
     user ||--o{ oauth_grant : authorizes
+    user ||--o{ api_token : creates
+    user ||--o{ run_approval : requests
+    worktree ||--o{ run_approval : reviews
+    run |o--o| run_approval : launched_by
     oauth_client ||--o{ oauth_grant : receives
     oauth_grant ||--o{ oauth_token : issues
     oauth_client ||--o{ oauth_code : redeems
@@ -166,6 +181,27 @@ erDiagram
         float expires
         float used
     }
+    api_token {
+        string id PK
+        string user FK
+        string name
+        string scope
+        float expires
+        float last_used
+    }
+    run_approval {
+        string id PK
+        string worktree FK
+        string commit
+        string requester FK
+        string token_name
+        json plan
+        float expires
+        boolean decision
+        string reviewer FK
+        boolean consumed
+        string run FK
+    }
     oidc_transaction {
         string id PK
         string browser
@@ -189,8 +225,8 @@ accounts have neither and must have the member role.
 Project/worktree deletion cascades to owned metadata, including revisions,
 conflicts, runs, artifacts, latest export results and access links. Project
 deletion also removes its remote and consents. Shared connections and accounts
-survive. Deleting a user cascades to sessions, keys, memberships, consents and
-app authorizations.
+survive. Deleting a user cascades to sessions, keys, tokens, memberships,
+consents, app authorizations and the run requests of its agents.
 Updating a row uses ORM updates rather than SQLite `INSERT OR REPLACE`, which
 would inadvertently cascade deletions. The catalog refuses to delete a custom
 connector with connections until those connections have been removed; built-in

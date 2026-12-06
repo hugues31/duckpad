@@ -43,6 +43,7 @@ def test_token_lifecycle_storage_and_last_use_throttle(instance, monkeypatch):
     token = issue_token(client)
     assert token["token"].startswith("dpk_") and len(token["token"]) >= 40
     assert token["expires"] is None and token["last_used"] is None
+    assert token["scope"] == "full"
     stored = store.get("api_token", token["id"])
     assert stored["hash"] == session_key(token["token"])
     assert token["token"] not in json.dumps(stored)
@@ -108,6 +109,8 @@ def test_unknown_expired_cookie_and_git_credentials_are_refused(instance, monkey
         {"name": "bad", "expires": "2000-01-01T00:00:00Z"},
         {"name": "bad", "expires": "tomorrow"},
         {"name": "bad", "expires": "2099-01-01T00:00:00"},
+        {"name": "bad", "scope": "admin"},
+        {"name": "bad", "scope": None},
     ],
 )
 def test_invalid_token_metadata_is_rejected(instance, data):
@@ -176,6 +179,24 @@ def test_personal_token_permissions_follow_current_account_and_membership(instan
     assert client.post(f"{path}/runs", headers=headers, json={"environment": "dev"}).status_code == 403
     assert client.delete(member).status_code == 200
     assert client.get(path, headers=headers).status_code == 404
+
+
+def test_agent_scope_is_chosen_at_creation_and_limits_the_token(instance):
+    app, client = instance
+    service = client.post("/api/users", json={"username": "inspector", "service": True}).json()
+    for path in ("/api/api-tokens", f"/api/users/{service['id']}/api-tokens"):
+        token = issue_token(client, name="Agent", path=path, scope="agent")
+        assert token["scope"] == "agent"
+        assert [t["scope"] for t in client.get(path).json()] == ["agent"]
+        assert app.state.services.store.get("api_token", token["id"])["scope"] == "agent"
+        headers = bearer(token["token"])
+        assert client.get("/api/agent/tools", headers=headers).status_code == 200
+        for method, url in (("GET", "/api/session"), ("GET", "/api/workspace"), ("POST", "/api/projects")):
+            response = client.request(method, url, headers=headers)
+            assert response.status_code == 403
+            assert response.json()["error"] == "This token only works with the agent API"
+    with pytest.raises(Problem, match="Unknown token scope"):
+        app.state.auth.create_api_token({"id": "admin", "role": "admin"}, "admin", "Scope", scope="read")
 
 
 @pytest.mark.parametrize("role", ["admin", "member"])

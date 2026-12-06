@@ -18,6 +18,7 @@ import HomePage from "./pages/HomePage";
 import InstanceSettingsPage from "./pages/InstanceSettingsPage";
 import ProjectSettingsPage from "./pages/ProjectSettingsPage";
 import ProjectsPage from "./pages/ProjectsPage";
+import RunApprovalPage from "./pages/RunApprovalPage";
 import { NotFoundPage } from "./pages/PageStates";
 import UserSettingsPage from "./pages/UserSettingsPage";
 import VariablesPage from "./pages/VariablesPage";
@@ -86,6 +87,7 @@ export const pageRoutes: RouteObject[] = [
       ),
     ),
   },
+  page("run-approvals/:approvalId", { area: "runApproval" }, RunApprovalPage),
   // `App` renders this page outside the workspace, on the sign-in card.
   page(
     APP_AUTHORIZATION_PATH.slice(1),

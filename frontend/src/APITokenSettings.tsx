@@ -1,12 +1,17 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { Bot, KeyRound } from "lucide-react";
 import { api, send } from "./api";
 import { useT } from "./i18n";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 
+type Scope = "full" | "agent";
+
 interface APIToken {
   id: string;
   name: string;
+  /** The whole API with the account's roles, or only the agent API. */
+  scope: Scope;
   created: number;
   expires: number | null;
   last_used: number | null;
@@ -29,6 +34,22 @@ export default function APITokenSettings({
     null,
   );
   const [revoke, setRevoke] = useState<string | null>(null);
+  const [scope, setScope] = useState<Scope>("full");
+  const id = useId();
+  const scopes = [
+    {
+      value: "full" as const,
+      Icon: KeyRound,
+      label: t("apiTokenScopeFull"),
+      hint: t("apiTokenScopeFullHint"),
+    },
+    {
+      value: "agent" as const,
+      Icon: Bot,
+      label: t("apiTokenScopeAgent"),
+      hint: t("apiTokenScopeAgentHint"),
+    },
+  ];
   const [copied, setCopied] = useState(false);
   const [suggestedExpiry] = useState(() =>
     new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10),
@@ -91,6 +112,7 @@ export default function APITokenSettings({
                 path,
                 send({
                   name: data.get("name"),
+                  scope,
                   expires: expires
                     ? new Date(`${expires}T23:59:59`).toISOString()
                     : null,
@@ -98,6 +120,7 @@ export default function APITokenSettings({
               );
               setCreated(token);
               setCopied(false);
+              setScope("full");
               form.reset();
               resource.reload();
             });
@@ -107,6 +130,28 @@ export default function APITokenSettings({
             <span>{t("apiTokenName")}</span>
             <input name="name" required maxLength={128} autoComplete="off" />
           </label>
+          <fieldset className="field job-scope">
+            <legend>{t("apiTokenScope")}</legend>
+            <div className="scope-choices">
+              {scopes.map(({ value, Icon, label, hint }) => (
+                <label className="branch-revision" key={value}>
+                  <input
+                    type="radio"
+                    name="scope"
+                    checked={scope === value}
+                    onChange={() => setScope(value)}
+                    aria-label={label}
+                    aria-describedby={`${id}-${value}`}
+                  />
+                  <Icon size={16} aria-hidden="true" />
+                  <span>
+                    <strong>{label}</strong>
+                    <small id={`${id}-${value}`}>{hint}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <label className="field">
             <span>{t("apiTokenExpires")}</span>
             <input
@@ -133,6 +178,7 @@ export default function APITokenSettings({
             <thead>
               <tr>
                 <th>{t("apiTokenName")}</th>
+                <th>{t("apiTokenScope")}</th>
                 <th>{t("apiTokenCreated")}</th>
                 <th>{t("apiTokenExpires")}</th>
                 <th>{t("apiTokenLastUsed")}</th>
@@ -143,6 +189,13 @@ export default function APITokenSettings({
               {resource.data?.map((token) => (
                 <tr key={token.id}>
                   <td>{token.name}</td>
+                  <td>
+                    {t(
+                      token.scope === "agent"
+                        ? "apiTokenScopeAgent"
+                        : "apiTokenScopeFull",
+                    )}
+                  </td>
                   <td>{date(token.created)}</td>
                   <td>
                     {token.expires === null

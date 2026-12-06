@@ -10,6 +10,7 @@ from ..monitoring import Monitoring
 from ..notifications import Notifications
 from ..oauth import OAuth
 from ..oidc import OIDC
+from ..run_approvals import RunApprovals
 from ..scenarios import Scenarios
 from ..services import Services
 
@@ -20,6 +21,7 @@ class Context:
     auth: Auth
     oidc: OIDC
     oauth: OAuth
+    run_approvals: RunApprovals
     jobs: Jobs
     scenarios: Scenarios
     notifications: Notifications

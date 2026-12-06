@@ -12,7 +12,20 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, automation
 from .agent_api import AgentAPI
-from .api import account, admin, git, http, jobs, oauth, projects, results, scenarios, session, worktrees
+from .api import (
+    account,
+    admin,
+    approvals,
+    git,
+    http,
+    jobs,
+    oauth,
+    projects,
+    results,
+    scenarios,
+    session,
+    worktrees,
+)
 from .api.context import Context
 from .api.security import authorize_unknown_route
 from .assistant.api import router as assistant_router
@@ -23,6 +36,7 @@ from .monitoring import Monitoring
 from .notifications import Notifications
 from .oauth import OAuth
 from .oidc import OIDC
+from .run_approvals import RunApprovals
 from .scenarios import Scenarios
 from .services import Services
 from .util import Problem
@@ -42,6 +56,7 @@ def create_app(
         auth=auth,
         oidc=OIDC(services.store, auth),
         oauth=OAuth(services.store, auth),
+        run_approvals=RunApprovals(services, auth),
         jobs=jobs_service,
         scenarios=Scenarios(services, jobs_service, notifications),
         notifications=notifications,
@@ -78,12 +93,25 @@ def create_app(
     app.state.assistant = ctx.assistant
     app.state.jobs = ctx.jobs
     app.state.scenarios = ctx.scenarios
+    app.state.run_approvals = ctx.run_approvals
     app.state.agent_api = AgentAPI(ctx)
     http.install(app, auth)
     app.include_router(app.state.agent_api.router())
     app.include_router(assistant_router(ctx.assistant))
     app.include_router(automation.router(ctx.jobs, ctx.scenarios, ctx.access))
-    for module in (session, account, admin, oauth, projects, worktrees, git, jobs, scenarios, results):
+    for module in (
+        session,
+        account,
+        admin,
+        oauth,
+        approvals,
+        projects,
+        worktrees,
+        git,
+        jobs,
+        scenarios,
+        results,
+    ):
         # Keep the internal route inventory flat for access audits and application tooling.
         app.router.routes.extend(module.router(ctx).routes)
 

@@ -24,6 +24,7 @@
 @import "./results.css";
 @import "./workspace.css";
 @import "./history.css";
+@import "./run-approvals.css";
 @import "./execution-messages.css";
 @import "./connections.css";
 @import "./settings-card.css";
