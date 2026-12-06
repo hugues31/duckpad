@@ -16,7 +16,7 @@ from .. import variables
 from ..catalog import Catalog, redact
 from ..components import expand, expand_for, in_subtree, missing_node
 from ..datasets import Context, Dataset
-from ..graph import connection_references
+from ..graph import connection_references, output_ports
 from ..partition_filters import filter_statements
 from ..partition_lineage import PartitionLineage
 from ..partition_results import PartitionResults
@@ -294,10 +294,15 @@ class Results:
         if not dataset:
             snapshot = self.projects.snapshot(worktree)
             if snapshot["bundle"]:
-                _, _, boundaries = expand(snapshot["bundle"])
-                target = boundaries.get(node, {}).get("outputs", {}).get(port)
-                if target:
-                    dataset = context.outputs.get(target[0], {}).get(target[1])
+                nodes, _, boundaries = expand(snapshot["bundle"], tolerant=True)
+                if node not in nodes and node not in boundaries:
+                    raise missing_node(nodes, node)
+                outputs = output_ports(nodes, boundaries, node)
+                if port not in outputs:
+                    available = ", ".join(f"`{name}`" for name in outputs) or "none"
+                    raise Problem(f"Output `{port}` not found on `{node}`; outputs: {available}", 404)
+                producer, producer_port = outputs[port]
+                dataset = context.outputs.get(producer, {}).get(producer_port)
         if not dataset:
             raise Problem("No materialized result. Run this node to preview its output.", 404)
         return context, dataset

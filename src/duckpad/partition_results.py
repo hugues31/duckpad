@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 from . import partitions
 from .components import expand
 from .datasets import Context, Dataset
-from .graph import connection_references, reachable
+from .graph import connection_references, output_ports, reachable
 from .partition_storage import PartitionStorage
 from .util import Problem, digest
 
@@ -216,12 +216,13 @@ class PartitionResults:
                 self.selected(worktree, environment, selection)
             return None
         description = self.describe(worktree, environment, bundle=bundle)
-        _nodes, _, boundaries = expand(bundle, tolerant=True)
-        node, port = boundaries.get(node, {}).get("outputs", {}).get(port, (node, port))
-        if not description["nodes"].get(node, {}).get("partitioned"):
+        nodes, _, boundaries = expand(bundle, tolerant=True)
+        target = output_ports(nodes, boundaries, node).get(port)
+        if not target or not description["nodes"].get(target[0], {}).get("partitioned"):
             if selection:
                 self.selected(worktree, environment, selection)
             return None
+        node, port = target
         self.authorize(worktree, node, snapshot=snapshot)
         if not selection and description["manifest"] is None:
             raise Problem("partition_not_calculated: Partition values not calculated; run the pipeline", 409)
