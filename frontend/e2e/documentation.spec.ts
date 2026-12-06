@@ -226,6 +226,75 @@ test("the project reads as a document with an outline, its pipeline and every no
   ).toHaveText("Paid orders");
 });
 
+test("editors document outputs and columns in place and override inherited definitions", async ({
+  page,
+}) => {
+  const { documentation } = await documentedExample(page);
+  const paid = documentation.locator("#doc-node-validated");
+  const orders = paid
+    .locator(".doc-output")
+    .filter({ has: page.locator("summary code", { hasText: /^orders$/ }) });
+  const overview = paid
+    .locator(".doc-output")
+    .filter({ has: page.locator("summary code", { hasText: /^overview$/ }) });
+  const coverage = documentation.locator(".doc-coverage");
+  const count = overview.getByRole("row", { name: /^order_count / });
+  const amount = orders.getByRole("row", { name: /^amount / });
+
+  await expect(coverage).toContainText("72 of 93 columns described");
+  await expect(count).toContainText("Add a description");
+  await count
+    .getByRole("button", { name: "Edit: Column documentation: order_count" })
+    .click();
+  await count.getByRole("textbox").fill("Number of paid orders.");
+  await count.getByRole("textbox").press("Enter");
+  await expect(coverage).toContainText("73 of 93 columns described");
+
+  await orders
+    .getByRole("button", { name: "Edit: Dataset documentation" })
+    .click();
+  await orders.getByRole("textbox").fill("Orders included in **revenue**.");
+  await orders.getByRole("button", { name: "Save changes" }).click();
+  await expect(orders.locator("strong", { hasText: "revenue" })).toBeVisible();
+
+  await expect(amount).toContainText("Inherited from Orders");
+  await amount.getByRole("button").click();
+  await expect(amount.getByRole("textbox")).toHaveValue("");
+  await expect(amount.getByRole("textbox")).toHaveAttribute(
+    "placeholder",
+    "Gross order amount in EUR before refunds.",
+  );
+  await amount.getByRole("textbox").fill("Paid order amount.");
+  await amount.getByRole("textbox").press("Enter");
+  await expect(amount).toContainText("Paid order amount.");
+  await expect(amount.getByRole("textbox")).toHaveCount(0);
+  await expect(amount.locator(".inherited-from")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(amount).toContainText("Inherited from Orders");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(amount).toContainText("Paid order amount.");
+  await page.reload();
+  await expect(count).toContainText("Number of paid orders.");
+  await expect(amount).toContainText("Paid order amount.");
+  await expect(
+    documentation
+      .locator("#doc-node-orders")
+      .getByRole("row", { name: /^amount / }),
+  ).toContainText("Gross order amount in EUR before refunds.");
+
+  await paid.getByRole("link", { name: "Open in Flow: Paid orders" }).click();
+  const results = page.getByRole("region", { name: "Results", exact: true });
+  await results.getByRole("tab", { name: /^Columns/ }).click();
+  await expect(results.locator(".dataset-description")).toContainText(
+    "Orders included in **revenue**.",
+  );
+  await expect(
+    results.getByRole("row").filter({
+      has: page.getByRole("button", { name: "amount", exact: true }),
+    }),
+  ).toContainText("Paid order amount.");
+});
+
 test("Export PDF prints the whole document, unfolded and without the application", async ({
   page,
 }) => {
@@ -241,6 +310,8 @@ test("Export PDF prints the whole document, unfolded and without the application
       state.printed.push(
         [
           document.title,
+          document.querySelectorAll(".doc-output :is(button, textarea, form)")
+            .length,
           document.querySelectorAll(".doc-article details:not([open])").length,
           document.querySelector(".doc-print-meta")!.textContent,
         ].join("|"),
@@ -252,6 +323,12 @@ test("Export PDF prints the whole document, unfolded and without the application
     .getByRole("button", { name: "Edit overview", exact: true })
     .click();
   await documentation.locator(".project-documentation").fill("# Draft title");
+  const orders = documentation.locator("#doc-node-orders");
+  await orders
+    .getByRole("button", { name: "Edit: Dataset documentation" })
+    .click();
+  const description = orders.getByRole("textbox");
+  await description.fill("Unfinished output description");
   await documentation
     .getByRole("button", { name: "Export PDF", exact: true })
     .click();
@@ -260,13 +337,15 @@ test("Export PDF prints the whole document, unfolded and without the application
   );
   // The PDF is named after the project, every section is unfolded.
   expect(printed).toMatch(
-    /^Northstar analytics - Documentation\|0\|Branch main {2}· {2}Commit [0-9a-f]{8} {2}· {2}Environment dev {2}· {2}Generated on /,
+    /^Northstar analytics - Documentation\|0\|0\|Branch main {2}· {2}Commit [0-9a-f]{8} {2}· {2}Environment dev {2}· {2}Generated on /,
   );
   await expect(page).toHaveTitle("Documentation · Duckpad");
   // The editor comes back after printing, with its draft.
   await expect(documentation.locator(".project-documentation")).toHaveValue(
     "# Draft title",
   );
+
+  await expect(description).toHaveValue("Unfinished output description");
 
   // On paper: only the document, on white, whatever the theme.
   await page.emulateMedia({ media: "print" });

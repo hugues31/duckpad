@@ -8,7 +8,7 @@ import {
   Eye,
   Variable,
 } from "lucide-react";
-import { Fragment, memo, type ReactNode } from "react";
+import { Fragment, memo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { NodeIcon } from "./CanvasNode";
 import { FAMILIES } from "./connectionFamilies";
@@ -20,7 +20,11 @@ import {
   type Translate,
   type TranslationKey,
 } from "./i18n";
-import InheritedFrom from "./InheritedFrom";
+import {
+  ColumnDescription,
+  DatasetDescription,
+  type SaveDocumentation,
+} from "./OutputDescriptions";
 import MarkdownText from "./MarkdownText";
 import { worktreeUrl } from "./navigation";
 import { colorClass } from "./nodeAppearance";
@@ -33,6 +37,7 @@ import {
   type DocumentedTest,
   type ProjectDocumentation,
 } from "./projectDocumentation";
+import { outputKey } from "./results";
 import type { Environment } from "./types";
 import { formatVariableValue } from "./variables";
 
@@ -55,6 +60,7 @@ interface Context {
   environment: string;
   /** Everything is unfolded while the page prints. */
   printing: boolean;
+  onSaveDocumentation?: SaveDocumentation;
 }
 
 /** The sections of the generated reference, in page order, with their sizes. */
@@ -102,24 +108,44 @@ function TestStatus({ test }: { test: DocumentedTest }) {
   );
 }
 
+const descriptionMarkdown = (text: string) => (
+  <MarkdownText headingOffset={5}>{text}</MarkdownText>
+);
+
 function Output({
   output,
   single,
-  open,
+  node,
+  initiallyOpen,
+  context,
   language,
   t,
 }: {
   output: DocumentedOutput;
   /** The node has only this output: its name adds nothing to the node's. */
   single: boolean;
-  open: boolean;
+  node: string;
+  initiallyOpen: boolean;
+  context: Context;
   language: string;
   t: Translate;
 }) {
   const { dataset } = output;
+  const [expanded, setExpanded] = useState(initiallyOpen);
+  const key = outputKey({ node, port: output.port });
+  const descriptionProps = {
+    output: key,
+    renderText: descriptionMarkdown,
+    onSave: context.onSaveDocumentation,
+  };
   return (
-    <details className="doc-output" open={open}>
-      <summary>
+    <details className="doc-output" open={expanded || context.printing}>
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          setExpanded(!expanded);
+        }}
+      >
         <span className="eyebrow">{t("output")}</span>
         {!(single && output.port === "result") && <code>{output.port}</code>}
         <span className="doc-output-facts">
@@ -154,7 +180,7 @@ function Output({
           )}
         </span>
       </summary>
-      <MarkdownText headingOffset={5}>{output.description}</MarkdownText>
+      <DatasetDescription {...descriptionProps} value={output.description} />
       {(!!output.charts.length || !!output.views.length) && (
         <p className="doc-saved">
           {output.charts.map((name) => (
@@ -188,19 +214,15 @@ function Output({
                 </td>
                 <td>{column.type ? <code>{column.type}</code> : "—"}</td>
                 <td>
-                  <MarkdownText headingOffset={5}>
-                    {column.description}
-                  </MarkdownText>
-                  {column.inherited && (
-                    <InheritedFrom
-                      origin={column.inherited}
-                      link={(name) => (
-                        <a href={"#" + nodeAnchor(column.inherited!.node)}>
-                          {name}
-                        </a>
-                      )}
-                    />
-                  )}
+                  <ColumnDescription
+                    {...descriptionProps}
+                    column={column.name}
+                    value={column.inherited ? "" : column.description}
+                    inherited={column.inherited}
+                    linkOrigin={(node, name) => (
+                      <a href={"#" + nodeAnchor(node)}>{name}</a>
+                    )}
+                  />
                 </td>
               </tr>
             ))}
@@ -330,11 +352,12 @@ function NodeSection({
       )}
       {node.outputs.map((output) => (
         <Output
-          // Remounted for printing: a section the reader folded prints open.
-          key={output.port + (context.printing ? "\0print" : "")}
+          key={output.port}
+          node={node.id}
+          context={context}
           output={output}
           single={node.outputs.length === 1}
-          open={!depth || context.printing}
+          initiallyOpen={!depth}
           language={language}
           t={t}
         />
@@ -553,7 +576,7 @@ function Connections({
 }
 
 /**
- * The read-only reference generated from the project. Memoized: the overview
+ * The reference generated from the project. Memoized: the overview
  * editor above re-renders on every keystroke.
  */
 export default memo(function GeneratedDocumentation({

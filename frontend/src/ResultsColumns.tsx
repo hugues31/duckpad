@@ -4,19 +4,21 @@ import {
   GitCompareArrows,
   GitBranch,
   Loader2,
-  Pencil,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { Link } from "react-router";
 import { api, withQuery } from "./api";
 import {
   inheritedDescription,
   useInheritedColumns,
-  type InheritedDescription,
 } from "./columnDocumentation";
 import type { ColumnOrigins } from "./ColumnLineage";
 import { useT } from "./i18n";
-import InheritedFrom from "./InheritedFrom";
+import {
+  ColumnDescription,
+  DatasetDescription,
+  type SaveDocumentation,
+} from "./OutputDescriptions";
 import { worktreeUrl } from "./navigation";
 import {
   clock,
@@ -28,7 +30,6 @@ import {
 import type {
   ColumnStatistics,
   Dataset,
-  Documentation,
   ResultStatistics,
   Snapshot,
   Statuses,
@@ -58,9 +59,7 @@ export default function ResultsColumns({
   target: ResultsTarget;
   dataset?: Dataset;
   canEdit: boolean;
-  onSaveDocumentation: (
-    change: (documentation: Documentation) => void,
-  ) => Promise<unknown>;
+  onSaveDocumentation: SaveDocumentation;
   onColumn: (column: string) => void;
   onLineage?: (column: string) => void;
 }) {
@@ -108,17 +107,15 @@ export default function ResultsColumns({
   return (
     <div className="results-columns">
       <div className="results-toolbar">
-        <DatasetDescription
-          key={key}
-          value={documentation?.datasets?.[key] || ""}
-          canEdit={canEdit}
-          onSave={(text) =>
-            onSaveDocumentation((value) => {
-              if (text) (value.datasets ??= {})[key] = text;
-              else delete value.datasets?.[key];
-            })
-          }
-        />
+        <div className="dataset-description">
+          <span className="muted small">{t("datasetLabel")}</span>
+          <DatasetDescription
+            key={key}
+            output={key}
+            value={documentation?.datasets?.[key] || ""}
+            onSave={canEdit ? onSaveDocumentation : undefined}
+          />
+        </div>
         <span className="spacer" />
         {schema && (
           <span
@@ -263,24 +260,24 @@ export default function ResultsColumns({
                   <ColumnDescription
                     key={`${key}:${column.name}`}
                     value={descriptions[column.name] || ""}
-                    canEdit={canEdit}
-                    label={column.name}
+                    output={key}
+                    column={column.name}
                     inherited={inheritedDescription(
                       snapshot,
                       column.name,
                       inherited?.[column.name],
                       t,
                     )}
-                    originUrl={(node) =>
-                      worktreeUrl(worktree, "flow", environment, { node })
-                    }
-                    onSave={(text) =>
-                      onSaveDocumentation((value) => {
-                        const entries = ((value.columns ??= {})[key] ??= {});
-                        if (text) entries[column.name] = text;
-                        else delete entries[column.name];
-                      })
-                    }
+                    linkOrigin={(node, name) => (
+                      <Link
+                        to={worktreeUrl(worktree, "flow", environment, {
+                          node,
+                        })}
+                      >
+                        {name}
+                      </Link>
+                    )}
+                    onSave={canEdit ? onSaveDocumentation : undefined}
                   />
                 </td>
               </tr>
@@ -345,145 +342,5 @@ function StatisticCells({ value }: { value?: ColumnStatistics }) {
         )}
       </td>
     </>
-  );
-}
-
-function DatasetDescription({
-  value,
-  canEdit,
-  onSave,
-}: {
-  value: string;
-  canEdit: boolean;
-  onSave: (text: string) => Promise<unknown>;
-}) {
-  const t = useT();
-  return (
-    <div className="dataset-description">
-      <span className="muted small">{t("datasetLabel")}</span>
-      <InlineText
-        value={value}
-        canEdit={canEdit}
-        label={t("datasetDocs")}
-        placeholder={t("addDatasetDescription")}
-        onSave={onSave}
-      />
-    </div>
-  );
-}
-
-function ColumnDescription({
-  value,
-  label,
-  inherited,
-  originUrl,
-  canEdit,
-  onSave,
-}: {
-  value: string;
-  label: string;
-  inherited?: InheritedDescription;
-  /** The address that shows a node in the flow. */
-  originUrl: (node: string) => string;
-  canEdit: boolean;
-  onSave: (text: string) => Promise<unknown>;
-}) {
-  const t = useT();
-  return (
-    <>
-      <InlineText
-        value={value}
-        canEdit={canEdit}
-        label={`${t("columnDocs")}: ${label}`}
-        placeholder={t("addDescription")}
-        fallback={inherited?.text}
-        onSave={onSave}
-      />
-      {!value && inherited && (
-        <InheritedFrom
-          origin={inherited}
-          link={(name) => <Link to={originUrl(inherited.node)}>{name}</Link>}
-        />
-      )}
-    </>
-  );
-}
-
-/** Text shown at once and edited in place with the pencil, saved in documentation.json. */
-function InlineText({
-  value,
-  label,
-  placeholder,
-  fallback,
-  canEdit,
-  onSave,
-}: {
-  value: string;
-  label: string;
-  placeholder: string;
-  fallback?: string;
-  canEdit: boolean;
-  onSave: (text: string) => Promise<unknown>;
-}) {
-  const t = useT();
-  const [draft, setDraft] = useState<string | null>(null);
-  const { pending, error, run } = useAsyncAction();
-  if (draft !== null)
-    return (
-      <form
-        className="inline-text editing"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (await run(() => onSave(draft.trim()))) setDraft(null);
-        }}
-      >
-        <textarea
-          autoFocus
-          aria-label={label}
-          value={draft}
-          placeholder={fallback}
-          rows={2}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              // Cancelling the edit consumes the key: the panel stays open.
-              event.preventDefault();
-              setDraft(null);
-            }
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }}
-        />
-        <button className="button primary small" disabled={pending}>
-          {pending ? t("saving") : t("save")}
-        </button>
-        <button
-          type="button"
-          className="text-button"
-          onClick={() => setDraft(null)}
-        >
-          {t("cancel")}
-        </button>
-        {error && <span className="notice error small">{error}</span>}
-      </form>
-    );
-  return (
-    <span className="inline-text">
-      <span className={value || fallback ? "" : "muted"}>
-        {value || fallback || (canEdit ? placeholder : "")}
-      </span>
-      {canEdit && (
-        <button
-          className="icon"
-          title={`${t("edit")}: ${label}`}
-          aria-label={`${t("edit")}: ${label}`}
-          onClick={() => setDraft(value)}
-        >
-          <Pencil size={12} />
-        </button>
-      )}
-    </span>
   );
 }

@@ -1528,6 +1528,7 @@
   "noJobsAdmin": "A Job runs a chosen version of this project in one environment, from a scenario, the API or the command line.",
   "jobAutomation": "Run from an API or scheduler",
   "jobAutomationHint": "Use an API token with permission to run this Job. The API returns a run ID; follow its status to detect failures. Scheduling happens outside Duckpad.",
+  "docEditDescriptionsHint": "Use the pencil beside an output or column to edit its description.",
   "generatedDocumentationHint": "Read-only reference from node definitions, documentation and the latest results in this environment.",
   "documentationSchemaHint": "Run this output to discover its columns and types.",
   "missingFunctionExtensionHint": "If this function comes from an extension, enable it in Project settings.",
