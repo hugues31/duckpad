@@ -236,7 +236,8 @@ Responses have a size limit; use smaller pages when a response is too large.
    full `review_url`. Poll `read_approval`, then
    `launch_approved_run`.
 7. `wait_for_run` and `inspect_run` read status and bounded diagnostics.
-   `read_schemas`, `preview_output` and `explain_value` read results and lineage.
+   `read_schemas`, `preview_output`, `aggregate_output` and `explain_value` read
+   results and lineage.
    `cancel_run` requests cancellation through the same service as the UI.
 
 For business questions, read the project overview with `read_documentation`

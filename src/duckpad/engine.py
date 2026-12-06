@@ -16,6 +16,7 @@ from .access import Access
 from .catalog import Catalog, redact
 from .column_lineage import ColumnLineage
 from .datasets import Context
+from .execution.aggregates import Measure
 from .execution.contexts import ContextPool, automatic_resources
 from .execution.drafts import DEFAULT_SAMPLE, DraftPreviews
 from .execution.exports import Exports
@@ -156,6 +157,23 @@ class Engine:
             offset,
             sample,
             partition_context,
+        )
+
+    def aggregate(
+        self,
+        worktree: str,
+        environment: str,
+        node: str,
+        port: str,
+        group_by: list[str],
+        measures: list[Measure],
+        filter: str,
+        order: list[list[str]],
+        limit: int,
+        offset: int,
+    ) -> Record:
+        return self.results.aggregate(
+            worktree, environment, node, port, group_by, measures, filter, order, limit, offset
         )
 
     def statistics(

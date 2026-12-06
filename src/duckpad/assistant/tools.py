@@ -770,7 +770,7 @@ def aggregate_output(
     branch = reading(ctx, worktree)
     branch.require_results(data=True)
     engine = ctx.deps.services.engine
-    result = engine.results.aggregate(
+    result = engine.aggregate(
         branch.worktree,
         branch.environment,
         node,
@@ -782,6 +782,8 @@ def aggregate_output(
         min(limit, ctx.deps.configuration.get()["max_rows"]),
         offset,
     )
+    if not result["source_columns"]:
+        return result
     described = described_columns(engine, branch.worktree, branch.environment, branch.snapshot())
     definitions = described.get(f"{node}:{port}", {})
     for name, column in result["source_columns"].items():

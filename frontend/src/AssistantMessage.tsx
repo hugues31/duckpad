@@ -34,7 +34,7 @@ const toolLabels: Record<string, TranslationKey> = {
   search_project: "assistantSearch",
   read_history: "assistantReadHistory",
   preview_output: "assistantPreview",
-  aggregate_output: "aggregate",
+  aggregate_output: "assistantAggregate",
   explain_value: "assistantLineage",
   explain_column: "assistantColumnLineage",
   column_impact: "assistantColumnImpact",
