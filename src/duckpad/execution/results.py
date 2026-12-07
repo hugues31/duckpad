@@ -380,7 +380,8 @@ class Results:
         """
         context, dataset = self.find_dataset(worktree, environment, node, port, partition_context)
         columns = [c["name"] for c in dataset.columns]
-        shown = dataset.columns if only is None else [c for c in dataset.columns if c["name"] in set(only)]
+        wanted = None if only is None else set(only)
+        shown = dataset.columns if wanted is None else [c for c in dataset.columns if c["name"] in wanted]
         sample = sample or Sample()
         sample.order = sample_order(sample.order, columns)
         check_sample(sample.method, sample.rows, sample.seed)

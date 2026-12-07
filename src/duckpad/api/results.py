@@ -393,8 +393,8 @@ def router(ctx: Context) -> APIRouter:
         if columns is not None:
             try:
                 only = json.loads(columns)
-            except ValueError:
-                only = None
+            except ValueError as error:
+                raise Problem("Invalid column selection") from error
             if not (isinstance(only, list) and all(isinstance(c, str) for c in only)):
                 raise Problem("Invalid column selection")
         sample = Sample(method=method, rows=rows, seed=seed, filter=filter, search=search, order=order_values)

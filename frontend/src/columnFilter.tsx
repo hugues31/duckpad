@@ -1,5 +1,6 @@
 import { Columns3, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { matchesWords } from "./Combobox";
 import { useT } from "./i18n";
 
 /** A schema with more columns than this is searched by name rather than read. */
@@ -12,13 +13,9 @@ export function matchColumns<T extends { name: string }>(
   columns: readonly T[],
   query: string,
 ) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const indexed = columns.map((column, index) => ({ column, index }));
-  return words.length
-    ? indexed.filter(({ column }) => {
-        const name = column.name.toLowerCase();
-        return words.every((word) => name.includes(word));
-      })
+  return query.trim()
+    ? indexed.filter(({ column }) => matchesWords(column.name, query))
     : indexed;
 }
 
