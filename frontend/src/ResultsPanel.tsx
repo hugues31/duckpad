@@ -621,7 +621,7 @@ export default function ResultsPanel({
               />
             ) : (
               <ResultsData
-                initialColumn={
+                revealedColumn={
                   columnJump?.dataset === datasetKey
                     ? columnJump.name
                     : undefined
@@ -687,13 +687,6 @@ export default function ResultsPanel({
           onColumn={(column) => {
             setColumnJump({ dataset: datasetKey, name: column });
             onTab("data");
-            requestAnimationFrame(() =>
-              document
-                .querySelector(
-                  `.results-panel th[data-column="${CSS.escape(column)}"]`,
-                )
-                ?.scrollIntoView({ inline: "center", block: "nearest" }),
-            );
           }}
         />
       ) : shown === "tests" ? (

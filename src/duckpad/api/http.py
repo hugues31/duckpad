@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 from collections.abc import Mapping
 from pathlib import PureWindowsPath
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
@@ -28,6 +31,19 @@ MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 # File systems commonly limit names to 255 bytes, including the unique prefix.
 MAX_UPLOAD_NAME_BYTES = 200
 logger = logging.getLogger(__name__)
+
+
+class Encoded(JSONResponse):
+    """A record serialized by the endpoint's own thread.
+
+    FastAPI converts a returned record value by value on the event loop: a page of a wide
+    result would hold up every other request meanwhile.
+    """
+
+    def render(self, content: Any) -> bytes:
+        return json.dumps(
+            content, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=jsonable_encoder
+        ).encode()
 
 
 def problem_response(error: Problem, headers: Mapping[str, str] | None = None) -> JSONResponse:

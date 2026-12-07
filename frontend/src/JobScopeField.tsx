@@ -1,15 +1,8 @@
-import { useId, useRef, useState } from "react";
-import {
-  Check,
-  ChevronDown,
-  Layers,
-  Loader2,
-  Search,
-  Waypoints,
-} from "lucide-react";
+import { useId } from "react";
+import { Layers, Loader2, Search, Waypoints } from "lucide-react";
+import Combobox from "./Combobox";
 import { useT } from "./i18n";
 import { displayNodeName, type NodeNames } from "./nodeNames";
-import { useActiveOption } from "./Search";
 
 export type ScopeMode = "project" | "node";
 
@@ -82,7 +75,7 @@ export default function JobScopeField({
   );
 }
 
-/** A collapsible, searchable choice among the nodes of the Job version. */
+/** A searchable choice among the nodes of the Job version. */
 function NodePicker({
   nodes,
   value,
@@ -95,142 +88,31 @@ function NodePicker({
   onSelect: (node: string) => void;
 }) {
   const t = useT();
-  const id = useId();
-  const input = useRef<HTMLInputElement>(null);
-  // Nothing chosen yet: the list is what the user came for.
-  const [open, setOpen] = useState(!value);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const options = Object.entries(nodes || {}).map(([key, parts]) => ({
-    key,
-    name: displayNodeName(parts.slice(-1), key, t),
-    path: displayNodeName(parts.slice(0, -1), "", t),
-    label: displayNodeName(parts, key, t),
-  }));
-  const selected = options.find((option) => option.key === value);
-  const words = query.trim().toLocaleLowerCase();
-  const shown = options.filter((option) =>
-    option.label.toLocaleLowerCase().includes(words),
-  );
-  const index = Math.min(active, Math.max(0, shown.length - 1));
-  const list = useActiveOption(index, open);
-  const show = (next: boolean) => {
-    setOpen(next);
-    setQuery("");
-    // Start from the chosen node, so arrows move from it.
-    const at = options.findIndex((option) => option.key === value);
-    setActive(next && at >= 0 ? at : 0);
-  };
-  const choose = (key: string) => {
-    onSelect(key);
-    setOpen(false);
-    setQuery("");
-  };
   return (
-    <div
-      className={`node-picker${open ? " open" : ""}`}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) show(false);
-      }}
-    >
-      <div
-        className="search"
-        onMouseDown={(event) => {
-          // The whole box toggles the list, like a select.
-          if (event.target === input.current) return;
-          event.preventDefault();
-          input.current?.focus();
-          show(!open);
-        }}
-      >
-        {pending ? (
-          <Loader2 size={16} className="spin" />
-        ) : (
-          <Search size={16} />
-        )}
-        <input
-          ref={input}
-          // Choosing the node mode leads straight to its list.
-          autoFocus={!value}
-          role="combobox"
-          aria-label={t("node")}
-          aria-autocomplete="list"
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
-          aria-activedescendant={
-            open && shown.length ? `${id}-${index}` : undefined
-          }
-          maxLength={200}
-          placeholder={selected?.label || t("jobScopeSearch")}
-          value={open ? query : selected?.label || ""}
-          onClick={() => {
-            if (!open) show(true);
-          }}
-          onChange={(event) => {
-            if (!open) show(true);
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && open) {
-              // Close the list before the dialog.
-              event.stopPropagation();
-              show(false);
-            } else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-              event.preventDefault();
-              if (!open) return show(true);
-              const step = event.key === "ArrowDown" ? 1 : -1;
-              setActive(
-                (index + step + shown.length) % Math.max(1, shown.length),
-              );
-            } else if (event.key === "Enter" && open) {
-              // Never submit the form while choosing.
-              event.preventDefault();
-              if (shown.length) choose(shown[index].key);
-            }
-          }}
-        />
-        <ChevronDown size={16} className="node-picker-chevron" />
-      </div>
-      {open && (
-        <div className="node-picker-list">
-          <div id={id} role="listbox" aria-label={t("node")} ref={list}>
-            {shown.map((option, i) => (
-              <div
-                key={option.key}
-                id={`${id}-${i}`}
-                role="option"
-                aria-selected={option.key === value}
-                className={i === index ? "active" : undefined}
-                title={option.key}
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseMove={() => i !== index && setActive(i)}
-                onClick={() => choose(option.key)}
-              >
-                <Check size={14} aria-hidden="true" />
-                <span>
-                  <strong>{option.name}</strong>
-                  {option.path && <small>{option.path}</small>}
-                </span>
-              </div>
-            ))}
-          </div>
-          {(pending || !shown.length) && (
-            <p className="search-status" role="status">
-              {t(
-                pending
-                  ? "loading"
-                  : nodes
-                    ? "noSearchResults"
-                    : "jobScopeNeedsVersion",
-              )}
-            </p>
-          )}
-        </div>
+    <Combobox
+      label={t("node")}
+      value={value}
+      options={Object.entries(nodes || {}).map(([key, parts]) => ({
+        key,
+        label: displayNodeName(parts, key, t),
+        name: displayNodeName(parts.slice(-1), key, t),
+        detail: displayNodeName(parts.slice(0, -1), "", t),
+      }))}
+      onSelect={onSelect}
+      placeholder={t("jobScopeSearch")}
+      icon={
+        pending ? <Loader2 size={16} className="spin" /> : <Search size={16} />
+      }
+      // Nothing chosen yet: the list is what the user came for.
+      initiallyOpen={!value}
+      empty={t(
+        pending
+          ? "loading"
+          : nodes
+            ? "noSearchResults"
+            : "jobScopeNeedsVersion",
       )}
-      {!value && !open && !pending && (
-        <small className="muted">{t("jobScopeChooseNode")}</small>
-      )}
-    </div>
+      hint={pending ? undefined : t("jobScopeChooseNode")}
+    />
   );
 }

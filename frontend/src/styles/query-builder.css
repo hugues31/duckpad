@@ -55,8 +55,18 @@
   border: 0;
   margin: 0;
   padding: 0;
+  min-width: 0;
+}
+.column-choices-list {
   max-height: 260px;
   overflow-y: auto;
+}
+.column-choices .column-filter {
+  width: auto;
+  margin: 6px 0;
+}
+.column-choices .preparation-actions {
+  margin: 4px 0 0;
 }
 .column-choices legend {
   font-size: 12px;

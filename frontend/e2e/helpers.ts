@@ -306,6 +306,20 @@ export async function nodeMenuAction(page: Page, name: string) {
     .click();
 }
 
+/** Choose a column, or another named choice, in a searchable field. */
+export async function chooseOption(field: Locator, name: string) {
+  // The open field is empty: typing narrows its list, even to the current choice.
+  await field.click();
+  await field.fill(name);
+  // Several names can match what was typed.
+  const list = await field.getAttribute("aria-controls");
+  await field
+    .page()
+    .locator(`[id="${list}"]`)
+    .getByTitle(name, { exact: true })
+    .click();
+}
+
 /** A promise resolved by the test, to hold a request until a given step. */
 export function deferred() {
   let resolve!: () => void;

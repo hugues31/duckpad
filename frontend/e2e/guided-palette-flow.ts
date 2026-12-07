@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { autosaved, dragPaletteNode } from "./helpers";
+import { autosaved, chooseOption, dragPaletteNode } from "./helpers";
 
 /** A complete form-only workflow, also run against the deployed preview. */
 export async function verifyGuidedPalette(page: Page) {
@@ -103,12 +103,14 @@ export async function verifyGuidedPalette(page: Page) {
     await inspector
       .getByRole("button", { name: "Add key pair", exact: true })
       .click();
-    await inspector
-      .getByRole("combobox", { name: "Left key", exact: true })
-      .selectOption("customer_id");
-    await inspector
-      .getByRole("combobox", { name: "Right key", exact: true })
-      .selectOption("customer_id");
+    await chooseOption(
+      inspector.getByRole("combobox", { name: "Left key", exact: true }),
+      "customer_id",
+    );
+    await chooseOption(
+      inspector.getByRole("combobox", { name: "Right key", exact: true }),
+      "customer_id",
+    );
   });
   const join = await added();
   await run();
@@ -119,9 +121,10 @@ export async function verifyGuidedPalette(page: Page) {
     await inspector
       .getByRole("button", { name: "Add condition", exact: true })
       .click();
-    await inspector
-      .getByRole("combobox", { name: "Column", exact: true })
-      .selectOption("status");
+    await chooseOption(
+      inspector.getByRole("combobox", { name: "Column", exact: true }),
+      "status",
+    );
     await inspector.getByLabel("Value", { exact: true }).fill("paid");
   });
   const filter = await added();
@@ -147,9 +150,10 @@ export async function verifyGuidedPalette(page: Page) {
     await measure
       .getByRole("combobox", { name: "Function", exact: true })
       .selectOption("SUM");
-    await measure
-      .getByRole("combobox", { name: "Column", exact: true })
-      .selectOption("amount");
+    await chooseOption(
+      measure.getByRole("combobox", { name: "Column", exact: true }),
+      "amount",
+    );
     await measure
       .getByLabel("Output column name", { exact: true })
       .fill("revenue");

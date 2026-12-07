@@ -149,6 +149,7 @@ class Engine:
         offset: int = 0,
         sample: Sample | None = None,
         partition_context: Record | None = None,
+        only: list[str] | None = None,
     ) -> Record:
         return self.results.preview(
             worktree,
@@ -159,6 +160,7 @@ class Engine:
             offset,
             sample,
             partition_context,
+            only,
         )
 
     def aggregate(

@@ -23,6 +23,7 @@ from ..util import Problem
 from .context import Context
 from .deps import PartitionQuery, requester
 from .http import (
+    Encoded,
     same_origin_download,
 )
 from .security import (
@@ -44,20 +45,22 @@ def router(ctx: Context) -> APIRouter:
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def status(worktree: str, environment: str) -> Record:
-        return engine.statuses(worktree, environment)
+    def status(worktree: str, environment: str) -> Encoded:
+        return Encoded(engine.statuses(worktree, environment))
 
     @api.get(
         "/api/worktrees/{worktree}/documentation/inherited-columns",
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def inherited_documentation(worktree: str, environment: str = "dev") -> Record:
+    def inherited_documentation(worktree: str, environment: str = "dev") -> Encoded:
         snapshot = services.projects.snapshot(worktree, committed=True)
-        return {
-            "revision": snapshot["revision"],
-            "columns": inherited_columns(engine, worktree, environment, snapshot),
-        }
+        return Encoded(
+            {
+                "revision": snapshot["revision"],
+                "columns": inherited_columns(engine, worktree, environment, snapshot),
+            }
+        )
 
     @api.get(
         "/api/worktrees/{worktree}/lineage/tables",
@@ -88,8 +91,8 @@ def router(ctx: Context) -> APIRouter:
         port: str | None = None,
         column: str | None = None,
         environment: str = "dev",
-    ) -> Record:
-        return engine.column_lineage.describe(worktree, environment, node, port, column)
+    ) -> Encoded:
+        return Encoded(engine.column_lineage.describe(worktree, environment, node, port, column))
 
     @api.get(
         "/api/worktrees/{worktree}/lineage/impact",
@@ -137,15 +140,15 @@ def router(ctx: Context) -> APIRouter:
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def row_impact_trace(worktree: str, data: schemas.RowImpact) -> Record:
-        return row_impact.trace(engine, worktree, **data.model_dump())
+    def row_impact_trace(worktree: str, data: schemas.RowImpact) -> Encoded:
+        return Encoded(row_impact.trace(engine, worktree, **data.model_dump()))
 
     @api.post(
         "/api/worktrees/{worktree}/lineage/rows",
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def lineage_rows(worktree: str, data: schemas.LineageRows) -> Record:
+    def lineage_rows(worktree: str, data: schemas.LineageRows) -> Encoded:
         result = services.lineage.explain(
             worktree,
             data.environment,
@@ -164,7 +167,7 @@ def router(ctx: Context) -> APIRouter:
         # Sources, Python steps and retained partition origins have no contributing rows.
         if "rows" not in result:
             raise Problem("This value has no contributing rows to open", 422)
-        return result
+        return Encoded(result)
 
     @api.post(
         "/api/worktrees/{worktree}/runs", response_model=None, dependencies=[Depends(worktree_role("editor"))]
@@ -177,10 +180,12 @@ def router(ctx: Context) -> APIRouter:
         response_model=None,
         dependencies=[Depends(worktree_role("editor"))],
     )
-    def draft_preview(worktree: str, node: str, data: schemas.DraftPreview, request: Request) -> Record:
+    def draft_preview(worktree: str, node: str, data: schemas.DraftPreview, request: Request) -> Encoded:
         """Compute a node's code on samples of its inputs without recording or publishing anything."""
-        return engine.draft_preview(
-            worktree, data.environment, node, data.code, data.rows, request.state.user["id"]
+        return Encoded(
+            engine.draft_preview(
+                worktree, data.environment, node, data.code, data.rows, request.state.user["id"]
+            )
         )
 
     @api.get(
@@ -190,8 +195,8 @@ def router(ctx: Context) -> APIRouter:
     )
     def input_columns(
         worktree: str, node: str, environment: str, partition: Annotated[PartitionQuery, Depends()]
-    ) -> Record:
-        return engine.input_columns(worktree, environment, node, partition.context)
+    ) -> Encoded:
+        return Encoded(engine.input_columns(worktree, environment, node, partition.context))
 
     @api.get("/api/runs", response_model=None, dependencies=[Depends(signed_in)])
     def runs(
@@ -220,11 +225,11 @@ def router(ctx: Context) -> APIRouter:
         return store.test_history(worktree, environment, node, limit)
 
     @api.get("/api/runs/{run}", response_model=None, dependencies=[Depends(run_role("reader"))])
-    def get_run(run: str) -> Record:
+    def get_run(run: str) -> Encoded:
         record = store.get("run", run)
         if not record:
             raise Problem("Execution not found", 404)
-        return record
+        return Encoded(record)
 
     @api.post("/api/runs/{run}/cancel", response_model=None, dependencies=[Depends(run_role("operator"))])
     def cancel(run: str) -> Record:
@@ -378,21 +383,33 @@ def router(ctx: Context) -> APIRouter:
         method: str = "first",
         rows: int | None = None,
         seed: int = 0,
-    ) -> Record:
+        columns: str | None = None,
+    ) -> Encoded:
         try:
             order_values = json.loads(order)
         except ValueError as error:
             raise Problem("Invalid sample order") from error
+        only = None
+        if columns is not None:
+            try:
+                only = json.loads(columns)
+            except ValueError:
+                only = None
+            if not (isinstance(only, list) and all(isinstance(c, str) for c in only)):
+                raise Problem("Invalid column selection")
         sample = Sample(method=method, rows=rows, seed=seed, filter=filter, search=search, order=order_values)
-        return engine.preview(
-            worktree,
-            environment,
-            node,
-            port,
-            limit,
-            offset,
-            sample,
-            partition.context,
+        return Encoded(
+            engine.preview(
+                worktree,
+                environment,
+                node,
+                port,
+                limit,
+                offset,
+                sample,
+                partition.context,
+                only,
+            )
         )
 
     @api.get(
@@ -406,8 +423,8 @@ def router(ctx: Context) -> APIRouter:
         environment: str,
         partition: Annotated[PartitionQuery, Depends()],
         port: str = "result",
-    ) -> Record:
-        return engine.statistics(worktree, environment, node, port, partition.context)
+    ) -> Encoded:
+        return Encoded(engine.statistics(worktree, environment, node, port, partition.context))
 
     @api.post(
         "/api/worktrees/{worktree}/statistics/{node}",
@@ -420,8 +437,8 @@ def router(ctx: Context) -> APIRouter:
         environment: str,
         partition: Annotated[PartitionQuery, Depends()],
         port: str = "result",
-    ) -> Record:
-        return engine.compute_statistics(worktree, environment, node, port, partition.context)
+    ) -> Encoded:
+        return Encoded(engine.compute_statistics(worktree, environment, node, port, partition.context))
 
     @api.delete(
         "/api/worktrees/{worktree}/statistics/{node}",
@@ -450,15 +467,17 @@ def router(ctx: Context) -> APIRouter:
         partition: Annotated[PartitionQuery, Depends()],
         limit: int = 100,
         offset: int = 0,
-    ) -> Record:
-        return engine.test_rows(
-            worktree,
-            environment,
-            node,
-            test,
-            limit,
-            offset,
-            partition.context,
+    ) -> Encoded:
+        return Encoded(
+            engine.test_rows(
+                worktree,
+                environment,
+                node,
+                test,
+                limit,
+                offset,
+                partition.context,
+            )
         )
 
     @api.get(
@@ -474,19 +493,21 @@ def router(ctx: Context) -> APIRouter:
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def explain(worktree: str, data: schemas.Explain) -> Record:
-        return services.lineage.explain(
-            worktree,
-            data.environment,
-            data.dataset,
-            data.row,
-            data.column,
-            data.offset,
-            data.group,
-            data.context,
-            partition_context=data.partition_context,
-            page_size=data.page_size,
-            operand=data.operand,
+    def explain(worktree: str, data: schemas.Explain) -> Encoded:
+        return Encoded(
+            services.lineage.explain(
+                worktree,
+                data.environment,
+                data.dataset,
+                data.row,
+                data.column,
+                data.offset,
+                data.group,
+                data.context,
+                partition_context=data.partition_context,
+                page_size=data.page_size,
+                operand=data.operand,
+            )
         )
 
     return api

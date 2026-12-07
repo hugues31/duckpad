@@ -3,12 +3,18 @@
 None of them changes a result: they read the retained datasets on bounded cursors.
 """
 
+import asyncio
 import threading
+from datetime import date
+from decimal import Decimal
 
 import pytest
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from helpers import join_run, wait_until
 
+from duckpad.api.http import Encoded
 from duckpad.app import create_app
 from duckpad.bundle import bundle_to_files
 from duckpad.components import group
@@ -129,6 +135,22 @@ def test_sample_filters_sorts_and_searches_without_changing_the_result(services,
         project, "dev", "checked", sample=Sample(order=[["channel", "asc"], ["amount", "desc"]])
     )
     assert ids(multi)[:3] == [29, 26, 23]
+
+
+def test_a_page_returns_only_the_requested_columns(services, project):
+    engine = services[3]
+    sample = {"filter": "channel = 'Partner'", "search": "n1", "order": [["amount", "desc"]]}
+    whole = engine.preview(project, "dev", "checked", sample=Sample(**sample))
+    # The sample reads every column; the page keeps the named ones, in the order of the result.
+    page = engine.preview(project, "dev", "checked", sample=Sample(**sample), only=["amount", "absent", "id"])
+    assert page["columns"] == [whole["columns"][0], whole["columns"][2]]
+    assert [(row["id"], row["values"]) for row in page["rows"]] == [
+        (row["id"], [row["values"][0], row["values"][2]]) for row in whole["rows"]
+    ]
+    assert len(page["rows"]) == page["matched_count"] == whole["matched_count"] > 0
+    assert page["count"] == 30
+    empty = engine.preview(project, "dev", "checked", limit=2, only=[])
+    assert empty["columns"] == [] and [row["values"] for row in empty["rows"]] == [[], []]
 
 
 def test_random_samples_are_reproducible_with_their_seed(services, project):
@@ -352,7 +374,9 @@ def test_runs_record_each_output_duration(services, project):
     assert output["created"]
 
 
-def test_readers_compute_statistics_and_read_failing_rows(tmp_path):
+@pytest.fixture
+def served(tmp_path):
+    """An application, its signed-in administrator and a project whose results were computed."""
     app = create_app(tmp_path / "instance", watch=False)
     with TestClient(app) as client:
         assert (
@@ -371,31 +395,96 @@ def test_readers_compute_statistics_and_read_failing_rows(tmp_path):
         services.projects.write(worktree["id"], snapshot["revision"], files)
         run = client.post(f"/api/worktrees/{worktree['id']}/runs", json={"environment": "dev"}).json()
         assert join_run(services.store, run["id"])["status"] == "success"
-        reader = app.state.auth.create_user("reader", "individual-test-password", "member")
-        app.state.access.member(worktree["project"], reader["id"], "reader")
-        token = app.state.auth.login("reader", "individual-test-password", peer="reader")
-        headers = {"authorization": "Bearer " + token, "cookie": ""}
-        base = f"/api/worktrees/{worktree['id']}"
-        response = client.get(
-            base + "/preview/checked",
-            params={"environment": "dev", "filter": "amount > 250", "order": '[["amount", "desc"]]'},
-            headers=headers,
+        yield app, client, worktree, run
+
+
+def test_readers_compute_statistics_and_read_failing_rows(served):
+    app, client, worktree, _ = served
+    reader = app.state.auth.create_user("reader", "individual-test-password", "member")
+    app.state.access.member(worktree["project"], reader["id"], "reader")
+    token = app.state.auth.login("reader", "individual-test-password", peer="reader")
+    headers = {"authorization": "Bearer " + token, "cookie": ""}
+    base = f"/api/worktrees/{worktree['id']}"
+    response = client.get(
+        base + "/preview/checked",
+        params={"environment": "dev", "filter": "amount > 250", "order": '[["amount", "desc"]]'},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert [row["values"][0] for row in response.json()["rows"]] == [30, 29, 28, 27, 26]
+    assert (
+        client.get(
+            base + "/preview/checked", params={"environment": "dev", "order": "{"}, headers=headers
+        ).status_code
+        == 400
+    )
+    drawn = client.get(
+        base + "/preview/checked",
+        params={"environment": "dev", "limit": 2, "columns": '["note", "channel"]'},
+        headers=headers,
+    )
+    assert [column["name"] for column in drawn.json()["columns"]] == ["channel", "note"]
+    assert [row["values"] for row in drawn.json()["rows"]] == [["Retail", "n1"], ["Partner", "n2"]]
+    for invalid in ("channel", '{"channel": 1}', "[1]"):
+        refused = client.get(
+            base + "/preview/checked", params={"environment": "dev", "columns": invalid}, headers=headers
         )
-        assert response.status_code == 200, response.text
-        assert [row["values"][0] for row in response.json()["rows"]] == [30, 29, 28, 27, 26]
-        assert (
-            client.get(
-                base + "/preview/checked", params={"environment": "dev", "order": "{"}, headers=headers
-            ).status_code
-            == 400
-        )
-        computed = client.post(base + "/statistics/checked", params={"environment": "dev"}, headers=headers)
-        assert computed.status_code == 200, computed.text
-        assert computed.json()["statistics"]["columns"]["amount"]["max"] == "300"
-        canceled = client.delete(base + "/statistics/checked", params={"environment": "dev"}, headers=headers)
-        assert canceled.json() == {"canceled": False}
-        failing = client.get(
-            base + "/test-rows/checked/large_amount", params={"environment": "dev"}, headers=headers
-        )
-        assert failing.status_code == 200
-        assert failing.json()["filtered_count"] == 5
+        assert (refused.status_code, refused.json()["error"]) == (400, "Invalid column selection")
+    computed = client.post(base + "/statistics/checked", params={"environment": "dev"}, headers=headers)
+    assert computed.status_code == 200, computed.text
+    assert computed.json()["statistics"]["columns"]["amount"]["max"] == "300"
+    canceled = client.delete(base + "/statistics/checked", params={"environment": "dev"}, headers=headers)
+    assert canceled.json() == {"canceled": False}
+    failing = client.get(
+        base + "/test-rows/checked/large_amount", params={"environment": "dev"}, headers=headers
+    )
+    assert failing.status_code == 200
+    assert failing.json()["filtered_count"] == 5
+
+
+def test_encoded_records_match_the_default_serialization():
+    record = {
+        "rows": [{"id": 0, "values": [1, "Web", None, 2.5, True]}],
+        "label": "Relevés",
+        # Values no result page holds still serialize as FastAPI would.
+        "other": [date(2026, 12, 7), Decimal("6.50"), ("a", 1), Sample(rows=5)],
+        7: "seven",
+    }
+    assert Encoded(record).body == JSONResponse(jsonable_encoder(record)).body
+    with pytest.raises(ValueError, match="Out of range float"):
+        Encoded({"value": float("nan")})
+
+
+def test_result_pages_are_serialized_outside_the_event_loop(served, monkeypatch):
+    app, client, worktree, run = served
+    engine = app.state.services.engine
+    threads = []
+    render = Encoded.render
+
+    def recorded(self, content):
+        try:
+            asyncio.get_running_loop()
+            threads.append("event loop")
+        except RuntimeError:
+            threads.append("worker")
+        return render(self, content)
+
+    monkeypatch.setattr(Encoded, "render", recorded)
+    base, environment = f"/api/worktrees/{worktree['id']}", {"environment": "dev"}
+    page = client.get(base + "/preview/checked", params=environment)
+    assert page.status_code == 200, page.text
+    assert page.headers["content-type"] == "application/json"
+    assert page.headers["cache-control"] == "no-store"
+    assert page.json() == engine.preview(worktree["id"], "dev", "checked")
+    assert client.get(base + "/status", params=environment).json() == engine.statuses(worktree["id"], "dev")
+    assert client.get(f"/api/runs/{run['id']}").json() == app.state.services.store.get("run", run["id"])
+    columns = client.get(base + "/input-columns/checked", params=environment)
+    assert columns.json() == engine.input_columns(worktree["id"], "dev", "checked", None)
+    statistics = client.post(base + "/statistics/checked", params=environment)
+    assert statistics.json() == engine.statistics(worktree["id"], "dev", "checked")
+    failing = client.get(base + "/test-rows/checked/large_amount", params=environment)
+    assert failing.json() == engine.test_rows(worktree["id"], "dev", "checked", "large_amount")
+    assert threads == ["worker"] * 6
+    # Expected failures keep their format.
+    missing = client.get(base + "/preview/absent", params=environment)
+    assert missing.status_code == 404 and set(missing.json()) == {"error", "detail"}

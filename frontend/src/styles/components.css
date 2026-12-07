@@ -311,6 +311,100 @@ a.button {
 .field select {
   width: 100%;
 }
+/* A searchable choice whose list opens in the page flow. */
+.combobox {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+.combobox .search {
+  margin: 0;
+  cursor: pointer;
+}
+.combobox .search input {
+  font-size: 12px;
+  cursor: text;
+}
+.combobox-chevron {
+  flex-shrink: 0;
+  transition: transform 0.15s;
+}
+.combobox.open .combobox-chevron {
+  transform: rotate(180deg);
+}
+.combobox-list {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.combobox-list [role="listbox"] {
+  max-height: 210px;
+  overflow-y: auto;
+}
+.combobox-list [role="listbox"]:empty {
+  display: none;
+}
+.combobox-list [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.combobox-list [role="option"].active {
+  background: var(--surface-alt);
+}
+.combobox-list [role="option"] > svg {
+  flex-shrink: 0;
+  color: var(--accent);
+  visibility: hidden;
+}
+.combobox-list [role="option"][aria-selected="true"] > svg {
+  visibility: visible;
+}
+.combobox-list [role="option"] span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.combobox-list [role="option"] strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.combobox-list [role="option"][aria-selected="true"] strong {
+  font-weight: 650;
+}
+.combobox-list [role="option"] small {
+  color: var(--muted);
+  font-size: 10px;
+}
+.combobox.compact .search input {
+  padding: 7px 0;
+}
+.combobox-detail {
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.combobox.compact .combobox-list [role="option"] {
+  padding: 5px 10px;
+}
+.combobox.compact .combobox-list [role="option"] span {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.combobox.compact .combobox-list [role="option"] small {
+  flex-shrink: 0;
+  font-family: var(--mono);
+}
+.field > .combobox {
+  margin-top: 0;
+}
 .badge {
   display: inline-flex;
   align-items: center;

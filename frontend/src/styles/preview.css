@@ -34,24 +34,6 @@
   font-size: 11px;
   padding: 4px 7px;
 }
-.column-page {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 10px;
-  padding: 4px 8px;
-  color: var(--muted);
-  font-size: 11px;
-}
-.column-page input {
-  flex: 1 1 10em;
-  min-width: 0;
-  max-width: 20em;
-}
-.column-page .row {
-  white-space: nowrap;
-}
 .data-scroll {
   flex: 1;
   overflow: auto;
@@ -99,12 +81,42 @@
 }
 .data-table td.row-number,
 .data-table th.row-number {
+  /* Row numbers stay in view while a wide table scrolls sideways. */
+  position: sticky;
+  left: 0;
+  z-index: 1;
   padding: 9px;
   color: var(--muted);
   font-size: 9px;
   text-align: center;
   background: var(--surface-alt);
   min-width: 30px;
+}
+.data-table th.row-number {
+  z-index: 2;
+}
+.data-table th.revealed {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-alt));
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+/* A wide table lays out the columns in view at widths computed from its values. */
+.data-table.windowed {
+  table-layout: fixed;
+}
+.data-table.windowed th,
+.data-table.windowed .cell,
+.data-table.windowed .cell-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.data-table.windowed th button,
+.data-table.windowed th .column-heading {
+  min-width: 0;
+}
+.data-table .column-gap {
+  padding: 0;
+  border-right: 0;
 }
 .cell {
   display: block;

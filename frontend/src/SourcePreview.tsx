@@ -1,7 +1,7 @@
 import { api, send } from "./api";
+import { ColumnFilter, useColumnFilter } from "./columnFilter";
 import { useResource, useApiResource } from "./useApiResource";
 import { useT } from "./i18n";
-import { useColumnPage } from "./useColumnPage";
 import Select from "./Select";
 import type { Column, Json } from "./types";
 
@@ -34,6 +34,8 @@ const TYPES = [
   "TIMESTAMP",
   "TIME",
 ];
+
+const NONE: Column[] = [];
 
 function SampleTable({
   data,
@@ -130,9 +132,8 @@ export default function SourcePreview({
       ? params.types
       : {};
   const detected = csv ? result.data?.detected_columns : undefined;
-  const { items, controls } = useColumnPage(
-    detected || result.data?.columns || [],
-  );
+  const filter = useColumnFilter(detected || result.data?.columns || NONE);
+  const items = filter.items;
   if (!key && !tableUrl) return null;
   const error = result.error || result.data?.error;
   return (
@@ -145,7 +146,7 @@ export default function SourcePreview({
           {error}
         </pre>
       )}
-      {controls}
+      <ColumnFilter filter={filter} />
       {result.data && !result.data.error && (
         <SampleTable
           data={result.data}

@@ -40,8 +40,8 @@ A node without a description shows the one of its template or component.
 
 Columns come from the latest retained results in the current environment, or
 from documented columns before a run. Stale schemas are marked; run an output to
-discover its schema. Outputs wider than 20 columns start folded. Open the
-output to browse its columns by page or filter them by name. Exporting the
+discover its schema. An output with more than 50 columns starts folded: open it
+to read its columns, and use **Filter column names** to find one. Exporting the
 document includes every column, even with a filter active. Python checks
 appear after they have executed.
 

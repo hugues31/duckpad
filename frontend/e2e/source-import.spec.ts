@@ -133,7 +133,7 @@ test("drop CSV and JSON, preview before a run, edit types and reuse a project fi
   }
 });
 
-test("a wide CSV can be sampled, browsed and documented through its last column", async ({
+test("a wide CSV is sampled, browsed and documented without paging its columns", async ({
   page,
 }) => {
   test.setTimeout(90000);
@@ -152,12 +152,13 @@ test("a wide CSV can be sampled, browsed and documented through its last column"
     await page.goto(`/worktrees/${worktree.id}/flow`);
     await drop(page, [{ name: "wide.csv", content: csv }]);
     const source = page.locator(".source-preview");
-    const filter = { name: "Filter column names" };
+    const filter = "Filter column names";
     // Import detects the CSV settings before the inspector reads its sample.
-    await expect(source.locator(".source-types select")).toHaveCount(20, {
+    await expect(source.locator(".source-types select")).toHaveCount(321, {
       timeout: 45000,
     });
-    await source.getByRole("searchbox", filter).fill("FIELD_321");
+    await source.getByLabel(filter).fill("FIELD_321");
+    await expect(source.locator(".source-types select")).toHaveCount(1);
     await expect(source.locator(".source-sample tbody tr").first()).toHaveText(
       "321",
     );
@@ -172,18 +173,35 @@ test("a wide CSV can be sampled, browsed and documented through its last column"
     expect(launched.ok()).toBe(true);
     const results = page.getByRole("region", { name: "Results", exact: true });
     const grid = results.locator(".data-table");
+    const heading = (name: string) => grid.locator(`th[data-column="${name}"]`);
     await expect(grid.locator("tbody tr")).toHaveCount(100);
-    await expect(grid.locator("th[data-column]")).toHaveCount(20);
-    await results.getByRole("tab", { name: /^Columns/ }).click();
-    await expect(results.locator(".columns-table tbody tr")).toHaveCount(20);
-    await results.getByRole("searchbox", filter).fill("field_321");
+    // Every column scrolls into the one table, which lays out those in view.
+    await expect(grid).toHaveAttribute("aria-colcount", "322");
+    await expect(heading("field_1")).toBeVisible();
+    expect(await grid.locator("th[data-column]").count()).toBeLessThan(60);
     await results
-      .getByRole("button", { name: "field_321", exact: true })
+      .locator(".data-scroll")
+      .evaluate((element) => element.scrollTo(element.scrollWidth, 0));
+    await expect(heading("field_321")).toBeInViewport();
+    await expect(heading("field_1")).toHaveCount(0);
+
+    await results.getByRole("tab", { name: /^Columns/ }).click();
+    const listed = results.locator(".columns-table tbody tr");
+    await expect(listed).toHaveCount(321);
+    await results.getByLabel(filter).fill("FIELD 320");
+    await expect(listed).toHaveCount(1);
+    await results.getByLabel(filter).fill("field_32");
+    await expect(listed).toHaveCount(3);
+    await results
+      .getByRole("button", { name: "field_320", exact: true })
       .click();
-    await expect(grid.locator("th[data-column]")).toHaveCount(1);
+    // The Data tab opens on the column, among its neighbours.
+    await expect(heading("field_320")).toBeInViewport();
+    await expect(heading("field_320")).toHaveClass(/revealed/);
+    await expect(heading("field_319")).toBeVisible();
     await expect(
       grid.getByRole("button", {
-        name: "Explain this value: field_321, rows 1, 321",
+        name: "Explain this value: field_320, rows 1, 320",
         exact: true,
       }),
     ).toBeVisible();
@@ -191,28 +209,30 @@ test("a wide CSV can be sampled, browsed and documented through its last column"
       .locator(".preview-footer")
       .getByRole("button", { name: "Next" })
       .click();
-    await expect(grid.locator("tbody tr").first()).toContainText("100321");
-    await grid
-      .getByRole("columnheader", { name: /field_321/ })
-      .getByRole("button")
-      .click();
-    await grid
-      .getByRole("columnheader", { name: /field_321/ })
-      .getByRole("button")
-      .click();
-    await expect(
-      grid.locator("tbody tr").first().getByRole("button"),
-    ).toHaveText("104321");
+    await expect(grid.locator("tbody tr").first()).toContainText("100320");
+    await expect(heading("field_320")).toBeInViewport();
+
+    // A name filter keeps the columns to compare side by side.
+    await results.getByLabel(filter).fill("field_32");
+    await expect(grid.locator("th[data-column]")).toHaveText([
+      /^field_32/,
+      /^field_320/,
+      /^field_321/,
+    ]);
+    await heading("field_321").getByRole("button").click();
+    await heading("field_321").getByRole("button").click();
+    await expect(grid.locator("tbody tr").first()).toContainText("104321");
+    await results.getByLabel(filter).fill("no such field");
+    await expect(results).toContainText("No columns match this filter");
 
     await page.goto(`/worktrees/${worktree.id}/documentation`);
     const output = page.locator(".doc-output");
     await expect(output.locator("summary")).toContainText("321 columns");
+    // A long schema opens on demand, whole.
     await expect(output.locator("tbody tr")).toHaveCount(0);
     await output.locator("summary").click();
-    await expect(output.locator("tbody tr")).toHaveCount(20);
-    await output.getByRole("button", { name: "Next" }).click();
-    await expect(output.locator("tbody tr").first()).toContainText("field_21");
-    await output.getByRole("searchbox", filter).fill("field_321");
+    await expect(output.locator("tbody tr")).toHaveCount(321);
+    await output.getByLabel(filter).fill("field_321");
     const last = output.locator("tbody tr");
     await expect(last).toHaveCount(1);
     await last

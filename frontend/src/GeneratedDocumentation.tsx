@@ -11,6 +11,7 @@ import {
 import { Fragment, memo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { NodeIcon } from "./CanvasNode";
+import { ColumnFilter, FOLDED_SCHEMA, useColumnFilter } from "./columnFilter";
 import { FAMILIES } from "./connectionFamilies";
 import { formatValue } from "./graph";
 import {
@@ -37,7 +38,6 @@ import {
   type DocumentedTest,
   type ProjectDocumentation,
 } from "./projectDocumentation";
-import { COLUMNS_PER_PAGE, useColumnPage } from "./useColumnPage";
 import { outputKey } from "./results";
 import type { Environment } from "./types";
 import { formatVariableValue } from "./variables";
@@ -132,12 +132,15 @@ function Output({
   t: Translate;
 }) {
   const { dataset } = output;
-  const wide = output.columns.length > COLUMNS_PER_PAGE;
+  // A long schema would bury the nodes after it: it opens on demand.
+  const long = output.columns.length > FOLDED_SCHEMA;
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const expanded = userExpanded ?? (initiallyOpen && !wide);
-  const { items, controls } = useColumnPage(output.columns, {
-    all: context.printing,
-  });
+  const expanded = userExpanded ?? (initiallyOpen && !long);
+  const filter = useColumnFilter(output.columns);
+  // A printed document lists every column, whatever the reader was looking for.
+  const columns = context.printing
+    ? output.columns
+    : filter.items.map(({ column }) => column);
   const key = outputKey({ node, port: output.port });
   const descriptionProps = {
     output: key,
@@ -208,9 +211,9 @@ function Output({
         </p>
       )}
       {output.columns.length
-        ? (!wide || expanded || context.printing) && (
+        ? (!long || expanded || context.printing) && (
             <>
-              {controls}
+              {!context.printing && <ColumnFilter filter={filter} />}
               <table className="doc-table doc-columns">
                 <thead>
                   <tr>
@@ -220,7 +223,7 @@ function Output({
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map(({ column }) => (
+                  {columns.map((column) => (
                     <tr key={column.name}>
                       <td>
                         <code>{column.name}</code>
@@ -241,6 +244,9 @@ function Output({
                   ))}
                 </tbody>
               </table>
+              {!columns.length && (
+                <p className="muted small">{t("noColumnMatches")}</p>
+              )}
             </>
           )
         : !dataset && (
