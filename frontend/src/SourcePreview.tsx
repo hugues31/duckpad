@@ -1,4 +1,5 @@
 import { api, send } from "./api";
+import { ColumnFilter, useColumnFilter } from "./columnFilter";
 import { useResource, useApiResource } from "./useApiResource";
 import { useT } from "./i18n";
 import Select from "./Select";
@@ -34,7 +35,15 @@ const TYPES = [
   "TIME",
 ];
 
-function SampleTable({ data }: { data: SourceSample }) {
+const NONE: Column[] = [];
+
+function SampleTable({
+  data,
+  indices,
+}: {
+  data: SourceSample;
+  indices: number[];
+}) {
   const t = useT();
   return (
     <div
@@ -46,19 +55,22 @@ function SampleTable({ data }: { data: SourceSample }) {
       <table>
         <thead>
           <tr>
-            {data.columns.map((column) => (
-              <th key={column.name}>
-                {column.name}
-                <small>{column.type}</small>
-              </th>
-            ))}
+            {indices.map((index) => {
+              const column = data.columns[index];
+              return (
+                <th key={column.name}>
+                  {column.name}
+                  <small>{column.type}</small>
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>
           {data.rows.map((row, i) => (
             <tr key={i}>
-              {row.map((value, j) => (
-                <SampleCell key={j} value={value} />
+              {indices.map((index) => (
+                <SampleCell key={index} value={row[index]} />
               ))}
             </tr>
           ))}
@@ -119,9 +131,11 @@ export default function SourcePreview({
     !Array.isArray(params.types)
       ? params.types
       : {};
+  const detected = csv ? result.data?.detected_columns : undefined;
+  const filter = useColumnFilter(detected || result.data?.columns || NONE);
+  const items = filter.items;
   if (!key && !tableUrl) return null;
   const error = result.error || result.data?.error;
-  const detected = csv ? result.data?.detected_columns : undefined;
   return (
     <section className="source-preview" aria-label={t("sourcePreview")}>
       <h4>{t("sourcePreview")}</h4>
@@ -132,7 +146,13 @@ export default function SourcePreview({
           {error}
         </pre>
       )}
-      {result.data && !result.data.error && <SampleTable data={result.data} />}
+      <ColumnFilter filter={filter} />
+      {result.data && !result.data.error && (
+        <SampleTable
+          data={result.data}
+          indices={items.map(({ index }) => index)}
+        />
+      )}
       {detected && (
         <table className="source-types">
           <caption>{t("sourceColumnTypes")}</caption>
@@ -143,7 +163,7 @@ export default function SourcePreview({
             </tr>
           </thead>
           <tbody>
-            {detected.map((column) => (
+            {items.map(({ column }) => (
               <tr key={column.name}>
                 <td>{column.name}</td>
                 <td>

@@ -76,6 +76,13 @@ value to [explain it](LINEAGE.md); filtered, sorted and random rows keep their
 identity, so lineage works on any cell of a valid result. **Search all columns**
 finds text in every column. Clicking a column header sorts by that column.
 
+Wide outputs are never paged by column: **Data** scrolls through every column
+and **Columns** lists them all. Above 20 columns, **Filter column names** keeps
+the columns whose name contains each word you type, in either tab, so distant
+columns can be compared side by side. Choosing a column in **Columns** opens
+**Data** on that column. The same filter appears in the source preview when
+importing a wide file.
+
 **Sample** chooses which rows are displayed:
 
 - **Rows:** all rows, the first rows, or a random sample with a seed, up to

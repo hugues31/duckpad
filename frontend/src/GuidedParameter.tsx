@@ -1,5 +1,7 @@
 import { useId, useState } from "react";
 import { api, send } from "./api";
+import ColumnChecklist from "./ColumnChecklist";
+import ColumnSelect from "./ColumnSelect";
 import { useT } from "./i18n";
 import { baseType, typeArgument } from "./parameterType";
 import Select from "./Select";
@@ -81,27 +83,16 @@ export default function GuidedParameter({
     choices = columns,
     all = false,
   ) => (
-    <label className="field">
+    <div className="field">
       <span>{label}</span>
-      <Select
-        aria-label={label}
+      <ColumnSelect
+        label={label}
         value={String(selected ?? "")}
-        onChange={(e) => change(e.target.value)}
-      >
-        <option value="">{t("chooseColumn")}</option>
-        {all && <option value="*">{t("allRows")}</option>}
-        {!!selected &&
-          selected !== "*" &&
-          !choices.some((c) => c.name === selected) && (
-            <option>{String(selected)}</option>
-          )}
-        {choices.map((c) => (
-          <option key={c.name} value={c.name}>
-            {c.name} · {c.type}
-          </option>
-        ))}
-      </Select>
-    </label>
+        columns={choices}
+        onChange={change}
+        leading={all ? [{ key: "*", label: t("allRows") }] : undefined}
+      />
+    </div>
   );
   const condition = (
     data: Json,
@@ -348,35 +339,12 @@ export default function GuidedParameter({
         </Select>
       ) : kind === "columns" || kind === "group_columns" ? (
         <>
-          <fieldset className="column-choices">
-            <legend>
-              {t(kind === "group_columns" ? "groupBy" : "columns")}
-            </legend>
-            {/* Schema order; a saved name the input lacks stays visible to uncheck. */}
-            {[
-              ...columns,
-              ...settingRows
-                .map(String)
-                .filter((name) => !columns.some((c) => c.name === name))
-                .map((name) => ({ name, type: "" })),
-            ].map((column) => (
-              <label className="preparation-toggle" key={column.name}>
-                <input
-                  type="checkbox"
-                  checked={settingRows.includes(column.name)}
-                  onChange={(e) =>
-                    onChange(
-                      e.target.checked
-                        ? [...settingRows.map(String), column.name]
-                        : settingRows.filter((name) => name !== column.name),
-                    )
-                  }
-                />
-                {column.name}
-                {column.type && <small className="muted">{column.type}</small>}
-              </label>
-            ))}
-          </fieldset>
+          <ColumnChecklist
+            legend={t(kind === "group_columns" ? "groupBy" : "columns")}
+            columns={columns}
+            value={settingRows.map(String)}
+            onChange={onChange}
+          />
           {kind === "group_columns" && (
             <p className="muted small">{t("noGroupsHint")}</p>
           )}

@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import GuidedParameter from "./GuidedParameter";
 import type { Json } from "./types";
 
@@ -30,6 +36,20 @@ it("allows SQL entry before columns are available", () => {
   fireEvent.click(screen.getByText("Advanced SQL"));
   expect(change).toHaveBeenCalledWith("");
 });
+
+/** The choices of the open list of a searchable field. */
+const listed = () =>
+  within(screen.getByRole("listbox"))
+    .getAllByRole("option")
+    .map((option) => option.title);
+
+/** The columns a searchable field offers, read from its list. */
+function offered(field: HTMLElement) {
+  fireEvent.click(field);
+  const names = listed();
+  fireEvent.keyDown(field, { key: "Escape" });
+  return names;
+}
 
 function Form({ type, saved }: { type: string; saved: Json }) {
   const [value, setValue] = useState(saved);
@@ -70,9 +90,25 @@ it("restores nested conditions from saved parameters and edits them without a te
   });
   expect(screen.getByRole("status").textContent).toContain('"value":"001"');
   fireEvent.click(screen.getAllByText("Add condition")[1]);
-  expect(
-    screen.getAllByLabelText("Column", { selector: "select" }),
-  ).toHaveLength(2);
+  expect(screen.getAllByRole("combobox", { name: "Column" })).toHaveLength(2);
+});
+
+it("finds a column by typing a part of its name", () => {
+  render(
+    <Form
+      type="conditions(orders)"
+      saved={{ column: "status", operator: "=", value: "paid" }}
+    />,
+  );
+  const column = screen.getByRole("combobox", {
+    name: "Column",
+  }) as HTMLInputElement;
+  expect(column.value).toBe("status");
+  fireEvent.change(column, { target: { value: "MOU" } });
+  expect(listed()).toEqual(["amount"]);
+  fireEvent.keyDown(column, { key: "Enter" });
+  expect(column.value).toBe("amount");
+  expect(screen.getByRole("status").textContent).toContain('"column":"amount"');
 });
 
 it("uses the two declared input ports for any join parameter", () => {
@@ -82,28 +118,14 @@ it("uses the two declared input ports for any join parameter", () => {
       saved={[{ left: "id", right: "key" }]}
     />,
   );
-  expect(
-    (
-      screen.getByLabelText("Left key", {
-        selector: "select",
-      }) as HTMLInputElement
-    ).value,
-  ).toBe("id");
-  expect(
-    (
-      screen.getByLabelText("Right key", {
-        selector: "select",
-      }) as HTMLInputElement
-    ).value,
-  ).toBe("key");
+  const keys = (name: string) =>
+    screen.getAllByRole<HTMLInputElement>("combobox", { name });
+  expect(keys("Left key")[0].value).toBe("id");
+  expect(keys("Right key")[0].value).toBe("key");
   fireEvent.click(screen.getByText("Add key pair"));
-  expect(
-    screen.getAllByLabelText("Left key", { selector: "select" }),
-  ).toHaveLength(2);
-  expect(
-    screen.getAllByLabelText("Right key", { selector: "select" })[1]
-      .textContent,
-  ).not.toContain("amount");
+  expect(keys("Left key")).toHaveLength(2);
+  expect(offered(keys("Left key")[1])).toEqual(["id", "amount", "status"]);
+  expect(offered(keys("Right key")[1])).toEqual(["key"]);
 });
 
 it("offers numeric columns for SUM and preserves aliases", () => {
@@ -116,9 +138,10 @@ it("offers numeric columns for SUM and preserves aliases", () => {
   expect(
     (screen.getByLabelText("Output column name") as HTMLInputElement).value,
   ).toBe("revenue");
-  expect(
-    screen.getByLabelText("Column", { selector: "select" }).textContent,
-  ).not.toContain("status");
+  expect(offered(screen.getByRole("combobox", { name: "Column" }))).toEqual([
+    "id",
+    "amount",
+  ]);
   fireEvent.click(screen.getByText("Add a measure"));
   expect(
     screen.getAllByLabelText("Function", { selector: "select" }),

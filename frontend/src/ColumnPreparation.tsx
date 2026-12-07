@@ -1,3 +1,4 @@
+import ColumnSelect from "./ColumnSelect";
 import { useT } from "./i18n";
 import Select from "./Select";
 import type { Column } from "./types";
@@ -109,24 +110,15 @@ export default function ColumnPreparation({
               <legend>
                 {t("column")} {index + 1}
               </legend>
-              <label className="field">
+              <div className="field">
                 <span>{t("sourceColumn")}</span>
-                <Select
-                  aria-label={t("sourceColumn")}
+                <ColumnSelect
+                  label={t("sourceColumn")}
                   value={row.source || ""}
-                  onChange={(e) => update(index, { source: e.target.value })}
-                >
-                  <option value="">{t("chooseColumn")}</option>
-                  {row.source && !source && (
-                    <option value={row.source}>{row.source}</option>
-                  )}
-                  {columns.map((column) => (
-                    <option key={column.name} value={column.name}>
-                      {column.name} · {column.type}
-                    </option>
-                  ))}
-                </Select>
-              </label>
+                  columns={columns}
+                  onChange={(source) => update(index, { source })}
+                />
+              </div>
               {missing && (
                 <p role="alert" className="notice error">
                   {t("missingSourceColumn")}

@@ -21,7 +21,7 @@ from ..uploads import limited_body
 from ..util import Problem, uid
 from ..value_types import base_type, type_argument
 from .context import Context
-from .http import MAX_UPLOAD_BYTES, UPLOAD_CHUNK, upload_name
+from .http import MAX_UPLOAD_BYTES, UPLOAD_CHUNK, Encoded, upload_name
 from .security import (
     conflict_role,
     worktree_role,
@@ -60,15 +60,17 @@ def router(ctx: Context) -> APIRouter:
         response_model=None,
         dependencies=[Depends(worktree_role("editor"))],
     )
-    def source_preview(worktree: str, data: schemas.SourcePreview) -> Record:
+    def source_preview(worktree: str, data: schemas.SourcePreview) -> Encoded:
         snapshot = projects.snapshot(worktree)
-        return source_files.preview(
-            store.paths.resources(snapshot["worktree"]["project"]),
-            data.file,
-            data.model_dump(exclude_none=True, exclude={"file"}),
-            engine.pool.connections.probe_config(),
-            enabled_extensions((snapshot.get("bundle") or {}).get("extensions")),
-            store.get("settings", "offline_extensions", {}),
+        return Encoded(
+            source_files.preview(
+                store.paths.resources(snapshot["worktree"]["project"]),
+                data.file,
+                data.model_dump(exclude_none=True, exclude={"file"}),
+                engine.pool.connections.probe_config(),
+                enabled_extensions((snapshot.get("bundle") or {}).get("extensions")),
+                store.get("settings", "offline_extensions", {}),
+            )
         )
 
     @api.get(
@@ -84,8 +86,8 @@ def router(ctx: Context) -> APIRouter:
     )
     def table_source_preview(
         worktree: str, connection: str, environment: str, schema: str, table: str
-    ) -> Record:
-        return engine.connection_objects(worktree, connection, environment, (schema, table))
+    ) -> Encoded:
+        return Encoded(engine.connection_objects(worktree, connection, environment, (schema, table)))
 
     @api.get(
         "/api/worktrees/{worktree}/connections/{connection}/objects",

@@ -6,6 +6,7 @@ import { renderChart } from "./chartEmbed";
 import {
   CHART_ROW_LIMIT,
   CHARTS_FILE,
+  chartColumns,
   chartDiagnostics,
   outputCharts,
   unknownFields,
@@ -129,7 +130,17 @@ function ChartView({
   // The whole output, never the sample of the Data tab.
   const endpoint = `/worktrees/${snapshot.worktree.id}/preview/${encodeURIComponent(target.node)}`;
   const query = { environment, port: target.port, ...partition };
-  const path = withQuery(endpoint, { ...query, limit: CHART_ROW_LIMIT });
+  const spec = JSON.stringify(chart.spec);
+  // A wide output is not downloaded whole to draw a few of its columns.
+  const drawn = useMemo(
+    () => dataset && chartColumns(JSON.parse(spec), dataset.columns),
+    [spec, dataset],
+  );
+  const path = withQuery(endpoint, {
+    ...query,
+    limit: CHART_ROW_LIMIT,
+    ...(drawn && { columns: JSON.stringify(drawn) }),
+  });
   const preview = useResource<PreviewPage | null>(
     oversized ? null : path,
     async (signal) => {
@@ -162,7 +173,6 @@ function ChartView({
     () => (page && !tooMany ? chartRows(page.columns, page.rows) : null),
     [page, tooMany],
   );
-  const spec = JSON.stringify(chart.spec);
   // Vega-Lite draws fields missing from the result as empty marks, silently.
   const missing = page
     ? unknownFields(chart.spec, page.columns).join(", ")

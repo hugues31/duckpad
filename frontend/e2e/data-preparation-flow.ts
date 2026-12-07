@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { dragPaletteNode, autosaved } from "./helpers";
+import { dragPaletteNode, autosaved, chooseOption } from "./helpers";
 
 /** The same synthetic form workflow is also used to verify a deployed preview. */
 export async function verifyDataPreparation(page: Page) {
@@ -65,7 +65,10 @@ export async function verifyDataPreparation(page: Page) {
       .getByRole("button", { name: "Add column", exact: true })
       .click();
     const row = rows().last();
-    await row.getByLabel("Source column", { exact: true }).selectOption(source);
+    await chooseOption(
+      row.getByRole("combobox", { name: "Source column", exact: true }),
+      source,
+    );
     return row;
   };
   await page.goto(`/worktrees/${worktree.id}/flow`);

@@ -8,6 +8,7 @@ import {
 import { useRef } from "react";
 import { Link } from "react-router";
 import { api, withQuery } from "./api";
+import { ColumnFilter, useColumnFilter } from "./columnFilter";
 import {
   inheritedDescription,
   useInheritedColumns,
@@ -100,6 +101,7 @@ export default function ResultsColumns({
       name,
       type: "",
     }));
+  const filter = useColumnFilter(columns);
   const schema = info?.schema;
   const changes = schema
     ? schema.added.length + schema.removed.length + schema.retyped.length
@@ -117,6 +119,7 @@ export default function ResultsColumns({
           />
         </div>
         <span className="spacer" />
+        <ColumnFilter filter={filter} />
         {schema && (
           <span
             className={`schema-chip ${changes ? "changed" : ""}`}
@@ -223,7 +226,7 @@ export default function ResultsColumns({
             </tr>
           </thead>
           <tbody>
-            {columns.map((column, index) => (
+            {filter.items.map(({ column, index }) => (
               <tr key={column.name}>
                 <td className="muted">{index + 1}</td>
                 <td>
@@ -284,6 +287,9 @@ export default function ResultsColumns({
             ))}
           </tbody>
         </table>
+        {!filter.items.length && !!columns.length && (
+          <p className="empty-small">{t("noColumnMatches")}</p>
+        )}
       </div>
     </div>
   );

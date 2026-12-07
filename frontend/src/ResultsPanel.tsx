@@ -139,6 +139,10 @@ export default function ResultsPanel({
   onRunAncestors: () => void;
 }) {
   const t = useT();
+  const [columnJump, setColumnJump] = useState<{
+    dataset: string;
+    name: string;
+  } | null>(null);
   const maximizeButton = useRef<HTMLButtonElement>(null);
   const ports = signature.outputs;
   const exportNode = signature.kind === "export";
@@ -575,7 +579,10 @@ export default function ResultsPanel({
               role="tab"
               className={`${shown === key ? "active" : ""} ${key === "preview" ? "draft-tab" : ""}`}
               aria-selected={shown === key}
-              onClick={() => onTab(key)}
+              onClick={() => {
+                setColumnJump(null);
+                onTab(key);
+              }}
             >
               <Icon size={14} aria-hidden="true" />
               {t(TAB_LABELS[key])}
@@ -614,6 +621,11 @@ export default function ResultsPanel({
               />
             ) : (
               <ResultsData
+                revealedColumn={
+                  columnJump?.dataset === datasetKey
+                    ? columnJump.name
+                    : undefined
+                }
                 key={datasetKey}
                 snapshot={snapshot}
                 environment={environment}
@@ -673,14 +685,8 @@ export default function ResultsPanel({
           canEdit={!readOnly && !target.input}
           onSaveDocumentation={onSaveDocumentation}
           onColumn={(column) => {
+            setColumnJump({ dataset: datasetKey, name: column });
             onTab("data");
-            requestAnimationFrame(() =>
-              document
-                .querySelector(
-                  `.results-panel th[data-column="${CSS.escape(column)}"]`,
-                )
-                ?.scrollIntoView({ inline: "center", block: "nearest" }),
-            );
           }}
         />
       ) : shown === "tests" ? (

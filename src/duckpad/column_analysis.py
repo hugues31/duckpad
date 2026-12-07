@@ -24,6 +24,14 @@ def unique(items):
     return list(dict.fromkeys(items))
 
 
+def keyed(items, name=str):
+    """Items by identifier key. The first one wins, as a scan in order would find it."""
+    found = {}
+    for item in items:
+        found.setdefault(identifier_key(name(item)), item)
+    return found
+
+
 def analyze(query, schema, labels=None, bindings=None, *, output_names=None, pivot_schema=None):
     """Return each projection's value inputs separately from its row-selection inputs.
 
@@ -87,13 +95,32 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
         raise Incomplete("query")
     labels = labels or {}
     bindings = bindings or {}
+    # A wide query resolves every column by name: each relation is indexed once, not scanned per column.
+    columns, selects, named = {}, {}, {}
+
+    def input_column(table, name):
+        """The column of an input that a name designates."""
+        if table not in columns:
+            columns[table] = keyed(schema[table])
+        return columns[table].get(identifier_key(name))
+
+    def selected(query, name):
+        """The projection of a SELECT that a name designates."""
+        if id(query) not in selects:
+            # The query stays referenced with its index, so no later object takes its identity.
+            selects[id(query)] = query, keyed(query.selects, lambda item: item.alias_or_name)
+        return selects[id(query)][1].get(identifier_key(name))
+
+    def names_of(query):
+        """The output names of a query, and the position of each."""
+        if id(query) not in named:
+            names = query.named_selects
+            named[id(query)] = query, names, keyed(range(len(names)), names.__getitem__)
+        return named[id(query)][1:]
 
     def shared(name):
         """Whether several inputs of the query have a column of this name."""
-        return (
-            sum(identifier_key(name) in {identifier_key(n) for n in columns} for columns in schema.values())
-            > 1
-        )
+        return sum(input_column(table, name) is not None for table in schema) > 1
 
     def display(expression):
         """SQL as its author would write it: input columns are qualified, by the name of
@@ -184,17 +211,17 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
         query = scope.expression
         if isinstance(query, exp.SetOperation):
             left, right = scope.set_operation_scopes
-            names = query.named_selects
-            index = next((i for i, n in enumerate(names) if identifier_key(n) == identifier_key(name)), None)
+            index = names_of(query)[1].get(identifier_key(name))
             if index is None:
                 raise Incomplete("set_alignment")
             refs = []
             for child in (left, right) if isinstance(query, exp.Union) else (left,):
-                child_names = child.expression.named_selects
+                child_names, positions = names_of(child.expression)
                 if query.args.get("by_name"):
-                    found = next((n for n in child_names if identifier_key(n) == identifier_key(name)), None)
-                    if found is None:
+                    position = positions.get(identifier_key(name))
+                    if position is None:
                         continue
+                    found = child_names[position]
                 else:
                     found = child_names[index]
                 refs.extend(projection(child, found)[0])
@@ -216,12 +243,10 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
             # A literal column supplies its own values and has no upstream dataset.
             result = ([], exp.column(names[identifier_key(name)], table=query.alias, quoted=True), False)
         elif isinstance(query, exp.Select):
-            selected = next(
-                (s for s in query.selects if identifier_key(s.alias_or_name) == identifier_key(name)), None
-            )
-            if selected is None or selected.is_star:
+            field = selected(query, name)
+            if field is None or field.is_star:
                 raise Incomplete("unknown_column")
-            value = selected.this if isinstance(selected, exp.Alias) else selected
+            value = field.this if isinstance(field, exp.Alias) else field
             refs, expression = resolve(scope, value, value_expression=True)
             result = (refs, expression, bool(refs) and isinstance(expression, exp.Column))
         else:
@@ -261,14 +286,7 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                 source = owner.sources.get(item.table)
             if not item.table and isinstance(scope.expression, exp.Select):
                 # Qualification leaves ORDER BY output aliases (and ordinals) unqualified.
-                alias = next(
-                    (
-                        s
-                        for s in scope.expression.selects
-                        if identifier_key(s.alias_or_name) == identifier_key(item.name)
-                    ),
-                    None,
-                )
+                alias = selected(scope.expression, item.name)
                 if isinstance(alias, exp.Alias):
                     found, value, _ = projection(scope, alias.alias)
                     if collect:
@@ -282,9 +300,7 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                     return exp.Paren(this=exp.column(item.name, table=recursive, quoted=True))
                 return value.copy() if isinstance(value, exp.Column) else exp.Paren(this=value.copy())
             if isinstance(source, exp.Table) and source.name in schema:
-                column = next(
-                    (n for n in schema[source.name] if identifier_key(n) == identifier_key(item.name)), None
-                )
+                column = input_column(source.name, item.name)
                 if column is None:
                     raise Incomplete("unknown_column")
                 if collect:

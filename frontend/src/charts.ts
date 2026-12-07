@@ -58,6 +58,23 @@ export function unknownFields(spec: ChartSpec, columns: Column[]) {
 }
 
 /**
+ * The columns a chart can read, so that drawing a wide output loads those
+ * only. A name is kept wherever the spec mentions it: fields, and the
+ * expressions of calculations and filters. Nothing is returned when the chart
+ * may read every column.
+ */
+export function chartColumns(spec: ChartSpec, columns: Column[]) {
+  const text = JSON.stringify(spec);
+  const used = columns.filter(
+    // Expressions escape quotes their own way: such a name always loads.
+    ({ name }) => /["'\\]/.test(name) || text.includes(name),
+  );
+  return used.length < columns.length
+    ? used.map((column) => column.name)
+    : undefined;
+}
+
+/**
  * Add a starter bar chart of the first two columns, with tooltips, to an output
  * (`node:port`), creating charts.json when the project has none.
  */

@@ -126,7 +126,7 @@ def reshape_input(tree):
 
 def identifier_key(name):
     # DuckDB folds ASCII letters only, including inside quoted identifiers.
-    return name.translate(_ASCII_LOWER)
+    return name.lower() if name.isascii() else name.translate(_ASCII_LOWER)
 
 
 _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")

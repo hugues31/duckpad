@@ -6,7 +6,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useT } from "./i18n";
 import {
   outputKey,
@@ -38,6 +38,7 @@ export default function ResultsToolbar({
   search,
   onSearch,
   pending,
+  columnFilter,
 }: {
   failing: FailingRows | null;
   onClearFailing: () => void;
@@ -57,6 +58,8 @@ export default function ResultsToolbar({
   search: string;
   onSearch: (search: string) => void;
   pending: boolean;
+  /** The name filter of a wide result, next to the search of its values. */
+  columnFilter?: ReactNode;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -181,6 +184,7 @@ export default function ResultsToolbar({
           />
         </>
       )}
+      {columnFilter}
       <div className="search results-search">
         <Search size={13} aria-hidden="true" />
         <input

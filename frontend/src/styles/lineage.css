@@ -752,6 +752,10 @@ button.lineage-crumb:not(:disabled):hover {
   letter-spacing: 0;
   text-transform: none;
 }
+.lineage-columns .column-filter {
+  width: auto;
+  margin: 0 0 8px;
+}
 .lineage-column-list {
   overflow: hidden;
   border: 1px solid var(--border);

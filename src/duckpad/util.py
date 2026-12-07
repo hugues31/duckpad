@@ -42,15 +42,25 @@ def dumps(value: object) -> str:
     return json.dumps(value, default=json_default, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
 
 
+JSON_SCALARS = frozenset({str, int, bool, type(None)})
+
+
 def clean(value: Any) -> Any:
     """Convert a value to JSON-compatible data, keeping non-finite floats readable."""
+    kind = type(value)
+    # A page of a wide result holds a hundred thousand scalars that JSON represents as they are.
+    if kind in JSON_SCALARS or (kind is float and math.isfinite(value)):
+        return value
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     if isinstance(value, (list, tuple)):
         return [clean(x) for x in value]
     if isinstance(value, dict):
         return {str(k): clean(v) for k, v in value.items()}
-    return json.loads(json.dumps(value, default=json_default))
+    if isinstance(value, (str, int, float)):
+        # A subclass becomes the plain value JSON reads back.
+        return json.loads(json.dumps(value))
+    return json_default(value)
 
 
 def digest(value: object) -> str:

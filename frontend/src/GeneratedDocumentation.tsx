@@ -11,6 +11,7 @@ import {
 import { Fragment, memo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { NodeIcon } from "./CanvasNode";
+import { ColumnFilter, FOLDED_SCHEMA, useColumnFilter } from "./columnFilter";
 import { FAMILIES } from "./connectionFamilies";
 import { formatValue } from "./graph";
 import {
@@ -131,7 +132,15 @@ function Output({
   t: Translate;
 }) {
   const { dataset } = output;
-  const [expanded, setExpanded] = useState(initiallyOpen);
+  // A long schema would bury the nodes after it: it opens on demand.
+  const long = output.columns.length > FOLDED_SCHEMA;
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const expanded = userExpanded ?? (initiallyOpen && !long);
+  const filter = useColumnFilter(output.columns);
+  // A printed document lists every column, whatever the reader was looking for.
+  const columns = context.printing
+    ? output.columns
+    : filter.items.map(({ column }) => column);
   const key = outputKey({ node, port: output.port });
   const descriptionProps = {
     output: key,
@@ -145,7 +154,8 @@ function Output({
       // Follows every toggle, the browser's find-in-page included; printing
       // unfolds the section without changing what the reader chose.
       onToggle={(event) => {
-        if (!context.printing) setExpanded(event.currentTarget.open);
+        if (!context.printing && event.currentTarget.open !== expanded)
+          setUserExpanded(event.currentTarget.open);
       }}
     >
       <summary>
@@ -200,42 +210,48 @@ function Output({
           ))}
         </p>
       )}
-      {output.columns.length ? (
-        <table className="doc-table doc-columns">
-          <thead>
-            <tr>
-              <th>{t("column")}</th>
-              <th>{t("columnType")}</th>
-              <th>{t("description")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {output.columns.map((column) => (
-              <tr key={column.name}>
-                <td>
-                  <code>{column.name}</code>
-                </td>
-                <td>{column.type ? <code>{column.type}</code> : "—"}</td>
-                <td>
-                  <ColumnDescription
-                    {...descriptionProps}
-                    column={column.name}
-                    value={column.inherited ? "" : column.description}
-                    inherited={column.inherited}
-                    linkOrigin={(node, name) => (
-                      <a href={"#" + nodeAnchor(node)}>{name}</a>
-                    )}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        !dataset && (
-          <p className="muted small">{t("documentationSchemaHint")}</p>
-        )
-      )}
+      {output.columns.length
+        ? (!long || expanded || context.printing) && (
+            <>
+              {!context.printing && <ColumnFilter filter={filter} />}
+              <table className="doc-table doc-columns">
+                <thead>
+                  <tr>
+                    <th>{t("column")}</th>
+                    <th>{t("columnType")}</th>
+                    <th>{t("description")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {columns.map((column) => (
+                    <tr key={column.name}>
+                      <td>
+                        <code>{column.name}</code>
+                      </td>
+                      <td>{column.type ? <code>{column.type}</code> : "—"}</td>
+                      <td>
+                        <ColumnDescription
+                          {...descriptionProps}
+                          column={column.name}
+                          value={column.inherited ? "" : column.description}
+                          inherited={column.inherited}
+                          linkOrigin={(node, name) => (
+                            <a href={"#" + nodeAnchor(node)}>{name}</a>
+                          )}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!columns.length && (
+                <p className="muted small">{t("noColumnMatches")}</p>
+              )}
+            </>
+          )
+        : !dataset && (
+            <p className="muted small">{t("documentationSchemaHint")}</p>
+          )}
     </details>
   );
 }

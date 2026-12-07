@@ -370,20 +370,25 @@ class Results:
         offset: int = 0,
         sample: Sample | None = None,
         partition_context: Record | None = None,
+        only: list[str] | None = None,
     ) -> Record:
         """A page of a node output's sample: first or random rows, filtered and sorted.
 
         The sample only selects which retained rows are shown; it never changes the result.
+        `only` names the columns to return, for a reader that draws a few columns of a wide
+        output: the sample still filters, searches and sorts on every column.
         """
         context, dataset = self.find_dataset(worktree, environment, node, port, partition_context)
         columns = [c["name"] for c in dataset.columns]
+        wanted = None if only is None else set(only)
+        shown = dataset.columns if wanted is None else [c for c in dataset.columns if c["name"] in wanted]
         sample = sample or Sample()
         sample.order = sample_order(sample.order, columns)
         check_sample(sample.method, sample.rows, sample.seed)
         condition, bindings, _ = self._output_filter(worktree, environment, sample.filter, columns)
         common, row, ordering = sample_query(dataset, sample, condition)
         bindings = sample_bindings(sample, bindings)
-        projection = ", ".join(qi(c) for c in columns)
+        projection = ", ".join(qi(name) for name in [row, *(c["name"] for c in shown)])
         page = max(1, min(limit, MAX_PREVIEW_ROWS))
         with reading(context, [dataset]) as cursor:
             try:
@@ -392,7 +397,7 @@ class Results:
                 matched = count_row[0]
                 rows = cursor.execute(
                     common
-                    + f"SELECT {qi(row)}, {projection} FROM chosen ORDER BY {ordering} "
+                    + f"SELECT {projection} FROM chosen ORDER BY {ordering} "
                     + f"LIMIT {page} OFFSET {max(0, int(offset))}",
                     bindings,
                 ).fetchall()
@@ -410,6 +415,7 @@ class Results:
         )
         return {
             **dataset.public(),
+            "columns": shown,
             "rows": [{"id": row[0], "values": clean(row[1:])} for row in rows],
             # Rows to page through: the sample's rows, or every matching row without a size.
             "filtered_count": matched if sample.rows is None else min(matched, sample.rows),

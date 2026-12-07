@@ -40,7 +40,10 @@ A node without a description shows the one of its template or component.
 
 Columns come from the latest retained results in the current environment, or
 from documented columns before a run. Stale schemas are marked; run an output to
-discover its schema. Python checks appear after they have executed.
+discover its schema. An output with more than 50 columns starts folded: open it
+to read its columns, and use **Filter column names** to find one. Exporting the
+document includes every column, even with a filter active. Python checks
+appear after they have executed.
 
 **Documentation coverage**, shown to editors, counts the nodes that have a
 description of their own, and the columns that have a description, stating how

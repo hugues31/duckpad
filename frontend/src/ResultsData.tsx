@@ -1,5 +1,6 @@
 import { Database } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { ColumnFilter, useColumnFilter } from "./columnFilter";
 import DataGrid from "./DataGrid";
 import { formatValue } from "./graph";
 import { useT } from "./i18n";
@@ -46,6 +47,7 @@ export default function ResultsData({
   onFailing,
   onExplain,
   selectedCell,
+  revealedColumn,
   onSave,
   onAddFilter,
   onEditCode,
@@ -64,6 +66,8 @@ export default function ResultsData({
   onFailing: (failing: FailingRows | null) => void;
   onExplain: (cell: Cell) => void;
   selectedCell?: Cell;
+  /** The column the reader asked to see, from the Columns tab. */
+  revealedColumn?: string;
   onSave: SaveProject;
   onAddFilter: (condition: string) => Promise<unknown>;
   onEditCode: () => void;
@@ -95,6 +99,22 @@ export default function ResultsData({
     sample,
   );
   const [dialog, setDialog] = useState<"view" | "test" | null>(null);
+  const filter = useColumnFilter(columns);
+  const shown = (page || rows)?.rows;
+  // A name filter keeps the matching columns of each row, at their position.
+  const grid = useMemo(
+    () =>
+      filter.items.length === columns.length
+        ? { columns, rows: shown || [] }
+        : {
+            columns: filter.items.map(({ column }) => column),
+            rows: (shown || []).map((row) => ({
+              id: row.id,
+              values: filter.items.map(({ index }) => row.values[index]),
+            })),
+          },
+    [filter.items, columns, shown],
+  );
   const views = outputViews(snapshot.bundle?.views, outputKey(target));
   const order = sample.order || [];
   const sortBy = (column: string) => {
@@ -144,6 +164,7 @@ export default function ResultsData({
         search={search}
         onSearch={setSearch}
         pending={pending}
+        columnFilter={<ColumnFilter filter={filter} />}
       />
       {(error || (!run.failureShown && page?.error)) && (
         <div className="inline-error" role="alert">
@@ -159,8 +180,10 @@ export default function ResultsData({
         <div className="stale-reason">{staleVariables.join(" ")}</div>
       )}
       <DataGrid
-        columns={columns}
-        rows={(page || rows)?.rows || []}
+        reveal={revealedColumn}
+        choice={filter.query.trim().toLowerCase()}
+        columns={grid.columns}
+        rows={grid.rows}
         offset={offset}
         header={(column) => {
           const sorted = order.find(([name]) => name === column.name)?.[1];
@@ -203,6 +226,9 @@ export default function ResultsData({
       >
         {data && !data.rows.length && !pending && (
           <p className="empty-small">{t("noMatches")}</p>
+        )}
+        {!grid.columns.length && !!columns.length && (
+          <p className="empty-small">{t("noColumnMatches")}</p>
         )}
       </DataGrid>
       <div className="preview-footer">

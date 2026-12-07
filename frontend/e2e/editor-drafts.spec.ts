@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { signIn } from "./helpers";
+import { chooseOption, signIn } from "./helpers";
 import type { Snapshot } from "../src/types";
 
 /** A filter reading a SQL node, and a CSV source that accepts uploads. */
@@ -285,7 +285,10 @@ test("Inspector saves guided expressions and uploads before another node opens",
   await inspector
     .getByRole("button", { name: "Add condition", exact: true })
     .click();
-  await inspector.getByLabel("Column", { exact: true }).selectOption("amount");
+  await chooseOption(
+    inspector.getByRole("combobox", { name: "Column", exact: true }),
+    "amount",
+  );
   await inspector.getByLabel("Operator", { exact: true }).selectOption(">");
   // The guided form writes the condition, saved when another node opens.
   await inspector.getByLabel("Value", { exact: true }).fill("100");

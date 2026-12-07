@@ -8,6 +8,7 @@ import {
 } from "react";
 import { moveMenuFocus } from "./ActionMenu";
 import { withQuery } from "./api";
+import { ColumnFilter, useColumnFilter } from "./columnFilter";
 import { countLabel, useT } from "./i18n";
 import {
   coverageMessage,
@@ -261,29 +262,53 @@ export function ColumnList({
             nodes={output.run_nodes}
             tables={output.tables}
           />
-          <div className="lineage-column-list">
-            {output.columns.map((column) => (
-              <button
-                className="lineage-column-link"
-                key={column.id}
-                onClick={() =>
-                  onChange({
-                    node: target.node,
-                    port: output.port,
-                    column: column.name,
-                    direction: target.direction,
-                  })
-                }
-              >
-                <strong>{column.name}</strong>
-                <ColumnOrigin column={column} />
-                <ChevronRight size={13} aria-hidden="true" />
-              </button>
-            ))}
-          </div>
+          <OutputColumns
+            columns={output.columns}
+            onChoose={(column) =>
+              onChange({
+                node: target.node,
+                port: output.port,
+                column,
+                direction: target.direction,
+              })
+            }
+          />
         </div>
       ))}
     </section>
+  );
+}
+
+/** The columns of one output to trace; a wide output is narrowed by name. */
+function OutputColumns({
+  columns,
+  onChoose,
+}: {
+  columns: Column[];
+  onChoose: (column: string) => void;
+}) {
+  const t = useT();
+  const filter = useColumnFilter(columns);
+  return (
+    <>
+      <ColumnFilter filter={filter} />
+      <div className="lineage-column-list">
+        {filter.items.map(({ column }) => (
+          <button
+            className="lineage-column-link"
+            key={column.id}
+            onClick={() => onChoose(column.name)}
+          >
+            <strong>{column.name}</strong>
+            <ColumnOrigin column={column} />
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+      {!filter.items.length && !!columns.length && (
+        <p className="muted small">{t("noColumnMatches")}</p>
+      )}
+    </>
   );
 }
 

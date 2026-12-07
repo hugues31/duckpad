@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  chooseOption,
   createFilterProject,
   signIn,
   withoutExampleVariables,
@@ -949,9 +950,10 @@ test("filter on a period with a variable, typed or chosen in the guided form (wo
   await inspector
     .getByRole("button", { name: "Add condition", exact: true })
     .click();
-  await inspector
-    .getByLabel("Column", { exact: true })
-    .selectOption("order_date");
+  await chooseOption(
+    inspector.getByRole("combobox", { name: "Column", exact: true }),
+    "order_date",
+  );
   await inspector.getByLabel("Operator", { exact: true }).selectOption("<");
   await inspector
     .getByLabel("Value source", { exact: true })
