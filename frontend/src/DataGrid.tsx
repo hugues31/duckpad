@@ -67,6 +67,7 @@ export default function DataGrid({
   rows,
   offset = 0,
   reveal,
+  choice,
   header,
   cell,
   children,
@@ -76,6 +77,8 @@ export default function DataGrid({
   offset?: number;
   /** A column to bring to the middle of the view and mark. */
   reveal?: string;
+  /** Names the reader's choice of columns: another one starts from its first column. */
+  choice?: string;
   header?: (column: Column) => ReactNode;
   cell?: RenderCell;
   children?: ReactNode;
@@ -104,6 +107,17 @@ export default function DataGrid({
   const before = offsets ? offsets[start] : 0;
   const after = offsets ? offsets[columns.length] - offsets[end] : 0;
   const shown = useMemo(() => columns.slice(start, end), [columns, start, end]);
+
+  // Another choice of columns starts from its first one, on the same rows.
+  const chosen = useRef(choice);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (chosen.current === choice) return;
+    chosen.current = choice;
+    if (!element) return;
+    element.scrollLeft = 0;
+    if (windowed) setView((current) => viewOf(element, current));
+  }, [choice, windowed]);
 
   // The revealed column stays centered while rows load, until the reader scrolls.
   const followed = useRef<string | undefined>(undefined);

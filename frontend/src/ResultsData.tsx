@@ -180,9 +180,8 @@ export default function ResultsData({
         <div className="stale-reason">{staleVariables.join(" ")}</div>
       )}
       <DataGrid
-        // Another choice of columns starts from its first one.
-        key={filter.query.trim().toLowerCase()}
         reveal={revealedColumn}
+        choice={filter.query.trim().toLowerCase()}
         columns={grid.columns}
         rows={grid.rows}
         offset={offset}

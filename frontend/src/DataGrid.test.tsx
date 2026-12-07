@@ -78,6 +78,26 @@ it("lays out only the columns of a wide table that are in view", () => {
   expect(headings(container)).toEqual(shown);
 });
 
+it("starts another choice of columns from its first one, on the same rows", () => {
+  const { container, rerender } = render(<DataGrid {...table(300)} />);
+  const scroller = container.querySelector<HTMLElement>(".data-scroll")!;
+  scroller.scrollTop = 400;
+  scrollTo(scroller, 200 * WIDTH);
+  expect(headings(container)).not.toContain("c1");
+
+  // Fewer columns: the view would otherwise stay past their first ones.
+  const kept = table(120);
+  rerender(<DataGrid {...kept} choice="c1" />);
+  expect(scroller.scrollLeft).toBe(0);
+  expect(scroller.scrollTop).toBe(400);
+  expect(headings(container)).toContain("c1");
+
+  // New rows for the same choice leave the view where the reader put it.
+  scrollTo(scroller, 60 * WIDTH);
+  rerender(<DataGrid {...table(120, 1000)} choice="c1" />);
+  expect(scroller.scrollLeft).toBe(60 * WIDTH);
+});
+
 it("brings a revealed column to the middle until the reader scrolls", () => {
   const data = table(300);
   const { container, rerender } = render(<DataGrid {...data} />);
