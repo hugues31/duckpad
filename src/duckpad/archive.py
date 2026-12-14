@@ -7,6 +7,7 @@ import zlib
 from pathlib import PurePosixPath, PureWindowsPath
 
 from . import project_extensions
+from .builtin_templates import link_builtins
 from .bundle import files_to_bundle
 from .components import expand
 from .graph import connection_references
@@ -80,7 +81,10 @@ def read_archive(stream):
 
 
 def archive_bundle(files):
-    """Parse archived files, naming any file that cannot become a project section."""
+    """Parse archived files, naming any file that cannot become a project section.
+
+    The built-ins that nodes link without their file in the archive get the release's code.
+    """
     files.setdefault("documentation.json", "{}")
     for name, text in files.items():
         if name.endswith(".json"):
@@ -90,7 +94,7 @@ def archive_bundle(files):
                 raise Problem(f"{name} is not valid JSON: {error}", 422) from error
             if not isinstance(value, dict):
                 raise Problem(f"{name} must contain a JSON object", 422)
-    return files_to_bundle(files)
+    return files_to_bundle(link_builtins({}, files))
 
 
 def absolute_path(value):

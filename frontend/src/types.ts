@@ -55,8 +55,15 @@ export interface Parameter {
   default?: Json;
 }
 /** A template's interface, or only the error that prevents parsing it. */
+/**
+ * Where a palette template comes from, as for connectors: the Duckpad release,
+ * the project's file replacing a built-in, or the project alone.
+ */
+export type TemplateOrigin = "built-in" | "customized" | "custom";
 export interface ParsedTemplate {
   language?: "sql" | "python";
+  /** Set on the templates of the palette, not on the code of nodes. */
+  origin?: TemplateOrigin;
   error?: string;
   label?: string;
   description?: string;
@@ -105,6 +112,7 @@ export interface Bundle {
     name: string;
     description?: string;
   };
+  /** The project's templates: its own ones and those replacing a built-in. */
   templates: Record<string, string>;
   node_sql?: Record<string, string>;
   components: Record<string, ComponentDefinition>;
@@ -216,7 +224,10 @@ export interface Snapshot {
   files: Record<string, string>;
   diagnostics: Diagnostic[];
   conflicts: Conflict[];
+  /** The palette's templates: the release's built-ins, then the project's own ones. */
   parsed_templates: Record<string, ParsedTemplate>;
+  /** The release's code of every built-in template, which projects hold only when they link or replace it. */
+  builtin_templates: Record<string, string>;
   parsed_nodes?: Record<string, ParsedTemplate>;
   /** Null while the project files cannot be read. */
   variables: VariablesSummary | null;

@@ -23,6 +23,28 @@ export const nodeCode = (bundle: Bundle, node: FlowNode, parent?: string) =>
   node.template
     ? bundle.templates[node.template]
     : bundle.node_sql?.[nodeCodePath(node.id, parent, node.language)] || "";
+/**
+ * The code of a palette template: the project's file, else the release's
+ * built-in, which a project holds only once it links or replaces it.
+ */
+export const templateCode = (
+  bundle: Bundle,
+  builtins: Record<string, string>,
+  template: string,
+): string | undefined => bundle.templates[template] ?? builtins[template];
+
+/**
+ * Write a built-in template into the project before a node links it: linked
+ * nodes run project files only, so a Duckpad update never changes their code.
+ */
+export function holdTemplate(
+  bundle: Bundle,
+  builtins: Record<string, string>,
+  template: string,
+) {
+  const code = templateCode(bundle, builtins, template);
+  if (code !== undefined) bundle.templates[template] = code;
+}
 
 /** Write the code owned by a node or its shared template. */
 export function setNodeCode(
@@ -77,8 +99,13 @@ export function canMute(snapshot: Snapshot, node: FlowNode, parent?: string) {
   );
 }
 
-export function detachNode(bundle: Bundle, node: FlowNode, parent?: string) {
-  const code = nodeCode(bundle, node, parent);
+/** Give a linked node its own copy of the code, by default its template's. */
+export function detachNode(
+  bundle: Bundle,
+  node: FlowNode,
+  parent?: string,
+  code = nodeCode(bundle, node, parent),
+) {
   node.preset ||= node.template || node.origin;
   if (node.template) node.origin = node.template;
   delete node.template;

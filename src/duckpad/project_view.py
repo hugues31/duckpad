@@ -2,7 +2,7 @@
 
 import copy
 
-from . import variables
+from . import builtin_templates, variables
 from .node_code import code_path
 from .python_nodes import retained_contract
 from .python_policy import get_policy
@@ -17,6 +17,8 @@ def project_view(services: Services, user: Record, worktree: str) -> Record:
     result = projects.snapshot(worktree, committed=True)
     project = result["worktree"]["project"]
     result["role"] = access.role(user, project)
+    # The release's code of every built-in, which a project only holds once it replaces or links it.
+    result["builtin_templates"] = dict(builtin_templates.BUILTINS)
     result["python_enabled"] = get_policy(store, project)["enabled"]
     result["connections"] = []
     for c in store.connection_summaries(project):
@@ -57,7 +59,8 @@ def project_view(services: Services, user: Record, worktree: str) -> Record:
 def definitions(result: Record) -> Record:
     """File-derived editor metadata; callers retain independent mutable copies."""
     result = copy.deepcopy(result)
-    result["parsed_templates"] = parse_templates((result["bundle"] or {}).get("templates", {}))
+    templates = (result["bundle"] or {}).get("templates", {})
+    result["parsed_templates"] = parse_templates(builtin_templates.palette(templates))
     result["parsed_nodes"] = parse_templates((result["bundle"] or {}).get("node_sql", {}))
 
     for parent, graph in [
@@ -88,4 +91,8 @@ def definitions(result: Record) -> Record:
                         same.update(located)
                     else:
                         result["diagnostics"].append({"file": file, "message": message, **located})
+    result["parsed_templates"] = {
+        identity: {**parsed, "origin": builtin_templates.origin(identity, templates)}
+        for identity, parsed in result["parsed_templates"].items()
+    }
     return {key: result[key] for key in ("parsed_templates", "parsed_nodes", "diagnostics")}

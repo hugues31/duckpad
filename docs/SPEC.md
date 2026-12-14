@@ -12,7 +12,9 @@ and file formats live in the linked guides; implementation details live in
 - Concurrent saves compare base, current and proposed content. Conflicting
   proposals survive reloads and restarts. Resolution rechecks current files;
   unrelated edits are preserved.
-- Normal nodes own SQL; linked nodes share project-local templates. Components
+- Normal nodes own SQL; linked nodes share project-local templates. The palette
+  adds the running release's built-in templates; linking one writes its SQL into
+  the project, so an update never changes a linked node's code. Components
   share definitions within a branch and keep instance parameters. Imports create
   independent copies, including nested definitions and documentation.
 - Branches have isolated worktrees. Reviewed merges validate the resulting

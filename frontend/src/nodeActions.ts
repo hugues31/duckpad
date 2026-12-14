@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import type { ActionItem } from "./ActionMenu";
 import type { Translate } from "./i18n";
-import { countLabel, isBuiltinTemplate } from "./i18n";
+import { countLabel } from "./i18n";
 import { nodeCopies, type CopiedNodes } from "./nodeClipboard";
 import { canMute, detachNode, nodeGraph, templateUsage } from "./nodeCode";
 import { planNodeReconnection } from "./nodeRemoval";
@@ -157,8 +157,7 @@ export function nodeActions(
       // Built-in templates are starting points: relinking would only drop the code.
       if (
         target.origin &&
-        !isBuiltinTemplate(target.origin) &&
-        bundle.templates[target.origin] !== undefined
+        snapshot.parsed_templates[target.origin]?.origin === "custom"
       )
         actions.push(
           item("relink", Undo2, t("relinkTemplate"), () =>

@@ -11,18 +11,19 @@ settings apply to the branch shown in the top bar.
 **Projects** shows the last modification date and latest run status. From seven
 projects, search by project name, or sort by name, modification date or latest run.
 **Code** opens the selected node's source, or the README without a selected node.
-Its tree labels node files by display name, keeps file paths in tooltips, and
-collapses built-in templates by default. **Filter files…** matches paths and node
-display names, revealing matching files inside folders. Press Enter to open the
-first match or Escape to clear the filter; filtering keeps your editor draft.
+Its tree labels node files by display name and keeps file paths in tooltips.
+**Filter files…** matches paths and node display names, revealing matching files
+inside folders. Press Enter to open the first match or Escape to clear the
+filter; filtering keeps your editor draft.
 Markdown, JSON, Python, SQL and TOML files have distinct icons.
 
 ## Build and inspect
 
 Click a palette item to inspect its description, inputs, outputs, and parameter
-types and defaults in the right-hand panel. These details come from its definition;
-browsing does not change the project. Drag the item onto the canvas to add it, or
-choose **Add to canvas** in that panel. While dragging,
+types and defaults in the right-hand panel. Its subtitle tells whether a template
+is built into Duckpad, customized by the project or the project's own. These
+details come from its definition; browsing does not change the project. Drag the
+item onto the canvas to add it, or choose **Add to canvas** in that panel. While dragging,
 the preview uses the node's shape and the canvas zoom, and is crossed out where
 a drop does nothing; release to place the center of the shape at the pointer.
 **Search node types…** filters the palette, and **Project templates** lists the

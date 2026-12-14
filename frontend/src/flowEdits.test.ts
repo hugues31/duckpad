@@ -45,7 +45,7 @@ it("edits nodes and files without losing owned code or independent edges", () =>
   );
   expect(selected).toBe("file");
   const filtered = node("filtered");
-  addFlowFilter(value, [], filtered, source, "result", false, undefined);
+  addFlowFilter(value, [], filtered, source, "result");
   expect(value.flow.edges[0]).toMatchObject({
     source: "source",
     target: "filtered",
@@ -54,4 +54,56 @@ it("edits nodes and files without losing owned code or independent edges", () =>
   expect(value.flow.nodes.map((n) => n.id)).not.toContain("source");
   expect(value.flow.edges).toEqual([]);
   expect(value.node_sql).not.toHaveProperty("nodes/source.sql");
+});
+
+it("adds nodes from built-ins the project does not hold yet", () => {
+  const value = bundle();
+  const builtins = {
+    filter:
+      "-- @label Filter\n-- @description Keep rows.\n-- @input source\n-- @output result\nSELECT * FROM {{ source }};",
+  };
+  const copied = { ...node("copied"), template: "filter" };
+  addFlowNode(
+    value,
+    [],
+    copied,
+    "template",
+    false,
+    undefined,
+    undefined,
+    builtins,
+  );
+  // A normal node owns the release's code; the project holds no template.
+  expect(value.templates).toEqual({});
+  expect(copied).toMatchObject({ preset: "filter", origin: "filter" });
+  expect(value.node_sql?.["nodes/copied.sql"]).toBe(
+    "-- @label Filter\n-- @input source\n-- @output result\nSELECT * FROM {{ source }};",
+  );
+  const linked = { ...node("linked"), template: "filter" };
+  addFlowNode(
+    value,
+    [],
+    linked,
+    "template",
+    true,
+    undefined,
+    undefined,
+    builtins,
+  );
+  // Linking writes the release's code into the project, which it then runs.
+  expect(linked.template).toBe("filter");
+  expect(value.templates.filter).toBe(builtins.filter);
+  // The project's own version of a built-in is kept.
+  value.templates.filter = "-- @output result\nSELECT 1;";
+  addFlowNode(
+    value,
+    [],
+    { ...node("again"), template: "filter" },
+    "template",
+    true,
+    undefined,
+    undefined,
+    builtins,
+  );
+  expect(value.templates.filter).toBe("-- @output result\nSELECT 1;");
 });

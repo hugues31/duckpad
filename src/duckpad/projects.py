@@ -17,19 +17,18 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import Literal, TypeVar, Unpack, cast, overload
 
-from . import project_extensions, python_environment
+from . import builtin_templates, project_extensions, python_environment
 from .artifacts import Artifacts
-from .builtin_templates import BUILTINS
 from .bundle import bundle_to_files, file_node_names, files_to_bundle
 from .comparison import CommitContext, commit_message
 from .components import expand, reconcile_documentation
 from .git import command
 from .git.command import GitError, GitOptions
-from .git.identity import SYSTEM_IDENTITY, current_identity
+from .git.identity import SYSTEM_IDENTITY, UPGRADE_IDENTITY, commit_author, current_identity
 from .git.remote import Remotes
 from .git.workspace import GitWorkspace, diagnose, history_cache_key, origin_key, require_valid
 from .merge import conflict_details, merge_files
-from .node_code import owned_paths
+from .node_code import owned_paths, template_path
 from .node_names import node_names
 from .project_files import NAMED, definition_names, is_declarative
 from .python_nodes import remember_contracts
@@ -50,6 +49,14 @@ BASE_SEARCH = 32
 # A save keeps its backups in an untracked worktree folder named with this prefix.
 SAVE_BACKUPS = ".duckpad-save-"
 OPEN_FAILURE = "Git could not open this branch. It may be checked out outside Duckpad."
+# The setting recording that the one-time removal of unchanged built-in template copies ran.
+BUILTIN_COPIES = "builtin_template_copies"
+BUILTIN_COPIES_MESSAGE = """chore(templates): remove unchanged built-in template copies
+
+Duckpad serves its built-in templates from the installed release. These copies
+were written when the project was created: none was edited, and no node links
+them, so the palette now offers the built-in templates of the running version.
+"""
 
 
 def decode(name: str, content: bytes) -> str:
@@ -204,7 +211,7 @@ class Projects:
             if bundle is None:
                 bundle = {
                     "flow": {"id": project_id, "name": name, "description": "", "nodes": [], "edges": []},
-                    "templates": BUILTINS.copy(),
+                    "templates": {},
                     "components": {},
                     "documentation": {},
                 }
@@ -611,6 +618,7 @@ class Projects:
             if base is None:
                 raise Problem("The editing revision is unavailable. Reload before saving.", 409)
             proposal = project_extensions.activate_file_readers(base, proposal)
+            proposal = builtin_templates.link_builtins(base, proposal)
             manifest_edited = proposal.get("pyproject.toml") != base.get("pyproject.toml")
             if not manifest_edited and current.get("pyproject.toml") != base.get("pyproject.toml"):
                 # Another save changed the dependencies: this one keeps its base lock, so the
@@ -893,6 +901,48 @@ class Projects:
             if changed:
                 self.on_change(worktree_id)
             return self.snapshot(worktree_id, committed=True)
+
+    def remove_builtin_copies(self) -> None:
+        """Once per instance, commit the removal of the built-in template copies that earlier
+        releases wrote into new projects, on every branch checked out.
+
+        It runs at startup, before any request: no edit races it, and Duckpad signs the commit.
+        A copy that was edited or that a node links stays, as a project template.
+        """
+        if self.store.get("settings", BUILTIN_COPIES):
+            return
+        with commit_author(UPGRADE_IDENTITY):
+            self._remove_builtin_copies()
+        self.store.put("settings", BUILTIN_COPIES, {"completed": now()})
+
+    def _remove_builtin_copies(self) -> None:
+        for worktree in self.store.all("worktree"):
+            if worktree.get("read_only"):
+                continue
+            try:
+                with self.locked(worktree["id"]):
+                    snapshot = self.snapshot(worktree["id"])
+                    if snapshot["bundle"] is None:
+                        continue
+                    removed = {
+                        template_path(key) for key in builtin_templates.unchanged_copies(snapshot["bundle"])
+                    }
+                    if removed:
+                        files = {
+                            name: text for name, text in snapshot["files"].items() if name not in removed
+                        }
+                        self.write(
+                            worktree["id"],
+                            snapshot["revision"],
+                            files,
+                            message=BUILTIN_COPIES_MESSAGE,
+                            relock=False,
+                        )
+            except (OSError, Problem):
+                # A branch that cannot be read or saved keeps its copies, which act as project templates.
+                logger.warning(
+                    "Cannot remove built-in template copies of worktree %s", worktree["id"], exc_info=True
+                )
 
     def start_watcher(self) -> None:
         worktrees = self.store.all("worktree")

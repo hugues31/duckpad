@@ -1653,6 +1653,7 @@
   "browseUseFolder": "Use this folder",
   "searchNodeTypes": "Search node types…",
   "projectTemplates": "Project templates",
+  "projectTemplate": "Project template",
   "addLinkedHint": "Right-click to add linked",
   "nodeActions": "Node actions",
   "connectSource": "Connect a source",

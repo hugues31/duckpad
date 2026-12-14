@@ -333,7 +333,8 @@ export function deferred() {
  */
 export async function createFilterProject(
   page: Page,
-  change?: (bundle: Bundle) => void,
+  /** Receives the snapshot too, for the release's built-in templates. */
+  change?: (bundle: Bundle, snapshot: Snapshot) => void,
 ) {
   await signIn(page);
   const created = await page.request.post("/api/projects", {
@@ -381,7 +382,7 @@ export async function createFilterProject(
       targetHandle: "source",
     },
   ];
-  change?.(bundle);
+  change?.(bundle, initial);
   expect(
     (
       await page.request.put(endpoint, {

@@ -72,23 +72,26 @@ test("file filtering reveals nested matches and keeps the current draft", async 
   await editCode(page, snapshot.files["README.md"] + "\nFiltered draft\n");
   const filter = page.getByRole("textbox", { name: "Filter files…" });
   const tree = page.getByRole("tree", { name: "Project files" });
-  await filter.fill("TEMPLATES/SQL.SQL");
+  await filter.fill("TEMPLATES/VALIDATED_ORDERS.SQL");
   await expect(
-    tree.getByRole("treeitem", { name: "templates/sql.sql", exact: true }),
+    tree.getByRole("treeitem", {
+      name: "templates/validated_orders.sql",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     tree.getByRole("treeitem", { name: "README.md", exact: true }),
   ).toHaveCount(0);
   await filter.press("Enter");
   await expect(page.locator(".code-file-heading")).toContainText(
-    "templates/sql.sql",
+    "templates/validated_orders.sql",
   );
   await filter.fill("not-a-project-file");
   await expect(
     page.getByRole("status").filter({ hasText: "No matching results" }),
   ).toBeVisible();
   await expect(page.locator(".code-file-heading")).toContainText(
-    "templates/sql.sql",
+    "templates/validated_orders.sql",
   );
   await filter.press("Escape");
   await tree.getByRole("treeitem", { name: "README.md", exact: true }).click();
@@ -115,9 +118,12 @@ test("Code has a keyboard file tree, preserves drafts across files and tabs, sav
     exact: true,
   });
   await templates.focus();
+  // Folders start unfolded; the keyboard folds and unfolds them.
+  await expect(templates).toHaveAttribute("aria-expanded", "true");
+  await templates.press("ArrowLeft");
   await expect(templates).toHaveAttribute("aria-expanded", "false");
   const sql = tree.getByRole("treeitem", {
-    name: "templates/sql.sql",
+    name: "templates/validated_orders.sql",
     exact: true,
   });
   await expect(sql).toHaveCount(0);
@@ -129,10 +135,11 @@ test("Code has a keyboard file tree, preserves drafts across files and tabs, sav
   await sql.click();
   await expect(sql).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".code-file-heading")).toContainText(
-    "templates/sql.sql",
+    "templates/validated_orders.sql",
   );
   const edited =
-    snapshot.files["templates/sql.sql"] + "\n-- Saved from the Code tab\n";
+    snapshot.files["templates/validated_orders.sql"] +
+    "\n-- Saved from the Code tab\n";
   await editCode(page, edited);
   await expect(
     page.getByRole("button", { name: "Download project ZIP" }),
@@ -166,7 +173,7 @@ test("Code has a keyboard file tree, preserves drafts across files and tabs, sav
   const saved = await (
     await page.request.get(`/api/worktrees/${worktree.id}`)
   ).json();
-  expect(saved.files["templates/sql.sql"]).toBe(edited);
+  expect(saved.files["templates/validated_orders.sql"]).toBe(edited);
   expect(saved.bundle.documentation.project).toBe("Concurrent documentation");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download project ZIP" }).click();
@@ -177,9 +184,11 @@ test("Code has a keyboard file tree, preserves drafts across files and tabs, sav
   expect(bytes.length).toBeGreaterThan(100);
   await page.reload();
   await page.getByRole("link", { name: "Code", exact: true }).click();
-  await page.getByRole("treeitem", { name: "templates", exact: true }).click();
   await page
-    .getByRole("treeitem", { name: "templates/sql.sql", exact: true })
+    .getByRole("treeitem", {
+      name: "templates/validated_orders.sql",
+      exact: true,
+    })
     .click();
   await expect(page.locator(".code-editor-body")).toContainText(
     "Saved from the Code tab",
@@ -334,18 +343,21 @@ test("conflicting saves preserve the draft and download failures can be retried"
   page,
 }) => {
   const { worktree, snapshot } = await openCode(page);
-  await page.getByRole("treeitem", { name: "templates", exact: true }).click();
   await page
-    .getByRole("treeitem", { name: "templates/sql.sql", exact: true })
+    .getByRole("treeitem", {
+      name: "templates/validated_orders.sql",
+      exact: true,
+    })
     .click();
   await editCode(
     page,
-    snapshot.files["templates/sql.sql"] + "\n-- Local draft\n",
+    snapshot.files["templates/validated_orders.sql"] + "\n-- Local draft\n",
   );
   const files = {
     ...snapshot.files,
-    "templates/sql.sql":
-      snapshot.files["templates/sql.sql"] + "\n-- Concurrent edit\n",
+    "templates/validated_orders.sql":
+      snapshot.files["templates/validated_orders.sql"] +
+      "\n-- Concurrent edit\n",
   };
   expect(
     (

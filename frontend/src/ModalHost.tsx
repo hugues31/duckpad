@@ -18,6 +18,7 @@ import {
   nodeGraph,
   nodeSourcePath,
   setNodeCode,
+  templateCode,
   templateCodePath,
 } from "./nodeCode";
 import { partitionRunLabels, PartitionRunSummary } from "./PartitionRunMenu";
@@ -369,9 +370,11 @@ function WorktreeDialog({
           language={language}
           description={t(modal.create ? text.hint : "sharedTemplateHint")}
           readOnly={!canEdit}
-          // A new template is created by its first saved edit.
+          // A new template is created by its first saved edit, and a built-in
+          // the project does not hold yet starts from the release's code.
           read={(bundle) =>
-            bundle.templates[modal.template] ?? (modal.create ? text.code : "")
+            templateCode(bundle, snapshot.builtin_templates, modal.template) ??
+            (modal.create ? text.code : "")
           }
           write={(bundle, text) => {
             bundle.templates[modal.template] = text;

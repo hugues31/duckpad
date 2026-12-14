@@ -50,18 +50,25 @@ variables.json         Ordinary and computed variable declarations (optional)
 extensions.json        Project extension requirements (optional)
 views.json             Shared result views (optional)
 charts.json            Vega-Lite charts of node outputs (optional)
-templates/*.sql        Shared SQL templates
+templates/*.sql        Project SQL templates (optional)
 nodes/*.sql            Code owned by normal nodes
 components/*.json      Reusable sub-flows
 components/<id>/*.sql   Code owned by nodes inside a component
 nodes/*.py             Python node code
-templates/*.py         Shared Python templates
+templates/*.py         Project Python templates (optional)
 components/<id>/*.py    Python code inside a component
 modules/**/*.py        Shared Python helper modules
 ```
 
 Project prose belongs in `README.md`; `documentation.json` rejects a `project`
 entry. A missing or empty README means no project overview.
+
+The palette's built-in templates come from the running Duckpad release, not from
+project files: a new project has no `templates/` folder. That folder holds the
+project's own templates and the built-ins it depends on. Linking a node to a
+built-in writes `templates/<id>.sql` with the release's SQL in the same save, so a
+Duckpad update never changes the code of linked nodes. A project file named after
+a built-in replaces it in the palette, at the same place.
 
 New projects declare the server's Python ABI, DuckDB version and SDK contract
 in `pyproject.toml`. Edit `project.dependencies` to add business packages; comments and

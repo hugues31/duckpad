@@ -1653,6 +1653,7 @@
   "browseUseFolder": "Diesen Ordner verwenden",
   "searchNodeTypes": "Knotentypen suchen…",
   "projectTemplates": "Projektvorlagen",
+  "projectTemplate": "Projektvorlage",
   "addLinkedHint": "Rechtsklick, um verknüpft hinzuzufügen",
   "nodeActions": "Knotenaktionen",
   "connectSource": "Quelle verbinden",

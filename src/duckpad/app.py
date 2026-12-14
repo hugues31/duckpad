@@ -68,6 +68,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         with ctx.monitoring.logs.capture():
             try:
+                services.projects.remove_builtin_copies()
                 if watch:
                     services.projects.start_watcher()
                 if schedule:

@@ -5,7 +5,7 @@ import shutil
 
 import duckdb
 
-from .builtin_templates import BUILTINS
+from .builtin_templates import BUILTINS, linked
 from .node_code import code_path
 from .types import Record
 from .util import literal, uid
@@ -678,6 +678,9 @@ SELECT 'The report has no rows' AS problem FROM {{ source }} HAVING COUNT(*) = 0
         owned = next(node for node in graph["nodes"] if node["id"] == identity)
         owned["origin"] = owned.pop("template")
         bundle.setdefault("node_sql", {})[code_path(identity, parent)] = templates[owned["origin"]]
+    # The palette offers the release's built-ins: the example holds only those its nodes link.
+    used = linked([bundle["flow"], *bundle["components"].values()])
+    bundle["templates"] = {key: text for key, text in templates.items() if key not in BUILTINS or key in used}
     # Node code can add checks to the definition it was copied from.
     bundle["node_sql"][code_path("enriched")] += """-- @test every_order_matched
 SELECT l.* FROM {{ left }} AS l ANTI JOIN {{ right }} AS r ON {{ condition }};

@@ -1653,6 +1653,7 @@
   "browseUseFolder": "Utiliser ce dossier",
   "searchNodeTypes": "Rechercher un type de nœud…",
   "projectTemplates": "Modèles du projet",
+  "projectTemplate": "Modèle du projet",
   "addLinkedHint": "Clic droit pour ajouter un nœud lié",
   "nodeActions": "Actions du nœud",
   "connectSource": "Brancher une source",

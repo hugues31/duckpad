@@ -34,11 +34,12 @@ it("filters by a node's display name and file path without selecting another fil
       .getByRole("treeitem", { name: "README.md" })
       .getAttribute("aria-selected"),
   ).toBe("true");
+  // The project's templates folder starts unfolded like the others.
   expect(
     screen
       .getByRole("treeitem", { name: "templates" })
       .getAttribute("aria-expanded"),
-  ).toBe("false");
+  ).toBe("true");
   fireEvent.change(filter, { target: { value: "templates/filter" } });
   expect(
     screen.getByRole("treeitem", { name: "templates/filter.sql" }),

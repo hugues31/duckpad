@@ -10,6 +10,8 @@ from contextvars import ContextVar
 from ..types import Record
 
 SYSTEM_IDENTITY = {"name": "Duckpad external changes", "email": "external@duckpad.invalid"}
+# The author of the changes a Duckpad upgrade makes to project files.
+UPGRADE_IDENTITY = {"name": "Duckpad", "email": "upgrade@duckpad.invalid"}
 current_identity: ContextVar[dict[str, str] | None] = ContextVar("git_identity", default=None)
 
 

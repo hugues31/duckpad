@@ -79,7 +79,7 @@ and `net_share` links to Rank regions, which calculates each region’s percenta
 
 ## Inspect the SQL
 
-Open the **Code** tab and select `templates/sql.sql` in the project file tree.
+Open the **Code** tab and select `templates/validated_orders.sql` in the project file tree.
 The editor gives you access to the SQL and structured files behind the canvas.
 Edits to a shared definition affect its instances in the current branch; use an
 isolated working branch when experimenting.

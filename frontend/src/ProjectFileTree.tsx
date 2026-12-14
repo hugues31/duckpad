@@ -82,10 +82,8 @@ export default function ProjectFileTree({
     });
   }, [files, names, query, t]);
   const entries = useMemo(() => fileTree(matches), [matches]);
-  // Built-in templates start folded, except around the opened file.
-  const [collapsed, setCollapsed] = useState<Set<string>>(() =>
-    reveal(new Set(["templates"]), selected),
-  );
+  // Every folder starts unfolded.
+  const [collapsed, setCollapsed] = useState(new Set<string>());
   // A file opened from elsewhere, such as the canvas, unfolds its folders once;
   // folding them again afterwards is the user's choice.
   const [revealed, setRevealed] = useState(selected);

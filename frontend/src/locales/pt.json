@@ -1653,6 +1653,7 @@
   "browseUseFolder": "Usar esta pasta",
   "searchNodeTypes": "Pesquisar um tipo de nó…",
   "projectTemplates": "Modelos do projeto",
+  "projectTemplate": "Modelo do projeto",
   "addLinkedHint": "Clique com o botão direito para adicionar vinculado",
   "nodeActions": "Ações do nó",
   "connectSource": "Conectar uma fonte",

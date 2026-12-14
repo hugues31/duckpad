@@ -8,16 +8,22 @@ import {
 import {
   detachNode,
   freshNodeCode,
+  holdTemplate,
   nodeCodePath,
   setNodeCode,
+  templateCode,
 } from "./nodeCode";
 import { insertOnEdge, type EdgeInsertion } from "./edgeInsertion";
-import type { Bundle, FlowEdge, FlowNode, Json, ParsedTemplate } from "./types";
+import type { Bundle, FlowEdge, FlowNode, Json } from "./types";
 
-/** A Filter node's code when the project has no `filter` template to copy. */
+/** A Filter node's code when the palette has no usable `filter` template to copy. */
 const FILTER_SQL =
   "-- @label Filter\n-- @input source\n-- @param condition: expression(source)\n-- @output result\nSELECT * FROM {{ source }} WHERE {{ condition }};\n";
 
+/**
+ * Add a node instantiating a palette entry. `builtins` holds the release's
+ * code of the built-in templates, which the project may not hold yet.
+ */
 export function addFlowNode(
   value: Bundle,
   path: PathPart[],
@@ -26,12 +32,17 @@ export function addFlowNode(
   linked: boolean,
   connection?: NodeConnection,
   insertion?: EdgeInsertion,
+  builtins: Record<string, string> = {},
 ) {
   const parent = path.at(-1)?.definition;
   const g = graphAt(value, path);
-  if (kind === "template" && !linked) {
-    detachNode(value, created, parent);
-    freshNodeCode(value, created, parent);
+  if (kind === "template" && created.template) {
+    if (linked) holdTemplate(value, builtins, created.template);
+    else {
+      const code = templateCode(value, builtins, created.template);
+      detachNode(value, created, parent, code);
+      freshNodeCode(value, created, parent);
+    }
   }
   g.nodes.push(created);
   if (insertion) insertOnEdge(g, created.id, insertion);
@@ -120,14 +131,14 @@ export function addFlowFilter(
   created: FlowNode,
   node: FlowNode,
   port: string,
-  reusable: boolean | undefined,
-  filter: ParsedTemplate | undefined,
+  /** The palette's `filter` template, when it reads one input with a condition. */
+  filter?: { code: string; input: string },
 ) {
   const parent = path.at(-1)?.definition;
   const g = graphAt(value, path);
-  if (reusable) {
+  if (filter) {
     created.template = "filter";
-    detachNode(value, created, parent);
+    detachNode(value, created, parent, filter.code);
     freshNodeCode(value, created, parent);
   } else {
     created.preset = "filter";
@@ -138,7 +149,7 @@ export function addFlowFilter(
     source: node.id,
     sourceHandle: port,
     target: created.id,
-    targetHandle: reusable ? filter!.inputs![0] : "source",
+    targetHandle: filter ? filter.input : "source",
   });
   return created.id;
 }

@@ -8,10 +8,18 @@ const EMPTY_STATUSES: Statuses = { nodes: {}, active: null };
 
 function snapshotVersion(snapshot: Snapshot) {
   // revision hashes files. The server derives these other fields only from
-  // those files; avoid serializing their potentially large contents each poll.
-  // Compare everything else by default, including fields added to the API later.
-  const { files, bundle, parsed_templates, parsed_nodes, node_names, ...rest } =
-    snapshot;
+  // those files, or from the release for built-in templates; avoid serializing
+  // their potentially large contents each poll. Compare everything else by
+  // default, including fields added to the API later.
+  const {
+    files,
+    bundle,
+    parsed_templates,
+    parsed_nodes,
+    node_names,
+    builtin_templates,
+    ...rest
+  } = snapshot;
   return JSON.stringify(rest);
 }
 

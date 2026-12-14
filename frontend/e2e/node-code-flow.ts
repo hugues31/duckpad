@@ -50,13 +50,15 @@ export async function verifyNodeCode(page: Page) {
   expect(first.template).toBeUndefined();
   expect(second.template).toBeUndefined();
   const original = snapshot.files[`nodes/${first.id}.sql`];
-  // The node's copy leaves out the description of the palette entry.
-  const template = snapshot.bundle!.templates.filter;
+  // The node's copy of the release's built-in leaves out the description of
+  // the palette entry; the project holds no template.
+  const template = snapshot.builtin_templates.filter;
   expect(template.replace(/^-- @description .*\n/m, "")).toBe(original);
+  expect(snapshot.bundle!.templates).toEqual({});
   await edit("Edit code", '-- @param marker: text = "local"\n' + original);
   snapshot = await read();
   expect(snapshot.files[`nodes/${first.id}.sql`]).toBe(original);
-  expect(snapshot.bundle!.templates.filter).toBe(template);
+  expect(snapshot.bundle!.templates.filter).toBeUndefined();
   await expect(
     inspector.getByRole("textbox", { name: /marker/ }),
   ).toBeVisible();
@@ -205,9 +207,27 @@ export async function verifyNodeCode(page: Page) {
   const fresh = snapshot.bundle!.flow.nodes.at(-1)!;
   expect(fresh.template).toBeUndefined();
   // The palette's description of SQL nodes stays out of the new node's code.
-  expect(snapshot.bundle!.templates.sql).toContain("-- @description");
+  expect(snapshot.builtin_templates.sql).toContain("-- @description");
   expect(snapshot.files[`nodes/${fresh.id}.sql`]).toBe(
-    snapshot.bundle!.templates.sql.replace(/^-- @description.*\n/m, ""),
+    snapshot.builtin_templates.sql.replace(/^-- @description.*\n/m, ""),
   );
+  // Linking a built-in writes the release's code into the project, which the
+  // node then runs whatever later releases change.
+  expect(snapshot.files["templates/filter.sql"]).toBeUndefined();
+  await page
+    .locator(".palette-item", { hasText: /^Filter/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Add linked", exact: true }).click();
+  await expect(
+    inspector.getByRole("button", {
+      name: "Edit template (1 node)",
+      exact: true,
+    }),
+  ).toBeVisible();
+  snapshot = await read();
+  expect(snapshot.files["templates/filter.sql"]).toBe(
+    snapshot.builtin_templates.filter,
+  );
+  expect(snapshot.parsed_templates.filter.origin).toBe("customized");
   return { worktree: worktree.id, normal: first.id, linked: shared };
 }

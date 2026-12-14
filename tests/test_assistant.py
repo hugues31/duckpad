@@ -428,6 +428,12 @@ def test_tools_paginate_sql_documentation_and_never_write(instance):
     assert len(first["items"]) == 10 and first["next_offset"] == 10 and first["total"] == 65
     assert "SELECT 42" in read_sql(ctx, node="node_0")["text"]
     assert "SELECT 42" in read_sql(ctx, template="custom")["text"]
+    # Templates are those of the palette: the release's built-ins, then the project's own.
+    templates = read_flow(ctx, "templates", limit=50)["items"]
+    assert templates[0] == {"id": "load_csv", "origin": "built-in"}
+    assert templates[-1] == {"id": "custom", "origin": "custom"}
+    builtin = read_sql(ctx, template="filter")
+    assert builtin["origin"] == "built-in" and "-- @label Filter" in builtin["text"]
     assert read_documentation(ctx, "project")["text"] == "Project overview"
     assert read_documentation(ctx, "variables")["items"][0]["name"] == "region"
     assert search_project(ctx, "answer")["items"][0]["file"] == "templates/custom.sql"
@@ -916,6 +922,7 @@ def test_follow_up_messages_still_recheck_connection_grants(instance):
         "sourceHandle": "result",
         "targetHandle": "input",
     }
+    files = dict(snapshot["files"])
     files["flow.json"] = json.dumps({"nodes": [orders], "edges": [dangling]})
     services.projects.write(worktree["id"], snapshot["revision"], files)
     services.engine.access.grant_connections(worktree["project"], [])
