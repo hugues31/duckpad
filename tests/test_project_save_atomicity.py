@@ -31,7 +31,9 @@ def test_failed_save_restores_files_index_and_head(services, monkeypatch, linked
     # A project template, which the rejected save deletes.
     created = projects.snapshot(worktree["id"])
     projects.write(
-        worktree["id"], created["revision"], {**created["files"], "templates/rows.sql": "-- @output result\nSELECT 1;\n"}
+        worktree["id"],
+        created["revision"],
+        {**created["files"], "templates/rows.sql": "-- @output result\nSELECT 1;\n"},
     )
     if linked:
         worktree = projects.branch(worktree["id"], "working")

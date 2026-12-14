@@ -439,9 +439,9 @@ def test_an_edit_after_a_read_elsewhere_waits_for_its_confirmation(instance):
     assert [d["path"] for d in pending["tools"][-1]["approval"]["diffs"]] == derived
     action = decide(client, identity, pending, True)["tools"][-1]["action"]
     assert action["status"] == "applied"
-    assert set(projects.git(mine["path"], "show", "--name-only", "--format=", action["commit"]).split()) == set(
-        derived
-    )
+    assert set(
+        projects.git(mine["path"], "show", "--name-only", "--format=", action["commit"]).split()
+    ) == set(derived)
     # A change the project would refuse is reported at once, not after its confirmation.
     invalid = ("write_sql", {"node": "source", "sql": "-- @unknown directive\nSELECT 1;"})
     app.state.assistant.configuration.model_override = scripted(foreign, invalid)
