@@ -429,18 +429,19 @@ def test_an_edit_after_a_read_elsewhere_waits_for_its_confirmation(instance):
     _, result, _ = ask(foreign, size=5000)
     assert result["status"] == "complete" and "too large to confirm" in result["tools"][-1]["summary"]
     assert readme() == before
-    # What the save derives is confirmed with the change: a spreadsheet reader enables Excel.
+    # What the save derives is confirmed with the change: a spreadsheet reader enables Excel, and
+    # linking the built-in writes its release code into the project.
     reader = {"operation": "add", "id": "sheet", "template": "load_xlsx"}
     app.state.assistant.configuration.model_override = scripted(foreign, ("edit_flow", {"nodes": [reader]}))
     identity = conversation(client)
     pending = turn(client, identity, context)[-1]["turn"]
-    assert [d["path"] for d in pending["tools"][-1]["approval"]["diffs"]] == ["extensions.json", "flow.json"]
+    derived = ["extensions.json", "flow.json", "templates/load_xlsx.sql"]
+    assert [d["path"] for d in pending["tools"][-1]["approval"]["diffs"]] == derived
     action = decide(client, identity, pending, True)["tools"][-1]["action"]
     assert action["status"] == "applied"
-    assert set(projects.git(mine["path"], "show", "--name-only", "--format=", action["commit"]).split()) == {
-        "extensions.json",
-        "flow.json",
-    }
+    assert set(
+        projects.git(mine["path"], "show", "--name-only", "--format=", action["commit"]).split()
+    ) == set(derived)
     # A change the project would refuse is reported at once, not after its confirmation.
     invalid = ("write_sql", {"node": "source", "sql": "-- @unknown directive\nSELECT 1;"})
     app.state.assistant.configuration.model_override = scripted(foreign, invalid)

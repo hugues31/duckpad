@@ -4,7 +4,7 @@ import { ActionMenu } from "./ActionMenu";
 import AddIcon from "./AddIcon";
 import { NodeIcon } from "./CanvasNode";
 import { DRAG_TYPE, nodeChoices, type NodeKind } from "./graph";
-import { isBuiltinTemplate, templateLabel, useT } from "./i18n";
+import { templateLabel, useT } from "./i18n";
 import { colorClass } from "./nodeAppearance";
 import type { Snapshot } from "./types";
 
@@ -74,7 +74,8 @@ export default function NodePalette({
             ? choice.definition.name
             : templateLabel(choice.id, choice.definition.label, t),
         category:
-          choice.kind === "template" && !isBuiltinTemplate(choice.id)
+          // A project's version of a built-in keeps the built-in's place.
+          choice.kind === "template" && choice.definition.origin === "custom"
             ? "projectTemplates"
             : CATEGORIES.find(
                 (category) => category === choice.signature.kind + "s",

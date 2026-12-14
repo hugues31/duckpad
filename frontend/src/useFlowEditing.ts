@@ -23,7 +23,7 @@ import {
 } from "./graph";
 import { findNodePosition } from "./graphLayout";
 import { countLabel, useT } from "./i18n";
-import { canMute } from "./nodeCode";
+import { canMute, templateCode } from "./nodeCode";
 import { planNodeReconnection } from "./nodeRemoval";
 import {
   copyNodes,
@@ -143,7 +143,16 @@ export function useFlowEditing({
         findNodePosition(graph?.nodes || []),
     };
     const added = await insertNode((value) =>
-      addFlowNode(value, path, created, kind, linked, connection, insertion),
+      addFlowNode(
+        value,
+        path,
+        created,
+        kind,
+        linked,
+        connection,
+        insertion,
+        snapshot.builtin_templates,
+      ),
     );
     if (added && !position)
       setFocusRequest({ id: created.id, key: created.id, reveal: true });
@@ -291,12 +300,21 @@ export function useFlowEditing({
       position: { x: node.position.x + 240, y: node.position.y + 140 },
     };
     const filter = snapshot.parsed_templates.filter;
+    const code =
+      bundle && templateCode(bundle, snapshot.builtin_templates, "filter");
     const reusable =
-      bundle?.templates.filter !== undefined &&
+      code !== undefined &&
       filter?.inputs?.length === 1 &&
       filter.parameters?.some((p) => p.name === "condition");
     const added = await insertNode((value) =>
-      addFlowFilter(value, path, created, node, port, reusable, filter),
+      addFlowFilter(
+        value,
+        path,
+        created,
+        node,
+        port,
+        reusable ? { code: code!, input: filter.inputs![0] } : undefined,
+      ),
     );
     if (added) notify(t("filterNodeAdded"));
   }

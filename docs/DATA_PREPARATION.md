@@ -90,8 +90,9 @@ lists verified upstream value origins for all 14 guided transformations and desc
 
 ## Reusable forms
 
-New projects include these templates. A project created with an earlier version
-keeps the templates it was created with.
+Every project's palette offers these templates from the running Duckpad release,
+including improvements made after the project was created. Linked nodes keep the
+copy written into the project when they were linked.
 
 Use the public parameter types in any custom template:
 
@@ -124,7 +125,7 @@ existing expression rename support.
 
 ## Select columns and clean values
 
-New projects include **Select columns** and **Clean values** templates. Connect their
+The palette offers **Select columns** and **Clean values** templates. Connect their
 `source` input and run the upstream node to load column choices and types.
 
 - **Select columns** keeps only the listed columns, in their displayed order.

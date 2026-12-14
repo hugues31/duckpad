@@ -131,7 +131,7 @@ def create_branch(ctx, name: str):
 
 
 def list_templates(ctx, template: str = "", offset: int = 0, limit: int = 20):
-    """List built-in templates, or read one template's SQL. Use read_flow for project templates."""
+    """List the release's built-in templates, or read one's SQL. read_flow lists a project's templates."""
     ctx.deps.check()
     if template:
         if template not in BUILTINS:

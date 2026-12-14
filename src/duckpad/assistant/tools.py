@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import RunContext
 
-from .. import variables, views
+from .. import builtin_templates, variables, views
 from ..column_documentation import column_types, described_columns
 from ..components import expand_for
 from ..execution.aggregates import Measure
@@ -415,7 +415,9 @@ def read_flow(
 ) -> dict:
     """Read a page of flow nodes (including parameters and template links), edges or definitions.
 
-    Set component to a component definition ID to inspect its inner graph.
+    Set component to a component definition ID to inspect its inner graph. Templates are those of
+    the palette, by origin: built-in (from the Duckpad release), customized (the project's version
+    of a built-in) or custom (the project's own).
     """
     snapshot = reading(ctx, worktree).snapshot()
     bundle = snapshot["bundle"] or {}
@@ -428,7 +430,11 @@ def read_flow(
             for k, v in bundle.get("components", {}).items()
         ]
     else:
-        items = [{"id": k} for k in bundle.get("templates", {})]
+        templates = bundle.get("templates", {})
+        items = [
+            {"id": key, "origin": builtin_templates.origin(key, templates)}
+            for key in builtin_templates.palette(templates)
+        ]
     return page(items, offset, limit)
 
 
@@ -441,10 +447,13 @@ def read_file(ctx: RunContext[Dependencies], path: str, offset: int = 0, worktre
     files = reading(ctx, worktree).snapshot()["files"]
     if path not in files:
         raise Problem("Project definition file not found", 404)
-    text = files[path]
+    return {"path": path, **text_page(files[path], offset)}
+
+
+def text_page(text, offset):
     offset = max(0, offset)
     end = offset + 12000
-    return {"path": path, "text": text[offset:end], "next_offset": end if end < len(text) else None}
+    return {"text": text[offset:end], "next_offset": end if end < len(text) else None}
 
 
 @tool
@@ -456,13 +465,23 @@ def read_sql(
     offset: int = 0,
     worktree: str = "",
 ) -> dict:
-    """Read saved SQL/Python code, or compiled SQL statements, without executing project code."""
+    """Read saved SQL/Python code, or compiled SQL statements, without executing project code.
+
+    A template the project does not hold is read from the built-ins of the Duckpad release.
+    """
     branch = reading(ctx, worktree)
     if compiled:
         branch.require_results()
         return page(ctx.deps.services.engine.compile(branch.worktree, branch.environment, node), offset, 5)
     if template:
         path = template_path(template)
+        if template in builtin_templates.BUILTINS and path not in branch.snapshot()["files"]:
+            # The project holds no version of this built-in: its palette offers the release's code.
+            return {
+                "template": template,
+                "origin": "built-in",
+                **text_page(builtin_templates.BUILTINS[template], offset),
+            }
     else:
         bundle = branch.snapshot()["bundle"]
         if bundle is None:

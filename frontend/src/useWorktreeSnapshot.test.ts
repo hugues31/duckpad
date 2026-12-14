@@ -21,6 +21,7 @@ const snapshot = (worktree: string, revision: string): Snapshot => ({
   diagnostics: [],
   conflicts: [],
   parsed_templates: {},
+  builtin_templates: {},
   variables: null,
 });
 

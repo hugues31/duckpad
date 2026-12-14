@@ -6,6 +6,7 @@ from pydantic import Field
 from pydantic_ai import ApprovalRequired, RunContext
 
 from .. import variables
+from ..builtin_templates import BUILTINS, link_builtins
 from ..bundle import bundle_to_files
 from ..charts import declarations as chart_declarations
 from ..charts import unknown_fields
@@ -67,7 +68,7 @@ def save(ctx, snapshot, bundle, **details):
         # What the save adds to these files is confirmed with them, and a change the project
         # would refuse is reported now, not after its confirmation. The lock of changed Python
         # dependencies is resolved by the save alone.
-        after = remember_contracts(activate_file_readers(before, dict(files)))
+        after = remember_contracts(link_builtins(before, activate_file_readers(before, dict(files))))
         require_valid(after, "The proposed changes are invalid", baseline=before)
         proposal = ctx.deps.safe(describe(before, after, every=True))
         diffs = proposal["diffs"] = proposal.pop("sql_diffs")
@@ -176,8 +177,9 @@ def write_sql(ctx: RunContext[Dependencies], sql: str, node: str = "", template:
     """Replace saved SQL or Python code for a normal node or a project template in one commit.
 
     Specify exactly one of node (expanded instance ID) or template (definition ID).
-    To edit a linked node, explicitly choose its shared template instead. The result reports
-    the number of linked node instances affected. This never executes SQL.
+    To edit a linked node, explicitly choose its shared template instead. Writing a built-in
+    template's ID gives this project its own version, which replaces the built-in. The result
+    reports the number of linked node instances affected. This never executes SQL.
     """
     snapshot = editable(ctx)
     bundle = snapshot["bundle"]
@@ -185,7 +187,7 @@ def write_sql(ctx: RunContext[Dependencies], sql: str, node: str = "", template:
         raise Problem("Choose either a normal node or a project template", 422)
     details = {}
     if template:
-        if template not in bundle["templates"]:
+        if template not in bundle["templates"] and template not in BUILTINS:
             raise Problem("Template not found", 404)
         expanded, _, _ = expand(bundle, tolerant=True)
         details["affected_nodes"] = sum(n.get("template") == template for n in expanded.values())

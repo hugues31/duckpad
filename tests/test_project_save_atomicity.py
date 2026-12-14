@@ -28,6 +28,13 @@ def observe_after_quiet_period(projects, worktree):
 def test_failed_save_restores_files_index_and_head(services, monkeypatch, linked, staged, failure):
     _, projects, _, _ = services
     worktree = projects.create("Atomic saves")
+    # A project template, which the rejected save deletes.
+    created = projects.snapshot(worktree["id"])
+    projects.write(
+        worktree["id"],
+        created["revision"],
+        {**created["files"], "templates/rows.sql": "-- @output result\nSELECT 1;\n"},
+    )
     if linked:
         worktree = projects.branch(worktree["id"], "working")
     path = Path(worktree["path"])
@@ -44,7 +51,7 @@ def test_failed_save_restores_files_index_and_head(services, monkeypatch, linked
     flow["description"] = "Rejected description"
     proposal["flow.json"] = dumps(flow)
     proposal["modules/new.py"] = "VALUE = 1\n"
-    proposal.pop("templates/filter.sql")
+    proposal.pop("templates/rows.sql")
     git, write = projects.git, project_module.atomic_write
     writes = 0
 

@@ -53,7 +53,8 @@ not the Duckpad reference.
 
 SQL definitions and parameters:
 - A normal node owns nodes/<id>.sql; a linked node uses templates/<id>.sql shared by all linked
-  instances. Components hold reusable inner graphs and expose inputs, outputs and parameters.
+  instances. Built-in templates come from the Duckpad release: linking a node to one writes its
+  templates/<id>.sql. Components hold reusable inner graphs and expose inputs, outputs and parameters.
 - Directives are SQL comments on their own lines: -- @input source, -- @param minimum: number = 0,
   -- @output result. @param declares a typed node parameter, generates its inspector field and
   may supply a default. It is neither a project variable nor DuckDB's parameter syntax.

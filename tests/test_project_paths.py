@@ -3,7 +3,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import pytest
 
 from duckpad import projects as projects_module
-from duckpad.builtin_templates import BUILTINS
+from duckpad.builtin_templates import BUILTINS, linked
 from duckpad.example import create_example
 
 
@@ -24,7 +24,12 @@ def test_example_definitions_survive_disk_and_git_round_trips(services, monkeypa
     worktree = create_example(projects, catalog)
     snapshot = projects.snapshot(worktree["id"])
     assert snapshot["diagnostics"] == []
-    assert snapshot["bundle"]["templates"].keys() >= BUILTINS.keys()
+    bundle = snapshot["bundle"]
+    # The example holds only the built-ins its nodes link; the palette offers the others.
+    assert bundle["templates"].keys() & BUILTINS.keys() == BUILTINS.keys() & linked(
+        [bundle["flow"], *bundle["components"].values()]
+    )
+    assert "validated_orders" in bundle["templates"] and "sql" not in bundle["templates"]
     assert snapshot["bundle"]["components"].keys() == {
         "regional_summary",
         "regional_report",

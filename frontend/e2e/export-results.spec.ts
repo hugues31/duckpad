@@ -1,15 +1,18 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createFilterProject } from "./helpers";
-import type { Bundle, Run } from "../src/types";
+import type { Bundle, Run, Snapshot } from "../src/types";
 
-async function exportProject(page: Page, change?: (bundle: Bundle) => void) {
-  const project = await createFilterProject(page, (bundle) => {
+async function exportProject(
+  page: Page,
+  change?: (bundle: Bundle, snapshot: Snapshot) => void,
+) {
+  const project = await createFilterProject(page, (bundle, snapshot) => {
     bundle.templates.rows =
       "-- @output result\nSELECT range AS amount, 'input' AS input_only FROM range(3);";
     bundle.flow.nodes[1].params.condition = "amount > 0";
     bundle.flow.nodes[2].template = "export_csv";
     bundle.flow.nodes[2].params = { destination: "rows.csv" };
-    change?.(bundle);
+    change?.(bundle, snapshot);
   });
   await page.goto(`/worktrees/${project.id}/flow?node=output`);
   const panel = page.getByRole("region", { name: "Results", exact: true });
@@ -130,20 +133,23 @@ test("an export previews its input before it runs, then offers its download and 
 test("export preview switches inputs and follows reconnections and environments", async ({
   page,
 }) => {
-  const { endpoint, read, panel } = await exportProject(page, (bundle) => {
-    bundle.templates.multiple = bundle.templates.export_csv.replace(
-      "-- @input source",
-      "-- @input source\n-- @input extra",
-    );
-    bundle.flow.nodes[2].template = "multiple";
-    bundle.flow.edges.push({
-      id: "extra",
-      source: "rows",
-      sourceHandle: "result",
-      target: "output",
-      targetHandle: "extra",
-    });
-  });
+  const { endpoint, read, panel } = await exportProject(
+    page,
+    (bundle, snapshot) => {
+      bundle.templates.multiple = snapshot.builtin_templates.export_csv.replace(
+        "-- @input source",
+        "-- @input source\n-- @input extra",
+      );
+      bundle.flow.nodes[2].template = "multiple";
+      bundle.flow.edges.push({
+        id: "extra",
+        source: "rows",
+        sourceHandle: "result",
+        target: "output",
+        targetHandle: "extra",
+      });
+    },
+  );
   await runExport(page, endpoint, { ancestors: true });
   await page.reload();
   const picker = panel.getByRole("combobox", { name: "Inputs", exact: true });

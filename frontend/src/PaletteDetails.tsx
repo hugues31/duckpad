@@ -4,7 +4,14 @@ import { NodeIcon } from "./CanvasNode";
 import type { NodeChoice } from "./graph";
 import { templateLabel, useT } from "./i18n";
 import { colorClass } from "./nodeAppearance";
+import type { TemplateOrigin } from "./types";
 import { isWideLayout } from "./WorkspacePanels";
+
+const ORIGIN_LABELS = {
+  "built-in": "builtIn",
+  customized: "customized",
+  custom: "projectTemplate",
+} as const satisfies Record<TemplateOrigin, string>;
 
 /** Read the definition's interface without creating or editing a graph node. */
 export default function PaletteDetails({
@@ -58,8 +65,17 @@ export default function PaletteDetails({
         </span>
         <span className="panel-heading">
           <span title={label}>{label}</span>
+          {/* The panel's name stays its accessible label: the visible line
+              keeps room for the kind and origin, like a node's inspector. */}
           <small className="muted">
-            {t("nodeTypeDetails")} · {t(signature.kind)}
+            {[
+              t(signature.kind),
+              choice.kind === "template" &&
+                choice.definition.origin &&
+                t(ORIGIN_LABELS[choice.definition.origin]),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </small>
         </span>
         <button

@@ -86,9 +86,8 @@ const builtinLabels = {
   export_parquet: "Export Parquet",
   sql: "SQL transform",
 } satisfies Partial<Record<TranslationKey, string>>;
-export const isBuiltinTemplate = (
-  id: string,
-): id is keyof typeof builtinLabels => Object.hasOwn(builtinLabels, id);
+const isBuiltinTemplate = (id: string): id is keyof typeof builtinLabels =>
+  Object.hasOwn(builtinLabels, id);
 
 /** Built-in templates keep a translated label until their label is edited. */
 export function templateLabel(

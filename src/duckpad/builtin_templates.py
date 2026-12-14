@@ -1,4 +1,23 @@
-"""SQL templates available in every new project."""
+"""The SQL templates of the installed release, which every project's palette offers.
+
+A project's `templates/` folder holds only what the project owns or depends on: its own
+templates, and the files that replace a built-in of the same ID. A linked node runs only the code of
+its project file, so linking one to a built-in writes the release's code into the project, and a
+Duckpad update never changes what it runs.
+"""
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Literal
+
+from .json_read import loads
+from .node_code import template_path
+from .types import Files, Record
+
+Origin = Literal["built-in", "customized", "custom"]
 
 BUILTINS = {
     "load_csv": """-- @label Load CSV
@@ -243,3 +262,85 @@ SELECT *, SUM({{ value }}) OVER (PARTITION BY {{ groups }}NULL ORDER BY {{ order
 COPY {{ source }} TO {{ destination }} (FORMAT PARQUET, COMPRESSION {{ compression }});
 """,
 }
+
+
+# The SHA-256 digests of every version of each built-in in the history of Duckpad's main branch,
+# up to the release that stopped copying them into new projects.
+PUBLISHED: dict[str, list[str]] = json.loads(
+    Path(__file__).with_name("builtin_template_versions.json").read_text()
+)
+GRAPH = re.compile(r"flow\.json|components/[A-Za-z0-9_-]+\.json")
+
+
+def palette(templates: Mapping[str, str]) -> dict[str, str]:
+    """The templates of a project's palette: the built-ins in release order, each replaced in place
+    by the project's file of the same ID, then the project's own templates."""
+    return {**BUILTINS, **templates}
+
+
+def origin(identity: str, templates: Mapping[str, str]) -> Origin:
+    """Where a palette template comes from, as for connectors: the release, the project's file
+    replacing a built-in, or the project alone."""
+    if identity not in BUILTINS:
+        return "custom"
+    return "customized" if identity in templates else "built-in"
+
+
+def linked(graphs: Iterable[Record]) -> set[str]:
+    """The template IDs that the nodes of these graphs link."""
+    return {
+        node["template"]
+        for graph in graphs
+        for node in graph.get("nodes", [])
+        if isinstance(node, dict) and isinstance(node.get("template"), str)
+    }
+
+
+def link_builtins(base: Files, proposal: Files) -> Files:
+    """Write the release's code of the built-ins that nodes of a save start linking, in the same save.
+
+    A built-in the project already holds keeps its file. Malformed graphs link nothing.
+    """
+
+    def links(files: Files) -> set[tuple[str, str, str]]:
+        found = set()
+        for path, text in files.items():
+            try:
+                graph = loads(text)
+            except ValueError:
+                continue
+            nodes = graph.get("nodes") if isinstance(graph, dict) else None
+            for node in nodes if isinstance(nodes, list) else ():
+                if isinstance(node, dict) and isinstance(node.get("id"), str):
+                    template = node.get("template")
+                    if isinstance(template, str) and template in BUILTINS:
+                        found.add((path, node["id"], template))
+        return found
+
+    # Unchanged graphs hold the same links on both sides: only edited ones are parsed.
+    changed = {
+        path: text for path, text in proposal.items() if GRAPH.fullmatch(path) and base.get(path) != text
+    }
+    added = links(changed) - links({path: base[path] for path in changed if path in base})
+    missing = {
+        template_path(template): BUILTINS[template]
+        for _, _, template in added
+        if template_path(template) not in proposal
+    }
+    return {**proposal, **missing} if missing else proposal
+
+
+def unchanged_copies(bundle: Record) -> list[str]:
+    """The built-in copies that projects received at creation and can drop: unchanged from a
+    published version, and linked by no node of the flow or of a component definition."""
+    used = linked([bundle["flow"], *bundle["components"].values()])
+    return [
+        identity
+        for identity, text in bundle["templates"].items()
+        if identity in BUILTINS
+        and identity not in used
+        and (
+            text == BUILTINS[identity]
+            or hashlib.sha256(text.encode()).hexdigest() in PUBLISHED.get(identity, ())
+        )
+    ]

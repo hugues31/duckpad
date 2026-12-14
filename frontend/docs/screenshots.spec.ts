@@ -230,12 +230,14 @@ test("capture project creation, results, lineage and SQL", async ({ page }) => {
   await captureForReadme(page, "readme-lineage");
   await lineage.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("link", { name: "Code", exact: true }).click();
-  await page.getByRole("treeitem", { name: "templates", exact: true }).click();
   await page
-    .getByRole("treeitem", { name: "templates/sql.sql", exact: true })
+    .getByRole("treeitem", {
+      name: "templates/validated_orders.sql",
+      exact: true,
+    })
     .click();
   await expect(page.locator(".code-file-heading")).toContainText(
-    "templates/sql.sql",
+    "templates/validated_orders.sql",
   );
   await expect(page.locator(".monaco-editor .view-lines")).toContainText(
     "SELECT",
