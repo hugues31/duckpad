@@ -65,9 +65,10 @@ export default function PaletteDetails({
         </span>
         <span className="panel-heading">
           <span title={label}>{label}</span>
+          {/* The panel's name stays its accessible label: the visible line
+              keeps room for the kind and origin, like a node's inspector. */}
           <small className="muted">
             {[
-              t("nodeTypeDetails"),
               t(signature.kind),
               choice.kind === "template" &&
                 choice.definition.origin &&

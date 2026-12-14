@@ -63,6 +63,9 @@ SELECT * FROM {{ right }};`;
   await expect(details).toContainText(
     "Compare two inputs using the declared parameters.",
   );
+  // The subtitle tells where a template comes from: the project, or the release.
+  const subtitle = details.locator(".panel-heading small");
+  await expect(subtitle).toHaveText("Transform · Project template");
   await expect(
     details.getByRole("region", { name: "Inputs", exact: true }).locator("li"),
   ).toHaveText(["left", "right"]);
@@ -99,10 +102,13 @@ SELECT * FROM {{ right }};`;
   await expect(details).toContainText(
     before.parsed_templates.load_csv.description!,
   );
+  // The example links Load CSV, so it holds a copy that replaces the built-in.
+  await expect(subtitle).toHaveText("Source · Customized");
   await palette
     .getByRole("button", { name: "Export CSV", exact: true })
     .click();
   await expect(details).toContainText("No outputs.");
+  await expect(subtitle).toHaveText("Export · Built-in");
   await palette.getByRole("button", { name: "SQL", exact: true }).click();
   await expect(details).toContainText("No parameters.");
   await palette
