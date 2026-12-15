@@ -495,6 +495,86 @@ def test_preview_limit_lineage_and_connection_revocation(instance):
         aggregate_output(dependencies(app, client, context), "source", counts)
 
 
+def test_wide_outputs_page_columns_and_bound_each_result(instance):
+    from helpers import join_run
+
+    from duckpad.assistant.tools import MAX_RESULT_CHARS, explain_value, preview_output, read_schemas
+    from duckpad.bundle import bundle_to_files
+
+    app, client = instance
+    configure(client)
+    worktree, context = project(client)
+    projects = app.state.services.projects
+    snapshot = projects.snapshot(worktree["id"])
+    bundle = snapshot["bundle"]
+    bundle["flow"]["nodes"] = [{"id": "wide", "params": {}}, {"id": "doubled", "params": {}}]
+    bundle["flow"]["edges"] = [
+        {
+            "id": "edge",
+            "source": "wide",
+            "sourceHandle": "result",
+            "target": "doubled",
+            "targetHandle": "rows",
+        }
+    ]
+    measures = ", ".join(f"range * {i} AS m{i:03d}" for i in range(1, 121))
+    bundle["node_sql"] = {
+        "nodes/wide.sql": f"-- @output result\nSELECT range AS id, {measures}, repeat('x', 2000) AS note FROM range(100);",
+        "nodes/doubled.sql": "-- @input rows\n-- @output result\nSELECT id, m120 * 2 AS doubled FROM {{ rows }};",
+    }
+    projects.write(worktree["id"], snapshot["revision"], bundle_to_files(bundle))
+    run = app.state.services.engine.launch(worktree["id"], "dev")
+    assert join_run(app.state.services.store, run["id"])["status"] == "success"
+    ctx = dependencies(app, client, context)
+    names = ["id", *(f"m{i:03d}" for i in range(1, 121)), "note"]
+
+    # Without a choice: the first 50 columns, and the rows that 1,000 values allow.
+    first = preview_output(ctx, "wide")
+    assert [c["name"] for c in first["columns"]] == names[:50]
+    assert (first["column_count"], first["column_offset"], first["next_column_offset"]) == (122, 0, 50)
+    assert len(first["rows"]) == 20 and first["next_offset"] == 20
+    assert first["rows"][3]["values"][:3] == [3, 3, 6]
+    # The next columns of the same rows.
+    second = preview_output(ctx, "wide", column_offset=50)
+    assert [c["name"] for c in second["columns"]] == names[50:100]
+    assert [r["id"] for r in second["rows"]] == [r["id"] for r in first["rows"]]
+    assert second["next_column_offset"] == 100
+    # Chosen columns come back in output order; the filter reads any column.
+    chosen = preview_output(ctx, "wide", columns=["m120", "id", "m120"], filter="m002 >= 20")
+    assert [c["name"] for c in chosen["columns"]] == ["id", "m120"]
+    assert chosen["column_count"] == 2 and chosen["next_column_offset"] is None
+    assert chosen["filtered_count"] == 90 and len(chosen["rows"]) == 50
+    assert chosen["rows"][0]["values"] == [10, 1200]
+    with pytest.raises(Problem, match=r"Unknown columns: missing, other\. Use exact names from read_schemas"):
+        preview_output(ctx, "wide", columns=["id", "missing", "other"])
+    with pytest.raises(Problem, match=r"column_offset must be below column_count \(2\)"):
+        preview_output(ctx, "wide", columns=["id", "m001"], column_offset=2)
+    # Long values shorten the page, which keeps at least one row.
+    notes = preview_output(ctx, "wide", columns=["id", "note"])
+    assert 1 < len(notes["rows"]) < 10 and notes["next_offset"] == len(notes["rows"])
+    assert len(json.dumps(notes["rows"])) <= MAX_RESULT_CHARS
+    assert notes["rows"][0]["values"][1] == "x" * 2000
+
+    schema = read_schemas(ctx, "wide")["items"][0]
+    assert [c["name"] for c in schema["columns"]] == names[:50]
+    assert (schema["column_count"], schema["next_column_offset"]) == (122, 50)
+    last = read_schemas(ctx, "wide", column_offset=100)["items"][0]
+    assert [c["name"] for c in last["columns"]] == names[100:]
+    assert last["next_column_offset"] is None
+
+    # A column the preview did not return can be explained; sources list only the cited columns.
+    value = explain_value(ctx, first["id"], first["rows"][3]["id"], "m120")
+    assert value["value"] == 360
+    assert value["sql"].endswith("… [truncated; read_sql shows the node's code]")
+    downstream = preview_output(ctx, "doubled", filter="id = 3")
+    explanation = explain_value(ctx, downstream["id"], downstream["rows"][0]["id"], "doubled")
+    assert explanation["value"] == 720
+    assert [c["column"] for c in explanation["contributions"]] == ["m120"]
+    (table,) = explanation["tables"]
+    assert table["node"] == "wide" and table["column_count"] == 122
+    assert table["columns"] == [{"name": "m120", "type": "BIGINT"}]
+
+
 def test_each_tool_rechecks_membership_and_session(instance):
     from duckpad.assistant.tools import read_flow
 

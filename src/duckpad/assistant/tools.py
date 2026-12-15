@@ -34,6 +34,14 @@ LOST_ACCESS = "This conversation read content you can no longer open. Start a ne
 # One camelCase or kebab-case word, as frontend areas and route slugs are. The model reads these
 # names as validated context, so they stay short and free of spaces and punctuation.
 NAVIGATION_NAME = r"[a-z][A-Za-z0-9-]{0,39}"
+# Every tool result stays within a few thousand tokens, whatever the width of an output: the
+# items of a page fit in this many characters of JSON, and a long string keeps its first ones.
+MAX_RESULT_CHARS = 16000
+MAX_TEXT_CHARS = 2000
+# Columns a schema or a page of values lists at once, and values a page holds (rows times columns):
+# a wide output returns fewer rows, and its next columns through column_offset.
+MAX_COLUMNS = 50
+MAX_CELLS = 1000
 
 
 class PageContext(BaseModel):
@@ -388,7 +396,9 @@ def page(items, offset=0, limit=20):
     # Bound nested strings/collections too: flow parameters and diagnostics can be large.
     def compact(value, depth=0):
         if isinstance(value, str):
-            return value if len(value) <= 2000 else value[:2000] + "… [truncated; read the file for more]"
+            if len(value) <= MAX_TEXT_CHARS:
+                return value
+            return value[:MAX_TEXT_CHARS] + "… [truncated; read the file for more]"
         if depth > 8:
             return "[nested content; read the file for more]"
         if isinstance(value, dict):
@@ -398,7 +408,7 @@ def page(items, offset=0, limit=20):
         return value
 
     selected = [compact(v) for v in selected]
-    while len(json.dumps(selected, default=str)) > 16000 and len(selected) > 1:
+    while len(json.dumps(selected, default=str)) > MAX_RESULT_CHARS and len(selected) > 1:
         selected.pop()
     end = offset + len(selected)
     return {"items": selected, "total": len(values), "next_offset": end if end < len(values) else None}
@@ -637,13 +647,22 @@ def read_variables(
 
 
 @tool
-def read_schemas(ctx: RunContext[Dependencies], node: str = "", offset: int = 0, worktree: str = "") -> dict:
+def read_schemas(
+    ctx: RunContext[Dependencies],
+    node: str = "",
+    offset: int = 0,
+    column_offset: int = 0,
+    worktree: str = "",
+) -> dict:
     """Read materialized output schemas and generation IDs, without reading any row values.
 
     Each output carries its node_name (the name people see), its dataset description and the
     business definition of its documented columns, including inherited ones. Set node to one
     node, or to a component instance to list the outputs of the nodes it contains.
+    An output lists at most 50 columns: column_count is their total, and next_column_offset,
+    passed as column_offset with the same node, lists the next ones.
     """
+    column_offset = max(0, column_offset)
     branch = reading(ctx, worktree)
     branch.require_results()
     engine = ctx.deps.services.engine
@@ -666,6 +685,12 @@ def read_schemas(ctx: RunContext[Dependencies], node: str = "", offset: int = 0,
         item["node_name"] = node_name(bundle, item["node"])
         if datasets.get(output):
             item["description"] = datasets[output]
+        count, end = len(item["columns"]), column_offset + MAX_COLUMNS
+        item.update(
+            columns=item["columns"][column_offset:end],
+            column_count=count,
+            next_column_offset=end if end < count else None,
+        )
         for column in item["columns"]:
             if entry := described.get(output, {}).get(column["name"]):
                 column["description"] = entry["description"]
@@ -735,32 +760,72 @@ def preview_output(
     offset: int = 0,
     limit: int = 50,
     filter: str = "",
+    columns: list[str] | None = None,
+    column_offset: int = 0,
     worktree: str = "",
 ) -> dict:
     """Read a bounded page of existing output values. Never executes or launches the flow.
 
-    The filter is one SQL condition on output columns. For explain_value, copy this result's top-level
-    `id` into `dataset` and a `rows[].id` into `row`; do not use the node ID as the dataset.
+    A page holds at most 50 columns and 1,000 values, so a wide output returns fewer rows: pass
+    columns to read only those the question needs. Follow next_offset for the next rows, and
+    next_column_offset for the next columns of the same rows. For explain_value, copy this result's
+    top-level `id` into `dataset` and a `rows[].id` into `row`; do not use the node ID as the dataset.
+
+    Args:
+        node: Node ID, with `instance::inner` paths for nodes inside components.
+        port: Output port of the node, as listed by read_flow or read_schemas.
+        offset: Row offset, starting at zero; pass next_offset for the next rows.
+        limit: Maximum number of rows.
+        filter: One SQL condition on any output columns, returned or not.
+        columns: Exact column names to return, in output order; read_schemas lists them. Leave
+            unset for every column; column_count is the number of columns to page through.
+        column_offset: Offset in those columns; pass next_column_offset for the next ones.
+        worktree: Another branch's worktree; leave empty for the open branch.
     """
     branch = reading(ctx, worktree)
     branch.require_results(data=True)
+    engine = ctx.deps.services.engine
+    _, dataset = engine.results.find_dataset(branch.worktree, branch.environment, node, port)
+    names = [column["name"] for column in dataset.columns]
+    if columns:
+        unknown = [name for name in dict.fromkeys(columns) if name not in names]
+        if unknown:
+            raise Problem(
+                f"Unknown columns: {', '.join(unknown[:10])}. Use exact names from read_schemas.", 422
+            )
+        wanted = set(columns)
+        names = [name for name in names if name in wanted]
+    column_offset = max(0, column_offset)
+    if column_offset >= len(names):
+        raise Problem(f"column_offset must be below column_count ({len(names)})", 422)
+    shown = names[column_offset : column_offset + MAX_COLUMNS]
     maximum = ctx.deps.configuration.get()["max_rows"]
-    result = ctx.deps.services.engine.preview(
+    result = engine.preview(
         branch.worktree,
         branch.environment,
         node,
         port,
-        max(1, min(limit, maximum)),
+        max(1, min(limit, maximum, MAX_CELLS // len(shown))),
         max(0, offset),
         sample=Sample(filter=filter),
+        only=shown,
     )
-    end = result["offset"] + len(result["rows"])
+    # Long values also bound the page: keep the rows that fit, at least one.
+    size, rows = len(json.dumps(result["columns"])), []
+    for row in result["rows"]:
+        size += len(json.dumps(row, default=str))
+        if rows and size > MAX_RESULT_CHARS:
+            break
+        rows.append(row)
+    end, next_column = result["offset"] + len(rows), column_offset + len(shown)
     return {
-        **{
-            k: result[k]
-            for k in ("id", "node", "port", "columns", "rows", "count", "filtered_count", "offset", "status")
-        },
+        **{k: result[k] for k in ("id", "node", "port", "columns")},
+        "rows": rows,
+        **{k: result[k] for k in ("count", "filtered_count", "offset", "status")},
         "next_offset": end if end < result["filtered_count"] else None,
+        "column_count": len(names),
+        "column_offset": column_offset,
+        "next_column_offset": next_column if next_column < len(names) else None,
     }
 
 
@@ -984,4 +1049,37 @@ def explain_value(
             result[field] = result[field][:remaining]
             remaining -= len(result[field])
     result["page_size"] = min(5, ctx.deps.configuration.get()["max_rows"])
+    return bounded_explanation(result)
+
+
+def cited_columns(value, found):
+    """The (dataset, column) pairs an explanation names: its cell, contributions and context."""
+    if isinstance(value, dict):
+        if isinstance(value.get("dataset"), str) and isinstance(value.get("column"), str):
+            found.add((value["dataset"], value["column"]))
+        for item in value.values():
+            cited_columns(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            cited_columns(item, found)
+    return found
+
+
+def bounded_explanation(result):
+    """Keep an explanation within a tool result's budget, whatever the width of its sources.
+
+    The node's SQL keeps its beginning, each source table lists only the columns the explanation
+    cites with its column_count, and Python parents list their first columns.
+    """
+    sql = result.get("sql")
+    if isinstance(sql, str) and len(sql) > MAX_TEXT_CHARS:
+        result["sql"] = sql[:MAX_TEXT_CHARS] + "… [truncated; read_sql shows the node's code]"
+    cited = cited_columns(result, set())
+    for table in result.get("tables", []):
+        table["column_count"] = len(table["columns"])
+        table["columns"] = [c for c in table["columns"] if (table["dataset"], c["name"]) in cited]
+    for parent in result.get("parents", []):
+        parent["column_count"] = len(parent["columns"])
+        parent["columns"] = parent["columns"][:MAX_COLUMNS]
+        parent["rows"] = [{**row, "values": row["values"][:MAX_COLUMNS]} for row in parent["rows"]]
     return result

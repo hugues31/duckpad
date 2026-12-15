@@ -276,6 +276,33 @@ remain subject to current project connection grants. Connection credentials are
 redacted from all tool outputs, including errors and logs. External writes that
 have already happened cannot be undone by cancellation.
 
+### Read a wide output
+
+Every tool response stays within a few thousand tokens, even for an output
+with hundreds of columns. `read_schemas` lists at most 50 columns per output:
+`column_count` gives the total, and passing `next_column_offset` as
+`column_offset` with the same `node` lists the next ones.
+
+A `preview_output` page holds at most 50 columns and 1,000 values, so a wide
+output returns fewer rows per page; long values can shorten the page further.
+Choose the columns the question needs with `columns`, using exact names from
+`read_schemas`. For example, these arguments read two measures of each reading
+next to its identifier:
+
+```json
+{
+  "node": "readings",
+  "columns": ["reading_id", "temperature_001_c", "energy_001_kwh"]
+}
+```
+
+Columns come back in output order. `column_count` is the number of selected
+columns, or of all columns without `columns`. Pass `next_offset` as `offset`
+for the next rows, and `next_column_offset` as `column_offset` for the next
+columns of the same rows. The `filter` can use any column of the output,
+whether or not the page returns it. `explain_value` accepts any column name,
+including one the preview did not return.
+
 ### Aggregate a materialized output
 
 Use `aggregate_output` to answer a numerical question in one call. For example,

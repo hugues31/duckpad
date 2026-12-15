@@ -609,6 +609,36 @@ def test_reader_aggregates_northstar_revenue_in_one_call(instance):
     assert [r["id"] for r in services.store.all("run")] == [run["id"]]
 
 
+def test_wide_output_previews_stay_small_and_select_columns(instance):
+    from helpers import wait_run
+
+    app, browser, tree, _, token = instance
+    measures = ", ".join(f"range * {i} AS m{i:03d}" for i in range(1, 334))
+    seed(instance, f"-- @output result\nSELECT range AS id, {measures} FROM range(100);")
+    run = browser.post(f"/api/worktrees/{tree['id']}/runs", json={"environment": "dev"}).json()
+    assert wait_run(app.state.services.store, run)["status"] == "success"
+    listing = browser.get("/api/agent/tools", headers={"Authorization": "Bearer " + token["token"]}).json()
+    (preview_tool,) = [t for t in listing if t["name"] == "preview_output"]
+    assert {"columns", "column_offset"} <= set(preview_tool["inputSchema"]["properties"])
+    assert "next_column_offset" in preview_tool["description"]
+
+    # 334 columns: the default page stays far below the response limit.
+    response = call(instance, "preview_output", node="answer")
+    assert len(json.dumps(response)) < 16_000
+    page = response["result"]
+    assert (len(page["columns"]), len(page["rows"]), page["column_count"]) == (50, 20, 334)
+    assert page["next_column_offset"] == 50 and page["next_offset"] == 20
+    chosen = result(instance, "preview_output", node="answer", columns=["id", "m333"], offset=95)
+    assert [row["values"] for row in chosen["rows"]] == [[n, n * 333] for n in range(95, 100)]
+    assert chosen["next_offset"] is None and chosen["next_column_offset"] is None
+    error = call(instance, "preview_output", node="answer", columns=["m334"])["error"]
+    assert error["status"] == 422 and "Unknown columns: m334" in error["message"]
+
+    schema = result(instance, "read_schemas", node="answer", column_offset=300)["items"][0]
+    assert [c["name"] for c in schema["columns"]] == [f"m{i}" for i in range(300, 334)]
+    assert schema["column_count"] == 334 and schema["next_column_offset"] is None
+
+
 def test_aggregate_measures_and_group_pagination(instance, monkeypatch):
     from helpers import wait_run
 
