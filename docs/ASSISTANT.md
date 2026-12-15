@@ -317,7 +317,9 @@ keeps the answers it gave about a deleted project but cannot continue.
 
 **The assistant can read data** is enabled by default. With it enabled, the model
 can inspect previews and lineage values up to **Maximum rows per tool call**
-(default 50), and execution messages and errors. Turn it off to remove preview,
+(default 50), and execution messages and errors. A preview also holds at most
+50 columns and 1,000 values: on a wide output, the assistant reads fewer rows
+or only the columns your question needs. Turn it off to remove preview,
 aggregate and value-lineage tools entirely; run message text and error text are
 also withheld because they can contain values. A conversation created with data
 reading enabled cannot resume while the option is disabled: start a new one so
