@@ -11,6 +11,8 @@
   --canvas-left: 0px;
   --canvas-right: 0px;
   --canvas-bottom: 0px;
+  /* Where the unobscured canvas and its node search start, under the breadcrumb. */
+  --canvas-top: calc(var(--stage-top) + 50px);
   --preview-height: clamp(240px, 40vh, 420px);
   position: absolute;
   inset: 0;
@@ -25,6 +27,20 @@
 }
 .preview-open {
   --canvas-bottom: var(--preview-height);
+}
+/* The component notice takes the top of the canvas. */
+.nested-flow {
+  --canvas-top: calc(var(--stage-top) + 90px);
+}
+/* Spans the canvas as if no results covered it, to bound the results height. */
+.canvas-room {
+  position: absolute;
+  top: var(--canvas-top);
+  bottom: 0;
+  left: 0;
+  width: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 .panel-resizer {
   position: absolute;
@@ -464,20 +480,26 @@ fieldset.palette-bottom {
   min-height: 0;
 }
 .canvas-safe-area {
+  --controls-room: 90px;
   position: absolute;
-  top: calc(var(--stage-top) + 50px);
+  top: var(--canvas-top);
   left: calc(var(--canvas-left) + 20px);
   right: calc(var(--canvas-right) + 20px);
-  bottom: calc(var(--canvas-bottom) + 90px);
+  /* Over the tallest results, a strip of canvas still frames the nodes it shows. */
+  bottom: min(
+    calc(var(--canvas-bottom) + var(--controls-room)),
+    calc(100% - var(--canvas-top) - 40px)
+  );
   pointer-events: none;
   visibility: hidden;
-}
-.nested-flow .canvas-safe-area {
-  top: calc(var(--stage-top) + 90px);
 }
 .canvas-search {
   position: absolute;
   z-index: 8;
+}
+/* Its results open over a tall results panel and its resizer. */
+.canvas-search:has(.search-dropdown) {
+  z-index: 29;
 }
 .component-notice {
   position: absolute;
@@ -1188,7 +1210,7 @@ fieldset.palette-bottom {
     display: none;
   }
   .canvas-safe-area {
-    bottom: calc(var(--canvas-bottom) + 60px);
+    --controls-room: 60px;
   }
   .component-notice {
     font-size: 10px;

@@ -9,7 +9,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useT } from "./i18n";
 import type { ResultsTarget } from "./results";
 import {
@@ -25,6 +25,56 @@ import {
 import Select from "./Select";
 import { useAsyncAction } from "./useAsyncAction";
 import { useFilterMatchCount } from "./useFilterMatchCount";
+
+/** The gap to the sample button plus the margin kept to the window edge. */
+const POPOVER_SPACE = 16;
+const POPOVER_MAX_HEIGHT = 560;
+
+/**
+ * Open above the sample button, or below it when only that side holds the popover:
+ * a tall or maximized results panel leaves little room above its toolbar.
+ */
+function usePopoverPlacement() {
+  const popover = useRef<HTMLDivElement>(null);
+  const [placement, setPlacement] = useState({
+    below: false,
+    maxHeight: POPOVER_MAX_HEIGHT,
+  });
+  useLayoutEffect(() => {
+    const element = popover.current!;
+    const anchor = element.parentElement!;
+    const place = () => {
+      const { top, bottom } = anchor.getBoundingClientRect();
+      // The popover stays under the workspace toolbar and the menu above it.
+      const ceiling =
+        document.querySelector(".flow-toolbar")?.getBoundingClientRect()
+          .bottom ?? 0;
+      const above = top - ceiling - POPOVER_SPACE;
+      const below = window.innerHeight - bottom - POPOVER_SPACE;
+      const height = Math.min(element.scrollHeight, POPOVER_MAX_HEIGHT);
+      const flip = height > above && below > above;
+      const maxHeight = Math.max(
+        0,
+        Math.min(POPOVER_MAX_HEIGHT, Math.floor(flip ? below : above)),
+      );
+      setPlacement((previous) =>
+        previous.below === flip && previous.maxHeight === maxHeight
+          ? previous
+          : { below: flip, maxHeight },
+      );
+    };
+    place();
+    // Resizing or maximizing the results panel moves the button.
+    const observer = new ResizeObserver(place);
+    observer.observe(element.closest(".results-panel") ?? element);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, []);
+  return { popover, placement };
+}
 
 export function SamplePopover({
   worktree,
@@ -76,9 +126,12 @@ export function SamplePopover({
   const rowsValid =
     !draft.rows || (draft.rows >= 1 && draft.rows <= MAX_SAMPLE_ROWS);
   const filterVariables = usesVariables(filter);
+  const { popover, placement } = usePopoverPlacement();
   return (
     <div
-      className="sample-popover"
+      ref={popover}
+      className={`sample-popover${placement.below ? " below" : ""}`}
+      style={{ maxHeight: placement.maxHeight }}
       role="dialog"
       aria-label={t("sample")}
       onKeyDown={(event) => {

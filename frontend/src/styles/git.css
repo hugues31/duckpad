@@ -324,8 +324,8 @@
   font-size: 11px;
   border-bottom: 1px solid var(--border);
 }
-.flow-layout:has(.branch-results-notice) .canvas-safe-area {
-  top: calc(var(--stage-top) + 90px);
+.flow-layout:has(.branch-results-notice) {
+  --canvas-top: calc(var(--stage-top) + 90px);
 }
 .change-summary {
   overflow: hidden;

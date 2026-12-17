@@ -5,6 +5,11 @@ node: its parameters, compiled SQL, documentation and change history. Resolved
 variables and compiled SQL follow the selected environment. The **results panel**
 under the canvas shows the data, charts, tests and logs for that environment.
 
+Drag the top edge of the results panel, or focus it and use the arrow keys, to
+change its height; double-click it to restore the default. The panel can rise
+until only the canvas node search and zoom controls remain above it, even on a
+short screen.
+
 Use **Maximize results** beside the header's close button to fill the workspace.
 **Restore results size** or **Escape** returns to the previous panel layout.
 The selected tab, sample, search and page stay in place while resizing.
