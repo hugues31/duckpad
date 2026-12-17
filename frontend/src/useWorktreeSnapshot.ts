@@ -120,28 +120,17 @@ export function useWorktreeSnapshot(
               throw e;
             }),
           ]);
-          if (
-            status === undefined ||
-            signal.aborted ||
-            started !== epoch.current
-          )
-            return;
-          if (status === null)
-            // Unchanged since the tag sent; statuses changed here since then are read again.
-            setPolled((old) =>
-              old.tag === sent || old.tag === null
+          // Null: unchanged since the tag sent. Polls never overlap, and statuses
+          // changed here since then bumped the epoch.
+          if (!status || signal.aborted || started !== epoch.current) return;
+          setPolled((old) =>
+            old.statuses !== EMPTY_STATUSES &&
+            JSON.stringify(old.statuses) === JSON.stringify(status.value)
+              ? old.tag === status.tag
                 ? old
-                : { ...old, tag: null },
-            );
-          else
-            setPolled((old) =>
-              old.statuses !== EMPTY_STATUSES &&
-              JSON.stringify(old.statuses) === JSON.stringify(status.value)
-                ? old.tag === status.tag
-                  ? old
-                  : { statuses: old.statuses, tag: status.tag }
-                : { statuses: status.value, tag: status.tag },
-            );
+                : { statuses: old.statuses, tag: status.tag }
+              : { statuses: status.value, tag: status.tag },
+          );
         } catch {
           // Keep polling: temporary failures pass, and revoked access can be restored.
         }
