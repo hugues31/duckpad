@@ -61,7 +61,8 @@ def router(ctx: Context) -> APIRouter:
 
     @api.post("/api/password", response_model=None, dependencies=[Depends(signed_in)])
     def change_password(data: schemas.PasswordChange, request: Request) -> Record:
-        auth.confirm_password(request.state.user["id"], data.current)
+        peer = request.client.host if request.client else "local"
+        auth.confirm_password(request.state.user["id"], data.current, peer)
         access.update_user(request.state.user["id"], {"password": data.password})
         return {"ok": True}
 

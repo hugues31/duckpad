@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -18,6 +19,21 @@ class Problem(Exception):
     def __init__(self, message: str, status: int = 400, detail: Any = None) -> None:
         super().__init__(message)
         self.status, self.detail = status, detail
+
+
+SECURE_COOKIES = "DUCKPAD_SECURE_COOKIES"
+TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+FALSE_VALUES = frozenset({"", "0", "false", "no", "off"})
+
+
+def environment_flag(name: str) -> bool:
+    """A boolean environment variable, read strictly: a misspelled value must not disable a protection."""
+    value = os.environ.get(name, "").strip().lower()
+    if value in TRUE_VALUES:
+        return True
+    if value in FALSE_VALUES:
+        return False
+    raise Problem(f"{name} must be 1 or 0 (true or false, yes or no, on or off are also accepted)")
 
 
 def uid(prefix: str = "") -> str:

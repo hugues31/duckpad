@@ -133,3 +133,24 @@ def test_git_ignores_hooks_and_server_git_settings(app, worktree, tmp_path, monk
     assert "GIT_DIR" not in env and "GIT_INDEX_FILE" not in env
     assert env["GIT_CONFIG_GLOBAL"] == os.devnull and env["GIT_CONFIG_NOSYSTEM"] == "1"
     assert env["GIT_AUTHOR_EMAIL"] == env["GIT_COMMITTER_EMAIL"] == "ada@example.com"
+
+
+def test_git_ignores_the_server_accounts_ignore_and_attributes_files(
+    app, client, worktree, tmp_path, monkeypatch
+):
+    home = tmp_path / "server-home"
+    (home / "git").mkdir(parents=True)
+    # Git reads these default files even without global configuration.
+    (home / "git" / "ignore").write_text("*.sql\n")
+    (home / "git" / "attributes").write_text("* text eol=crlf\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
+    snapshot = client.get(f"/api/worktrees/{worktree['id']}").json()
+    files = {**snapshot["files"], "nodes/added.sql": "-- @output result\nSELECT 1;\n"}
+    saved = client.put(
+        f"/api/worktrees/{worktree['id']}", json={"revision": snapshot["revision"], "files": files}
+    )
+    assert saved.status_code == 200, saved.text
+    projects = app.state.services.projects
+    assert "nodes/added.sql" in projects.git(worktree["path"], "ls-files")
+    assert Path(worktree["path"], "nodes", "added.sql").read_bytes() == b"-- @output result\nSELECT 1;\n"

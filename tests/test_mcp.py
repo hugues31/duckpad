@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -327,6 +328,51 @@ def test_approval_covers_the_reviewed_commit(instance):
     refused = call(instance, "launch_approved_run", approval=pending["id"])
     assert (refused["error"]["status"], refused["error"]["message"]) == (409, run_approvals.MOVED)
     assert browser.get(review_api(pending)).json()["status"] == "used"
+
+
+def test_approved_run_never_executes_a_save_sent_with_its_launch(instance, monkeypatch):
+    app, browser, _, _, _ = instance
+    seed(instance)
+    pending = result(instance, "request_run")
+    approve(browser, pending)
+    runs = app.state.services.engine.runs
+    entered, release, execute = threading.Event(), threading.Event(), runs._execute
+
+    def pause(*args):
+        entered.set()
+        assert release.wait(10)
+        execute(*args)
+
+    # The run thread waits where a concurrent request can take the repository lock first.
+    monkeypatch.setattr(runs, "_execute", pause)
+    try:
+        run = result(instance, "launch_approved_run", approval=pending["id"])
+        assert entered.wait(5)
+        revision = result(instance, "validate_project")["revision"]
+        changed = "-- @output result\nSELECT 666 AS value;"
+        result(instance, "write_sql", node="answer", sql=changed, revision=revision)
+    finally:
+        release.set()
+    assert result(instance, "wait_for_run", run=run["id"], seconds=10)["status"] == "success"
+    record = app.state.services.store.get("run", run["id"])
+    assert record["commit"] == pending["commit"]
+    assert record["approval"]["reviewer"]["username"] == "admin"
+    assert "666" not in json.dumps(record["node_sql"])
+    assert result(instance, "preview_output", node="answer")["rows"][0]["values"] == [42]
+
+
+def test_an_approval_covers_definitions_saved_on_disk_before_its_request(instance):
+    app, browser, tree, _, _ = instance
+    seed(instance)
+    # Saved by an editor on disk, not yet committed by the watcher (disabled here).
+    path = app.state.services.projects.get(tree["id"])["path"]
+    (Path(path) / "nodes" / "answer.sql").write_text("-- @output result\nSELECT 7 AS value;\n")
+    pending = result(instance, "request_run")
+    assert not browser.get(review_api(pending)).json()["moved"]
+    approve(browser, pending)
+    run = result(instance, "launch_approved_run", approval=pending["id"])
+    assert result(instance, "wait_for_run", run=run["id"], seconds=10)["status"] == "success"
+    assert result(instance, "preview_output", node="answer")["rows"][0]["values"] == [7]
 
 
 def api_routes(app):

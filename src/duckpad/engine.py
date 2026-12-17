@@ -96,7 +96,7 @@ class Engine:
         partition_execution: Record | None = None,
         ancestors: bool = False,
         reuse: bool = False,
-        guard: Callable[[], None] | None = None,
+        guard: Callable[[], Record | None] | None = None,
     ) -> Record:
         return self.runs.launch(
             worktree,

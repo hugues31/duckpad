@@ -29,9 +29,11 @@ class RunApprovals:
     def request(self, deps, node=""):
         user, _ = deps.check(write=True)
         worktree = deps.context["worktree"]
+        # Files saved on disk but not committed yet are committed first, as a launch would: the
+        # reviewed commit and the plan's signature then describe the same definitions.
         with self.services.projects.locked(worktree):
-            plan = proposal(deps, deps.context["environment"], node)
-            snapshot = self.services.projects.snapshot(worktree)
+            snapshot = self.services.projects.flush(worktree)
+            plan = proposal(deps, deps.context["environment"], node, snapshot)
         _, token_name = self.auth.check_api_token(deps.token)
         now = time.time()
         record = {
@@ -115,12 +117,16 @@ class RunApprovals:
 
             def unchanged():
                 deps.check(write=True)
+                # The run executes what is captured here, under the repository lock: a save made
+                # once the lock is released never reaches it.
+                captured = services.projects.flush(record["worktree"])
                 # Also a change undone since: the human reviewed the requested commit.
-                if self.moved(record):
+                if captured["commit"] != record["commit"]:
                     raise Problem(MOVED, 409)
-                current = proposal(deps, record["plan"]["environment"], record["plan"]["node"])
+                current = proposal(deps, record["plan"]["environment"], record["plan"]["node"], captured)
                 if current["signature"] != record["plan"]["signature"]:
                     raise Problem("Run configuration changed. Request and review a new run.", 409)
+                return captured
 
             try:
                 result = services.engine.launch(

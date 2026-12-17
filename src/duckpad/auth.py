@@ -9,6 +9,7 @@ import time
 from urllib.parse import urlsplit
 
 from .git.identity import account_identity
+from .throttle import Backoff, Throttle
 from .util import Problem, uid
 
 SESSION_LIFETIME = 7 * 24 * 3600
@@ -19,8 +20,13 @@ AGENT_ONLY = "This token only works with the agent API"
 # Access tokens that apps receive through OAuth (see `oauth`); they only open the agent API.
 OAUTH_TOKEN_PREFIX = "dpo_"
 BEARER_PREFIXES = (API_TOKEN_PREFIX, OAUTH_TOKEN_PREFIX)
+# Password and setup-link attempts per client network and minute; failures per account also
+# slow down (see `throttle.Backoff`).
 LOGIN_ATTEMPTS = 12
 LOGIN_WINDOW = 60
+TOO_MANY_ATTEMPTS = "Too many login attempts. Try again in a minute."
+# The associated data of device cookies sealed with the master key (see `Auth.device`).
+DEVICE = "device"
 SETUP_LINK_INVALID = (
     "This setup link no longer works: it was already used, the admin password was changed, or "
     "Duckpad restarted. Sign in instead. If you lost your password, run duckpad reset-password "
@@ -82,7 +88,8 @@ class Auth:
                     **credentials,
                 },
             )
-        self.attempts = {}
+        self.attempts = Throttle(LOGIN_ATTEMPTS, LOGIN_WINDOW)
+        self.accounts = Backoff()
 
     @staticmethod
     def hash_password(password, salt):
@@ -129,30 +136,44 @@ class Auth:
             self.store.put("user", user["id"], user)
         return self.public(user)
 
-    def attempt(self, peer):
-        """Record a sign-in attempt; at most LOGIN_ATTEMPTS per peer and minute are allowed."""
-        # Peers are client addresses; behind a reverse proxy, Uvicorn only reports them
-        # when FORWARDED_ALLOW_IPS trusts that proxy (see docs/INSTALLATION.md).
-        now = time.time()
-        with self.store.lock:
-            self.attempts = {
-                address: recent
-                for address, times in self.attempts.items()
-                if (recent := [t for t in times if t > now - LOGIN_WINDOW])
-            }
-            recent = self.attempts.setdefault(peer, [])
-            if len(recent) >= LOGIN_ATTEMPTS:
-                raise Problem("Too many login attempts. Try again in a minute.", 429)
-            attempt = time.time()
-            recent.append(attempt)
+    def attempt(self, peer, account=None, device=None):
+        """Count a password or setup-link attempt from a client, and for an account.
+
+        Peers are client addresses; behind a reverse proxy, Uvicorn only reports them when
+        FORWARDED_ALLOW_IPS trusts that proxy (see docs/INSTALLATION.md). A browser where the
+        account already signed in skips the account's slowdown: others' failures cannot lock
+        its owner out.
+        """
+        attempt = self.attempts.take(peer)
+        if attempt is None:
+            raise Problem(TOO_MANY_ATTEMPTS, 429)
+        if account is not None and not self.known_device(device, account):
+            self.accounts.attempt(account)
         return attempt
 
-    def forget_attempt(self, peer, attempt):
-        """Successful attempts do not count against the limit."""
-        self.attempts[peer] = [t for t in self.attempts.get(peer, []) if t != attempt]
+    def device(self, username):
+        """The cookie value that marks a browser where an account signed in with its password.
 
-    def login(self, username, password, peer="local"):
-        attempt = self.attempt(peer)
+        Sealed with the master key, so it cannot be forged and survives restarts.
+        """
+        return self.store.keys.seal(username.casefold(), DEVICE)
+
+    def known_device(self, cookie, username):
+        if not cookie or len(cookie) > 512:
+            return False
+        try:
+            return self.store.keys.open(cookie, DEVICE) == username.casefold()
+        except Problem:
+            return False
+
+    def succeeded(self, attempt, account=None):
+        """Successful attempts count against neither limit."""
+        self.attempts.refund(attempt)
+        if account is not None:
+            self.accounts.succeeded(account)
+
+    def login(self, username, password, peer="local", device=None):
+        attempt = self.attempt(peer, username, device)
         user = self.store.find_user(username)
         valid = self.password_matches(user, password)
         if not user or user.get("oidc") or user.get("service") or not user["active"] or not valid:
@@ -161,7 +182,7 @@ class Auth:
             current = self.store.get("user", user["id"])
             if not current["active"] or current["hash"] != user["hash"]:
                 raise Problem("Invalid username or password", 401)
-            self.forget_attempt(peer, attempt)
+            self.succeeded(attempt, username)
             return self.start_session(user, credential=user["hash"])
 
     def finish_setup(self, token, password, peer="local"):
@@ -184,7 +205,7 @@ class Auth:
             user = {**user, **credentials}
             self.store.put("user", "admin", user)
             self.setup_token = None
-            self.forget_attempt(peer, attempt)
+            self.succeeded(attempt)
             return self.start_session(user, credential=user["hash"])
 
     def _check_setup_token(self, token):
@@ -202,15 +223,21 @@ class Auth:
         valid = hmac.compare_digest(self.hash_password(password[:1024], record["salt"]), record["hash"])
         return valid and len(password) <= 1024
 
-    def confirm_password(self, identity, password):
-        """Require an account's current password before it changes its own credentials."""
+    def confirm_password(self, identity, password, peer="local"):
+        """Require an account's current password before it changes its own credentials.
+
+        The check shares the sign-in limits, so a session or token cannot guess the password. The
+        browser's device cookie does not skip them: a stolen session would carry it.
+        """
         user = self.store.get("user", identity)
         if user.get("service"):
             raise Problem("Service accounts cannot use passwords")
         if user.get("oidc"):
             raise Problem("SSO accounts authenticate with their identity provider")
+        attempt = self.attempt(peer, user["username"])
         if not self.password_matches(user, password):
             raise Problem("Current password is incorrect", 403)
+        self.succeeded(attempt, user["username"])
 
     def start_session(self, user, **binding):
         """Store a session for a verified account and return its token.

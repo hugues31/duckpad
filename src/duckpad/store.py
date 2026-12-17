@@ -663,14 +663,6 @@ class Store:
         with self.session() as session:
             session.exec(delete(m.GitConsent).where(m.GitConsent.project == project))
 
-    def count_oidc_transactions(self):
-        with self.session() as session:
-            return session.exec(select(func.count()).select_from(m.OIDCTransaction)).one()
-
-    def delete_oidc_transactions(self):
-        with self.session() as session:
-            session.exec(delete(m.OIDCTransaction))
-
     def runs(self, user, worktree=None, include_jobs=False, limit=None, *, cursor=None, summary=False):
         with self.session() as session:
             # SQLite drops captured definitions before materializing JSON in Python.

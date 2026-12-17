@@ -510,30 +510,6 @@ def test_scoped_queries_and_bulk_deletes_leave_other_projects_untouched(store):
     assert queries and all("WHERE" in statement for statement in queries)
 
 
-def test_oidc_transaction_count_and_clear_do_not_load_provider_snapshots(store, monkeypatch):
-    for key in ("first", "second"):
-        store.put(
-            "oidc_transaction",
-            key,
-            {
-                "browser": "browser",
-                "nonce": "nonce",
-                "verifier": "verifier",
-                "revision": "revision",
-                "metadata": {"arbitrary": True},
-                "expires": 123.0,
-            },
-        )
-
-    def refuse_record(*args):
-        pytest.fail("Counting or deleting transactions must not deserialize their snapshots")
-
-    monkeypatch.setattr(store, "_record", refuse_record)
-    assert store.count_oidc_transactions() == 2
-    store.delete_oidc_transactions()
-    assert store.count_oidc_transactions() == 0
-
-
 def test_visible_projects_come_with_their_role_from_one_query(store):
     auth = Auth(store)
     member = auth.create_user("member", "test-password-123")

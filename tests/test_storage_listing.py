@@ -1,6 +1,7 @@
 """The file browser's listing: one level of a storage connection, below its root."""
 
 import os
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -165,6 +166,34 @@ def test_an_isolated_instance_never_lists_its_own_metadata(tmp_path):
         instance.engine.access.grant_connections(worktree["project"], ["home"])
         with pytest.raises(Problem, match="must exclude instance metadata and other projects"):
             instance.engine.connection_files(worktree["id"], "home", "dev")
+    finally:
+        instance.close()
+
+
+def test_connection_roots_exclude_the_servers_secrets(tmp_path, monkeypatch):
+    instance = Services.open(tmp_path / "instance", enforce_access=True, isolated=True)
+    try:
+        server, account = tmp_path / "server", tmp_path / "account"
+        for folder in ("secrets", "keys", "shared"):
+            (server / folder).mkdir(parents=True)
+        (server / "keys" / "master.key").write_text("key\n")
+        (account / ".ssh").mkdir(parents=True)
+        (account / "data").mkdir()
+        monkeypatch.setenv("DUCKPAD_SECRETS_DIR", str(server / "secrets"))
+        monkeypatch.setenv("DUCKPAD_MASTER_KEY_FILE", str(server / "keys" / "master.key"))
+        monkeypatch.setenv("HOME", str(account))
+        refused = [server, server / "secrets", server / "keys", account, account / ".ssh"]
+        if Path("/proc/self").is_dir():
+            refused.append(Path("/proc/self").resolve())
+        for root in refused:
+            with pytest.raises(Problem, match="must exclude the master key file"):
+                instance.engine.access.validate_local_root(root)
+        for root in (server / "shared", account / "data"):
+            instance.engine.access.validate_local_root(root)
+        # A project keeps its own files when the instance lives in a hidden folder of the account.
+        resources = account / ".local" / "share" / "duckpad" / "resources"
+        (resources / "databases").mkdir(parents=True)
+        instance.engine.access.validate_local_root(resources / "databases", resources)
     finally:
         instance.close()
 

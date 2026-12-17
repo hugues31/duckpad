@@ -375,6 +375,8 @@ class GitRemote(SQLModel, table=True):
 
 
 class OIDCTransaction(SQLModel, table=True):
+    """Unused: pending sign-ins now live in a sealed cookie. Dropped with the next schema baseline."""
+
     __tablename__ = "oidc_transaction"
     id: str = Field(primary_key=True)
     browser: str

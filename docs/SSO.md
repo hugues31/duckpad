@@ -53,8 +53,12 @@ Signing out ends the Duckpad session only, so the provider may still have an
 active login. Provider logout, group mapping, multiple providers, and automatic
 linking of existing local accounts are not supported.
 
-The code flow uses one-time, ten-minute state bound to an HttpOnly browser cookie,
-PKCE S256, and nonce validation. ID token verification checks the signature,
+The code flow uses ten-minute state bound to an HttpOnly browser cookie, PKCE
+S256, and nonce validation. The state, nonce and PKCE verifier are sealed in that
+cookie with a key kept in server memory, so starting a sign-in stores nothing on
+the server, and a restart ends the sign-ins in progress. Each callback deletes
+the cookie, and the provider accepts each authorization code once. Duckpad reuses
+the provider's discovery document for five minutes. ID token verification checks the signature,
 issuer, audience, authorized party, subject, and token lifetime. Callback failures
 return a generic retry message without displaying provider errors or tokens.
 The Duckpad CLI redacts callback query parameters from its access log; configure

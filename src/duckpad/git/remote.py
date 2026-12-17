@@ -10,6 +10,7 @@ from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from ..paths import InstancePaths
 from ..util import Problem, digest, now, uid
 from . import command
 from .command import GitError, GitTimeout
@@ -154,16 +155,17 @@ class Remotes:
         self.store = workspace.store
         self.git = workspace.git
         self.credentials = GitCredentials(self.store)
-        self.temporary = self.store.home / "git-network"
+        self.temporary = InstancePaths(self.store.home).git_network
         self.temporary.mkdir(mode=0o700, exist_ok=True)
-        self.cleanup_keys()
+        # At startup, the instance lease makes this process the only one using the instance: every
+        # key copy left there belongs to a network command that a crash interrupted.
+        self.cleanup_keys(started=True)
 
-    def cleanup_keys(self):
-        # Keep young directories that concurrent network operations may still be using. A quick
-        # restart leaves them temporarily; later network operations retry after the safety window.
+    def cleanup_keys(self, started=False):
+        # Afterwards, keep young directories that concurrent network operations may still be using.
         for leftover in self.temporary.iterdir():
             with suppress(FileNotFoundError):
-                if leftover.stat().st_mtime < time.time() - 4 * NETWORK_TIMEOUT:
+                if started or leftover.stat().st_mtime < time.time() - 4 * NETWORK_TIMEOUT:
                     shutil.rmtree(leftover, ignore_errors=True)
 
     def config(self, worktree):

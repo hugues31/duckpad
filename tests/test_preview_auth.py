@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from duckpad.app import create_app
+from duckpad.util import Problem
 
 
 def test_login_requires_an_explicit_username(tmp_path):
@@ -44,9 +45,25 @@ def test_documentation_mount_preserves_application_and_api_boundaries(tmp_path, 
         assert client.get("/api").status_code == 404
 
 
+@pytest.mark.parametrize("value", ["enabled", "2", "true!"])
+def test_an_unknown_secure_cookies_value_stops_the_start(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("DUCKPAD_SECURE_COOKIES", value)
+    with pytest.raises(Problem, match="DUCKPAD_SECURE_COOKIES must be 1 or 0"):
+        create_app(tmp_path / "instance", watch=False)
+    assert not (tmp_path / "instance").exists()
+
+
 @pytest.mark.parametrize(
     ("secure", "scheme", "session_status"),
-    [("0", "http", 200), ("1", "http", 401), ("0", "https", 200), ("1", "https", 200)],
+    [
+        ("0", "http", 200),
+        ("1", "http", 401),
+        ("0", "https", 200),
+        ("1", "https", 200),
+        ("true", "http", 401),
+        ("Yes", "http", 401),
+        ("off", "http", 200),
+    ],
 )
 def test_session_cookie_transport(tmp_path, monkeypatch, secure, scheme, session_status):
     monkeypatch.setenv("DUCKPAD_SECURE_COOKIES", secure)

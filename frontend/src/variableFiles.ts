@@ -4,7 +4,7 @@
  * files share the layout; workbooks are formatted and may spread variables
  * over several sheets.
  */
-import { decodeText, formatCsv, parseCsv } from "./csv";
+import { decodeText, formatCsv, parseCsv, unescapeFormula } from "./csv";
 import type { Translate } from "./i18n";
 import { baseType, typeOptions } from "./parameterType";
 import type { Environment, Json } from "./types";
@@ -838,22 +838,26 @@ export async function readVariablesFile(
     const sheets: Sheet[] = await readXlsx(data);
     return readTables(sheets, current, environments, t);
   }
-  const text = decodeText(data);
-  const { rows, delimiter } = parseCsv(text);
+  const { sheet, delimiter } = csvSheet(decodeText(data));
   return readTables(
-    [
-      {
-        rows: rows.map((row) =>
-          row.map((value): SheetCell | null =>
-            value === "" ? null : { type: "text", value },
-          ),
-        ),
-      },
-    ],
+    [sheet],
     current,
     environments,
     t,
     // Semicolon-separated files come from locales that write 1,5 for 1.5.
     delimiter === ";",
   );
+}
+
+/** The cells of CSV text, without the formula escapes of `variablesCsv`. */
+export function csvSheet(text: string) {
+  const { rows, delimiter } = parseCsv(text);
+  const sheet = {
+    rows: rows.map((row) =>
+      row.map((value): SheetCell | null =>
+        value === "" ? null : { type: "text", value: unescapeFormula(value) },
+      ),
+    ),
+  };
+  return { sheet, delimiter };
 }

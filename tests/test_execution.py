@@ -182,7 +182,8 @@ def test_run_progress_waits_for_the_disk_only_around_external_writes(services, t
     bundle = example_bundle(tmp_path / "input.csv")
     destination = tmp_path / "totals.csv"
     bundle["templates"]["export"] = (
-        f"-- @input source\nCOPY (SELECT * FROM {{{{ source }}}}) TO '{destination}' (FORMAT csv);"
+        f'-- @input source\n-- @param path: destination = "{destination}"\n'
+        "COPY (SELECT * FROM {{ source }}) TO {{ path }} (FORMAT csv);"
     )
     bundle["flow"]["nodes"].append({"id": "export", "template": "export", "params": {}})
     bundle["flow"]["edges"].append(

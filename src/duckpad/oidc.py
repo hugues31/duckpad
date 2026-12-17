@@ -1,6 +1,11 @@
-"""Single-provider OIDC code flow with server-side, browser-bound transactions."""
+"""Single-provider OIDC code flow; each pending sign-in lives in a sealed browser cookie."""
 
+import base64
+import binascii
+import copy
 import hmac
+import json
+import os
 import re
 import secrets
 import time
@@ -10,17 +15,22 @@ import httpx2
 from authlib.integrations.httpx_client import OAuth2Client
 from authlib.oauth2 import OAuth2Error
 from authlib.oidc.core import CodeIDToken
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from .auth import session_key
 from .git.identity import oidc_identity
 from .util import Problem, uid
 
 CALLBACK_PATH = "/api/oidc/callback"
 TRANSACTION_LIFETIME = 600
+# Starts reuse the provider's metadata for this long, so that anonymous starts cost no request.
+DISCOVERY_LIFETIME = 300
+MAX_COOKIE = 1024
+INVALID_STATE = "Invalid sign-in state"
 SIGNING_ALGORITHMS = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"]
 DEFAULTS = {
     "enabled": False,
@@ -78,6 +88,10 @@ class OIDC:
     def __init__(self, store, auth):
         self.store = store
         self.auth = auth
+        # A pending sign-in is sealed into the browser's cookie, so starting one stores nothing on
+        # the server. The key lives in memory: a restart ends the sign-ins in progress.
+        self.cookies = AESGCM(AESGCM.generate_key(bit_length=256))
+        self.discovered: tuple[tuple[str, str], float, dict] | None = None
 
     def settings(self):
         return self.store.get("settings", "oidc", DEFAULTS.copy())
@@ -114,10 +128,9 @@ class OIDC:
                     "Provide the issuer, client ID, client secret and application URL before enabling SSO"
                 )
             self.discover(config)
+        # A new revision also ends the sign-ins started with the previous settings.
         config["revision"] = secrets.token_hex(16)
-        with self.store.transaction():
-            self.store.put("settings", "oidc", config)
-            self.store.delete_oidc_transactions()
+        self.store.put("settings", "oidc", config)
         return self.public_settings()
 
     @staticmethod
@@ -154,6 +167,27 @@ class OIDC:
             ) from error
         return metadata
 
+    def discovery(self, config):
+        """The provider metadata of the current settings, fetched at most every few minutes."""
+        key, cached = (config["issuer"], config["revision"]), self.discovered
+        if not cached or cached[0] != key or cached[1] <= time.monotonic():
+            cached = self.discovered = (key, time.monotonic() + DISCOVERY_LIFETIME, self.discover(config))
+        return copy.deepcopy(cached[2])
+
+    def seal(self, pending):
+        nonce = os.urandom(12)
+        data = self.cookies.encrypt(nonce, json.dumps(pending).encode(), CALLBACK_PATH.encode())
+        return base64.urlsafe_b64encode(nonce + data).decode().rstrip("=")
+
+    def unseal(self, cookie):
+        try:
+            if not cookie or len(cookie) > MAX_COOKIE:
+                raise ValueError
+            data = base64.urlsafe_b64decode(cookie + "=" * (-len(cookie) % 4))
+            return json.loads(self.cookies.decrypt(data[:12], data[12:], CALLBACK_PATH.encode()))
+        except (ValueError, binascii.Error, InvalidTag):
+            raise Problem(INVALID_STATE) from None
+
     @staticmethod
     def client(config, metadata):
         return OAuth2Client(
@@ -168,11 +202,12 @@ class OIDC:
         )
 
     def start(self):
+        """The provider's authorization URL and the sealed cookie value that binds it to the browser."""
         config = self.settings()
         if not config["enabled"]:
             raise Problem("Single sign-on is disabled")
-        metadata = self.discover(config)
-        state, browser, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(4))
+        metadata = self.discovery(config)
+        state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
         with self.client(config, metadata) as client:
             url, _ = client.create_authorization_url(
                 metadata["authorization_endpoint"],
@@ -181,36 +216,26 @@ class OIDC:
                 code_verifier=verifier,
                 response_mode="query",
             )
-        with self.store.transaction():
-            self.store.purge_expired("oidc_transaction", time.time())
-            if self.store.count_oidc_transactions() >= 1000:
-                raise Problem("Too many pending sign-ins. Try again later.", 429)
-            self.store.put(
-                "oidc_transaction",
-                session_key(state),
-                {
-                    "browser": session_key(browser),
-                    "nonce": nonce,
-                    "verifier": verifier,
-                    "revision": config["revision"],
-                    "metadata": metadata,
-                    "expires": time.time() + TRANSACTION_LIFETIME,
-                },
-            )
+        browser = self.seal(
+            {
+                "state": state,
+                "nonce": nonce,
+                "verifier": verifier,
+                "revision": config["revision"],
+                "expires": time.time() + TRANSACTION_LIFETIME,
+            }
+        )
         return url, browser
 
     def finish(self, params, browser):
-        state = params.get("state", "")
-        with self.store.transaction():
-            transaction = self.store.get("oidc_transaction", session_key(state))
-            if (
-                not browser
-                or not transaction
-                or not hmac.compare_digest(transaction["browser"], session_key(browser))
-            ):
-                raise Problem("Invalid sign-in state")
-            # Consume before exchanging the code, including on provider errors.
-            self.store.delete("oidc_transaction", session_key(state))
+        """Complete the sign-in that the browser's cookie started.
+
+        The callback deletes the cookie, and the provider accepts each code once, so a callback
+        cannot be replayed.
+        """
+        transaction = self.unseal(browser)
+        if not hmac.compare_digest(transaction["state"].encode(), params.get("state", "").encode()):
+            raise Problem(INVALID_STATE)
         config = self.settings()
         if (
             not config["enabled"]
@@ -221,7 +246,7 @@ class OIDC:
             or (params.get("iss") and params["iss"] != config["issuer"])
         ):
             raise Problem("Sign-in expired or was declined")
-        metadata = transaction["metadata"]
+        metadata = self.discovery(config)
         try:
             with self.client(config, metadata) as client:
                 token = client.fetch_token(

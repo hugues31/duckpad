@@ -17,7 +17,10 @@ def flow(services):
         "source": "-- @output result\nSELECT 1::INTEGER AS amount, 'West' AS region;",
         "carry": "-- @input input\n-- @output result\nSELECT * FROM {{ input }};",
         "sum": "-- @input input\n-- @output result\nSELECT SUM(amount) AS total FROM {{ input }};",
-        "export": "-- @input input\nCOPY (SELECT * FROM {{ input }}) TO 'should-not-exist.csv';",
+        "export": (
+            '-- @input input\n-- @param path: destination = "should-not-exist.csv"\n'
+            "COPY (SELECT * FROM {{ input }}) TO {{ path }};"
+        ),
     }
     bundle = {
         "flow": {

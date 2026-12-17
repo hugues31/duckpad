@@ -228,6 +228,7 @@ class LaunchPlanner:
         partition_execution: Record | None,
         ancestors: bool,
         reuse: bool = False,
+        captured: Record | None = None,
     ) -> Execution | None:
         from ..python_environment import preparation_cancellation
         from ..python_progress import observe_preparation
@@ -255,6 +256,7 @@ class LaunchPlanner:
                     ancestors,
                     reuse,
                     run.get("launch_values"),
+                    captured,
                 )
                 self.check_canceled(token)
             for key in (
@@ -325,14 +327,16 @@ class LaunchPlanner:
         ancestors: bool = False,
         reuse: bool = False,
         launch_values: Record | None = None,
+        captured: Record | None = None,
     ) -> Execution:
         """Capture the committed definitions and connection settings the run will use.
 
         With `reuse`, the run keeps the valid results in its scope and computes the other nodes;
-        the requested nodes always run.
+        the requested nodes always run. `captured` is a snapshot the launch guard already flushed
+        and checked, such as the commit a person approved.
         """
         self.check_canceled(token)
-        snapshot = self.projects.flush(worktree)
+        snapshot = captured or self.projects.flush(worktree)
         self.check_canceled(token)
         admission = self.validate(
             snapshot,

@@ -170,7 +170,8 @@ def test_nodes_that_write_outside_duckpad_always_run(services, tmp_path):
     bundle = example_bundle(tmp_path / "input.csv")
     destination = tmp_path / "totals.csv"
     bundle["templates"]["export"] = (
-        f"-- @input source\nCOPY (SELECT * FROM {{{{ source }}}}) TO '{destination}' (FORMAT csv);"
+        f'-- @input source\n-- @param path: destination = "{destination}"\n'
+        "COPY (SELECT * FROM {{ source }}) TO {{ path }} (FORMAT csv);"
     )
     bundle["flow"]["nodes"].append({"id": "export", "template": "export", "params": {}})
     bundle["flow"]["edges"].append(

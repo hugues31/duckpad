@@ -16,7 +16,6 @@ import hmac
 import http.client
 import ipaddress
 import json
-import os
 import re
 import secrets
 import socket
@@ -26,7 +25,8 @@ import time
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit
 
 from .auth import OAUTH_TOKEN_PREFIX, session_key
-from .util import Problem, uid
+from .throttle import Throttle
+from .util import SECURE_COOKIES, Problem, environment_flag, uid
 
 SCOPE = "agent"
 # Accepted and echoed for clients that ask for it; refresh tokens are always issued.
@@ -87,7 +87,7 @@ def origin(request):
     host = request.headers.get("host", "").lower()
     if not HOST.fullmatch(host):
         return None
-    secure = request.url.scheme == "https" or os.environ.get("DUCKPAD_SECURE_COOKIES") == "1"
+    secure = request.url.scheme == "https" or environment_flag(SECURE_COOKIES)
     try:
         parts = urlsplit("//" + host)
         port = parts.port
@@ -290,19 +290,6 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self.pinned_context.wrap_socket(sock, server_hostname=self.host)
 
 
-def network(peer):
-    """Whom registration limits count: an IPv4 address, or the /64 network of an IPv6 address."""
-    try:
-        address = ipaddress.ip_address(peer)
-    except ValueError:
-        return peer
-    if address.version == 6:
-        if address.ipv4_mapped:
-            return str(address.ipv4_mapped)
-        return str(ipaddress.ip_network(f"{address}/64", strict=False))
-    return str(address)
-
-
 def public_address(value):
     address = ipaddress.ip_address(value.partition("%")[0])
     mapped = getattr(address, "ipv4_mapped", None)
@@ -383,8 +370,7 @@ class OAuth:
     def __init__(self, store, auth):
         self.store = store
         self.auth = auth
-        self.lock = threading.Lock()
-        self.registrations = {}
+        self.registrations = Throttle(REGISTRATIONS, REGISTRATION_WINDOW)
         # Replaced in tests; production reads documents from public addresses only.
         self.fetch = fetch_document
 
@@ -392,17 +378,9 @@ class OAuth:
 
     def register(self, data, peer):
         """RFC 7591 dynamic registration: an identifier, plus a secret for confidential clients."""
+        if self.registrations.take(peer) is None:
+            raise OAuthError("too_many_requests", "Too many registrations. Try again later.", 429)
         now = time.time()
-        with self.lock:
-            self.registrations = {
-                address: recent
-                for address, times in self.registrations.items()
-                if (recent := [t for t in times if t > now - REGISTRATION_WINDOW])
-            }
-            recent = self.registrations.setdefault(network(peer), [])
-            if len(recent) >= REGISTRATIONS:
-                raise OAuthError("too_many_requests", "Too many registrations. Try again later.", 429)
-            recent.append(now)
         if not isinstance(data, dict):
             raise OAuthError("invalid_client_metadata", "Send the client metadata as a JSON object")
         uris = data.get("redirect_uris")

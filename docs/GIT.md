@@ -262,8 +262,9 @@ private keys. Without a key, fetching or publishing over SSH reports an error th
 links to User settings.
 
 Git and SSH run in an isolated environment, without the server account's keys,
-agent, credential helpers or global configuration. Temporary private-key copies
-use mode 0600 and are removed after use or at startup following a crash.
+agent, credential helpers, global configuration, or global ignore and attributes
+files. Temporary private-key copies use mode 0600, are removed after use or at the
+next startup following a crash, and are never included in backups.
 
 **Trusted Git hosts.** In **Instance settings → Git hosts**, instance administrators
 list trusted SSH host keys in `known_hosts` format, one `host key-type key` line per

@@ -53,8 +53,11 @@ The approval covers the commit shown on the page: once the branch has a newer
 commit, even one that restores earlier content, the page no longer offers
 approval and the launch is refused. `launch_approved_run` then uses the existing
 execution service, rechecks permissions and the approved configuration, and
-consumes the approval once. Changed definitions, connections, environment
-settings or Python policy require a new request. A launch refused because another
+consumes the approval once. The launch captures the definitions the run executes
+and checks them against the approved commit in one step, so a save made at the
+same time, by the agent or anyone else, is either refused with the launch or left
+for a later run. Changed definitions, connections, environment settings or
+Python policy require a new request. A launch refused because another
 execution holds the branch starts nothing and keeps the approval for a later
 attempt.
 

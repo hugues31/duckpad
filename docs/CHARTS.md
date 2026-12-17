@@ -103,8 +103,9 @@ naming the chart, its output and the first construct refused, such as
 Values follow these rules:
 
 - A spec has a `mark` or a `layer`, and every layer has a `mark`.
-- `width` and `height` are a positive number or `"container"`. A `title` is a
-  string or an object with `text` and `subtitle` strings.
+- `width` and `height` are a positive number up to 10,000 or `"container"`.
+  `tickCount` is a number from 0 to 100: Vega draws every tick it asks for. A
+  `title` is a string or an object with `text` and `subtitle` strings.
 - `type` is `quantitative`, `temporal`, `ordinal` or `nominal`; `formatType` is
   `number` or `time`. A `format` is a d3 number or time format without quotes or
   backslashes. A channel `title` is a string, or `null` to hide it.
@@ -115,8 +116,8 @@ Values follow these rules:
 - `stack` is `true`, `false`, `null`, `"zero"` or `"center"`.
 - `axis` and `legend` may be `null` to hide them.
 - Mark properties, `value`, and the `scale`, `axis` and `legend` properties are
-  **literals**: a string, a number, a boolean or `null`. `domain` and `range` are
-  lists of literals.
+  **literals**: a string, a finite number, a boolean or `null`. `domain` and
+  `range` are lists of literals.
 
 An object or a list where a literal is expected is refused, so `{"expr": …}` and
 other expressions never reach the browser. Transforms, `aggregate`, `bin`,

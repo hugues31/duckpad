@@ -623,18 +623,19 @@ def check_access(block, tree, allowed, connections, resources):
             raise Problem("Outputs, tests and messages must be read-only tabular queries")
     elif not isinstance(tree, (exp.Copy, exp.Insert)):
         raise Problem("A tabular query needs an @output declaration; writes must use COPY TO or INSERT")
-    local_names = {x.strip('"') for x in allowed} | {cte.alias for cte in tree.find_all(exp.CTE)}
+    local_names = {x.strip('"') for x in allowed}
     aliases = {c["alias"] for c in connections.values()}
     destination = tree.this if isinstance(tree, exp.Insert) else None
     if isinstance(destination, exp.Schema):
         destination = destination.this
     reads_local = reads_external = False
     for table in tree.find_all(exp.Table):
-        if table is not destination and is_local_table(table, local_names):
+        if table is not destination and (is_local_table(table, local_names) or is_cte_reference(table)):
             reads_local = True
             continue
         if isinstance(table.this, exp.Identifier):
-            if table.catalog not in aliases and table.db not in aliases:
+            # `alias.table` and `alias.schema.table` name a connection; `other.alias.table` does not.
+            if table.catalog not in aliases and (table.catalog or table.db not in aliases):
                 raise Problem(f"Undeclared data access or destination: {table.sql(dialect='duckdb')}")
         elif table is destination:
             raise Problem("INSERT requires a declared connection destination")
@@ -644,9 +645,53 @@ def check_access(block, tree, allowed, connections, resources):
             # Readers name declared resources; query() and other table functions are rejected.
             check_reader(table.this, resources)
         reads_external = reads_external or table is not destination
-    if isinstance(tree, exp.Copy) and tree.args.get("kind"):
-        raise Problem("Export COPY must write TO its declared destination")
+    if isinstance(tree, exp.Copy):
+        check_copy_target(tree, connections, resources)
     return reads_external or not reads_local
+
+
+def check_copy_target(tree, connections, resources):
+    """A COPY writes to a declared file or destination parameter, or into a declared connection.
+
+    Formats that load a database table, such as Oracle's, name the connection's secret in their
+    CONNECTION option; their target is a table of that connection, not a file.
+    """
+    if tree.args.get("kind"):
+        raise Problem("Export COPY must write TO its declared destination")
+    options = {p.name.upper(): p.args.get("expression") for p in tree.args.get("params") or []}
+    # Both options end the names of the files written inside the destination.
+    for option in ("FILENAME_PATTERN", "FILE_EXTENSION"):
+        value = options.get(option)
+        if value is not None and not (
+            isinstance(value, exp.Literal) and value.is_string and not re.search(r"[/\\]|\.\.", value.this)
+        ):
+            raise Problem(f"{option} must be a text naming files inside the COPY destination, without a path")
+    if loads_connection_table(options, connections):
+        return
+    files = tree.args.get("files") or []
+    if not files or any(target.sql(dialect="duckdb") not in resources for target in files):
+        raise Problem(
+            "COPY must write TO a declared destination parameter, or into a declared connection "
+            "named by its CONNECTION option"
+        )
+
+
+def loads_connection_table(options, connections):
+    """Whether a COPY loads a table of a declared connection, in that connection's own format.
+
+    The format is an extension the connection loads, such as `oraduck`, and the CONNECTION
+    option names that connection's secret.
+    """
+    named, format_name = options.get("CONNECTION"), options.get("FORMAT")
+    if named is None or not isinstance(format_name, (exp.Var, exp.Literal)):
+        return False
+    for connection in connections.values():
+        if connection.get("secret_name") and named.sql(dialect="duckdb") == literal(
+            connection["secret_name"]
+        ):
+            formats = {e["name"].lower() for e in connection.get("definition", {}).get("extensions", [])}
+            return format_name.name.lower() in formats
+    return False
 
 
 def check_reader(function, resources):
@@ -677,6 +722,54 @@ def is_local_table(table, local_names):
         and not table.db
         and not table.catalog
     )
+
+
+def is_cte_reference(table):
+    """Whether an unqualified table names a CTE visible where it appears, as DuckDB resolves it.
+
+    A CTE is visible in the body of the query that declares it and in the later CTEs of its WITH
+    clause; with RECURSIVE, also in the recursive term of its own definition. Elsewhere, the same
+    name reads the catalog.
+    """
+    if not isinstance(table.this, exp.Identifier) or table.db or table.catalog:
+        return False
+    name, child, node, path = identifier_key(table.name), table, table.parent, {id(table)}
+    while node is not None:
+        if isinstance(node, exp.With):
+            position = next((i for i, cte in enumerate(node.expressions) if cte is child), None)
+            visible = [] if position is None else node.expressions[:position]
+            if position is not None and node.args.get("recursive") and in_recursive_term(child, path):
+                visible.append(child)
+        else:
+            clause = node.args.get("with_")
+            visible = clause.expressions if clause is not None and clause is not child else []
+        if any(identifier_key(cte.alias) == name for cte in visible):
+            return True
+        path.add(id(node))
+        child, node = node, node.parent
+    return False
+
+
+def in_recursive_term(cte, path):
+    """Whether a path climbs from the recursive term of a recursive CTE: the right side of its UNION.
+
+    DuckDB reads the catalog for the CTE's own name anywhere else, including the first branch,
+    INTERSECT, EXCEPT and UNION BY NAME.
+    """
+    body = cte.this
+    # Parentheses around the whole UNION, without an alias or modifiers, keep it recursive.
+    while isinstance(body, exp.Subquery) and {key for key, value in body.args.items() if value} == {"this"}:
+        body = body.this
+    return (
+        isinstance(body, exp.Union)
+        and not any(body.args.get(key) for key in ("by_name", "side", "kind", "on"))
+        and id(body.expression) in path
+    )
+
+
+def identifier_key(name):
+    """DuckDB identifiers ignore ASCII case only: the long s or the Kelvin sign never match s or k."""
+    return name.encode().lower()
 
 
 def compile_template(

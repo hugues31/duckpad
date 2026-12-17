@@ -407,8 +407,17 @@ Debug also logs complete tracebacks of assistant provider failures; see
 ## Reverse proxy
 
 Behind an HTTPS reverse proxy, set `DUCKPAD_SECURE_COOKIES=1` so the session cookie is only sent over HTTPS.
+The variable accepts `1`, `true`, `yes` or `on`, and `0`, `false`, `no`, `off` or an empty value;
+`duckpad start` refuses any other value instead of leaving cookies unprotected.
 
-Sign-in attempts are limited per client address: 12 per minute. Duckpad reads the
+Password attempts are limited per client: 12 per minute for each IPv4 address or
+IPv6 /64 network. This covers sign-in, the first-launch setup link and the current
+password asked before a password change; successful attempts do not count. Each
+account also slows down after 5 failed attempts in a row, from any client: every
+further failure doubles the wait before the next attempt, up to one minute, until
+a successful attempt or an hour without one. A browser where the account already
+signed in skips that wait at sign-in, so failures sent by others cannot lock its
+owner out; the current-password check keeps it. Duckpad reads the
 client address from the proxy's `X-Forwarded-For` header only when the request comes
 from an address listed in `FORWARDED_ALLOW_IPS` (by default, `127.0.0.1`). When the
 proxy runs on another host or container, set `FORWARDED_ALLOW_IPS` to the proxy's
@@ -433,6 +442,11 @@ clients use HTTPS, either through `X-Forwarded-Proto` from a proxy listed in
 File uploads are limited to 1 GiB per file. Allow request bodies of that size in the
 proxy, for example with `client_max_body_size` in nginx. For larger files, an
 instance admin can grant a local connection whose root contains them.
+
+Duckpad bounds every other request body itself, before reading it: 64 KiB for the
+requests that need no sign-in, such as sign-in and setup, 64 MiB for project
+saves, and 8 MiB for other API requests. ZIP imports and extension binaries keep
+their own limits. Larger requests receive `413`.
 
 ## Secrets and the master key
 
@@ -499,7 +513,10 @@ volumes:
 
 A connection then names `{"from": "file", "name": "pg_prod_password"}` or
 `{"from": "env", "name": "DUCKPAD_SECRET_PG_DEV_PASSWORD"}`. Connections cannot
-read the master key, even when it is in the same directory.
+read the master key, even when it is in the same directory. Server folder and
+database connections cannot open these locations either: their directories must
+exclude the master key file, `DUCKPAD_SECRETS_DIR`, `/proc`, and the home directory
+and hidden folders of the account that runs Duckpad.
 
 On Kubernetes, mount a Secret and point `DUCKPAD_SECRETS_DIR` at it. Kubernetes
 updates mounted files in place, so a rotated password applies at the next run:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Mapping
 from pathlib import PureWindowsPath
@@ -22,10 +21,14 @@ from starlette.middleware.base import RequestResponseEndpoint
 from .. import automation, oauth
 from ..auth import SESSION_LIFETIME, Auth
 from ..git.identity import commit_author
-from ..util import Problem, clean
+from ..uploads import BodyLimit
+from ..util import SECURE_COOKIES, Problem, clean, environment_flag
 
 SESSION_COOKIE = "duckpad_session"
 OIDC_COOKIE = "duckpad_oidc"
+# Marks a browser where an account signed in, which the account's slowdown spares (see `Auth.device`).
+DEVICE_COOKIE = "duckpad_device"
+DEVICE_LIFETIME = 365 * 24 * 3600
 UPLOAD_CHUNK = 1024 * 1024
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 # File systems commonly limit names to 255 bytes, including the unique prefix.
@@ -66,7 +69,7 @@ def session_token(request: Request) -> str:
 
 
 def secure_cookies(request: Request) -> bool:
-    return os.environ.get("DUCKPAD_SECURE_COOKIES") == "1" or request.url.scheme == "https"
+    return environment_flag(SECURE_COOKIES) or request.url.scheme == "https"
 
 
 def set_session_cookie(response: Response, request: Request, token: str) -> None:
@@ -76,6 +79,18 @@ def set_session_cookie(response: Response, request: Request, token: str) -> None
         httponly=True,
         samesite="lax",
         max_age=SESSION_LIFETIME,
+        secure=secure_cookies(request),
+    )
+
+
+def set_device_cookie(response: Response, request: Request, value: str) -> None:
+    response.set_cookie(
+        DEVICE_COOKIE,
+        value,
+        path="/api",
+        httponly=True,
+        samesite="strict",
+        max_age=DEVICE_LIFETIME,
         secure=secure_cookies(request),
     )
 
@@ -110,7 +125,10 @@ def has_api_path(routes, path: str) -> bool:
 
 
 def install(app: FastAPI, auth: Auth) -> None:
-    from .security import admit, authorize_unknown_route, protected
+    from .security import admit, authorize_unknown_route, protected, protected_path
+
+    # Requests that need no sign-in, such as sign-in itself, get the small limit.
+    app.add_middleware(BodyLimit, public=lambda path: not protected_path(path))
 
     @app.exception_handler(Problem)
     async def problem_handler(request: Request, error: Exception) -> JSONResponse:

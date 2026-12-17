@@ -243,7 +243,17 @@ REJECTED = {
     "schema other host": ({"$schema": "https://example.com/schema/vega-lite/v6.json"}, "$schema must be"),
     "unknown type": (encoded(type="geojson"), "encoding.x.type must be"),
     "field object": (encoded(field={"repeat": "row"}), "encoding.x.field must be a string"),
-    "width": ({"mark": "bar", "width": -1}, 'width must be a positive number or "container"'),
+    "width": ({"mark": "bar", "width": -1}, 'width must be a positive number up to 10,000 or "container"'),
+    "huge width": ({"mark": "bar", "width": 10_001}, "width must be a positive number up to 10,000"),
+    "huge height": ({"mark": "bar", "height": 1e9}, "height must be a positive number up to 10,000"),
+    # Vega would draw every tick: a million of them freeze the Chart tab of every reader.
+    "huge tickCount": (
+        encoded(axis={"tickCount": 1_000_000}),
+        "axis.tickCount must be a number from 0 to 100",
+    ),
+    "tickCount interval": (encoded(axis={"tickCount": "millisecond"}), "axis.tickCount must be a number"),
+    "infinite value": (encoded(value=float("inf")), "encoding.x.value must be a literal"),
+    "not a number in a domain": (encoded(scale={"domain": [0, float("nan")]}), "must be a list of literals"),
     "height": ({"mark": "bar", "height": True}, "height must be"),
     "title object": ({"mark": "bar", "title": {"text": "a", "color": "red"}}, "title.color is not allowed"),
     "description": ({"mark": "bar", "description": 1}, "description must be a string"),

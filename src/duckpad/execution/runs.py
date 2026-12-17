@@ -72,7 +72,7 @@ class Runner:
         partition_execution: Record | None = None,
         ancestors: bool = False,
         reuse: bool = False,
-        guard: Callable[[], None] | None = None,
+        guard: Callable[[], Record | None] | None = None,
         launch_values: Record | None = None,
     ) -> Record:
         """Admit a run and start it in a thread; its preparation happens there.
@@ -83,7 +83,9 @@ class Runner:
 
         `guard` runs once the worktree is reserved, outside the engine lock, and can still refuse
         the launch. From the reservation on, changes that reset execution state, such as Python
-        policy changes or connection deletions, are refused until the run ends.
+        policy changes or connection deletions, are refused until the run ends. A guard that
+        returns a snapshot from `projects.flush` hands the run the definitions it checked: the run
+        executes them instead of capturing the branch again, so a later save never reaches it.
         """
         record = self.projects.get(worktree)
         if record.get("read_only") and job is None:
@@ -124,8 +126,7 @@ class Runner:
                     raise Problem("The execution service is shutting down", 503)
                 self.planner.reserve(worktree, environment, token)
             try:
-                if guard:
-                    guard()
+                captured = guard() if guard else None
                 with self.lock:
                     if self.closing:
                         raise Problem("The execution service is shutting down", 503)
@@ -141,6 +142,7 @@ class Runner:
                             partition_execution,
                             ancestors,
                             reuse,
+                            captured,
                         ),
                         name=token["id"],
                         daemon=True,
@@ -183,9 +185,10 @@ class Runner:
         partition_execution: Record | None,
         ancestors: bool,
         reuse: bool = False,
+        captured: Record | None = None,
     ) -> None:
         execution = self.planner.start(
-            token, pending, target, partition_selection, partition_execution, ancestors, reuse
+            token, pending, target, partition_selection, partition_execution, ancestors, reuse, captured
         )
         if execution is None:
             return

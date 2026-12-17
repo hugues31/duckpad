@@ -69,13 +69,39 @@ export function parseCsv(text: string) {
   return { rows, delimiter };
 }
 
-/** Comma-separated text with CRLF line breaks, quoting fields when needed. */
+// Spreadsheets run a cell starting with one of these characters as a formula.
+const FORMULA = /^'*[=+\-@\t\r]/;
+const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * A field that a spreadsheet would run as a formula, prefixed with `'`.
+ * Numbers such as -5 stay numbers. Fields that already start with quotes
+ * before such a character get one more, so `unescapeFormula` restores all.
+ */
+export function escapeFormula(field: string) {
+  return FORMULA.test(field) && !NUMBER.test(field) ? `'${field}` : field;
+}
+
+/** The field `escapeFormula` was given. */
+export function unescapeFormula(field: string) {
+  return /^'+[=+\-@\t\r]/.test(field) && !NUMBER.test(field.slice(1))
+    ? field.slice(1)
+    : field;
+}
+
+/**
+ * Comma-separated text with CRLF line breaks, quoting fields when needed.
+ * Fields a spreadsheet would run as formulas are escaped, and fields with a
+ * semicolon or a tab are quoted: spreadsheets in locales that separate
+ * values with them would otherwise split the field into a formula cell.
+ */
 export function formatCsv(rows: string[][]) {
   return rows
     .map((row) =>
       row
+        .map(escapeFormula)
         .map((field) =>
-          /[",\r\n]/.test(field) || /^\s|\s$/.test(field)
+          /[",;\t\r\n]/.test(field) || /^\s|\s$/.test(field)
             ? `"${field.replaceAll('"', '""')}"`
             : field,
         )

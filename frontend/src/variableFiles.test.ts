@@ -3,6 +3,7 @@ import { parseCsv } from "./csv";
 import en from "./locales/en.json";
 import type { Environment } from "./types";
 import {
+  csvSheet,
   normalizedType,
   planImport,
   readTables,
@@ -11,7 +12,7 @@ import {
   variablesWorkbook,
   type Declarations,
 } from "./variableFiles";
-import { readXlsx, writeXlsx, type SheetCell } from "./xlsx";
+import { readXlsx, writeXlsx } from "./xlsx";
 
 const t = (key: keyof typeof en) => en[key];
 const environments: Environment[] = [
@@ -42,13 +43,7 @@ const DECLARATIONS: Declarations = {
 };
 
 /** A CSV file as the cells of a table. */
-const table = (text: string) => ({
-  rows: parseCsv(text).rows.map((row) =>
-    row.map((value): SheetCell | null =>
-      value === "" ? null : { type: "text", value },
-    ),
-  ),
-});
+const table = (text: string) => csvSheet(text).sheet;
 
 const plan = (current: Declarations, csv: string) =>
   planImport(current, readTables([table(csv)], current, ids, t), t);
@@ -87,7 +82,8 @@ describe("variable files", () => {
       ["codes", "list<number>", "", "", "[]", "", "", "", "", ""],
       ["start", "date", "", "2026-10-01", "", "", "", "", "", ""],
       ["enabled", "boolean", "", "false", "", "true", "", "", "", ""],
-      ["suffix", "text", "", '""', "", "", "-stg", "", "", ""],
+      // A spreadsheet would run a cell starting with "-" as a formula.
+      ["suffix", "text", "", '""', "", "", "'-stg", "", "", ""],
       ["schema", "identifier", "", "Sales Data", "", "", "", "", "", ""],
       [
         "month",
@@ -130,6 +126,23 @@ describe("variable files", () => {
     expect(
       workbook.changes.filter((item) => item.status !== "unchanged"),
     ).toEqual([]);
+  });
+
+  it("escapes text that spreadsheets would run as a formula in its CSV export", () => {
+    const variables: Declarations = {
+      link: { type: "text", default: '=HYPERLINK("https://example.com")' },
+      quoted: { type: "text", default: "'@user" },
+      offset: { type: "number", default: -5 },
+    };
+    const csv = variablesCsv(variables, ids);
+    expect(csv).toContain(`"'=HYPERLINK(""https://example.com"")"`);
+    expect(csv).toContain(",''@user,");
+    expect(csv).toContain(",-5,");
+    const imported = plan(variables, csv);
+    expect(imported.errors).toEqual([]);
+    expect(imported.changes.every((item) => item.status === "unchanged")).toBe(
+      true,
+    );
   });
 
   it("formats the workbook with environment colors and drop-down lists", async () => {

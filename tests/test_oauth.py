@@ -20,6 +20,7 @@ from test_mcp import approve, served
 
 from duckpad import oauth
 from duckpad.app import create_app
+from duckpad.throttle import network
 from duckpad.util import Problem
 
 BASE = "https://duckpad.test"
@@ -508,7 +509,7 @@ def test_registration_and_client_authentication(instance, monkeypatch):
     ):
         query = request_query(native["client_id"], challenge, redirect_uri=redirect)
         assert person.get("/api/oauth/authorization?" + query).status_code == status, redirect
-    monkeypatch.setattr(oauth, "REGISTRATIONS", 0)
+    monkeypatch.setattr(app.state.oauth.registrations, "limit", 0)
     limited = anonymous.post("/api/oauth/register", json={"redirect_uris": [REDIRECT]})
     assert limited.status_code == 429
 
@@ -527,8 +528,8 @@ def test_a_registration_flood_evicts_apps_nobody_authorized(instance, monkeypatc
     refused = person.post("/api/oauth/register", json={"redirect_uris": [REDIRECT]})
     assert refused.status_code == 429
     # Registration limits count IPv6 clients by /64 network.
-    assert oauth.network("2001:db8::1") == oauth.network("2001:db8::ffff:2") == "2001:db8::/64"
-    assert oauth.network("::ffff:192.0.2.1") == oauth.network("192.0.2.1") == "192.0.2.1"
+    assert network("2001:db8::1") == network("2001:db8::ffff:2") == "2001:db8::/64"
+    assert network("::ffff:192.0.2.1") == network("192.0.2.1") == "192.0.2.1"
 
 
 def test_an_unknown_app_error_waits_for_a_click(instance):

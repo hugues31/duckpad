@@ -61,6 +61,35 @@ export function themeConfig(
 /** The translation key of the error a refused load rejects with. */
 export const LOAD_REFUSED = "chartLoadRefused" satisfies TranslationKey;
 
+/** The translation key of the error a chart beyond the drawing bounds rejects with. */
+export const TOO_LARGE = "chartTooLarge" satisfies TranslationKey;
+/**
+ * Vega draws every tick and pixel a spec asks for: a million ticks freeze the
+ * tab. charts.json validation applies the same bounds; a spec drawn before
+ * that validation is checked here too.
+ */
+export const MAX_TICKS = 100;
+export const MAX_SIZE = 10_000;
+
+/** Whether a spec asks for more ticks, or a larger drawing, than Duckpad draws. */
+export function exceedsBounds(spec: ChartSpec) {
+  const bounded = (value: unknown, highest: number, lowest = 0) =>
+    typeof value === "number" && value >= lowest && value <= highest;
+  const size = (value: unknown) =>
+    value !== undefined &&
+    value !== "container" &&
+    !(bounded(value, MAX_SIZE) && value !== 0);
+  const ticks = (part: unknown) =>
+    Object.values((part as { encoding?: object })?.encoding || {})
+      .flat()
+      .some((channel: { axis?: { tickCount?: unknown } | null }) => {
+        const count = channel?.axis?.tickCount;
+        return count !== undefined && !bounded(count, MAX_TICKS);
+      });
+  const layers = Array.isArray(spec.layer) ? spec.layer : [];
+  return size(spec.width) || size(spec.height) || [spec, ...layers].some(ticks);
+}
+
 const refuse = () => Promise.reject(new Error(LOAD_REFUSED));
 
 /** A Vega loader that rejects every request: a chart only draws the rows Duckpad supplies. */
@@ -227,6 +256,7 @@ export async function renderChart(
   appearance?: ChartAppearance,
   signal?: AbortSignal,
 ): Promise<Result> {
+  if (exceedsBounds(spec)) throw new Error(TOO_LARGE);
   const [{ default: embed }, { expressionInterpreter }] = await Promise.all([
     import("vega-embed"),
     import("vega-interpreter"),

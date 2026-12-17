@@ -1140,6 +1140,7 @@
   "chartSelector": "Charts of this output",
   "chartUnknownFields": "The result has no column named {fields}.",
   "chartLoadRefused": "Charts cannot load files or network resources.",
+  "chartTooLarge": "This chart asks for more than 100 axis ticks, or a size beyond 10,000 pixels.",
   "chartInvalidFile": "Correct charts.json in Code to show charts.",
   "chartOpenFile": "Open charts.json in Code",
   "chartLoading": "Drawing the chart…",

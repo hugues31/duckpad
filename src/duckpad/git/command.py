@@ -67,7 +67,14 @@ def command(
     identity: Mapping[str, str] | None = None,
     settings: Sequence[str] = (),
 ) -> list[str]:
-    options = ["core.hooksPath=/dev/null", *settings]
+    # Global configuration is disabled, yet Git still reads the account's default ignore and
+    # attributes files under XDG_CONFIG_HOME or ~/.config/git.
+    options = [
+        "core.hooksPath=/dev/null",
+        f"core.excludesFile={os.devnull}",
+        f"core.attributesFile={os.devnull}",
+        *settings,
+    ]
     if identity:
         options += [f"user.name={identity['name']}", f"user.email={identity['email']}"]
     return ["git", *(flag for option in options for flag in ("-c", option)), "-C", str(path), *args]
