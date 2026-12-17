@@ -12,6 +12,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from .execution.contexts import ReaderCursor, abandon_reader
+from .execution.samples import column_types, search_condition
 from .partition_lineage import PartitionLineage
 from .projection import lineage_source
 from .sql_groups import parse_query
@@ -469,25 +470,27 @@ class Lineage:
             if len(branches) > 1 or not branches[0].once:
                 identities = f"SELECT DISTINCT row_id FROM ({identities}) cells"
             count = total = cursor.execute(f"SELECT count(*) FROM ({identities}) counted").fetchone()[0]
-            parameters = []
+            parameters = {}
             if search:
-                matching = " OR ".join(
-                    f"contains(lower(CAST({qi(dataset.stored(c['name']))} AS VARCHAR)), lower(?))"
-                    for c in dataset.columns
+                types = column_types(cursor, dataset)
+                matching = search_condition(
+                    [(qi(dataset.stored(c["name"])), types.get(c["name"], "")) for c in dataset.columns],
+                    search,
+                    "$search",
                 )
                 identities = (
                     f"SELECT rowid AS row_id FROM {qi(dataset.relation)} "
-                    f"WHERE rowid IN ({identities}) AND ({matching})"
+                    f"WHERE rowid IN ({identities}) AND {matching}"
                 )
-                parameters = [search] * len(dataset.columns)
+                parameters = {"search": search}
                 filtered = f"SELECT count(*) FROM ({identities}) counted"
                 total = cursor.execute(filtered, parameters).fetchone()[0]
             # Only identities are sorted to find the page; whole rows are read for that page alone.
             records = cursor.execute(
                 f"SELECT rowid, {projection} FROM {qi(dataset.relation)} WHERE rowid IN "
-                f"(SELECT row_id FROM ({identities}) selected ORDER BY row_id LIMIT ? OFFSET ?) "
-                "ORDER BY rowid",
-                [*parameters, page_size, max(0, offset)],
+                f"(SELECT row_id FROM ({identities}) selected ORDER BY row_id "
+                f"LIMIT {int(page_size)} OFFSET {max(0, int(offset))}) ORDER BY rowid",
+                parameters,
             ).fetchall()
         return {
             "id": dataset.id,

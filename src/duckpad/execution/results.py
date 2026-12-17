@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field
+from typing import Any
 
 import duckdb
 import sqlglot
@@ -33,7 +35,10 @@ from .samples import (
     READ_TIMEOUT,
     Sample,
     check_sample,
+    column_types,
     reading,
+    retained_rows,
+    row_alias,
     sample_bindings,
     sample_condition,
     sample_order,
@@ -42,6 +47,11 @@ from .samples import (
 from .statements import compile_node
 
 MAX_PREVIEW_ROWS = 10_000
+# Matching row counts kept for recent samples.
+MAX_COUNTS = 256
+# A search counts its matching rows in its page query up to this many retained rows: the count
+# window holds one identity per matching row.
+SINGLE_PASS_ROWS = 1_000_000
 HISTOGRAM_BINS = 12
 TOP_VALUES = 5
 NUMERIC_TYPES = re.compile(
@@ -196,6 +206,9 @@ class Results:
         # Column statistics being computed, by result generation.
         self.partitions: PartitionResults | None = None
         self.computations: dict[str, Computation] = {}
+        # Rows matching recent sample filters and searches, by result generation, so that
+        # paging, sorting or drawing another sample does not count them again.
+        self.counts: OrderedDict[tuple[str, str, str], int] = OrderedDict()
 
     def statuses(self, worktree: str, environment: str) -> Record:
         self.projects.get(worktree)
@@ -386,21 +399,13 @@ class Results:
         sample.order = sample_order(sample.order, columns)
         check_sample(sample.method, sample.rows, sample.seed)
         condition, bindings, _ = self._output_filter(worktree, environment, sample.filter, columns)
-        common, row, ordering = sample_query(dataset, sample, condition)
         bindings = sample_bindings(sample, bindings)
-        projection = ", ".join(qi(name) for name in [row, *(c["name"] for c in shown)])
         page = max(1, min(limit, MAX_PREVIEW_ROWS))
         with reading(context, [dataset]) as cursor:
             try:
-                count_row = cursor.execute(common + "SELECT count(*) FROM matched", bindings).fetchone()
-                assert count_row is not None
-                matched = count_row[0]
-                rows = cursor.execute(
-                    common
-                    + f"SELECT {projection} FROM chosen ORDER BY {ordering} "
-                    + f"LIMIT {page} OFFSET {max(0, int(offset))}",
-                    bindings,
-                ).fetchall()
+                rows, matched = self._sample_page(
+                    cursor, dataset, sample, condition, bindings, shown, page, max(0, int(offset))
+                )
             except duckdb.InterruptException:
                 raise
             except duckdb.Error as error:
@@ -427,6 +432,61 @@ class Results:
             "environment": environment,
             "error": state.get("error") if dataset.partition else error,
         }
+
+    def _sample_page(
+        self,
+        cursor: SQLCursor,
+        dataset: Dataset,
+        sample: Sample,
+        condition: str,
+        bindings: Record,
+        shown: list[dict[str, str]],
+        page: int,
+        start: int,
+    ) -> tuple[list[tuple[Any, ...]], int]:
+        """A page of a sample and the number of rows matching its filter and search.
+
+        Each read converts the searched values to text again, so the count comes from an earlier
+        page of the same sample, from the last page, or from the page query itself.
+        """
+        key = (dataset.id, condition, json.dumps(bindings, sort_keys=True, default=str))
+        with self.lock:
+            matched = self.counts.get(key)
+        types = column_types(cursor, dataset) if sample.search else None
+        common, row, ordering = sample_query(dataset, sample, condition, types)
+        names = [row, *(c["name"] for c in shown)]
+        projection = ", ".join(qi(name) for name in names)
+        window = f"ORDER BY {ordering} LIMIT {page} OFFSET {start}"
+        if matched is None and sample.search and sample.rows is None and dataset.count <= SINGLE_PASS_ROWS:
+            # The page counts its sample's rows while searching them once. It reads its whole rows
+            # again from the retained result: a second reference to `base` would copy it.
+            total = qi(row_alias([*(c["name"] for c in dataset.columns), row]))
+            found = cursor.execute(
+                common
+                + f", page AS (SELECT {qi(row)}, count(*) OVER () AS {total} FROM chosen {window}) "
+                + f"SELECT {projection}, {total} FROM page "
+                + f"JOIN ({retained_rows(dataset, row)}) retained USING ({qi(row)}) ORDER BY {ordering}",
+                bindings,
+            ).fetchall()
+            rows = [values[:-1] for values in found]
+            matched = int(found[0][-1]) if found else None
+        else:
+            rows = cursor.execute(common + f"SELECT {projection} FROM chosen {window}", bindings).fetchall()
+        if matched is None:
+            # The last page of a sample smaller than its size holds the last matching row.
+            last = len(rows) < page and (bool(rows) or start == 0)
+            if last and (sample.rows is None or start + len(rows) < sample.rows):
+                matched = start + len(rows)
+            else:
+                count = cursor.execute(common + "SELECT count(*) FROM matched", bindings).fetchone()
+                assert count is not None
+                matched = int(count[0])
+        with self.lock:
+            self.counts[key] = matched
+            self.counts.move_to_end(key)
+            while len(self.counts) > MAX_COUNTS:
+                self.counts.popitem(last=False)
+        return rows, matched
 
     def statistics(
         self,

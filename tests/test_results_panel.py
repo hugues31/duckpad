@@ -5,9 +5,11 @@ None of them changes a result: they read the retained datasets on bounded cursor
 
 import asyncio
 import threading
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 
+import duckdb
 import pytest
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -18,7 +20,7 @@ from duckpad.api.http import Encoded
 from duckpad.app import create_app
 from duckpad.bundle import bundle_to_files
 from duckpad.components import group
-from duckpad.execution import samples
+from duckpad.execution import results, samples
 from duckpad.execution.samples import Sample
 from duckpad.services import Services
 from duckpad.util import Problem
@@ -151,6 +153,179 @@ def test_a_page_returns_only_the_requested_columns(services, project):
     assert page["count"] == 30
     empty = engine.preview(project, "dev", "checked", limit=2, only=[])
     assert empty["columns"] == [] and [row["values"] for row in empty["rows"]] == [[], []]
+
+
+# Values of every type a search skips by its text, with the extremes DuckDB prints differently.
+DOUBLES = (
+    "SELECT ((hash(i) % 2000001)::DOUBLE - 1000000) / 7 * pow(10, i % 640 - 320) AS v FROM range(600) t(i) "
+    "UNION ALL SELECT unnest(['inf', '-inf', 'nan', '-0.0', '5e-324', '1.7976931348623157e308', '1e21', "
+    "'1e16', '0.1', '123456789012345678'])::DOUBLE UNION ALL SELECT -('nan'::DOUBLE)"
+)
+TIMESTAMPS = (
+    "SELECT TIMESTAMP '2000-01-01' + to_microseconds((hash(i) % 20000000)::BIGINT * 1000000000 * "
+    "(CASE WHEN i % 2 = 0 THEN 1 ELSE -1 END) + (hash(i) % 1000000)::BIGINT) AS v FROM range(400) t(i) "
+    "UNION ALL SELECT unnest(['infinity', '-infinity', '294247-01-10 04:00:54.775806', "
+    "'290309-12-22 (BC) 00:00:00', '0044-03-15 (BC) 10:00:00.5', '2026-01-01 00:00:00'])::TIMESTAMP"
+)
+TYPED_VALUES = {
+    "BOOLEAN": "SELECT unnest([true, false, NULL]) AS v",
+    **{
+        name: f"SELECT TRY_CAST(v AS {name}) AS v FROM ({DOUBLES}) "
+        f"UNION ALL SELECT unnest(['-{low}', '{high}', '0'])::{name}"
+        for name, low, high in [
+            ("TINYINT", 128, 127),
+            ("SMALLINT", 32768, 32767),
+            ("INTEGER", 2**31, 2**31 - 1),
+            ("BIGINT", 2**63, 2**63 - 1),
+            ("HUGEINT", 2**127, 2**127 - 1),
+        ]
+    },
+    **{
+        name: f"SELECT TRY_CAST(abs(v) AS {name}) AS v FROM ({DOUBLES}) UNION ALL SELECT '{high}'::{name}"
+        for name, high in [
+            ("UTINYINT", 255),
+            ("USMALLINT", 65535),
+            ("UINTEGER", 2**32 - 1),
+            ("UBIGINT", 2**64 - 1),
+            ("UHUGEINT", 2**128 - 1),
+        ]
+    },
+    **{
+        name: f"SELECT TRY_CAST(v AS {name}) AS v FROM ({DOUBLES})"
+        for name in ("DECIMAL(4,1)", "DECIMAL(18,3)", "DECIMAL(38,10)", "FLOAT", "DOUBLE")
+    },
+    "DATE": "SELECT DATE '2000-01-01' + ((hash(i) % 4000000)::INTEGER - 2000000) AS v FROM range(400) t(i) "
+    "UNION ALL SELECT unnest(['infinity', '-infinity', '5877642-06-25 (BC)', '5877642-06-25'])::DATE",
+    "TIMESTAMP": TIMESTAMPS,
+    **{
+        name: f"SELECT TRY_CAST(v AS {name}) AS v FROM ({TIMESTAMPS})"
+        for name in ("TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS")
+    },
+    "TIME": "SELECT TIME '00:00:00' + to_microseconds((hash(i) % 86400000000)::BIGINT) AS v FROM range(400) t(i) "
+    "UNION ALL SELECT unnest(['24:00:00', '00:00:00.000001'])::TIME",
+    "UUID": "SELECT CAST(md5(i::VARCHAR) AS UUID) AS v FROM range(200) t(i)",
+}
+
+
+@pytest.fixture(scope="module")
+def typed():
+    db = duckdb.connect()
+    for index, query in enumerate(TYPED_VALUES.values()):
+        db.execute(f"CREATE TABLE typed_{index} AS {query}")
+    yield db
+    db.close()
+
+
+@pytest.mark.parametrize("index", range(len(TYPED_VALUES)), ids=list(TYPED_VALUES))
+def test_a_search_skips_only_the_columns_whose_text_cannot_hold_it(typed, index):
+    table = f"typed_{index}"
+    ((_, type_name, *_),) = typed.execute(f"DESCRIBE {table}").fetchall()
+    shape = samples.text_shape(type_name)
+    assert shape is not None, type_name
+    texts = [
+        text
+        for (text,) in typed.execute(
+            f"SELECT DISTINCT CAST(v AS VARCHAR) FROM {table} WHERE v IS NOT NULL"
+        ).fetchall()
+    ]
+    assert len(texts) >= 2
+    for text in texts:
+        lowered = text.lower()
+        assert not shape.lowercase or text == lowered, (type_name, text)
+        for start in range(len(lowered)):
+            for end in range(start + 1, len(lowered) + 1):
+                assert shape.may_contain(lowered[start:end]), (type_name, text, lowered[start:end])
+    # Parts of the printed values, in any case, and texts that only some types print.
+    terms = {
+        *(
+            text[start : start + size]
+            for text in texts[::7]
+            for size in (1, 2, 4)
+            for start in range(0, len(text), 3)
+        ),
+        *(text.upper() for text in texts[::11]),
+        *("inf", "NaN", "-INF", "e+", "e-0", "(bc)", "(BC) 1", "infinity", "true", "FALSE", "ue", "tf", ".0"),
+        *(
+            "lyon",
+            "M-012",
+            "62.5",
+            ":",
+            " ",
+            "-",
+            "\u0130nf",
+            "\u212a",
+            "'",
+            "%",
+            "_",
+            "2026-11",
+            "5-",
+            "+1",
+            "--",
+        ),
+    }
+    terms.discard("")
+    for term in sorted(terms):
+        searched = samples.search_condition([("v", type_name)], term, "$search")
+        everything = "contains(lower(CAST(v AS VARCHAR)), lower($search))"
+        found = typed.execute(
+            f"SELECT count(*) FILTER (WHERE coalesce({searched}, false)), "
+            f"count(*) FILTER (WHERE coalesce({everything}, false)) FROM {table}",
+            {"search": term},
+        ).fetchone()
+        assert found is not None and found[0] == found[1], (type_name, term, searched)
+
+
+@pytest.mark.parametrize("single_pass", [True, False], ids=["single_pass", "count_query"])
+def test_a_search_counts_matching_rows_once(services, project, monkeypatch, single_pass):
+    engine = services[3]
+    statements: list[str] = []
+    reading = results.reading
+
+    class Recorded:
+        def __init__(self, cursor):
+            self.cursor = cursor
+
+        def execute(self, query, *arguments):
+            statements.append(query)
+            return self.cursor.execute(query, *arguments)
+
+    @contextmanager
+    def recorded(context, datasets, timeout=None):
+        with reading(context, datasets, timeout) as cursor:
+            yield Recorded(cursor)
+
+    monkeypatch.setattr(results, "reading", recorded)
+    if not single_pass:
+        monkeypatch.setattr(results, "SINGLE_PASS_ROWS", 29)
+
+    def read(offset=0, limit=4, **sample):
+        statements.clear()
+        page = engine.preview(project, "dev", "checked", limit=limit, offset=offset, sample=Sample(**sample))
+        counted = sum(query.endswith("SELECT count(*) FROM matched") for query in statements)
+        return ids(page), page["matched_count"], page["filtered_count"], counted
+
+    # Without a sample size, the page query counts the rows it searches once.
+    assert read(search="RETAIL") == ([1, 4, 7, 10], 10, 10, 0 if single_pass else 1)
+    assert read(4, search="RETAIL") == ([13, 16, 19, 22], 10, 10, 0)
+    assert read(8, search="RETAIL") == ([25, 28], 10, 10, 0)
+    assert read(search="RETAIL", order=[["amount", "desc"]]) == ([28, 25, 22, 19], 10, 10, 0)
+    assert read(search="RETAIL", method="random", rows=3, seed=1)[1:] == (10, 3, 0)
+    # A page shorter than the sample tells its size.
+    assert read(limit=100, search="n1") == ([1, 6, 11, 21, 26], 5, 5, 0)
+    assert read(limit=100, search="web", rows=2) == ([3, 6], 10, 2, 1)
+    assert read(40, search="web", filter="amount > 100") == ([], 7, 7, 1)
+    assert read(2, search="web", filter="amount > 100") == ([18, 21, 24, 27], 7, 7, 0)
+    # Number columns are converted to text only when their text can hold the search.
+    assert not any('CAST("amount" AS VARCHAR)' in query for query in statements)
+    assert read(search="25") == ([25], 1, 1, 0)
+    assert any('contains(CAST("amount" AS VARCHAR), lower($duckpad_search))' in query for query in statements)
+    # Every amount ends with 0; NULL notes come last.
+    assert read(search="0", order=[["note", "desc"], ["id", "asc"]]) == (
+        [9, 14, 19, 29],
+        30,
+        30,
+        0 if single_pass else 1,
+    )
 
 
 def test_random_samples_are_reproducible_with_their_seed(services, project):
