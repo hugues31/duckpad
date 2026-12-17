@@ -1140,6 +1140,7 @@
   "chartSelector": "Gráficos desta saída",
   "chartUnknownFields": "O resultado não tem coluna chamada {fields}.",
   "chartLoadRefused": "Os gráficos não podem carregar arquivos nem recursos de rede.",
+  "chartTooLarge": "Este gráfico pede mais de 100 marcas de eixo, ou um tamanho acima de 10.000 pixels.",
   "chartInvalidFile": "Corrija charts.json em Código para exibir os gráficos.",
   "chartOpenFile": "Abrir charts.json em Código",
   "chartLoading": "Desenhando o gráfico…",

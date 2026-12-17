@@ -1140,6 +1140,7 @@
   "chartSelector": "Graphiques de cette sortie",
   "chartUnknownFields": "Le résultat n’a aucune colonne nommée {fields}.",
   "chartLoadRefused": "Les graphiques ne peuvent pas charger de fichiers ni de ressources réseau.",
+  "chartTooLarge": "Ce graphique demande plus de 100 graduations d'axe, ou une taille au-delà de 10 000 pixels.",
   "chartInvalidFile": "Corrigez charts.json dans Code pour afficher les graphiques.",
   "chartOpenFile": "Ouvrir charts.json dans Code",
   "chartLoading": "Tracé du graphique…",

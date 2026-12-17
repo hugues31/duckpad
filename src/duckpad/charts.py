@@ -11,6 +11,7 @@ the allowlist expects a literal, only a JSON scalar is accepted, never an object
 """
 
 import json
+import math
 import re
 
 from . import named_documents
@@ -83,6 +84,10 @@ AXIS = {"title", "format", "formatType", "labelAngle", "grid", "orient", "tickCo
 LEGEND = {"title", "format", "formatType", "orient"}
 ORDERS = ("ascending", "descending")
 STACKS = ("zero", "center")
+# Vega draws what these numbers ask for: a million ticks, or a drawing a million pixels wide,
+# would freeze the Chart tab of every reader. The Chart tab checks the same bounds.
+MAX_TICKS = 100
+MAX_SIZE = 10_000
 
 
 class Invalid(Exception):
@@ -90,8 +95,15 @@ class Invalid(Exception):
 
 
 def literal(value):
-    """A JSON scalar: an object or a list could carry an expression."""
-    return value is None or isinstance(value, str | int | float)
+    """A JSON scalar: an object or a list could carry an expression. Numbers are finite."""
+    return (
+        value is None or isinstance(value, str | int) or (isinstance(value, float) and math.isfinite(value))
+    )
+
+
+def number(value, path, highest):
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= highest:
+        raise Invalid(f"{path} must be a number from 0 to {highest:,}")
 
 
 def text(value, path, nullable=False):
@@ -139,9 +151,9 @@ def check_title(value, path):
 
 
 def check_size(value, path):
-    positive = isinstance(value, int | float) and not isinstance(value, bool) and value > 0
+    positive = isinstance(value, int | float) and not isinstance(value, bool) and 0 < value <= MAX_SIZE
     if not positive and value != "container":
-        raise Invalid(f'{path} must be a positive number or "container"')
+        raise Invalid(f'{path} must be a positive number up to {MAX_SIZE:,} or "container"')
 
 
 def check_mark(value, path):
@@ -170,6 +182,9 @@ def check_guide(value, path, allowed, hidable=True):
             check_format(item, where)
         elif name == "formatType":
             choice(item, where, FORMAT_TYPES)
+        elif name == "tickCount":
+            # Also refuses time intervals such as "millisecond", which can mean billions of ticks.
+            number(item, where, MAX_TICKS)
         else:
             scalar(item, where)
 

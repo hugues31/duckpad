@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { formatCsv, parseCsv } from "./csv";
+import { formatCsv, parseCsv, unescapeFormula } from "./csv";
 import { columnName, readXlsx, writeXlsx } from "./xlsx";
 import { readZip, writeZip } from "./zip";
 
@@ -43,6 +43,32 @@ describe("CSV", () => {
       ["b", "", '""'],
     ];
     expect(parseCsv(formatCsv(rows)).rows).toEqual(rows);
+  });
+
+  it("escapes fields that spreadsheets would run as formulas", () => {
+    const fields = [
+      "=1+1",
+      "+cmd",
+      "-2+3",
+      "@SUM(A1)",
+      "\tx",
+      "'=x",
+      "-5",
+      "+1.5e3",
+      "a=b",
+    ];
+    const written = formatCsv([fields]);
+    expect(written).toBe(
+      `'=1+1,'+cmd,'-2+3,'@SUM(A1),"'\tx",''=x,-5,+1.5e3,a=b\r\n`,
+    );
+    expect(parseCsv(written).rows[0].map(unescapeFormula)).toEqual(fields);
+  });
+
+  it("quotes fields that semicolon or tab separated spreadsheets would split", () => {
+    const fields = ["x;=cmd", ";=1+1", "a\t=b"];
+    const written = formatCsv([fields]);
+    expect(written).toBe(`"x;=cmd",";=1+1","a\t=b"\r\n`);
+    expect(parseCsv(written).rows[0]).toEqual(fields);
   });
 });
 

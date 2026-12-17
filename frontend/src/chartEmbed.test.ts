@@ -8,9 +8,11 @@ import {
   chartSpec,
   embedOptions,
   formatTooltip,
+  exceedsBounds,
   LOAD_REFUSED,
   renderChart,
   themeConfig,
+  TOO_LARGE,
 } from "./chartEmbed";
 import { chartRows, ROW_ID } from "./chartValues";
 
@@ -96,6 +98,27 @@ it("draws nothing once its signal is aborted", async () => {
   drawing.abort();
   await expect(rendered).rejects.toThrow();
   expect(element.childNodes).toHaveLength(0);
+});
+
+it("refuses to draw more ticks or a larger drawing than charts.json allows", async () => {
+  const axis = (tickCount: unknown) => ({
+    ...BARS,
+    encoding: { ...BARS.encoding, x: { field: "region", axis: { tickCount } } },
+  });
+  for (const spec of [
+    axis(1_000_000),
+    axis("millisecond"),
+    { layer: [axis(101)] },
+    { ...BARS, width: 10_001 },
+    { ...BARS, height: Infinity },
+  ]) {
+    expect(exceedsBounds(spec)).toBe(true);
+    const element = document.createElement("div");
+    await expect(renderChart(element, spec, [])).rejects.toThrow(TOO_LARGE);
+    expect(element.childNodes).toHaveLength(0);
+  }
+  for (const spec of [BARS, axis(100), { ...BARS, width: "container" }])
+    expect(exceedsBounds(spec)).toBe(false);
 });
 
 it("fills the container width unless the spec sets one", () => {

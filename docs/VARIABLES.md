@@ -48,7 +48,11 @@ header and the name column stay in view, every column has a filter, environment
 headers take the environment's color, and drop-down lists offer the types, the
 options of each choice and `TRUE` or `FALSE` for booleans. A **Guide** sheet
 explains the columns. CSV files start with a byte order mark, so spreadsheet
-applications read their accents correctly.
+applications read their accents correctly. A CSV cell that a spreadsheet would
+run as a formula, because it starts with `=`, `+`, `-` or `@` and is not a number,
+starts with an apostrophe instead; importing the file removes it. Cells with a
+semicolon or a tab are quoted, so spreadsheets that separate values with them
+keep each cell whole.
 
 **Import** reads a CSV or XLSX file and shows what it changes before anything
 is saved: new and changed variables, with their values before and after, and

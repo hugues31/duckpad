@@ -1140,6 +1140,7 @@
   "chartSelector": "Diagramme dieser Ausgabe",
   "chartUnknownFields": "Das Ergebnis hat keine Spalte namens {fields}.",
   "chartLoadRefused": "Diagramme können keine Dateien oder Netzwerkressourcen laden.",
+  "chartTooLarge": "Dieses Diagramm verlangt mehr als 100 Achsenmarkierungen oder eine Größe über 10.000 Pixel.",
   "chartInvalidFile": "Korrigieren Sie charts.json in Code, um Diagramme anzuzeigen.",
   "chartOpenFile": "charts.json in Code öffnen",
   "chartLoading": "Diagramm wird gezeichnet…",
