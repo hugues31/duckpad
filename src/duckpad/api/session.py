@@ -11,10 +11,12 @@ from ..types import Record
 from ..util import Problem
 from .context import Context
 from .http import (
+    DEVICE_COOKIE,
     OIDC_COOKIE,
     SESSION_COOKIE,
     secure_cookies,
     session_token,
+    set_device_cookie,
     set_session_cookie,
 )
 from .security import (
@@ -30,10 +32,17 @@ def router(ctx: Context) -> APIRouter:
 
     @api.post("/api/login", response_model=None)
     def login(data: schemas.Login, request: Request) -> JSONResponse:
-        token = auth.login(data.username, data.password, request.client.host if request.client else "local")
-        response = JSONResponse(auth.check(token))
+        token = auth.login(
+            data.username,
+            data.password,
+            request.client.host if request.client else "local",
+            request.cookies.get(DEVICE_COOKIE),
+        )
+        user = auth.check(token)
+        response = JSONResponse(user)
         auth.logout(session_token(request))
         set_session_cookie(response, request, token)
+        set_device_cookie(response, request, auth.device(user["username"]))
         return response
 
     @api.post("/api/setup", response_model=None)
@@ -41,9 +50,11 @@ def router(ctx: Context) -> APIRouter:
         token = auth.finish_setup(
             data.token, data.password, request.client.host if request.client else "local"
         )
-        response = JSONResponse(auth.check(token))
+        user = auth.check(token)
+        response = JSONResponse(user)
         auth.logout(session_token(request))
         set_session_cookie(response, request, token)
+        set_device_cookie(response, request, auth.device(user["username"]))
         return response
 
     @api.get("/api/sso", response_model=None, dependencies=[Depends(instance_admin)])

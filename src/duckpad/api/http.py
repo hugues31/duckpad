@@ -26,6 +26,9 @@ from ..util import SECURE_COOKIES, Problem, clean, environment_flag
 
 SESSION_COOKIE = "duckpad_session"
 OIDC_COOKIE = "duckpad_oidc"
+# Marks a browser where an account signed in, which the account's slowdown spares (see `Auth.device`).
+DEVICE_COOKIE = "duckpad_device"
+DEVICE_LIFETIME = 365 * 24 * 3600
 UPLOAD_CHUNK = 1024 * 1024
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 # File systems commonly limit names to 255 bytes, including the unique prefix.
@@ -76,6 +79,18 @@ def set_session_cookie(response: Response, request: Request, token: str) -> None
         httponly=True,
         samesite="lax",
         max_age=SESSION_LIFETIME,
+        secure=secure_cookies(request),
+    )
+
+
+def set_device_cookie(response: Response, request: Request, value: str) -> None:
+    response.set_cookie(
+        DEVICE_COOKIE,
+        value,
+        path="/api",
+        httponly=True,
+        samesite="strict",
+        max_age=DEVICE_LIFETIME,
         secure=secure_cookies(request),
     )
 

@@ -25,6 +25,8 @@ BEARER_PREFIXES = (API_TOKEN_PREFIX, OAUTH_TOKEN_PREFIX)
 LOGIN_ATTEMPTS = 12
 LOGIN_WINDOW = 60
 TOO_MANY_ATTEMPTS = "Too many login attempts. Try again in a minute."
+# The associated data of device cookies sealed with the master key (see `Auth.device`).
+DEVICE = "device"
 SETUP_LINK_INVALID = (
     "This setup link no longer works: it was already used, the admin password was changed, or "
     "Duckpad restarted. Sign in instead. If you lost your password, run duckpad reset-password "
@@ -134,18 +136,35 @@ class Auth:
             self.store.put("user", user["id"], user)
         return self.public(user)
 
-    def attempt(self, peer, account=None):
+    def attempt(self, peer, account=None, device=None):
         """Count a password or setup-link attempt from a client, and for an account.
 
         Peers are client addresses; behind a reverse proxy, Uvicorn only reports them when
-        FORWARDED_ALLOW_IPS trusts that proxy (see docs/INSTALLATION.md).
+        FORWARDED_ALLOW_IPS trusts that proxy (see docs/INSTALLATION.md). A browser where the
+        account already signed in skips the account's slowdown: others' failures cannot lock
+        its owner out.
         """
         attempt = self.attempts.take(peer)
         if attempt is None:
             raise Problem(TOO_MANY_ATTEMPTS, 429)
-        if account is not None:
+        if account is not None and not self.known_device(device, account):
             self.accounts.attempt(account)
         return attempt
+
+    def device(self, username):
+        """The cookie value that marks a browser where an account signed in with its password.
+
+        Sealed with the master key, so it cannot be forged and survives restarts.
+        """
+        return self.store.keys.seal(username.casefold(), DEVICE)
+
+    def known_device(self, cookie, username):
+        if not cookie or len(cookie) > 512:
+            return False
+        try:
+            return self.store.keys.open(cookie, DEVICE) == username.casefold()
+        except Problem:
+            return False
 
     def succeeded(self, attempt, account=None):
         """Successful attempts count against neither limit."""
@@ -153,8 +172,8 @@ class Auth:
         if account is not None:
             self.accounts.succeeded(account)
 
-    def login(self, username, password, peer="local"):
-        attempt = self.attempt(peer, username)
+    def login(self, username, password, peer="local", device=None):
+        attempt = self.attempt(peer, username, device)
         user = self.store.find_user(username)
         valid = self.password_matches(user, password)
         if not user or user.get("oidc") or user.get("service") or not user["active"] or not valid:
@@ -207,7 +226,8 @@ class Auth:
     def confirm_password(self, identity, password, peer="local"):
         """Require an account's current password before it changes its own credentials.
 
-        The check shares the sign-in limits, so a session or token cannot guess the password.
+        The check shares the sign-in limits, so a session or token cannot guess the password. The
+        browser's device cookie does not skip them: a stolen session would carry it.
         """
         user = self.store.get("user", identity)
         if user.get("service"):

@@ -89,3 +89,26 @@ def test_the_current_password_check_shares_the_limits(instance):
     clock.now += 2
     assert change(PASSWORD).status_code == 200
     assert login(client(app, "198.51.100.1"), "new-password-123") == 200
+
+
+def test_a_browser_where_the_account_signed_in_is_never_locked_out(instance):
+    app, clock = instance
+    app.state.auth.create_user("other", PASSWORD)
+    owner, elsewhere = client(app, "192.0.2.1"), client(app, "192.0.2.2")
+    assert login(owner, PASSWORD) == 200
+    assert login(elsewhere, PASSWORD, "other") == 200
+    owner.post("/api/logout")
+    # One failure each time the wait ends keeps the account waiting for everyone else.
+    for number in range(10):
+        login(client(app, f"198.51.100.{number + 1}"), "wrong password")
+        clock.now += 1
+    assert login(client(app, "203.0.113.1"), PASSWORD) == 429
+    # Another account's browser, or a forged cookie, does not skip the wait.
+    assert login(elsewhere, PASSWORD) == 429
+    forged = client(app, "203.0.113.2")
+    forged.cookies.set("duckpad_device", "dpenc:1:000000000000:AAAA", path="/api")
+    assert login(forged, PASSWORD) == 429
+    assert login(owner, PASSWORD) == 200
+    # The network limit still applies to that browser.
+    statuses = [login(owner, "wrong password") for _ in range(LOGIN_ATTEMPTS + 1)]
+    assert statuses[-1] == 429 and set(statuses[:-1]) == {401}
