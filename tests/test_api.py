@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import logging
@@ -300,6 +301,51 @@ ENVIRONMENT_OPERATIONS = [
     ("post", "/runs", {}),
     ("post", "/lineage", {"dataset": "missing", "row": 0, "column": "value"}),
 ]
+
+
+@pytest.mark.parametrize("suffix", ["/lineage", "/lineage/rows"])
+def test_an_explanation_stops_when_its_client_disconnects(app, client, worktree, monkeypatch, suffix):
+    started, stopped = threading.Event(), threading.Event()
+
+    def explain(*args, canceled, **kwargs):
+        started.set()
+        if canceled.wait(10):
+            stopped.set()
+        raise Problem("Lineage interrupted", 409)
+
+    monkeypatch.setattr(app.state.services.lineage, "explain", explain)
+    body = {"environment": "dev", "dataset": "d", "row": 0, "column": "c", "input_dataset": "d"}
+    messages = [{"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}]
+
+    async def receive():
+        if messages:
+            return messages.pop()
+        # The client leaves once the explanation runs.
+        await asyncio.to_thread(started.wait, 10)
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        pass
+
+    path = f"/api/worktrees/{worktree}{suffix}"
+    cookie = f"{SESSION_COOKIE}={client.cookies[SESSION_COOKIE]}".encode()
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"testserver"), (b"content-type", b"application/json"), (b"cookie", cookie)],
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 80),
+    }
+    asyncio.run(app(scope, receive, send))
+    assert started.is_set()
+    assert stopped.is_set()
 
 
 @pytest.mark.parametrize(("method", "suffix", "data"), ENVIRONMENT_OPERATIONS)

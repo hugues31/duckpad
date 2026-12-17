@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
-from collections.abc import Mapping
+import threading
+from collections.abc import Callable, Mapping
 from pathlib import PureWindowsPath
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -33,7 +35,10 @@ UPLOAD_CHUNK = 1024 * 1024
 MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 # File systems commonly limit names to 255 bytes, including the unique prefix.
 MAX_UPLOAD_NAME_BYTES = 200
+# How often an abandoned request interrupts its work again until the work stops.
+ABANDON_RETRY = 0.25
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 
 class Encoded(JSONResponse):
@@ -47,6 +52,42 @@ class Encoded(JSONResponse):
         return json.dumps(
             content, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=jsonable_encoder
         ).encode()
+
+
+async def unless_abandoned(
+    request: Request,
+    work: Callable[[threading.Event], T],
+    abandon: Callable[[threading.Event], None],
+) -> T:
+    """Run blocking work in the thread pool, and abandon it once its client disconnects.
+
+    A synchronous endpoint runs to completion whether or not anyone awaits it: a long
+    explanation would keep its SQL worker busy for nobody. `work` receives the event that
+    `abandon` must set while stopping it. The request body must have been read.
+    """
+    canceled = threading.Event()
+    task = asyncio.ensure_future(run_in_threadpool(work, canceled))
+    # `Request.is_disconnected` never reports a disconnection behind BaseHTTPMiddleware:
+    # wait for the server's own message instead.
+    left = asyncio.ensure_future(disconnection(request))
+    try:
+        await asyncio.wait({task, left}, return_when=asyncio.FIRST_COMPLETED)
+        while not task.done():
+            # Repeated until the work ends: DuckDB forgets an interruption between two statements.
+            await run_in_threadpool(abandon, canceled)
+            await asyncio.wait({task}, timeout=ABANDON_RETRY)
+    finally:
+        left.cancel()
+        if not task.done():
+            # The server is stopping this request.
+            abandon(canceled)
+    return task.result()
+
+
+async def disconnection(request: Request) -> None:
+    """Return once the client of a request whose body was read disconnects."""
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
 
 
 def problem_response(error: Problem, headers: Mapping[str, str] | None = None) -> JSONResponse:

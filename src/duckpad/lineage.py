@@ -11,6 +11,7 @@ import threading
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from .execution.contexts import ReaderCursor, abandon_reader
 from .partition_lineage import PartitionLineage
 from .projection import lineage_source
 from .sql_groups import parse_query
@@ -162,7 +163,9 @@ class Lineage:
         operand=None,
         rows_dataset=None,
         search="",
+        canceled=None,
     ):
+        """Explain one cell. Setting `canceled`, as `abandon` does, stops the explanation."""
         page_size = max(1, min(100, page_size))
         context = self.engine.context(worktree, environment)
         dataset = context.datasets.get(dataset_id)
@@ -201,9 +204,9 @@ class Lineage:
                 visit(context.datasets[dependency])
 
         database = context.db
-        cursor = database.cursor()
+        canceled = canceled or threading.Event()
+        cursor = ReaderCursor(database.cursor(), canceled)
         request_id = uid("lineage_")
-        canceled = threading.Event()
         with context.lock:
             if (
                 dataset.status != "valid" and not (dataset.historical or dataset.opaque_python)
@@ -429,6 +432,13 @@ class Lineage:
             with context.lock:
                 context.lineage.pop(request_id, None)
             cursor.close()
+
+    def abandon(self, worktree, environment, canceled):
+        """Stop the explanation started with this event: its statement, then every later one."""
+        canceled.set()
+        context = self.engine.pool.find(worktree, environment)
+        if context is not None:
+            abandon_reader(context, canceled)
 
     @staticmethod
     def distinct_groups(cursor, distinct, offset, page_size):

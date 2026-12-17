@@ -149,12 +149,13 @@ def example_bundle(path):
     }
 
 
-def pipeline(services, tmp_path, query):
+PIPELINE_DATA = "id,grp,value,category\n1,A,10,X\n2,A,20,X\n3,A,20,Y\n4,B,30,Z\n5,B,40,Z\n6,B,50,W\n7,B,60,V\n8,B,70,U\n9,B,80,T\n"
+
+
+def pipeline(services, tmp_path, query, data=PIPELINE_DATA):
     store, projects, _, engine = services
     source = tmp_path / "input.csv"
-    source.write_text(
-        "id,grp,value,category\n1,A,10,X\n2,A,20,X\n3,A,20,Y\n4,B,30,Z\n5,B,40,Z\n6,B,50,W\n7,B,60,V\n8,B,70,U\n9,B,80,T\n"
-    )
+    source.write_text(data)
     bundle = {
         "flow": {
             "nodes": [

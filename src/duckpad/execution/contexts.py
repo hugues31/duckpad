@@ -10,6 +10,7 @@ import time
 from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
@@ -74,7 +75,8 @@ def automatic_resources() -> Record:
 def interrupt(cursor: SQLCursor) -> None:
     """Interrupt a cursor without waiting for its statement to stop.
 
-    Cancellation persists in the cursor, and a cursor closed meanwhile has nothing left to stop.
+    A cursor closed meanwhile has nothing left to stop. DuckDB forgets an interruption that
+    arrives between two statements: `ReaderCursor` refuses the next one.
     """
 
     def stop() -> None:
@@ -96,6 +98,45 @@ def cancel_lineage(context: Context, affected: set[str] | None = None, *, droppi
         if affected is None or request["nodes"] & affected:
             request["canceled"].set()
             interrupt(request["cursor"])
+
+
+def abandon_reader(context: Context, canceled: threading.Event) -> None:
+    """Stop the lineage request registered with this event, such as one whose client left."""
+    canceled.set()
+    for request in list(context.lineage.values()):
+        if request["canceled"] is canceled:
+            interrupt(request["cursor"])
+
+
+class ReaderCursor:
+    """A lineage request's cursor, which starts no statement once the request is canceled.
+
+    Interrupting a cursor stops only its running statement. Cleanup statements still run,
+    so a canceled trace leaves no relation behind.
+    """
+
+    def __init__(self, cursor: SQLCursor, canceled: threading.Event) -> None:
+        self.cursor, self.canceled = cursor, canceled
+
+    def execute(self, query: str, parameters: Any = None) -> SQLCursor:
+        if self.canceled.is_set() and not query.lstrip()[:5].upper() == "DROP ":
+            raise duckdb.InterruptException("The lineage request was canceled")
+        return self.cursor.execute(query, parameters)
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self.cursor.fetchone()
+
+    def fetchmany(self, size: int = 1000) -> list[tuple[Any, ...]]:
+        return self.cursor.fetchmany(size)
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return self.cursor.fetchall()
+
+    def interrupt(self) -> None:
+        self.cursor.interrupt()
+
+    def close(self) -> None:
+        self.cursor.close()
 
 
 def transfer(database: SQLDatabase, path: Path, *, save: bool) -> None:

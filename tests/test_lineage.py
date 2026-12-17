@@ -1,5 +1,14 @@
+import threading
+import time
+
 import pytest
 from helpers import pipeline, wait_run
+
+from duckpad.trace import TraceQuery
+from duckpad.util import Problem
+
+# A statement that would run for days.
+ENDLESS = "SELECT sum(a.range * b.range) FROM range(100000000) a, range(100000000) b"
 
 
 # Constructs whose exact contributions test_trace.py asserts are not repeated here.
@@ -86,6 +95,30 @@ def test_mixed_group_aggregates_keep_separate_contributions(services, tmp_path):
     assert result["complete"], result
     assert [p["value"] for p in result["operands"]] == [50, 3]
     assert result["calculation"]["evaluated"] == "50 / 3"
+
+
+def test_a_cell_of_an_aggregate_over_hundreds_of_columns_is_explained(services, tmp_path):
+    # Comparing the explained row's 300 values once took minutes: the captured group
+    # identifies the row, and the explanation reads only the explained column.
+    sensors = [f"s{i:03d}" for i in range(300)]
+    rows = [[i, "AB"[i % 2], *((i * (k + 3)) % 97 for k in range(300))] for i in range(40)]
+    data = "\n".join(",".join(map(str, row)) for row in [["id", "site", *sensors], *rows]) + "\n"
+    worktree, preview, lineage = pipeline(
+        services,
+        tmp_path,
+        "SELECT site, COUNT(*) AS readings, ROUND(AVG(COLUMNS('^s\\d+$')), 2) "
+        "FROM {{ source }} GROUP BY ALL ORDER BY ALL;",
+        data=data,
+    )
+    assert len(preview["columns"]) == 302
+    result = lineage.explain(worktree, "dev", preview["id"], 1, "s150")
+    assert result["complete"], result["warnings"]
+    expected = [row[152] for row in rows if row[1] == "B"]
+    [average] = result["operands"]
+    assert average["value"] == pytest.approx(sum(expected) / len(expected))
+    assert result["value"] == round(sum(expected) / len(expected), 2)
+    assert result["total"] == 20
+    assert {c["column"] for c in result["contributions"]} == {"s150"}
 
 
 @pytest.mark.parametrize(
@@ -270,3 +303,54 @@ def test_group_selection_is_read_from_the_executed_row(services, tmp_path):
     second = lineage.explain(worktree, "dev", preview["id"], 1, "total")
     assert first["calculation"]["selection"] == ["grp = 'A'"]
     assert second["calculation"]["selection"] == ["grp = 'B'"]
+
+
+def explain_in_background(services, tmp_path, monkeypatch, trace):
+    """Start an explanation whose trace is `trace`; return its thread, outcome and cancellation."""
+    worktree, preview, lineage = pipeline(
+        services, tmp_path, "SELECT id, value * 2 AS twice FROM {{ source }};"
+    )
+    monkeypatch.setattr(TraceQuery, "trace", trace)
+    canceled, outcome = threading.Event(), {}
+
+    def run():
+        try:
+            lineage.explain(worktree, "dev", preview["id"], 0, "twice", canceled=canceled)
+        except Problem as error:
+            outcome["status"] = error.status
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, outcome, lambda: lineage.abandon(worktree, "dev", canceled)
+
+
+def test_an_abandoned_explanation_interrupts_its_running_statement(services, tmp_path, monkeypatch):
+    running = threading.Event()
+
+    def trace(self, *args, **kwargs):
+        running.set()
+        self.cursor.execute(ENDLESS).fetchall()
+
+    thread, outcome, abandon = explain_in_background(services, tmp_path, monkeypatch, trace)
+    assert running.wait(30)
+    deadline = time.monotonic() + 30
+    # As the API does: an interruption that precedes the statement is lost.
+    while thread.is_alive() and time.monotonic() < deadline:
+        abandon()
+        thread.join(0.25)
+    assert not thread.is_alive()
+    assert outcome == {"status": 409}
+
+
+def test_an_abandoned_explanation_starts_no_further_statement(services, tmp_path, monkeypatch):
+    def trace(self, *args, **kwargs):
+        canceled = next(iter(self.context.lineage.values()))["canceled"]
+        assert canceled.wait(30)
+        # DuckDB would forget an interruption that arrived between two statements.
+        self.cursor.execute(ENDLESS).fetchall()
+
+    thread, outcome, abandon = explain_in_background(services, tmp_path, monkeypatch, trace)
+    abandon()
+    thread.join(30)
+    assert not thread.is_alive()
+    assert outcome == {"status": 409}

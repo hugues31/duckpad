@@ -626,14 +626,89 @@ def test_contributing_rows_search_matches_literal_text(context, explain, search,
     assert found["count"] == 4
 
 
-def test_witnessed_rows_are_matched_through_one_joined_row(explain):
+class Recording:
+    """A cursor recording the statements it executes."""
+
+    def __init__(self, cursor):
+        self.cursor, self.statements = cursor, []
+
+    def execute(self, query, parameters=None):
+        self.statements.append(query)
+        return self.cursor.execute(query, parameters)
+
+    def __getattr__(self, name):
+        return getattr(self.cursor, name)
+
+
+def test_witnessed_rows_read_their_captured_identity(explain):
     witnessed = explain("SELECT id, value * 2 FROM src WHERE value > 5 ORDER BY id", row=2, column=1)
     assert witnessed.contributions == [("src", 2, "value")]
-    assert str(witnessed.records).count("CROSS JOIN") == 1
-    assert "(SELECT" not in str(witnessed.records).split("CROSS JOIN")[1].split("WHERE", 1)[1]
+    # Witnesses identify the input rows: the step's output values are not compared.
+    assert "_dp_value_" not in str(witnessed.records)
+    joined = explain(
+        "SELECT a.id, b.value FROM src a LEFT JOIN src b ON b.id = a.id + 1 ORDER BY a.id", row=4
+    )
+    assert joined.contributions == [("src", 4, "id")]
+    assert "_dp_value_" not in str(joined.records)
     # Without witnesses every candidate row is compared with scalar values.
     scanned = explain("SELECT DISTINCT grp FROM src ORDER BY grp")
     assert "CROSS JOIN" not in str(scanned.records)
+
+
+def test_operands_beside_rows_without_witnesses_compare_output_values(explain):
+    # The witness identifies the input row, not which VALUES row produced the output row.
+    result = explain(
+        "SELECT id, x + SUM(value) OVER () AS d FROM src CROSS JOIN (VALUES (1), (2)) v(x) ORDER BY id, x",
+        row=1,
+        column=1,
+    )
+    assert result.tracer.dataset.witnesses
+    assert result.tracer.operand_values == {"0": 2, "1": 240}
+
+
+def test_window_operands_are_evaluated_beside_the_other_windows_of_the_step(context):
+    # Added in storage order these values make 1, sorted by descending k they make 0.
+    rows = "(1, 1e16::DOUBLE), (3, 1.0), (4, -1e16::DOUBLE), (2, 1.0)"
+    materialize(context, "floats", f"SELECT * FROM (VALUES {rows}) v(k, x)", source=True)
+    data = materialize(
+        context, "shares", "SELECT k, RANK() OVER (ORDER BY k DESC) AS r, x - SUM(x) OVER () AS d FROM floats"
+    )
+    stored = context.db.execute(
+        f'SELECT rowid, "{data.stored("d")}" FROM "{data.relation}" WHERE "{data.stored("k")}" = 3'
+    ).fetchone()
+    tracer = TraceQuery(context, context.db.cursor(), data, stored[0])
+    tracer.trace(tracer.normalize(data), 2)
+    assert tracer.operand_values == {"0": 1.0, "1": 0.0}
+    assert tracer.operand_values["0"] - tracer.operand_values["1"] == stored[1]
+
+
+def test_wide_rows_without_witnesses_are_matched_through_one_joined_row(explain):
+    columns = ", ".join(f"value + {i} AS c{i}" for i in range(40))
+    result = explain(f"SELECT DISTINCT grp, {columns} FROM src ORDER BY grp, c0", row=1, column=1)
+    assert result.contributions == [("src", 1, "value"), ("src", 2, "value")]
+    # One scalar subquery per compared column makes DuckDB planning superlinear.
+    branch = str(result.records)
+    assert branch.count("CROSS JOIN") == 1
+    assert branch.count("(SELECT") < 10
+
+
+@pytest.mark.parametrize(
+    ("group", "keys", "row", "expected"),
+    [("GROUP BY grp, category", 2, 1, 20), ("GROUP BY ROLLUP (grp, category)", 3, 2, 50 / 3)],
+)
+def test_operand_values_of_a_wide_group_read_only_the_captured_group(context, group, keys, row, expected):
+    columns = ", ".join(f"SUM(value + {i}) AS c{i}" for i in range(40))
+    query = f"SELECT grp, category, {columns}, ROUND(AVG(value), 1) AS mean FROM src {group} ORDER BY ALL"
+    data = materialize(context, "wide", query)
+    assert len(data.groups) == keys
+    cursor = Recording(context.db.cursor())
+    tracer = TraceQuery(context, cursor, data, row)
+    contributions, _, _ = tracer.trace(tracer.normalize(data), len(data.columns) - 1)
+    assert tracer.kind == "expression"
+    assert tracer.operand_values == {"0": pytest.approx(expected)}
+    assert contributions
+    # Neither the other aggregates of the step nor its output values are evaluated.
+    assert not [s for s in cursor.statements if "_dp_value_" in s or "c39" in s]
 
 
 ORDER = [{"column": "id"}]

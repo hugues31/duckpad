@@ -128,8 +128,7 @@ class AggregateVisitor(Visitor):
         names = [f"_dp_group_{i}" for i in range(len(keys))]
         aliased = [key.as_(name, quoted=True) for key, name in zip(keys, names, strict=True)]
         projections = [*(p.copy() for p in step.projections), *aliased]
-        groups = b.select_from(grouped(step.tree, projections), "matched_groups")
-        groups.where(self.tracer.matches(step.names), copy=False)
+        groups = self.tracer.pinned(grouped(step.tree, projections), step.names, "matched_groups")
         equal = b.every(
             b.same(key.copy(), b.column(name, "g")) for key, name in zip(keys, names, strict=True)
         )
