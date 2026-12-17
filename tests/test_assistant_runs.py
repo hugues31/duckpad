@@ -1,6 +1,7 @@
 """Deferred execution survives reconnects without bypassing approval or project access."""
 
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -159,6 +160,44 @@ def test_python_run_approval_lists_code_and_rechecks_secret_policy(instance):
     assert client.get("/api/runs").json() == []
     # The refused launch released the worktree's reservation.
     assert not app.state.services.engine.active
+
+
+def test_approved_run_never_executes_a_save_made_after_the_check(instance, monkeypatch):
+    from helpers import wait_run
+
+    app, client = instance
+    configure(client)
+    _, context = project(client)
+    services = app.state.services
+    snapshot = services.projects.snapshot(context["worktree"])
+    bundle = snapshot["bundle"]
+    bundle["flow"]["nodes"], bundle["flow"]["edges"] = [{"id": "answer", "params": {}}], []
+    bundle["node_sql"] = {"nodes/answer.sql": "-- @output result\nSELECT 42 AS value;"}
+    approved = services.projects.write(context["worktree"], snapshot["revision"], bundle_to_files(bundle))
+    identity, requested = request_run(app, client, context)
+    runs = services.engine.runs
+    entered, release, execute = threading.Event(), threading.Event(), runs._execute
+
+    def pause(*args):
+        entered.set()
+        assert release.wait(10)
+        execute(*args)
+
+    # The run thread waits where another save can take the repository lock first.
+    monkeypatch.setattr(runs, "_execute", pause)
+    try:
+        assert final(decide(client, identity, requested))["status"] == "complete"
+        assert entered.wait(5)
+        current = services.projects.snapshot(context["worktree"])
+        changed = {**current["files"], "nodes/answer.sql": "-- @output result\nSELECT 666 AS value;"}
+        services.projects.write(context["worktree"], current["revision"], changed)
+    finally:
+        release.set()
+    (run,) = client.get("/api/runs").json()
+    record = wait_run(services.store, run)
+    assert record["status"] == "success", record
+    assert record["commit"] == approved["commit"]
+    assert "666" not in json.dumps(record["node_sql"])
 
 
 def test_approval_is_owned_and_permissions_are_rechecked(instance):

@@ -248,7 +248,9 @@ its model, declining closes it without a response and the conversation continues
 with your next message. Pending confirmations survive a page reload: maximize the
 assistant and reopen the conversation to answer. Each request can be answered only
 once. If the flow or connection configuration changes after the proposal, ask for
-a fresh run and review its new confirmation. Runs require the same project editing
+a fresh run and review its new confirmation. The run executes the definitions
+checked when you confirm: a save made after that point waits for a later run. Runs
+require the same project editing
 rights as running from the workspace; Readers cannot launch or cancel them.
 
 The card follows execution status and offers **Cancel run** while it is active.

@@ -115,12 +115,16 @@ class RunApprovals:
 
             def unchanged():
                 deps.check(write=True)
+                # The run executes what is captured here, under the repository lock: a save made
+                # once the lock is released never reaches it.
+                captured = services.projects.flush(record["worktree"])
                 # Also a change undone since: the human reviewed the requested commit.
-                if self.moved(record):
+                if captured["commit"] != record["commit"]:
                     raise Problem(MOVED, 409)
-                current = proposal(deps, record["plan"]["environment"], record["plan"]["node"])
+                current = proposal(deps, record["plan"]["environment"], record["plan"]["node"], captured)
                 if current["signature"] != record["plan"]["signature"]:
                     raise Problem("Run configuration changed. Request and review a new run.", 409)
+                return captured
 
             try:
                 result = services.engine.launch(

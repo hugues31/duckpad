@@ -134,12 +134,15 @@ class Approvals:
 
             def unchanged():
                 # Checked once the worktree is reserved, so that changes refused during a run,
-                # such as Python policy changes, cannot follow the check.
-                current = proposal(deps, environment, node)
+                # such as Python policy changes, cannot follow the check. The run executes the
+                # definitions captured here, under the repository lock, not a later save.
+                captured = services.projects.flush(deps.context["worktree"])
+                current = proposal(deps, environment, node, captured)
                 if any(current[k] != approved[k] for k in ("environment", "node", "signature")):
                     raise Problem(
                         "The run configuration changed. Request a new run and review its confirmation.", 409
                     )
+                return captured
 
             result = services.engine.launch(
                 deps.context["worktree"],

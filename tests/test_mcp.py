@@ -329,6 +329,37 @@ def test_approval_covers_the_reviewed_commit(instance):
     assert browser.get(review_api(pending)).json()["status"] == "used"
 
 
+def test_approved_run_never_executes_a_save_sent_with_its_launch(instance, monkeypatch):
+    app, browser, _, _, _ = instance
+    seed(instance)
+    pending = result(instance, "request_run")
+    approve(browser, pending)
+    runs = app.state.services.engine.runs
+    entered, release, execute = threading.Event(), threading.Event(), runs._execute
+
+    def pause(*args):
+        entered.set()
+        assert release.wait(10)
+        execute(*args)
+
+    # The run thread waits where a concurrent request can take the repository lock first.
+    monkeypatch.setattr(runs, "_execute", pause)
+    try:
+        run = result(instance, "launch_approved_run", approval=pending["id"])
+        assert entered.wait(5)
+        revision = result(instance, "validate_project")["revision"]
+        changed = "-- @output result\nSELECT 666 AS value;"
+        result(instance, "write_sql", node="answer", sql=changed, revision=revision)
+    finally:
+        release.set()
+    assert result(instance, "wait_for_run", run=run["id"], seconds=10)["status"] == "success"
+    record = app.state.services.store.get("run", run["id"])
+    assert record["commit"] == pending["commit"]
+    assert record["approval"]["reviewer"]["username"] == "admin"
+    assert "666" not in json.dumps(record["node_sql"])
+    assert result(instance, "preview_output", node="answer")["rows"][0]["values"] == [42]
+
+
 def api_routes(app):
     """Every route of the application's API, including those of its included routers."""
 

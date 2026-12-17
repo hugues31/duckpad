@@ -17,13 +17,17 @@ from .registry import tool
 from .tools import Dependencies, page
 
 
-def proposal(deps, environment="", node=""):
-    """Build a reviewable launch plan; never expose connection settings or credentials."""
+def proposal(deps, environment="", node="", snapshot=None):
+    """Build a reviewable launch plan; never expose connection settings or credentials.
+
+    `snapshot` defaults to the current files of the worktree; a launch passes the definitions
+    it captured, so that the signature describes what the run executes.
+    """
     deps.check(write=True)
     services, worktree = deps.services, deps.context["worktree"]
     environment = environment or deps.context["environment"]
     settings = services.catalog.environment(environment)
-    snapshot = services.projects.snapshot(worktree)
+    snapshot = snapshot or services.projects.snapshot(worktree)
     if snapshot["bundle"] is None:
         raise Problem("Project files are invalid; correct them before execution", 422)
     nodes, edges, _ = expand_for(snapshot["bundle"], environment)
