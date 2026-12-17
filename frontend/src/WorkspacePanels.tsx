@@ -7,6 +7,8 @@ export type Panel = (typeof PANELS)[number];
 type Sizes = Partial<Record<Panel, number>>;
 const WIDE_LAYOUT = "(min-width: 1100px)";
 const storageKey = "duckpad-panel-sizes";
+/** The canvas kept above the results: its node search, then its zoom controls. */
+const MIN_CANVAS_HEIGHT = 88;
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
 
@@ -37,6 +39,8 @@ export function usePanelSizes() {
   useEffect(() => {
     localStorage.setItem(storageKey, JSON.stringify(preferences));
   }, [preferences]);
+  // Measured by CanvasRoom, as the stacked toolbar and the notices change it.
+  const [measuredCanvas, setMeasuredCanvas] = useState<number | null>(null);
   const { width, height } = viewport;
   const desktop = width >= 1100;
   const mobile = width <= 600;
@@ -67,9 +71,12 @@ export function usePanelSizes() {
     Math.min(360, codeMax),
     codeMax,
   );
+  // Until the canvas is measured, estimate it under the header of each layout
+  // and the breadcrumb.
   const headerHeight = mobile ? 198 : width <= 800 ? 132 : 96;
-  // Keep room for the graph, its breadcrumb and navigation controls.
-  const previewMax = Math.max(180, height - headerHeight - 300);
+  const canvasHeight = measuredCanvas ?? height - headerHeight - 50;
+  // The results can cover the graph up to its search and navigation controls.
+  const previewMax = Math.max(180, canvasHeight - MIN_CANVAS_HEIGHT);
   const preview = clamp(
     preferences.preview ?? (mobile ? 220 : clamp(height * 0.4, 240, 420)),
     180,
@@ -100,6 +107,7 @@ export function usePanelSizes() {
   return {
     sizes,
     limits,
+    onCanvasHeight: setMeasuredCanvas,
     resize: (panel: Panel, value: number) =>
       setPreferences((previous) => ({
         ...previous,
@@ -115,6 +123,23 @@ export function usePanelSizes() {
 }
 
 export type PanelSizes = ReturnType<typeof usePanelSizes>;
+
+/**
+ * Spans the canvas from under its breadcrumb and notices to the bottom of the
+ * layout, as if no results covered it, and reports its height.
+ */
+function CanvasRoom({ onHeight }: { onHeight: (height: number) => void }) {
+  const measure = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return;
+      const observer = new ResizeObserver(() => onHeight(element.clientHeight));
+      observer.observe(element);
+      return () => observer.disconnect();
+    },
+    [onHeight],
+  );
+  return <div className="canvas-room" ref={measure} aria-hidden="true" />;
+}
 
 /** Whether the screen leaves room for the node library beside the canvas. */
 export const isWideLayout = () => window.matchMedia(WIDE_LAYOUT).matches;
@@ -146,16 +171,21 @@ export function PanelResizeHandles({
   panels: PanelSizes;
   shown: Partial<Record<Panel, boolean>>;
 }) {
-  return PANELS.filter((panel) => shown[panel]).map((panel) => (
-    <PanelResizeHandle
-      key={panel}
-      panel={panel}
-      value={panels.sizes[panel]}
-      limits={panels.limits[panel]}
-      onResize={(value) => panels.resize(panel, value)}
-      onReset={() => panels.reset(panel)}
-    />
-  ));
+  return (
+    <>
+      <CanvasRoom onHeight={panels.onCanvasHeight} />
+      {PANELS.filter((panel) => shown[panel]).map((panel) => (
+        <PanelResizeHandle
+          key={panel}
+          panel={panel}
+          value={panels.sizes[panel]}
+          limits={panels.limits[panel]}
+          onResize={(value) => panels.resize(panel, value)}
+          onReset={() => panels.reset(panel)}
+        />
+      ))}
+    </>
+  );
 }
 
 function PanelResizeHandle({

@@ -116,6 +116,59 @@ test("maximized results preserve the view and restore the previous workspace", a
   await expect(maximize).toBeVisible();
 });
 
+test("on short screens the results grow up to the canvas search and controls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const { panel } = await openPaidOrders(page);
+  const resizer = page.getByRole("separator", { name: "Resize data preview" });
+  const search = page.locator(".canvas-search .search");
+  const controls = page.locator(".canvas-control-groups");
+  const tallest = async () => {
+    await resizer.focus();
+    await resizer.press("End");
+    const results = (await panel.boundingBox())!;
+    const field = (await search.boundingBox())!;
+    const zoom = (await controls.boundingBox())!;
+    expect(Number(await resizer.getAttribute("aria-valuenow"))).toBe(
+      Number(await resizer.getAttribute("aria-valuemax")),
+    );
+    // Only the node search and the zoom controls stay above the results.
+    expect(zoom.y).toBeGreaterThanOrEqual(field.y + field.height);
+    expect(results.y).toBeGreaterThanOrEqual(zoom.y + zoom.height);
+    expect(results.y - field.y).toBeLessThan(field.height + zoom.height + 40);
+    return results;
+  };
+  // The previous limit kept 300 pixels of canvas: 204 pixels of results here.
+  expect((await tallest()).height).toBeGreaterThan(340);
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+
+  // The sample popover opens on the side with room, below the workspace toolbar.
+  await panel.getByRole("button", { name: /^Sample:/ }).click();
+  const sample = page.getByRole("dialog", { name: "Sample", exact: true });
+  await expect(sample).toBeInViewport({ ratio: 1 });
+  await sample.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(sample).toHaveCount(0);
+
+  // Node search results open over the results.
+  await page.getByRole("combobox", { name: /^Find a node/ }).fill("Customers");
+  await page
+    .getByRole("listbox", { name: /^Find a node/ })
+    .getByRole("option", { name: /^Customers/ })
+    .click();
+  await expect(page.locator(".react-flow__node.selected")).toContainText(
+    "Customers",
+  );
+
+  // A stacked toolbar lowers the canvas, and the limit follows it.
+  await page.setViewportSize({ width: 900, height: 600 });
+  await expect(page.locator(".flow-toolbar")).toHaveAttribute(
+    "data-stacked",
+    "true",
+  );
+  await tallest();
+});
+
 for (const width of [820, 390]) {
   test(`empty results maximize and reopen docked at ${width}px`, async ({
     page,

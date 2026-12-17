@@ -14,12 +14,6 @@
   min-height: 0;
   background: var(--surface);
 }
-/* The toolbar is now at the top of the workspace, so its popover opens below. */
-.results-maximized .sample-popover {
-  top: calc(100% + 8px);
-  bottom: auto;
-  max-height: min(560px, calc(100dvh - var(--stage-top) - 180px));
-}
 .results-header {
   min-height: 42px;
   padding: 6px 14px;
@@ -206,7 +200,6 @@
   bottom: calc(100% + 8px);
   left: 0;
   width: 430px;
-  max-height: min(560px, 70vh);
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -214,6 +207,11 @@
   border: 1px solid var(--border);
   border-radius: 10px;
   box-shadow: var(--shadow);
+}
+/* SamplePopover opens below when only that side has room, as in tall or maximized results. */
+.sample-popover.below {
+  top: calc(100% + 8px);
+  bottom: auto;
 }
 .sample-popover > header,
 .sample-popover > footer {
