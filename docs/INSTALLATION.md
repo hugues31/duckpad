@@ -509,7 +509,10 @@ volumes:
 
 A connection then names `{"from": "file", "name": "pg_prod_password"}` or
 `{"from": "env", "name": "DUCKPAD_SECRET_PG_DEV_PASSWORD"}`. Connections cannot
-read the master key, even when it is in the same directory.
+read the master key, even when it is in the same directory. Server folder and
+database connections cannot open these locations either: their directories must
+exclude the master key file, `DUCKPAD_SECRETS_DIR`, `/proc`, and the home directory
+and hidden folders of the account that runs Duckpad.
 
 On Kubernetes, mount a Secret and point `DUCKPAD_SECRETS_DIR` at it. Kubernetes
 updates mounted files in place, so a rotated password applies at the next run:

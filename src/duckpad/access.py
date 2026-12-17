@@ -1,5 +1,6 @@
 """Instance roles, private project membership and connection grants."""
 
+import os
 import threading
 from pathlib import Path
 
@@ -7,6 +8,8 @@ from .auth import Auth
 from .catalog import database_files
 from .git.credentials import KEY_KIND
 from .python_policy import get_policy
+from .sealing import KEY_FILE_VARIABLE
+from .secret_references import DEFAULT_DIRECTORY, DIRECTORY_VARIABLE
 from .templates import URI
 from .util import Problem
 
@@ -200,10 +203,15 @@ class Access:
     def validate_local_root(self, path, resource=None):
         # Instance credentials, Git metadata and other projects must never
         # become reachable through a mistakenly broad connection root.
-        if self.store.home.is_relative_to(path) or (
-            path.is_relative_to(self.store.home) and (resource is None or not path.is_relative_to(resource))
-        ):
+        if resource is not None and path.is_relative_to(resource):
+            pass  # The project's own files, even when the instance lives in a hidden folder.
+        elif self.store.home.is_relative_to(path) or path.is_relative_to(self.store.home):
             raise Problem("Local connection roots must exclude instance metadata and other projects")
+        elif exposes_server_secrets(path):
+            raise Problem(
+                "Local connection roots must exclude the master key file, the server secrets directory, "
+                "/proc, and the server account's home directory and hidden folders"
+            )
         if not path.is_dir():
             raise Problem("Local connection root must be an existing directory")
 
@@ -230,3 +238,36 @@ class Access:
                 if "write" in connection["definition"].get("capabilities", []):
                     writable.append(path.parent)
         return roots, writable
+
+
+def exposes_server_secrets(path):
+    """Whether a resolved root contains, or lies in, a place where the server keeps secrets.
+
+    Besides the master key file and the server secrets directory, /proc exposes the environment
+    of the Duckpad process, and hidden folders of its account hold SSH keys and cloud credentials.
+    """
+    secrets = [Path("/proc"), Path(os.environ.get(DIRECTORY_VARIABLE) or DEFAULT_DIRECTORY)]
+    if key := os.environ.get(KEY_FILE_VARIABLE):
+        secrets.append(Path(key))
+    for secret in secrets:
+        secret = secret.resolve()
+        if secret.is_relative_to(path) or path.is_relative_to(secret):
+            return True
+    for home in account_homes():
+        if home.is_relative_to(path):
+            return True
+        if path.is_relative_to(home) and path.relative_to(home).parts[0].startswith("."):
+            return True
+    return False
+
+
+def account_homes():
+    """The server account's home, from HOME and from the user database."""
+    homes = {Path.home().resolve()}
+    try:
+        import pwd
+
+        homes.add(Path(pwd.getpwuid(os.getuid()).pw_dir).resolve())
+    except (ImportError, KeyError):
+        pass
+    return homes
