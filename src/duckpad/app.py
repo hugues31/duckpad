@@ -39,7 +39,7 @@ from .oidc import OIDC
 from .run_approvals import RunApprovals
 from .scenarios import Scenarios
 from .services import Services
-from .util import Problem
+from .util import SECURE_COOKIES, Problem, environment_flag
 
 STATIC = Path(__file__).parent / "static"
 
@@ -48,6 +48,7 @@ def create_app(
     home: Path, watch: bool = True, *, trusted_local: bool = False, schedule: bool = True
 ) -> FastAPI:
     """`schedule` starts the scenario scheduler with the application."""
+    environment_flag(SECURE_COOKIES)  # An unknown value stops the start instead of disabling it.
     services = Services.open(home, isolated=not trusted_local)
     auth = Auth(services.store)
     jobs_service, notifications = Jobs(services), Notifications(services.store)

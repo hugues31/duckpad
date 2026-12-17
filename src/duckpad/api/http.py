@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Mapping
 from pathlib import PureWindowsPath
@@ -23,7 +22,7 @@ from .. import automation, oauth
 from ..auth import SESSION_LIFETIME, Auth
 from ..git.identity import commit_author
 from ..uploads import BodyLimit
-from ..util import Problem, clean
+from ..util import SECURE_COOKIES, Problem, clean, environment_flag
 
 SESSION_COOKIE = "duckpad_session"
 OIDC_COOKIE = "duckpad_oidc"
@@ -67,7 +66,7 @@ def session_token(request: Request) -> str:
 
 
 def secure_cookies(request: Request) -> bool:
-    return os.environ.get("DUCKPAD_SECURE_COOKIES") == "1" or request.url.scheme == "https"
+    return environment_flag(SECURE_COOKIES) or request.url.scheme == "https"
 
 
 def set_session_cookie(response: Response, request: Request, token: str) -> None:

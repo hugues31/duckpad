@@ -407,6 +407,8 @@ Debug also logs complete tracebacks of assistant provider failures; see
 ## Reverse proxy
 
 Behind an HTTPS reverse proxy, set `DUCKPAD_SECURE_COOKIES=1` so the session cookie is only sent over HTTPS.
+The variable accepts `1`, `true`, `yes` or `on`, and `0`, `false`, `no`, `off` or an empty value;
+`duckpad start` refuses any other value instead of leaving cookies unprotected.
 
 Password attempts are limited per client: 12 per minute for each IPv4 address or
 IPv6 /64 network. This covers sign-in, the first-launch setup link and the current

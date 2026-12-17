@@ -16,7 +16,6 @@ import hmac
 import http.client
 import ipaddress
 import json
-import os
 import re
 import secrets
 import socket
@@ -27,7 +26,7 @@ from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit
 
 from .auth import OAUTH_TOKEN_PREFIX, session_key
 from .throttle import Throttle
-from .util import Problem, uid
+from .util import SECURE_COOKIES, Problem, environment_flag, uid
 
 SCOPE = "agent"
 # Accepted and echoed for clients that ask for it; refresh tokens are always issued.
@@ -88,7 +87,7 @@ def origin(request):
     host = request.headers.get("host", "").lower()
     if not HOST.fullmatch(host):
         return None
-    secure = request.url.scheme == "https" or os.environ.get("DUCKPAD_SECURE_COOKIES") == "1"
+    secure = request.url.scheme == "https" or environment_flag(SECURE_COOKIES)
     try:
         parts = urlsplit("//" + host)
         port = parts.port
