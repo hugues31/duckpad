@@ -102,7 +102,10 @@ export function ScenarioForm({
           description,
           enabled,
           steps,
-          parameters: parameters.filter((item) => item in variables),
+          // Launch values stay as saved until the Jobs' variables load; the server checks them.
+          parameters: offered.data
+            ? parameters.filter((item) => item in variables)
+            : parameters,
           schedules: schedules.map(({ cron, timezone }) => ({
             cron,
             timezone,

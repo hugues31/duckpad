@@ -48,7 +48,7 @@ const scenario = {
 } satisfies Scenario;
 
 /** Answer API calls; the variables of the Job come from `variables`. */
-function serve(variables: (signal?: AbortSignal) => Promise<Response>) {
+function serve(variables: () => Promise<Response>) {
   const saved: Record<string, unknown>[] = [];
   vi.stubGlobal(
     "fetch",
@@ -58,8 +58,7 @@ function serve(variables: (signal?: AbortSignal) => Promise<Response>) {
         saved.push(body);
         return Promise.resolve(json({ ...scenario, ...body }));
       }
-      if (url.includes("/variables"))
-        return variables(init?.signal ?? undefined);
+      if (url.includes("/variables")) return variables();
       if (url.includes("/schedule-preview"))
         return Promise.resolve(json({ next: [] }));
       return Promise.resolve(json({}));
@@ -71,8 +70,7 @@ function serve(variables: (signal?: AbortSignal) => Promise<Response>) {
 const loaded = () =>
   Promise.resolve(json({ region: { type: "text", description: "" } }));
 
-function renderForm() {
-  const onSaved = vi.fn(async () => {});
+const renderForm = () =>
   render(
     <ScenarioForm
       project={project}
@@ -80,11 +78,9 @@ function renderForm() {
       jobs={jobs}
       destinations={[]}
       onClose={() => {}}
-      onSaved={onSaved}
+      onSaved={async () => {}}
     />,
   );
-  return onSaved;
-}
 
 const save = () =>
   act(async () => {
@@ -111,3 +107,19 @@ it("keeps the remaining schedule when an earlier one is removed", async () => {
   expect(saved).toHaveLength(1);
   expect(saved[0].schedules).toEqual([{ cron: "* 5 * * 1", timezone: "UTC" }]);
 });
+
+it.each([
+  ["loading", () => new Promise<Response>(() => {})],
+  ["unavailable", () => Promise.resolve(json({ error: "Boom" }, 500))],
+])(
+  "keeps the launch values while the Job variables are %s",
+  async (_, variables) => {
+    const saved = serve(variables);
+    renderForm();
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Enabled/ }));
+    await save();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ enabled: false, parameters: ["region"] });
+  },
+);
