@@ -109,13 +109,17 @@ def search_condition(columns: Iterable[tuple[str, str]], text: str, parameter: s
 
 def column_types(cursor: SQLCursor, dataset: Dataset) -> dict[str, str]:
     """Public column -> DuckDB type, as the retained relation stores it."""
-    projection = ", ".join(f"{qi(dataset.stored(c['name']))} AS {qi(c['name'])}" for c in dataset.columns)
     return {
         str(name): str(type_name)
         for name, type_name, *_ in cursor.execute(
-            f"DESCRIBE SELECT {projection} FROM {qi(dataset.relation)}"
+            f"DESCRIBE SELECT {public_columns(dataset)} FROM {qi(dataset.relation)}"
         ).fetchall()
     }
+
+
+def public_columns(dataset: Dataset) -> str:
+    """The projection naming the stored columns of a retained result after its public columns."""
+    return ", ".join(f"{qi(dataset.stored(c['name']))} AS {qi(c['name'])}" for c in dataset.columns)
 
 
 @dataclass
@@ -250,8 +254,7 @@ def row_alias(columns: Iterable[str]) -> str:
 
 def retained_rows(dataset: Dataset, row: str) -> str:
     """The public columns of a retained result, with each row's identity named `row`."""
-    projection = ", ".join(f"{qi(dataset.stored(c['name']))} AS {qi(c['name'])}" for c in dataset.columns)
-    return f"SELECT rowid AS {qi(row)}, {projection} FROM {qi(dataset.relation)}"
+    return f"SELECT rowid AS {qi(row)}, {public_columns(dataset)} FROM {qi(dataset.relation)}"
 
 
 def sample_query(
