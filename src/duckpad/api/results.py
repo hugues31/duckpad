@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from typing import Annotated
 from urllib.parse import quote
@@ -25,6 +26,7 @@ from .deps import PartitionQuery, requester
 from .http import (
     Encoded,
     same_origin_download,
+    unless_abandoned,
 )
 from .security import (
     run_role,
@@ -39,6 +41,10 @@ def router(ctx: Context) -> APIRouter:
     store = ctx.services.store
     engine = ctx.services.engine
     access = ctx.access
+
+    def abandon(worktree: str, environment: str) -> Callable[[threading.Event], None]:
+        """Stop an explanation whose client disconnected."""
+        return lambda canceled: services.lineage.abandon(worktree, environment, canceled)
 
     @api.get(
         "/api/worktrees/{worktree}/status",
@@ -148,26 +154,30 @@ def router(ctx: Context) -> APIRouter:
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def lineage_rows(worktree: str, data: schemas.LineageRows) -> Encoded:
-        result = services.lineage.explain(
-            worktree,
-            data.environment,
-            data.dataset,
-            data.row,
-            data.column,
-            data.offset,
-            data.group,
-            data.context,
-            page_size=data.page_size,
-            partition_context=data.partition_context,
-            operand=data.operand,
-            rows_dataset=data.input_dataset,
-            search=data.search,
-        )
-        # Sources, Python steps and retained partition origins have no contributing rows.
-        if "rows" not in result:
-            raise Problem("This value has no contributing rows to open", 422)
-        return Encoded(result)
+    async def lineage_rows(worktree: str, data: schemas.LineageRows, request: Request) -> Encoded:
+        def rows(canceled):
+            result = services.lineage.explain(
+                worktree,
+                data.environment,
+                data.dataset,
+                data.row,
+                data.column,
+                data.offset,
+                data.group,
+                data.context,
+                page_size=data.page_size,
+                partition_context=data.partition_context,
+                operand=data.operand,
+                rows_dataset=data.input_dataset,
+                search=data.search,
+                canceled=canceled,
+            )
+            # Sources, Python steps and retained partition origins have no contributing rows.
+            if "rows" not in result:
+                raise Problem("This value has no contributing rows to open", 422)
+            return Encoded(result)
+
+        return await unless_abandoned(request, rows, abandon(worktree, data.environment))
 
     @api.post(
         "/api/worktrees/{worktree}/runs", response_model=None, dependencies=[Depends(worktree_role("editor"))]
@@ -493,21 +503,25 @@ def router(ctx: Context) -> APIRouter:
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def explain(worktree: str, data: schemas.Explain) -> Encoded:
-        return Encoded(
-            services.lineage.explain(
-                worktree,
-                data.environment,
-                data.dataset,
-                data.row,
-                data.column,
-                data.offset,
-                data.group,
-                data.context,
-                partition_context=data.partition_context,
-                page_size=data.page_size,
-                operand=data.operand,
+    async def explain(worktree: str, data: schemas.Explain, request: Request) -> Encoded:
+        def explanation(canceled):
+            return Encoded(
+                services.lineage.explain(
+                    worktree,
+                    data.environment,
+                    data.dataset,
+                    data.row,
+                    data.column,
+                    data.offset,
+                    data.group,
+                    data.context,
+                    partition_context=data.partition_context,
+                    page_size=data.page_size,
+                    operand=data.operand,
+                    canceled=canceled,
+                )
             )
-        )
+
+        return await unless_abandoned(request, explanation, abandon(worktree, data.environment))
 
     return api
