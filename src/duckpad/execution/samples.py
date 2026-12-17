@@ -3,6 +3,7 @@ bounded cursor that never changes what runs compute."""
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager, suppress
@@ -19,7 +20,7 @@ from ..native import Cursor as NativeCursor
 from ..templates import VARIABLE_REFERENCE, bind_variables, check_variables, variable_placeholders
 from ..types import Record, SQLCursor
 from ..util import Problem, qi, uid
-from ..value_types import base_type
+from ..value_types import INTEGER, base_type
 from ..views import DIRECTIONS, MAX_FILTER_LENGTH, MAX_SAMPLE_ROWS, METHODS
 from .contexts import interrupt
 
@@ -37,6 +38,84 @@ DENIED_FUNCTIONS = {
     "read_blob",
 }
 SEARCH = "duckpad_search"
+
+
+@dataclass(frozen=True)
+class TextShape:
+    """What the VARCHAR text of a type can contain.
+
+    A lowercased part of such a text fully matches `parts` or is part of one of `words`.
+    `lowercase` texts hold no uppercase letter, so lower() leaves them unchanged.
+    """
+
+    parts: re.Pattern[str]
+    words: tuple[str, ...] = ()
+    lowercase: bool = True
+
+    def may_contain(self, lowered: str) -> bool:
+        return bool(self.parts.fullmatch(lowered)) or any(lowered in word for word in self.words)
+
+
+def text_parts(parts: str, *words: str, lowercase: bool = True) -> TextShape:
+    return TextShape(re.compile(parts), words, lowercase)
+
+
+# Checked against DuckDB's casts by tests/test_results_panel.py; other types are always searched.
+# A part of `-1.5e-07` starts anywhere, but a digit is never followed by `-` or `+`.
+FLOAT_PARTS = text_parts(r"[+-]?[0-9]*(\.[0-9]*)?(e[+-]?[0-9]*)?", "-inf", "-nan")
+TIMESTAMP_PARTS = text_parts(r"[0-9\-:.() bc]*", "-infinity", lowercase=False)
+TEXT_SHAPES = {
+    "BOOLEAN": text_parts("", "true", "false"),
+    "FLOAT": FLOAT_PARTS,
+    "DOUBLE": FLOAT_PARTS,
+    # `0044-03-15 (BC)`: the era is uppercase.
+    "DATE": text_parts(r"[0-9\-() bc]*", "-infinity", lowercase=False),
+    **dict.fromkeys(("TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS"), TIMESTAMP_PARTS),
+    "TIME": text_parts(r"[0-9:.]*"),
+    "UUID": text_parts(r"[0-9a-f\-]*"),
+}
+INTEGER_PARTS = text_parts(r"-?[0-9]*")
+DECIMAL_PARTS = text_parts(r"-?[0-9]*(\.[0-9]*)?")
+DECIMAL = re.compile(r"DECIMAL\(\d+,\s*\d+\)")
+
+
+def text_shape(type_name: str) -> TextShape | None:
+    if INTEGER.fullmatch(type_name):
+        return INTEGER_PARTS
+    if DECIMAL.fullmatch(type_name):
+        return DECIMAL_PARTS
+    return TEXT_SHAPES.get(type_name)
+
+
+def search_condition(columns: Iterable[tuple[str, str]], text: str, parameter: str) -> str:
+    """SQL that holds when the text of one of the columns contains `text`, ignoring case.
+
+    `columns` pairs SQL expressions with their DuckDB types. Converting values to text is what a
+    search costs, so a column whose type never prints `text` (letters in a number column) is not
+    read. Only ASCII text is checked this way: DuckDB lowercases a few other letters to ASCII.
+    """
+    lowered = text.lower() if text.isascii() else None
+    terms = []
+    for expression, type_name in columns:
+        shape = text_shape(type_name)
+        if shape and lowered is not None and not shape.may_contain(lowered):
+            continue
+        value = f"CAST({expression} AS VARCHAR)"
+        terms.append(
+            f"contains({value if shape and shape.lowercase else f'lower({value})'}, lower({parameter}))"
+        )
+    return "(" + " OR ".join(terms) + ")" if terms else "false"
+
+
+def column_types(cursor: SQLCursor, dataset: Dataset) -> dict[str, str]:
+    """Public column -> DuckDB type, as the retained relation stores it."""
+    projection = ", ".join(f"{qi(dataset.stored(c['name']))} AS {qi(c['name'])}" for c in dataset.columns)
+    return {
+        str(name): str(type_name)
+        for name, type_name, *_ in cursor.execute(
+            f"DESCRIBE SELECT {projection} FROM {qi(dataset.relation)}"
+        ).fetchall()
+    }
 
 
 @dataclass
@@ -169,23 +248,28 @@ def row_alias(columns: Iterable[str]) -> str:
     return alias
 
 
-def sample_query(dataset: Dataset, sample: Sample, condition: str) -> tuple[str, str, str]:
-    """The relations of a sample: (common table expressions, matching rows, sample rows).
+def retained_rows(dataset: Dataset, row: str) -> str:
+    """The public columns of a retained result, with each row's identity named `row`."""
+    projection = ", ".join(f"{qi(dataset.stored(c['name']))} AS {qi(c['name'])}" for c in dataset.columns)
+    return f"SELECT rowid AS {qi(row)}, {projection} FROM {qi(dataset.relation)}"
+
+
+def sample_query(
+    dataset: Dataset, sample: Sample, condition: str, types: dict[str, str] | None = None
+) -> tuple[str, str, str]:
+    """The relations of a sample: (common table expressions, row identity, sample row order).
 
     Rows keep their identity in the retained relation, so lineage can explain any of them.
+    A search reads the column `types` from `column_types`; without them it reads every column.
     """
     columns = [c["name"] for c in dataset.columns]
     row = row_alias(columns)
-    projection = ", ".join(f"{qi(dataset.stored(c))} AS {qi(c)}" for c in columns)
     where = []
     if condition:
         where.append(f"({condition})")
     if sample.search:
-        where.append(
-            "("
-            + " OR ".join(f"contains(lower(CAST({qi(c)} AS VARCHAR)), lower(${SEARCH}))" for c in columns)
-            + ")"
-        )
+        typed = [(qi(c), (types or {}).get(c, "")) for c in columns]
+        where.append(search_condition(typed, sample.search, f"${SEARCH}"))
     order = ", ".join(f"{qi(column)} {direction.upper()}" for column, direction in sample.order)
     ordering = f"{order}, {qi(row)}" if order else qi(row)
     if sample.rows is None:
@@ -195,7 +279,7 @@ def sample_query(dataset: Dataset, sample: Sample, condition: str) -> tuple[str,
     else:
         chosen = f"SELECT * FROM matched ORDER BY {ordering} LIMIT {int(sample.rows)}"
     common = (
-        f"WITH base AS (SELECT rowid AS {qi(row)}, {projection} FROM {qi(dataset.relation)}), "
+        f"WITH base AS ({retained_rows(dataset, row)}), "
         f"matched AS (SELECT * FROM base{' WHERE ' + ' AND '.join(where) if where else ''}), "
         f"chosen AS ({chosen}) "
     )
