@@ -58,7 +58,13 @@ def create_backup(home, destination=None, *, include_python_cache=False):
 
 def _archive(paths, destination, *, include_python_cache):
     database_name = f"duckpad/{paths.database.name}"
-    excluded = {f"duckpad/{paths.lock.name}", database_name + "-wal", database_name + "-shm"}
+    excluded = {
+        f"duckpad/{paths.lock.name}",
+        database_name + "-wal",
+        database_name + "-shm",
+        # Plain private-key copies of interrupted network Git commands.
+        f"duckpad/{paths.git_network.name}",
+    }
     if not include_python_cache:
         excluded.add(f"duckpad/{paths.python_cache.name}")
 

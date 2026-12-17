@@ -26,6 +26,11 @@ class InstancePaths:
         return self.home / "python"
 
     @property
+    def git_network(self) -> Path:
+        """Private-key copies of the network Git commands running; never backed up."""
+        return self.home / "git-network"
+
+    @property
     def extensions(self) -> Path:
         """The private DuckDB extension cache shared by every SQL worker."""
         return self.home / "extensions"

@@ -456,13 +456,16 @@ def test_key_copies_left_by_a_crash_are_removed_at_startup_and_before_network(tm
     os.utime(stale, (old, old))
     services = Services.open(home, isolated=False, enforce_access=False)
     try:
-        assert not stale.exists() and recent.exists()
-        os.utime(recent, (old, old))
-        current = folder / "tmpcurrent"
+        # The instance lease makes the starting process the only user: even recent copies are gone.
+        assert not stale.exists() and not recent.exists()
+        # Later, only copies older than any network command are removed.
+        aged, current = folder / "tmpaged", folder / "tmpcurrent"
+        aged.mkdir()
         current.mkdir()
+        os.utime(aged, (old, old))
 
         def run(*args, **kwargs):
-            assert not recent.exists()
+            assert not aged.exists()
             assert current.exists()
             return ""
 

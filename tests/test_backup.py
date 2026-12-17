@@ -110,6 +110,8 @@ def test_archive_recovers_committed_wal_pages_and_preserves_links(instance, tmp_
     external.write_text("external-secret")
     (instance / "external").symlink_to(external)
     (instance / "notes.txt").write_text("notes")
+    (instance / "git-network" / "tmp-interrupted").mkdir(parents=True)
+    (instance / "git-network" / "tmp-interrupted" / "identity").write_text("private key")
     destination = tmp_path / "backup.tar.gz"
     # An open connection leaves committed data in WAL, as after an unclean exit.
     with closing(sqlite3.connect(instance / "instance.sqlite")) as db:
@@ -125,6 +127,7 @@ def test_archive_recovers_committed_wal_pages_and_preserves_links(instance, tmp_
         assert "duckpad/instance.lock" not in names
         assert "duckpad/instance.sqlite-wal" not in names
         assert "duckpad/instance.sqlite-shm" not in names
+        assert not [name for name in names if name.startswith("duckpad/git-network")]
         assert archive.getmember("duckpad/external").issym()
         assert archive.getmember("duckpad/instance.sqlite").mode == 0o600
         assert archive.extractfile("duckpad/notes.txt").read() == b"notes"
