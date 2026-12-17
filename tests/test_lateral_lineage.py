@@ -159,3 +159,34 @@ def test_lateral_equal_results_keep_their_own_occurrence(services):
         assert [(c["node"], c["row"]) for c in result["contributions"]] == [("others", inner)]
         impact = trace(engine, wt, "dev", data["others"].id, inner)
         assert [r["row"] for r in impact["steps"][0]["rows"]] == [index]
+
+
+def test_lateral_output_named_rowid_is_traced_like_any_column(services):
+    # Storage renames a user column called rowid; a hand-built key must not read the physical rowid.
+    page = "SELECT v FROM others b WHERE b.k=a.k ORDER BY v LIMIT 2"
+    results = {}
+    for name in ("xid", "rowid"):
+        wt, engine, ctx, data = run_set(
+            services, INPUTS, f"SELECT a.id AS {name},l.v FROM items a, LATERAL ({page}) l"
+        )
+        output = data["result"]
+        public = ", ".join(qi(output.stored(c["name"])) for c in output.columns)
+        rows = ctx.db.execute(f"SELECT {public} FROM {qi(output.relation)} ORDER BY rowid").fetchall()
+        origins = Counter()
+        for index, values in enumerate(rows):
+            result = Lineage(engine).explain(wt, "dev", output.id, index, "v", page_size=100)
+            refs = tuple(sorted((c["node"], c["row"]) for c in result["contributions"]))
+            origins[values, result["complete"], refs] += 1
+        impacts = {}
+        for node in INPUTS:
+            for i in range(data[node].count):
+                result = trace(engine, wt, "dev", data[node].id, i)
+                step = result["steps"][0]
+                reached = Counter(rows[r["row"]] for r in step.get("rows", []))
+                impacts[node, i] = (result["complete"], step["state"], reached)
+        results[name] = origins, impacts
+    origins, impacts = results["xid"]
+    assert all(complete for _, complete, _ in origins)
+    assert impacts["others", 0][1] == "duplicated"
+    assert results["rowid"][1] == impacts
+    assert results["rowid"][0] == origins

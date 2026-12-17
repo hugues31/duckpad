@@ -45,7 +45,7 @@ class LateralProof:
         return read.tree, outer_id, inner_id
 
     def stored_key(self):
-        return result_key(exp.column(c["name"], quoted=True) for c in self.data.columns)
+        return result_key(exp.column(self.data.stored(c["name"]), quoted=True) for c in self.data.columns)
 
     def member(self, tracer, row):
         # Stored rows keep DuckDB's order. Among the equal results of one outer
