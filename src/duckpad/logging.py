@@ -14,12 +14,15 @@ POLLING_PATH = re.compile(
 
 
 def polling_request(method, target, status):
-    """The successful UI reads hidden from both access logs and the admin buffer."""
+    """The successful UI reads hidden from both access logs and the admin buffer.
+
+    An unchanged status answers 304 Not Modified to a poll.
+    """
     return (
         method == "GET"
         and isinstance(target, str)
         and isinstance(status, int)
-        and 200 <= status < 300
+        and (200 <= status < 300 or status == 304)
         and POLLING_PATH.fullmatch(target.partition("?")[0]) is not None
     )
 

@@ -14,7 +14,7 @@ import {
 import { useLayoutEffect, useRef, useState } from "react";
 import { useT } from "./i18n";
 import { useShell } from "./shell";
-import type { Diagnostic, Run, Snapshot } from "./types";
+import type { ActiveRun, Diagnostic, Snapshot } from "./types";
 import { sameInput, useLoadedWorktree } from "./worktree";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -161,7 +161,7 @@ export function WorkspaceNotices({
   onViewFiles,
 }: {
   snapshot: Snapshot;
-  active: Run | null;
+  active: ActiveRun | null;
   runDiagnostics: Diagnostic[];
   onResolve: () => void;
   /** Show where a diagnostic applies: its node, variable, or project files. */
@@ -236,7 +236,7 @@ const visibleDiagnostics = (snapshot: Snapshot, attempted: Diagnostic[]) =>
 
 export const noticeCount = (
   snapshot: Snapshot,
-  active: Run | null,
+  active: ActiveRun | null,
   attempted: Diagnostic[],
 ) =>
   Number(!!snapshot.conflicts.length) +

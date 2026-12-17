@@ -663,3 +663,65 @@ def test_result_pages_are_serialized_outside_the_event_loop(served, monkeypatch)
     # Expected failures keep their format.
     missing = client.get(base + "/preview/absent", params=environment)
     assert missing.status_code == 404 and set(missing.json()) == {"error", "detail"}
+
+
+def test_polled_statuses_answer_304_while_they_are_unchanged(served):
+    app, client, worktree, _ = served
+    base, environment = f"/api/worktrees/{worktree['id']}", {"environment": "dev"}
+    first = client.get(base + "/status", params=environment)
+    tag = first.headers["etag"]
+    assert tag.startswith('W/"')
+    for held in (tag, tag.removeprefix("W/"), f'"other", {tag}'):
+        unchanged = client.get(base + "/status", params=environment, headers={"If-None-Match": held})
+        assert (unchanged.status_code, unchanged.content) == (304, b"")
+        assert unchanged.headers["etag"] == tag
+    run = client.post(base + "/runs", json={"environment": "dev"}).json()
+    assert join_run(app.state.services.store, run["id"])["status"] == "success"
+    changed = client.get(base + "/status", params=environment, headers={"If-None-Match": tag})
+    assert changed.status_code == 200 and changed.headers["etag"] != tag
+    assert changed.json()["nodes"]["checked"]["result_run"] == run["id"]
+
+
+def test_json_responses_are_compressed_inside_the_authentication_middleware(served):
+    _, client, worktree, run = served
+    page = client.get(f"/api/worktrees/{worktree['id']}/preview/checked", params={"environment": "dev"})
+    assert page.headers["content-encoding"] == "gzip"
+    assert int(page.headers["content-length"]) < len(page.content)
+    # Headers set around the routes still apply.
+    assert page.headers["cache-control"] == "no-store"
+    assert page.headers["x-content-type-options"] == "nosniff"
+    record = client.get(f"/api/runs/{run['id']}", headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in record.headers
+    assert int(record.headers["content-length"]) == len(record.content)
+
+
+def test_statuses_carry_the_active_run_without_its_captured_definitions(services, project):
+    store, _, _, engine = services
+    record = store.get("run", engine.statuses(project, "dev")["nodes"]["checked"]["result_run"])
+    assert record["nodes"]["checked"]["statements"] and record["definitions"] and record["flow"]
+    engine.active[project] = {"id": record["id"]}
+    try:
+        active = engine.statuses(project, "dev")["active"]
+    finally:
+        engine.active.pop(project)
+    assert not {
+        "connections",
+        "definitions",
+        "node_sql",
+        "components",
+        "flow",
+        "variable_declarations",
+    } & set(active)
+    for node, state in record["nodes"].items():
+        summary = active["nodes"][node]
+        assert "statements" not in summary
+        assert summary["outputs"] == {
+            port: {key: value for key, value in output.items() if key != "columns"}
+            for port, output in state["outputs"].items()
+        }
+        assert {k: v for k, v in summary.items() if k != "outputs"} == {
+            k: v for k, v in state.items() if k not in ("statements", "outputs")
+        }
+    kept = {k: v for k, v in record.items() if k in active and k != "nodes"}
+    assert kept == {k: v for k, v in active.items() if k != "nodes"}
+    assert kept["status"] == "success" and kept["id"] == record["id"]

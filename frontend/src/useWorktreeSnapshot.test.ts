@@ -324,6 +324,71 @@ describe("useWorktreeSnapshot", () => {
     expect(result.current.snapshot?.revision).toBe("r2");
   });
 
+  it("sends the statuses' tag back and keeps them while the server answers 304", async () => {
+    let current: { body: Statuses; tag: string } = {
+      body: statuses,
+      tag: 'W/"a"',
+    };
+    const sent: (string | undefined)[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.includes("/status?")) return json(snapshot("main", "r1"));
+      const held = (init?.headers as Record<string, string>)["If-None-Match"];
+      sent.push(held);
+      if (held === current.tag) return new Response(null, { status: 304 });
+      const response = json(current.body);
+      response.headers.set("ETag", current.tag);
+      return response;
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { result } = watch({ worktree: "main", environment: "dev" });
+    await advance();
+    const first = result.current.statuses;
+    expect(first).toEqual(statuses);
+
+    await advance(1000);
+    await advance(1000);
+    expect(result.current.statuses).toBe(first);
+    expect(sent).toEqual([undefined, 'W/"a"', 'W/"a"']);
+
+    const changed: Statuses = { ...statuses, active: run("run_1", "main") };
+    current = { body: changed, tag: 'W/"b"' };
+    await advance(1000);
+    expect(result.current.statuses).toEqual(changed);
+    await advance(1000);
+    expect(sent.slice(3)).toEqual(['W/"a"', 'W/"b"']);
+  });
+
+  it("reads whole statuses again once they changed here or were reset", async () => {
+    const sent: (string | undefined)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (!url.includes("/status?")) return json(snapshot("main", "r1"));
+        const held = (init?.headers as Record<string, string>)["If-None-Match"];
+        sent.push(held);
+        if (held) return new Response(null, { status: 304 });
+        const response = json(statuses);
+        response.headers.set("ETag", 'W/"a"');
+        return response;
+      }),
+    );
+    const { result, rerender } = watch({
+      worktree: "main",
+      environment: "dev",
+    });
+    await advance();
+    // A run shown here is not what the tag describes: the next poll replaces it.
+    act(() => result.current.setActive("main", run("run_1", "main")));
+    await advance(1000);
+    expect(result.current.statuses).toEqual(statuses);
+
+    rerender({ worktree: "main", environment: "dev", enabled: false });
+    rerender({ worktree: "main", environment: "dev", enabled: true });
+    await advance();
+    expect(result.current.statusesLoaded).toBe(true);
+    expect(sent).toEqual([undefined, undefined, undefined]);
+  });
+
   it("shows a run as active on its own branch only", async () => {
     serve((path) =>
       path === "/worktrees/main"

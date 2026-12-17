@@ -209,14 +209,16 @@ def test_assistant_logs_follow_the_server_level(level):
         "/api/search",
     ],
 )
-def test_access_log_and_monitoring_share_polling_rules(path):
+# An unchanged status answers a poll with 304 Not Modified.
+@pytest.mark.parametrize("status", [200, 304])
+def test_access_log_and_monitoring_share_polling_rules(path, status):
     record = logging.LogRecord(
         "uvicorn.access",
         logging.INFO,
         "",
         0,
         '%s - "%s %s HTTP/%s" %d',
-        ("127.0.0.1:1234", "GET", path + "?environment=dev", "1.1", 200),
+        ("127.0.0.1:1234", "GET", path + "?environment=dev", "1.1", status),
         None,
     )
     logs = RecentLogs()

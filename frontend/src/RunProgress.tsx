@@ -2,11 +2,11 @@ import { Loader2 } from "lucide-react";
 import { countLabel, useT } from "./i18n";
 import { preparationStages } from "./PythonEnvironmentStatus";
 import { remainingDuration, remainingSeconds } from "./runEstimate";
-import type { Run } from "./types";
+import type { ActiveRun } from "./types";
 import { useNow } from "./useNow";
 
 /** Keep live execution details out of the project navigation and run controls. */
-export default function RunProgress({ run }: { run: Run }) {
+export default function RunProgress({ run }: { run: ActiveRun }) {
   const t = useT();
   const now = useNow(run.status === "running");
   const seconds = remainingSeconds(run, now);

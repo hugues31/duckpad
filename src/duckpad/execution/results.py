@@ -63,6 +63,41 @@ NESTED_TYPE = re.compile(r"(STRUCT|MAP|UNION)\(.*|.*\[\d*\]")
 UNIQUE_ESTIMATE = 0.95
 
 
+# What a run record captured for its Log tab and history, which its progress does not need.
+CAPTURED_RUN_FIELDS = (
+    "connections",
+    "definitions",
+    "node_sql",
+    "components",
+    "flow",
+    "variable_declarations",
+)
+
+
+def active_run(run: Record | None) -> Record | None:
+    """The run in progress as the polled statuses carry it.
+
+    Captured definitions, the statements of each node and the columns of its outputs grow
+    with wide schemas; the run record keeps them for the Log tab and history.
+    """
+    if run is None:
+        return None
+    summary = {key: value for key, value in run.items() if key not in CAPTURED_RUN_FIELDS}
+    if "nodes" in run:
+        summary["nodes"] = {node: active_node(state) for node, state in run["nodes"].items()}
+    return summary
+
+
+def active_node(state: Record) -> Record:
+    summary = {key: value for key, value in state.items() if key != "statements"}
+    if "outputs" in state:
+        summary["outputs"] = {
+            port: {key: value for key, value in output.items() if key != "columns"}
+            for port, output in state["outputs"].items()
+        }
+    return summary
+
+
 def root_failures(states: Record, node: str, known: dict[str, list[str]]) -> list[str]:
     """Return the nodes whose own errors blocked a node, resolving each node of the run once."""
     pending = [(node, False)]
@@ -217,7 +252,10 @@ class Results:
         if context is None:
             with self.lock:
                 active = self.active.get(worktree)
-            return {"nodes": {}, "active": self.store.get("run", active["id"]) if active else None}
+            return {
+                "nodes": {},
+                "active": active_run(self.store.get("run", active["id"])) if active else None,
+            }
         with context.lock:
             result: dict[str, Record] = {
                 node: {
@@ -279,7 +317,7 @@ class Results:
         return {
             "nodes": result,
             "causes": causes,
-            "active": self.store.get("run", active["id"]) if active else None,
+            "active": active_run(self.store.get("run", active["id"])) if active else None,
         }
 
     def generation_valid(self, worktree: str, environment: str, dataset_id: str) -> bool:
@@ -426,7 +464,6 @@ class Results:
             "filtered_count": matched if sample.rows is None else min(matched, sample.rows),
             "matched_count": matched,
             "offset": offset,
-            "executed_sql": state.get("statements", []),
             "results": state.get("results", []),
             "commit": run["commit"],
             "environment": environment,

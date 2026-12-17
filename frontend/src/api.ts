@@ -61,20 +61,47 @@ async function readError(response: Response) {
   );
 }
 
+const request = (path: string, options?: RequestInit) =>
+  fetch(apiUrl(path), {
+    credentials: "same-origin",
+    ...options,
+    headers: { "Content-Type": "application/json", ...options?.headers },
+  });
+
 /** Call the API; `T` describes the JSON response, which is not checked. */
 export async function api<T = unknown>(
   path: string,
   options?: RequestInit,
   onResponse?: (response: Response) => void,
 ): Promise<T> {
-  const response = await fetch(apiUrl(path), {
-    credentials: "same-origin",
-    ...options,
-    headers: { "Content-Type": "application/json", ...options?.headers },
-  });
+  const response = await request(path, options);
   if (!response.ok) throw await readError(response);
   onResponse?.(response);
   return response.json();
+}
+
+/**
+ * Read a polled resource unless it still matches the entity tag of the copy held:
+ * null when unchanged (304), otherwise the value with its new tag. API responses are
+ * never stored by the browser, so the caller keeps the copy and its tag.
+ */
+export async function apiUnlessUnchanged<T = unknown>(
+  path: string,
+  tag: string | null,
+  options?: RequestInit,
+): Promise<{ value: T; tag: string | null } | null> {
+  const response = await request(
+    path,
+    tag
+      ? { ...options, headers: { ...options?.headers, "If-None-Match": tag } }
+      : options,
+  );
+  if (tag && response.status === 304) return null;
+  if (!response.ok) throw await readError(response);
+  return {
+    value: (await response.json()) as T,
+    tag: response.headers.get("ETag"),
+  };
 }
 
 export const send = (data: unknown, method = "POST"): RequestInit => ({

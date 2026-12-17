@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
+import hashlib
 import json
 import logging
 import re
@@ -11,14 +13,17 @@ from collections.abc import Callable, Mapping
 from pathlib import PureWindowsPath
 from typing import Any, TypeVar
 
+import anyio.to_thread
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .. import automation, oauth
 from ..auth import SESSION_LIFETIME, Auth
@@ -37,6 +42,12 @@ MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 MAX_UPLOAD_NAME_BYTES = 200
 # How often an abandoned request interrupts its work again until the work stops.
 ABANDON_RETRY = 0.25
+# Smaller JSON bodies gain less than gzip's own framing and the time to compress them.
+COMPRESSED_MINIMUM = 1024
+COMPRESSED_IN_THREAD = 32 * 1024
+# Polled bodies are mostly repeated column names: the fastest level already divides
+# them by 20, and higher levels cost several times more on a page of numbers.
+COMPRESSION_LEVEL = 1
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
@@ -52,6 +63,87 @@ class Encoded(JSONResponse):
         return json.dumps(
             content, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=jsonable_encoder
         ).encode()
+
+
+def unless_unchanged(request: Request, response: Response) -> Response:
+    """Tag a polled response with its body's digest, or answer 304 when the client holds it.
+
+    API responses are never stored by the browser: the client sends the tag itself. The tag
+    is weak because the same body is served with and without compression.
+    """
+    tag = f'W/"{hashlib.blake2b(response.body, digest_size=16).hexdigest()}"'
+    held = {value.strip().removeprefix("W/") for value in request.headers.get("if-none-match", "").split(",")}
+    if tag.removeprefix("W/") in held:
+        return Response(status_code=304, headers={"ETag": tag})
+    response.headers["ETag"] = tag
+    return response
+
+
+def accepts_gzip(header: str) -> bool:
+    """Whether an Accept-Encoding header allows gzip, which a zero quality refuses."""
+    for item in header.split(","):
+        name, *parameters = item.split(";")
+        if name.strip().lower() == "gzip":
+            for parameter in parameters:
+                key, _, value = parameter.partition("=")
+                if key.strip().lower() == "q":
+                    try:
+                        return float(value) > 0
+                    except ValueError:
+                        return False
+            return True
+    return False
+
+
+class JSONCompression:
+    """Compress whole JSON responses for clients that accept gzip.
+
+    Statuses, result pages and run records repeat every column name of wide outputs, and
+    the interface reads them while it polls. Streams, such as assistant answers and server
+    events, and downloads, which keep their length for the browser's progress, pass through
+    unchanged. Large bodies are compressed by a worker thread so the event loop stays free.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not accepts_gzip(Headers(scope=scope).get("accept-encoding", "")):
+            await self.app(scope, receive, send)
+            return
+        held: Message | None = None
+
+        async def compressing(message: Message) -> None:
+            nonlocal held
+            if message["type"] == "http.response.start":
+                headers = Headers(raw=message.get("headers", []))
+                media_type = headers.get("content-type", "").partition(";")[0].strip().lower()
+                if media_type == "application/json" and "content-encoding" not in headers:
+                    # The headers wait for the body: only a whole body is compressed.
+                    held = message
+                    return
+            elif message["type"] == "http.response.body" and held is not None:
+                start, held = held, None
+                body = message.get("body", b"")
+                if not message.get("more_body") and len(body) >= COMPRESSED_MINIMUM:
+                    compressed = (
+                        await anyio.to_thread.run_sync(compress_body, body)
+                        if len(body) >= COMPRESSED_IN_THREAD
+                        else compress_body(body)
+                    )
+                    headers = MutableHeaders(raw=start["headers"])
+                    headers["Content-Encoding"] = "gzip"
+                    headers["Content-Length"] = str(len(compressed))
+                    headers.add_vary_header("Accept-Encoding")
+                    message = {**message, "body": compressed}
+                await send(start)
+            await send(message)
+
+        await self.app(scope, receive, compressing)
+
+
+def compress_body(body: bytes) -> bytes:
+    return gzip.compress(body, compresslevel=COMPRESSION_LEVEL, mtime=0)
 
 
 async def unless_abandoned(
@@ -168,6 +260,8 @@ def has_api_path(routes, path: str) -> bool:
 def install(app: FastAPI, auth: Auth) -> None:
     from .security import admit, authorize_unknown_route, protected, protected_path
 
+    # Inside the authentication middleware below, which re-streams every body it forwards.
+    app.add_middleware(JSONCompression)
     # Requests that need no sign-in, such as sign-in itself, get the small limit.
     app.add_middleware(BodyLimit, public=lambda path: not protected_path(path))
 
