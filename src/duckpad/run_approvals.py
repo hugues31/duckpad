@@ -29,9 +29,11 @@ class RunApprovals:
     def request(self, deps, node=""):
         user, _ = deps.check(write=True)
         worktree = deps.context["worktree"]
+        # Files saved on disk but not committed yet are committed first, as a launch would: the
+        # reviewed commit and the plan's signature then describe the same definitions.
         with self.services.projects.locked(worktree):
-            plan = proposal(deps, deps.context["environment"], node)
-            snapshot = self.services.projects.snapshot(worktree)
+            snapshot = self.services.projects.flush(worktree)
+            plan = proposal(deps, deps.context["environment"], node, snapshot)
         _, token_name = self.auth.check_api_token(deps.token)
         now = time.time()
         record = {

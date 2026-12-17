@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -358,6 +359,20 @@ def test_approved_run_never_executes_a_save_sent_with_its_launch(instance, monke
     assert record["approval"]["reviewer"]["username"] == "admin"
     assert "666" not in json.dumps(record["node_sql"])
     assert result(instance, "preview_output", node="answer")["rows"][0]["values"] == [42]
+
+
+def test_an_approval_covers_definitions_saved_on_disk_before_its_request(instance):
+    app, browser, tree, _, _ = instance
+    seed(instance)
+    # Saved by an editor on disk, not yet committed by the watcher (disabled here).
+    path = app.state.services.projects.get(tree["id"])["path"]
+    (Path(path) / "nodes" / "answer.sql").write_text("-- @output result\nSELECT 7 AS value;\n")
+    pending = result(instance, "request_run")
+    assert not browser.get(review_api(pending)).json()["moved"]
+    approve(browser, pending)
+    run = result(instance, "launch_approved_run", approval=pending["id"])
+    assert result(instance, "wait_for_run", run=run["id"], seconds=10)["status"] == "success"
+    assert result(instance, "preview_output", node="answer")["rows"][0]["values"] == [7]
 
 
 def api_routes(app):
