@@ -32,6 +32,8 @@ VISITORS = (WindowVisitor, AggregateVisitor, DistinctVisitor, JoinVisitor, Filte
 
 # The explained row, joined as a relation to the candidate rows its witnesses identify.
 RECORDED = "_dp_recorded"
+# Up to this many compared columns, each recorded value is a scalar subquery (see `pinned`).
+SCALAR_MATCHES = 16
 
 
 class TraceQuery:
@@ -227,12 +229,61 @@ class TraceQuery:
         query = exp.select(b.column(name)).from_(b.table(self.dataset.relation), copy=False)
         return query.where(position, copy=False).subquery(copy=False)
 
-    def matches(self, names, alias=None):
-        """Match each named relation column to the explained row's public value in order."""
+    def pinned(self, query, names, alias, conditions=()):
+        """Rows of a query whose named columns hold the explained row's public values in order,
+        and that meet the other conditions."""
         stored = [self.dataset.stored(c["name"]) for c in self.dataset.columns]
-        return b.every(
-            b.same(b.column(name, alias), self.recorded(column))
-            for name, column in zip(names, stored, strict=True)
+        conditions = list(conditions)
+        if not conditions and len(names) <= SCALAR_MATCHES:
+            # Every candidate row is compared, which scalar values do fastest.
+            return b.select_from(query, alias).where(
+                b.every(
+                    b.same(b.column(name), self.recorded(column))
+                    for name, column in zip(names, stored, strict=True)
+                ),
+                copy=False,
+            )
+        # Conditions such as witnesses leave few candidates. On wide rows, DuckDB plans one
+        # joined row far faster than a scalar subquery per column, whose planning grows
+        # faster than their number: a few hundred took minutes.
+        position = exp.EQ(this=b.rowid(), expression=exp.Literal.number(int(self.row)))
+        recorded = exp.select(
+            *(b.column(column).as_(name, quoted=True) for column, name in zip(stored, names, strict=True))
+        ).from_(b.table(self.dataset.relation), copy=False)
+        equal = [b.same(b.column(name, alias), b.column(name, RECORDED)) for name in names]
+        return (
+            exp.select(exp.Column(this=exp.Star(), table=b.identifier(alias)))
+            .from_(query.subquery(alias, copy=False), copy=False)
+            .join(
+                recorded.where(position, copy=False).subquery(RECORDED, copy=False),
+                join_type="cross",
+                copy=False,
+            )
+            .where(b.every([*equal, *conditions]), copy=False)
+        )
+
+    def identified(self, step):
+        """Whether captured witnesses alone identify the explained row's input occurrences.
+
+        Every relation the step reads has a witness, and only those relations produce rows:
+        each output row then comes from exactly one combination of their rows, so comparing
+        output values, as wide as the node, adds nothing.
+        """
+        witnesses = self.dataset.witnesses
+        if not self.sources or not all(
+            witnesses.get(alias, {}).get("dataset") == data.id for alias, data in self.sources.items()
+        ):
+            return False
+        tree = step.tree
+        if any(tree.args.get(k) for k in ("laterals", "distinct", "group", "qualify")):
+            return False
+        items = [tree.args.get("from_"), *tree.args.get("joins", [])]
+        return len(items) == len(self.sources) and all(
+            item is not None
+            and isinstance(item.this, exp.Table)
+            and item.this.alias_or_name in self.sources
+            and not any(item.this.args.get(k) for k in ("pivots", "joins", "laterals", "sample"))
+            for item in items
         )
 
     def witnesses(self, row_names):
@@ -249,31 +300,7 @@ class TraceQuery:
     def matched(self, step, additions, row_names):
         """Candidate rows of the step whose output values and witnesses match the explained row."""
         candidates = b.project(step.base, [*(p.copy() for p in step.projections), *additions])
-        witnesses = self.witnesses(row_names)
-        if not witnesses:
-            # Every candidate row is compared, which scalar values do fastest.
-            return b.select_from(candidates, "candidates").where(self.matches(step.names), copy=False)
-        # Witnesses leave few candidates, and DuckDB plans one joined row far faster
-        # than a scalar subquery per column.
-        stored = [self.dataset.stored(c["name"]) for c in self.dataset.columns]
-        position = exp.EQ(this=b.rowid(), expression=exp.Literal.number(int(self.row)))
-        recorded = exp.select(
-            *(
-                b.column(column).as_(name, quoted=True)
-                for column, name in zip(stored, step.names, strict=True)
-            )
-        ).from_(b.table(self.dataset.relation), copy=False)
-        equal = [b.same(b.column(name, "candidates"), b.column(name, RECORDED)) for name in step.names]
-        return (
-            exp.select(exp.Column(this=exp.Star(), table=b.identifier("candidates")))
-            .from_(candidates.subquery("candidates", copy=False), copy=False)
-            .join(
-                recorded.where(position, copy=False).subquery(RECORDED, copy=False),
-                join_type="cross",
-                copy=False,
-            )
-            .where(b.every([*equal, *witnesses]), copy=False)
-        )
+        return self.pinned(candidates, step.names, "candidates", self.witnesses(row_names))
 
     def first_columns(self):
         """One column per source, standing for whole rows when no column is referenced."""

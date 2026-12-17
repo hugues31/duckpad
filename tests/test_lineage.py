@@ -88,6 +88,30 @@ def test_mixed_group_aggregates_keep_separate_contributions(services, tmp_path):
     assert result["calculation"]["evaluated"] == "50 / 3"
 
 
+def test_a_cell_of_an_aggregate_over_hundreds_of_columns_is_explained(services, tmp_path):
+    # Comparing the explained row's 300 values once took minutes: the captured group
+    # identifies the row, and the explanation reads only the explained column.
+    sensors = [f"s{i:03d}" for i in range(300)]
+    rows = [[i, "AB"[i % 2], *((i * (k + 3)) % 97 for k in range(300))] for i in range(40)]
+    data = "\n".join(",".join(map(str, row)) for row in [["id", "site", *sensors], *rows]) + "\n"
+    worktree, preview, lineage = pipeline(
+        services,
+        tmp_path,
+        "SELECT site, COUNT(*) AS readings, ROUND(AVG(COLUMNS('^s\\d+$')), 2) "
+        "FROM {{ source }} GROUP BY ALL ORDER BY ALL;",
+        data=data,
+    )
+    assert len(preview["columns"]) == 302
+    result = lineage.explain(worktree, "dev", preview["id"], 1, "s150")
+    assert result["complete"], result["warnings"]
+    expected = [row[152] for row in rows if row[1] == "B"]
+    [average] = result["operands"]
+    assert average["value"] == pytest.approx(sum(expected) / len(expected))
+    assert result["value"] == round(sum(expected) / len(expected), 2)
+    assert result["total"] == 20
+    assert {c["column"] for c in result["contributions"]} == {"s150"}
+
+
 @pytest.mark.parametrize(
     ("query", "row"),
     [

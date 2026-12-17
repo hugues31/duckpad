@@ -42,9 +42,10 @@ class RowVisitor(Visitor):
                 data.witnesses.get(alias, {}).get("dataset") == source.id
                 for alias, source in tracer.sources.items()
             )
-        ):
+        ) or tracer.identified(step):
             # A captured join or projection identifies every input occurrence.
-            # Read those identities directly, including NULL on an unmatched side.
+            # Read those identities directly, including NULL on an unmatched side,
+            # instead of comparing every output value of the step.
             captured = []
             for alias, name in row_names.items():
                 witness = data.witnesses[alias]["column"]
