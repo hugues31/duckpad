@@ -250,8 +250,8 @@ assistant and reopen the conversation to answer. Each request can be answered on
 once. If the flow or connection configuration changes after the proposal, ask for
 a fresh run and review its new confirmation. The run executes the definitions
 checked when you confirm: a save made after that point waits for a later run. Runs
-require the same project editing
-rights as running from the workspace; Readers cannot launch or cancel them.
+require the same project editing rights as running from the workspace; Readers
+cannot launch or cancel them.
 
 The card follows execution status and offers **Cancel run** while it is active.
 **Stop** stops the assistant response, while **Cancel run** stops execution.
