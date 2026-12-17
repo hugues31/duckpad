@@ -172,8 +172,11 @@ stale; descendants cannot consume it as a fallback. Publication rechecks current
 fingerprints, so an edit during execution cannot make outdated results valid.
 
 The compiler checks each query or write against the node's declared inputs,
-resources and connections. A node without outputs can write externally; run
-records mark it with `writes_external` to track the write outcome.
+resources and connections. It resolves CTE names in their scope, as DuckDB does,
+so a CTE declared in one subquery never makes the same name local elsewhere, and
+`COPY` writes only to a declared destination or file parameter, or into a
+declared connection. A node without outputs can write externally; run records
+mark it with `writes_external` to track the write outcome.
 
 ### Connection changes
 
