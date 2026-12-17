@@ -1,6 +1,6 @@
 import fr from "../src/locales/fr.json" with { type: "json" };
 import { createFilterProject, editOverview, signIn } from "./helpers";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Response } from "@playwright/test";
 
 async function choosePreference(page: Page, name: string) {
   await page.locator(".account .avatar").click();
@@ -45,6 +45,11 @@ async function run(page: Page) {
     page.getByRole("button", { name: "Run", exact: true }),
   ).toBeVisible();
 }
+
+/** A status poll answered, with new statuses or with 304 when they are unchanged. */
+const statusPoll = (response: Response) =>
+  response.url().includes("/status?") &&
+  (response.ok() || response.status() === 304);
 
 test("theme and language persist without a project commit and environments have isolated results", async ({
   page,
@@ -348,10 +353,7 @@ test("panning, zooming and moving nodes survive release and backend polling", as
   const dragged = await viewport.getAttribute("style");
   expect(dragged).not.toBe(origin);
   await page.mouse.up();
-  for (let i = 0; i < 2; i++)
-    await page.waitForResponse(
-      (response) => response.url().includes("/status?") && response.ok(),
-    );
+  for (let i = 0; i < 2; i++) await page.waitForResponse(statusPoll);
   await expect(viewport).toHaveAttribute("style", dragged!);
   await expect(page.locator(".inspector")).toBeVisible();
 
@@ -361,9 +363,7 @@ test("panning, zooming and moving nodes survive release and backend polling", as
   await page
     .getByRole("button", { name: "Toggle results", exact: true })
     .click();
-  await page.waitForResponse(
-    (response) => response.url().includes("/status?") && response.ok(),
-  );
+  await page.waitForResponse(statusPoll);
   await expect(viewport).toHaveAttribute("style", zoomed!);
   await page
     .getByRole("button", { name: "Toggle results", exact: true })
@@ -383,9 +383,7 @@ test("panning, zooming and moving nodes survive release and backend polling", as
   );
   const moved = await orders.getAttribute("style");
   expect(moved).not.toBe(before);
-  await page.waitForResponse(
-    (response) => response.url().includes("/status?") && response.ok(),
-  );
+  await page.waitForResponse(statusPoll);
   await expect(orders).toHaveAttribute("style", moved!);
   const save = page.waitForResponse(
     (response) =>
@@ -394,10 +392,7 @@ test("panning, zooming and moving nodes survive release and backend polling", as
   );
   await page.mouse.up();
   expect((await save).ok()).toBe(true);
-  for (let i = 0; i < 2; i++)
-    await page.waitForResponse(
-      (response) => response.url().includes("/status?") && response.ok(),
-    );
+  for (let i = 0; i < 2; i++) await page.waitForResponse(statusPoll);
   await expect(viewport).toHaveAttribute("style", fitted!);
   await expect(orders).toHaveAttribute("style", moved!);
 });

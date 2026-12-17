@@ -27,6 +27,7 @@ from .http import (
     Encoded,
     same_origin_download,
     unless_abandoned,
+    unless_unchanged,
 )
 from .security import (
     run_role,
@@ -51,8 +52,8 @@ def router(ctx: Context) -> APIRouter:
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def status(worktree: str, environment: str) -> Encoded:
-        return Encoded(engine.statuses(worktree, environment))
+    def status(worktree: str, environment: str, request: Request) -> Response:
+        return unless_unchanged(request, Encoded(engine.statuses(worktree, environment)))
 
     @api.get(
         "/api/worktrees/{worktree}/documentation/inherited-columns",

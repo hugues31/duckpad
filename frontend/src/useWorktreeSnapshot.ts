@@ -1,10 +1,20 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { api, ApiError, withQuery } from "./api";
+import { api, ApiError, apiUnlessUnchanged, withQuery } from "./api";
 import type { Run, Snapshot, Statuses } from "./types";
 import { usePolling } from "./usePolling";
 
 const POLL_INTERVAL = 1000;
 const EMPTY_STATUSES: Statuses = { nodes: {}, active: null };
+
+interface PolledStatuses {
+  statuses: Statuses;
+  /**
+   * The entity tag of the statuses as the server sent them, so that a poll finding
+   * them unchanged downloads nothing; null once they were changed here.
+   */
+  tag: string | null;
+}
+const EMPTY: PolledStatuses = { statuses: EMPTY_STATUSES, tag: null };
 
 function snapshotVersion(snapshot: Snapshot) {
   // revision hashes files. The server derives these other fields only from
@@ -44,7 +54,8 @@ export function useWorktreeSnapshot(
   },
 ) {
   const [state, setState] = useState<Snapshot | null>(null);
-  const [statuses, setStatuses] = useState<Statuses>(EMPTY_STATUSES);
+  const [polled, setPolled] = useState<PolledStatuses>(EMPTY);
+  const statuses = polled.statuses;
   const [loadError, setLoadError] = useState("");
   // Another branch, or polling enabled again, starts from an empty state.
   const [source, setSource] = useState({ worktree, enabled });
@@ -52,15 +63,17 @@ export function useWorktreeSnapshot(
     setSource({ worktree, enabled });
     setLoadError("");
     setState(null);
-    setStatuses(EMPTY_STATUSES);
+    setPolled(EMPTY);
   }
   const current = useRef(worktree);
+  const statusTag = useRef<string | null>(null);
   // Incremented after every change, so reads started before it are discarded.
   const epoch = useRef(0);
   const unavailable = useRef(onUnavailable);
   useLayoutEffect(() => {
     current.current = worktree;
     unavailable.current = onUnavailable;
+    statusTag.current = polled.tag;
   });
 
   const load = useCallback(async (id: string, signal?: AbortSignal) => {
@@ -81,15 +94,17 @@ export function useWorktreeSnapshot(
     useCallback(
       async (signal: AbortSignal) => {
         const started = epoch.current;
+        const sent = statusTag.current;
         try {
           const [status] = await Promise.all([
             // Statuses need an environment; the snapshot is read without one.
             environment
-              ? api<Statuses>(
+              ? apiUnlessUnchanged<Statuses>(
                   withQuery(`/worktrees/${worktree}/status`, { environment }),
+                  sent,
                   { signal },
                 )
-              : null,
+              : undefined,
             load(worktree, signal).catch(async (e) => {
               // Only a denied snapshot means project access was revoked. A status
               // request can return 404 while a deleted environment is refreshing.
@@ -99,19 +114,23 @@ export function useWorktreeSnapshot(
                 [403, 404].includes(e.status)
               ) {
                 setState(null);
-                setStatuses(EMPTY_STATUSES);
+                setPolled(EMPTY);
                 await unavailable.current();
               }
               throw e;
             }),
           ]);
-          if (status && !signal.aborted && started === epoch.current)
-            setStatuses((old) =>
-              old !== EMPTY_STATUSES &&
-              JSON.stringify(old) === JSON.stringify(status)
+          // Null: unchanged since the tag sent. Polls never overlap, and statuses
+          // changed here since then bumped the epoch.
+          if (!status || signal.aborted || started !== epoch.current) return;
+          setPolled((old) =>
+            old.statuses !== EMPTY_STATUSES &&
+            JSON.stringify(old.statuses) === JSON.stringify(status.value)
+              ? old.tag === status.tag
                 ? old
-                : status,
-            );
+                : { statuses: old.statuses, tag: status.tag }
+              : { statuses: status.value, tag: status.tag },
+          );
         } catch {
           // Keep polling: temporary failures pass, and revoked access can be restored.
         }
@@ -140,7 +159,10 @@ export function useWorktreeSnapshot(
     setActive: useCallback((id: string, run: Run) => {
       if (id === current.current) {
         epoch.current++;
-        setStatuses((old) => ({ ...old, active: run }));
+        setPolled((old) => ({
+          statuses: { ...old.statuses, active: run },
+          tag: null,
+        }));
       }
     }, []),
   };

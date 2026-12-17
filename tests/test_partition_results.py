@@ -64,7 +64,11 @@ def test_explicit_contexts_paging_and_retained_reads(services, monkeypatch):
     rows = engine.preview(worktree, "dev", "transform", partition_context=selected)
     assert [r["values"] for r in rows["rows"]] == [[10, "one"], [10, "one"]]
     assert rows["partition_context"] == selected
-    assert rows["executed_sql"]
+    # The Log tab reads the key's executed statements from its attempt, not from each page.
+    assert "executed_sql" not in rows
+    assert engine.partitions.attempt(worktree, "dev", "transform", selected)["nodes"]["transform"][
+        "statements"
+    ]
     missing, lookup = engine.input_columns(worktree, "dev", "transform", partition_context=selected)["inputs"]
     assert missing["columns"] is None
     assert lookup["columns"] == [{"name": "rate", "type": "INTEGER"}]

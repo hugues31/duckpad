@@ -1,4 +1,4 @@
-import type { NodeRun, Run } from "./types";
+import type { ActiveNodeRun, ActiveRun } from "./types";
 
 const positive = (value: number | undefined): value is number =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
@@ -9,7 +9,7 @@ const elapsed = (started: string | undefined, now: number) => {
 };
 
 /** Approximate seconds remaining, or null until there is enough timing data. */
-export function remainingSeconds(run: Run, now: number): number | null {
+export function remainingSeconds(run: ActiveRun, now: number): number | null {
   if (run.status !== "running") return null;
   const nodes = Object.values(run.nodes);
   const partitions = run.partitions;
@@ -96,7 +96,7 @@ const ACTIVE_RUN = ["preparing", "running", "canceling"];
  * A partitioned node's own state stays pending until the run ends: it executes
  * from the first partition key to the last one settled.
  */
-function partitionedState(state: NodeRun, run: Run): NodeRun {
+function partitionedState(state: ActiveNodeRun, run: ActiveRun): ActiveNodeRun {
   const partitions = run.partitions;
   if (!state.partitioned || state.status !== "pending" || !partitions?.selected)
     return state;
@@ -117,7 +117,7 @@ function partitionedState(state: NodeRun, run: Run): NodeRun {
 
 /** Progress of a canvas node in the active run, or undefined outside its scope. */
 export function nodeProgress(
-  run: Run | null | undefined,
+  run: ActiveRun | null | undefined,
   id: string,
 ): NodeProgress | undefined {
   if (!run || !ACTIVE_RUN.includes(run.status)) return undefined;
@@ -127,7 +127,7 @@ export function nodeProgress(
     .filter(([, state]) => !state.kept)
     .map(([, state]) => partitionedState(state, run));
   if (!states.length) return undefined;
-  const open = (state: NodeRun) =>
+  const open = (state: ActiveNodeRun) =>
     state.status === "pending" || state.status === "running";
   const settled = states.filter((state) => !open(state));
   // A failure, even among nodes still to run, keeps its own status.
@@ -136,7 +136,7 @@ export function nodeProgress(
     return { phase: "done", done: 0, running: [] };
   const executing = states.filter((state) => state.status === "running");
   // Partition summaries are not the timing of one execution.
-  const weight = (state: NodeRun) =>
+  const weight = (state: ActiveNodeRun) =>
     state.partitioned
       ? undefined
       : positive(state.estimated_duration)

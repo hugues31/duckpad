@@ -19,6 +19,7 @@ from ..types import Record
 from ..uploads import limited_body
 from ..util import Problem
 from .context import Context
+from .http import accepts_gzip
 from .security import (
     instance_admin,
     project_role,
@@ -169,7 +170,7 @@ def router(ctx: Context) -> APIRouter:
     @api.get("/api/code-catalog", response_model=None, dependencies=[Depends(signed_in)])
     def code_catalog_route(request: Request) -> Response | Record:
         """The DuckDB functions, keywords, types and Python APIs the code editors suggest."""
-        if "gzip" not in request.headers.get("accept-encoding", ""):
+        if not accepts_gzip(request.headers.get("accept-encoding", "")):
             return code_catalog()
         return Response(
             compressed_catalog(),

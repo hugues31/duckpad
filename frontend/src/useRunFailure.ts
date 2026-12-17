@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Run } from "./types";
+import type { ActiveRun, Run } from "./types";
 import { useApiResource } from "./useApiResource";
 
 /**
@@ -10,7 +10,7 @@ export function useRunFailure(
   worktree: string,
   environment: string,
   /** The branch's active run, which the status poll already reads every second. */
-  active: Run | null,
+  active: ActiveRun | null,
 ) {
   const [launched, trackRun] = useState<Run | null>(null);
   const current =

@@ -423,8 +423,6 @@ export interface PreviewPage extends Dataset {
   /** Rows matching the sample filter and search, before the sample size. */
   matched_count?: number;
   offset: number;
-  /** The statements of the run that produced the dataset. */
-  executed_sql: Statement[];
   commit: string;
   environment: string;
   /** The error of the node's latest run, if it failed after this result. */
@@ -616,11 +614,23 @@ export interface NodeResult {
   error: string | null;
   execution_status?: NodeRunStatus | null;
 }
+/**
+ * The run in progress as the polled statuses carry it: without the definitions it
+ * captured, the SQL of its nodes or the columns of their outputs, which the run itself holds.
+ */
+export type ActiveRun = Omit<
+  Run,
+  "connections" | "definitions" | "node_sql" | "components" | "nodes"
+> & { nodes: Record<string, ActiveNodeRun> };
+/** A node of the active run, without its statements or the columns of its outputs. */
+export type ActiveNodeRun = Omit<NodeRun, "statements" | "outputs"> & {
+  outputs?: Record<string, Omit<Dataset, "columns"> & { duration: number }>;
+};
 export interface Statuses {
   nodes: Record<string, NodeResult>;
   /** The failures behind blocked nodes, each held once however many nodes it blocked. */
   causes?: Record<string, NodeResult & { node: string }>;
-  active: Run | null;
+  active: ActiveRun | null;
 }
 /** Statistics of one column over a whole retained result. */
 export interface ColumnStatistics {
