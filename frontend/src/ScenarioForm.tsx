@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { api, send } from "./api";
+import { identifier } from "./graph";
 import { useT } from "./i18n";
 import { jobSlug } from "./jobs";
 import type { Job } from "./jobTypes";
@@ -20,6 +21,14 @@ import type { Project } from "./types";
 import { useResource } from "./useApiResource";
 
 type Offered = Record<string, { type: string; description: string }>;
+/** A schedule with a client-side key: its editor stays with it when an earlier one is removed. */
+type ScheduleRow = ScenarioSchedule & { key: string };
+
+const scheduleRow = ({ cron, timezone }: ScenarioSchedule): ScheduleRow => ({
+  cron,
+  timezone,
+  key: identifier("schedule"),
+});
 
 export function ScenarioForm({
   project,
@@ -51,8 +60,8 @@ export function ScenarioForm({
   const [parameters, setParameters] = useState<string[]>(
     scenario?.parameters.map((item) => item.name) || [],
   );
-  const [schedules, setSchedules] = useState<ScenarioSchedule[]>(
-    scenario?.schedules.map(({ cron, timezone }) => ({ cron, timezone })) || [],
+  const [schedules, setSchedules] = useState<ScheduleRow[]>(
+    () => scenario?.schedules.map(scheduleRow) || [],
   );
   const [webhook, setWebhook] = useState(scenario?.webhook ?? false);
   const [notifications, setNotifications] = useState<
@@ -94,7 +103,10 @@ export function ScenarioForm({
           enabled,
           steps,
           parameters: parameters.filter((item) => item in variables),
-          schedules,
+          schedules: schedules.map(({ cron, timezone }) => ({
+            cron,
+            timezone,
+          })),
           webhook,
           notifications,
         };
@@ -297,12 +309,14 @@ export function ScenarioForm({
         <p className="muted">{t("scenarioTriggersHint")}</p>
         {schedules.map((schedule, index) => (
           <ScheduleEditor
-            key={index}
+            key={schedule.key}
             index={index}
             schedule={schedule}
             onChange={(value) =>
               setSchedules((current) =>
-                current.map((item, i) => (i === index ? value : item)),
+                current.map((item, i) =>
+                  i === index ? { ...value, key: item.key } : item,
+                ),
               )
             }
             onRemove={() =>
@@ -317,7 +331,7 @@ export function ScenarioForm({
           onClick={() =>
             setSchedules((current) => [
               ...current,
-              { cron: "0 2 * * *", timezone: browserZone() },
+              scheduleRow({ cron: "0 2 * * *", timezone: browserZone() }),
             ])
           }
         >
