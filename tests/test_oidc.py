@@ -12,11 +12,10 @@ from oidc_provider import Provider
 
 import duckpad.oidc as oidc_module
 from duckpad.app import create_app
-from duckpad.auth import Auth, session_key
+from duckpad.auth import Auth
 from duckpad.git.identity import account_identity
 from duckpad.logging import PollingAccessFilter
 from duckpad.store import Store
-from duckpad.util import Problem
 
 
 @pytest.fixture
@@ -230,9 +229,9 @@ def test_browser_binding_expiry_replay_and_provider_denial(instance):
         == "/?sso_error=failed"
     )
     params = start(client, provider)
-    record = app.state.auth.store.get("oidc_transaction", session_key(params["state"]))
-    record["expires"] = time.time() - 1
-    app.state.auth.store.put("oidc_transaction", session_key(params["state"]), record)
+    pending = app.state.oidc.unseal(client.cookies.get("duckpad_oidc"))
+    expired = app.state.oidc.seal({**pending, "expires": time.time() - 1})
+    client.cookies.set("duckpad_oidc", expired, domain="duckpad.example.com", path="/api/oidc")
     assert (
         client.get("/api/oidc/callback", params=params, follow_redirects=False).headers["location"]
         == "/?sso_error=failed"
@@ -426,27 +425,37 @@ def test_settings_accounts_and_sessions_survive_service_restart(instance):
         with_store.close()
 
 
-def test_pending_signin_limit_and_expiry_without_loading_transactions(instance, monkeypatch):
+def test_anonymous_sign_in_starts_store_nothing_and_never_block_a_real_one(instance, monkeypatch):
     app, client, provider, _ = instance
     configure(client)
-    store = app.state.auth.store
+    client.post("/api/logout")
+    store, oidc, fetched = app.state.auth.store, app.state.oidc, []
+    get_json = oidc.get_json
+
+    def counted(url):
+        fetched.append(url)
+        return get_json(url)
+
+    monkeypatch.setattr(oidc, "get_json", counted)
+    # Unrelated clients start sign-ins that they never finish.
+    anonymous = TestClient(app, base_url="https://duckpad.example.com")
+    for _ in range(1200):
+        assert anonymous.get("/api/oidc/login", follow_redirects=False).status_code == 303
+    assert not store.items("oidc_transaction")
+    assert [url.endswith("/.well-known/openid-configuration") for url in fetched] == [True]
+    assert complete(client, provider).headers["location"] == "/"
+    assert client.get("/api/session").json()["auth_method"] == "oidc"
+    # Sign-ins cannot be forged or started with other settings.
+    client.post("/api/logout")
     params = start(client, provider)
-    record = store.get("oidc_transaction", session_key(params["state"]))
-    with store.transaction():
-        for number in range(999):
-            store.put("oidc_transaction", f"pending-{number}", record)
-
-    def refuse_scan(*args):
-        pytest.fail("Sign-in must not load every transaction")
-
-    monkeypatch.setattr(store, "items", refuse_scan)
-    with pytest.raises(Problem, match="Too many pending sign-ins") as error:
-        app.state.oidc.start()
-    assert error.value.status == 429
-    store.put("oidc_transaction", "pending-0", {**record, "expires": time.time() - 1})
-    url, _ = app.state.oidc.start()
-    assert url.startswith(provider.issuer + "/authorize?")
-    assert store.count_oidc_transactions() == 1000
+    forged = client.cookies.get("duckpad_oidc")[:-4] + "AAAA"
+    headers = {"cookie": "duckpad_oidc=" + forged}
+    response = client.get("/api/oidc/callback", params=params, headers=headers, follow_redirects=False)
+    assert response.headers["location"] == "/?sso_error=failed"
+    params = start(client, provider)
+    store.put("settings", "oidc", {**oidc.settings(), "revision": "changed"})
+    response = client.get("/api/oidc/callback", params=params, follow_redirects=False)
+    assert response.headers["location"] == "/?sso_error=failed"
 
 
 def test_signup_retries_case_insensitive_username_collision_without_scanning_users(instance, monkeypatch):

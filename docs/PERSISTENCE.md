@@ -203,7 +203,7 @@ erDiagram
         string run FK
     }
     oidc_transaction {
-        string id PK
+        string id PK "unused, dropped with the next baseline"
         string browser
         string nonce
         string verifier
