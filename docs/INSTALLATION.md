@@ -408,7 +408,12 @@ Debug also logs complete tracebacks of assistant provider failures; see
 
 Behind an HTTPS reverse proxy, set `DUCKPAD_SECURE_COOKIES=1` so the session cookie is only sent over HTTPS.
 
-Sign-in attempts are limited per client address: 12 per minute. Duckpad reads the
+Password attempts are limited per client: 12 per minute for each IPv4 address or
+IPv6 /64 network. This covers sign-in, the first-launch setup link and the current
+password asked before a password change; successful attempts do not count. Each
+account also slows down after 5 failed attempts in a row, from any client: every
+further failure doubles the wait before the next attempt, up to one minute, until
+a successful attempt or an hour without one. Duckpad reads the
 client address from the proxy's `X-Forwarded-For` header only when the request comes
 from an address listed in `FORWARDED_ALLOW_IPS` (by default, `127.0.0.1`). When the
 proxy runs on another host or container, set `FORWARDED_ALLOW_IPS` to the proxy's
