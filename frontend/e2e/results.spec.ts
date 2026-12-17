@@ -160,8 +160,9 @@ test("on short screens the results grow up to the canvas search and controls", a
     "Customers",
   );
 
-  // A stacked toolbar lowers the canvas, and the limit follows it.
-  await page.setViewportSize({ width: 900, height: 600 });
+  // A stacked toolbar lowers the canvas, and the limit follows it. Depending on
+  // the fonts, the tabs stack from 860 to 905 pixels, so stay well below.
+  await page.setViewportSize({ width: 760, height: 600 });
   await expect(page.locator(".flow-toolbar")).toHaveAttribute(
     "data-stacked",
     "true",
