@@ -434,6 +434,11 @@ File uploads are limited to 1 GiB per file. Allow request bodies of that size in
 proxy, for example with `client_max_body_size` in nginx. For larger files, an
 instance admin can grant a local connection whose root contains them.
 
+Duckpad bounds every other request body itself, before reading it: 64 KiB for the
+requests that need no sign-in, such as sign-in and setup, 64 MiB for project
+saves, and 8 MiB for other API requests. ZIP imports and extension binaries keep
+their own limits. Larger requests receive `413`.
+
 ## Secrets and the master key
 
 Duckpad encrypts the secrets it stores in `instance.sqlite` with AES-256-GCM:

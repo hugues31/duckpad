@@ -28,8 +28,12 @@ SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 WORKTREE_RESOURCE = re.compile(r"/api/worktrees/(?P<worktree>[^/]+)(?:/.*)?")
 
 
+def protected_path(path: str) -> bool:
+    return path.startswith("/api/") and path not in PUBLIC_API_PATHS
+
+
 def protected(request: Request) -> bool:
-    return request.url.path.startswith("/api/") and request.url.path not in PUBLIC_API_PATHS
+    return protected_path(request.url.path)
 
 
 def admit(request: Request, auth: Auth) -> dict[str, str] | None:

@@ -22,6 +22,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from .. import automation, oauth
 from ..auth import SESSION_LIFETIME, Auth
 from ..git.identity import commit_author
+from ..uploads import BodyLimit
 from ..util import Problem, clean
 
 SESSION_COOKIE = "duckpad_session"
@@ -110,7 +111,10 @@ def has_api_path(routes, path: str) -> bool:
 
 
 def install(app: FastAPI, auth: Auth) -> None:
-    from .security import admit, authorize_unknown_route, protected
+    from .security import admit, authorize_unknown_route, protected, protected_path
+
+    # Requests that need no sign-in, such as sign-in itself, get the small limit.
+    app.add_middleware(BodyLimit, public=lambda path: not protected_path(path))
 
     @app.exception_handler(Problem)
     async def problem_handler(request: Request, error: Exception) -> JSONResponse:

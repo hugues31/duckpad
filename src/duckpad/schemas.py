@@ -19,11 +19,16 @@ MEMORY_LIMIT = re.compile(r"(\d+(?:\.\d+)?)\s*([KMGT]i?B|%)", re.IGNORECASE)
 MEMORY_UNITS: dict[str, str] = {
     unit.lower(): unit for unit in ("KB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB", "%")
 }
+# Credentials are validated before any password derivation: passwords have at most 1024
+# characters (see `Auth.credentials`) and usernames 64.
+MAX_USERNAME = 64
+MAX_PASSWORD = 1024
+MAX_TOKEN = 256
 
 
 class Login(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=MAX_USERNAME)
+    password: str = Field(max_length=MAX_PASSWORD)
 
 
 class RenderParameter(BaseModel):
@@ -35,15 +40,15 @@ class RenderParameter(BaseModel):
 class Setup(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    token: str
-    password: str
+    token: str = Field(max_length=MAX_TOKEN)
+    password: str = Field(max_length=MAX_PASSWORD)
 
 
 class NewUser(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    username: str
-    password: str | None = None
+    username: str = Field(max_length=MAX_USERNAME)
+    password: str | None = Field(default=None, max_length=MAX_PASSWORD)
     role: Literal["admin", "member"] = "member"
     service: StrictBool = False
     description: str = Field(default="", max_length=1000)
@@ -88,12 +93,12 @@ class UserChanges(BaseModel):
 
     role: Literal["admin", "member"] | None = None
     active: StrictBool | None = None
-    password: str | None = None
+    password: str | None = Field(default=None, max_length=MAX_PASSWORD)
 
 
 class PasswordChange(BaseModel):
-    current: str
-    password: str
+    current: str = Field(max_length=MAX_PASSWORD)
+    password: str = Field(max_length=MAX_PASSWORD)
 
 
 class ProjectRole(BaseModel):

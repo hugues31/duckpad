@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from starlette.datastructures import UploadFile as FormFile
 
 from .. import schemas, source_files, variables
-from ..archive import write_archive
+from ..archive import MAX_PROJECT_BYTES, write_archive
 from ..builtin_templates import BUILTINS
 from ..bundle import bundle_to_files
 from ..comparison import CommitContext
@@ -17,7 +17,7 @@ from ..guided_parameters import GUIDED_TYPES, input_ports, render_guided
 from ..project_extensions import enabled as enabled_extensions
 from ..project_view import project_view
 from ..types import Record
-from ..uploads import limited_body
+from ..uploads import body_limit, limited_body
 from ..util import Problem, uid
 from ..value_types import base_type, type_argument
 from .context import Context
@@ -126,6 +126,7 @@ def router(ctx: Context) -> APIRouter:
     @api.put(
         "/api/worktrees/{worktree}", response_model=None, dependencies=[Depends(worktree_role("editor"))]
     )
+    @body_limit(MAX_PROJECT_BYTES)
     def save_project(worktree: str, data: schemas.Save) -> Record:
         proposal = data.files if data.files is not None else bundle_to_files(data.bundle)
         return projects.write(worktree, data.revision, proposal)
@@ -152,6 +153,7 @@ def router(ctx: Context) -> APIRouter:
         )
 
     @api.post("/api/conflicts/{conflict}/resolve", response_model=None, dependencies=[Depends(conflict_role)])
+    @body_limit(MAX_PROJECT_BYTES)
     def resolve_conflict(conflict: str, data: schemas.Resolution) -> Record:
         return projects.resolve(conflict, data.choice, data.files)
 
