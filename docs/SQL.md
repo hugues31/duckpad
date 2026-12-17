@@ -181,8 +181,8 @@ Connect `source` to the table you want to export. Exports write with an
 explicit `COPY ... TO` or `INSERT` statement and have no `@output`. Their
 connections need the `write` capability; other nodes' connections need `read`.
 `COPY` writes to a declared `destination` or `file` parameter: a literal path, or
-a `text` parameter, is refused. A `FILENAME_PATTERN` option names files inside
-that destination, without a path. A format provided by a connection's extension,
+a `text` parameter, is refused. `FILENAME_PATTERN` and `FILE_EXTENSION` options
+name files inside that destination, without a path. A format provided by a connection's extension,
 such as `oraduck` for Export Oracle, writes into a table of the connection whose
 secret its `CONNECTION` option names. `INSERT` writes into a table of a declared
 connection.

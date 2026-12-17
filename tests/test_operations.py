@@ -111,6 +111,7 @@ def test_names_resolve_in_their_scope(query):
         "WITH a AS (SELECT 1 AS v), b AS (SELECT * FROM a) SELECT * FROM b, (SELECT * FROM a) c",
         "WITH RECURSIVE n AS (SELECT 1 AS v UNION ALL SELECT v + 1 FROM n WHERE v < 3) SELECT * FROM n",
         "WITH RECURSIVE n AS ((SELECT 1 AS v) UNION (SELECT v + 1 FROM (FROM N) s WHERE v < 3)) FROM n",
+        "WITH RECURSIVE n AS ((SELECT 1 AS v UNION ALL SELECT v + 1 FROM n WHERE v < 3)) FROM n",
         "SELECT * FROM (WITH x AS (SELECT * FROM {{ rows }}) SELECT * FROM x WHERE EXISTS (FROM x))",
     ],
 )
@@ -167,6 +168,11 @@ ORACLE_EXPORT = (
             "COPY {{ rows }} TO {{ path }} (FORMAT CSV, PER_THREAD_OUTPUT, FILENAME_PATTERN {{ name }});",
             "FILENAME_PATTERN must be a text",
         ),
+        (
+            '-- @input rows\n-- @param path: destination = "out"\n'
+            "COPY {{ rows }} TO {{ path }} (FORMAT CSV, PER_THREAD_OUTPUT, FILE_EXTENSION 'x/../../y');",
+            "FILE_EXTENSION must be a text",
+        ),
     ],
 )
 def test_copy_options_never_widen_the_target(sql, message):
@@ -189,7 +195,8 @@ def test_copy_accepts_declared_resources_and_connection_tables():
     )
     compile_sql(
         '-- @input rows\n-- @param path: destination = "out"\n'
-        "COPY {{ rows }} TO {{ path }} (FORMAT CSV, PER_THREAD_OUTPUT, FILENAME_PATTERN 'part_{i}');"
+        "COPY {{ rows }} TO {{ path }} (FORMAT CSV, PER_THREAD_OUTPUT, FILENAME_PATTERN 'part_{i}', "
+        "FILE_EXTENSION 'txt');"
     )
 
 

@@ -659,13 +659,13 @@ def check_copy_target(tree, connections, resources):
     if tree.args.get("kind"):
         raise Problem("Export COPY must write TO its declared destination")
     options = {p.name.upper(): p.args.get("expression") for p in tree.args.get("params") or []}
-    pattern = options.get("FILENAME_PATTERN")
-    if pattern is not None and not (
-        isinstance(pattern, exp.Literal) and pattern.is_string and not re.search(r"[/\\]|\.\.", pattern.this)
-    ):
-        raise Problem(
-            "FILENAME_PATTERN must be a text naming files inside the COPY destination, without a path"
-        )
+    # Both options end the names of the files written inside the destination.
+    for option in ("FILENAME_PATTERN", "FILE_EXTENSION"):
+        value = options.get(option)
+        if value is not None and not (
+            isinstance(value, exp.Literal) and value.is_string and not re.search(r"[/\\]|\.\.", value.this)
+        ):
+            raise Problem(f"{option} must be a text naming files inside the COPY destination, without a path")
     if loads_connection_table(options, connections):
         return
     files = tree.args.get("files") or []
@@ -757,6 +757,9 @@ def in_recursive_term(cte, path):
     INTERSECT, EXCEPT and UNION BY NAME.
     """
     body = cte.this
+    # Parentheses around the whole UNION, without an alias or modifiers, keep it recursive.
+    while isinstance(body, exp.Subquery) and {key for key, value in body.args.items() if value} == {"this"}:
+        body = body.this
     return (
         isinstance(body, exp.Union)
         and not any(body.args.get(key) for key in ("by_name", "side", "kind", "on"))
