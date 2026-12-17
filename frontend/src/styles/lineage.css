@@ -149,6 +149,23 @@ button.lineage-crumb:not(:disabled):hover {
 .lineage-column-menu .notice {
   margin: 4px;
 }
+/* The filter of a wide output stays above the columns it narrows. */
+.lineage-column-menu .column-filter {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  width: auto;
+  margin: 0 0 5px;
+  /* Hides the columns scrolling under the menu's padding. */
+  box-shadow: 0 0 0 5px var(--surface);
+}
+.lineage-column-menu:has(.column-filter) .lineage-column-link {
+  /* A focused column scrolls into view below the filter, not under it. */
+  scroll-margin-top: 44px;
+}
+.lineage-column-menu-empty {
+  margin: 8px 10px;
+}
 .lineage-column-menu-port {
   margin: 8px 10px 4px;
   color: var(--lineage-muted);

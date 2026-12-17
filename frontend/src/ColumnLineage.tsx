@@ -130,16 +130,33 @@ export function ColumnMenu({
     port: target.port,
     direction: target.direction,
   });
-  const columns = data?.outputs.flatMap((output) =>
-    output.columns.map((column) => ({ port: output.port, column })),
+  const columns = useMemo(
+    () =>
+      data?.outputs.flatMap((output) =>
+        output.columns.map((column) => ({
+          name: column.name,
+          port: output.port,
+          column,
+        })),
+      ) || [],
+    [data],
   );
+  // Every output of a node is narrowed by the same name filter.
+  const filter = useColumnFilter(columns);
+  const shown = new Set(filter.items.map(({ column }) => column.column));
   const chosen = (port: string, column: Column) =>
     column.name === target.column && (!target.port || port === target.port);
   // One item stays in the tab order: the list scrolls, and keys must reach it.
   const start = (
-    columns?.find((item) => chosen(item.port, item.column)) || columns?.[0]
-  )?.column.id;
+    filter.items.find(({ column }) => chosen(column.port, column.column)) ||
+    filter.items[0]
+  )?.column.column.id;
   const loaded = !!data;
+  const items = () => [
+    ...menu.current!.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+  ];
+  const field = () =>
+    menu.current?.querySelector<HTMLInputElement>(".column-filter input");
   useEffect(() => {
     (
       menu.current?.querySelector<HTMLElement>('button[tabindex="0"]') ||
@@ -165,6 +182,7 @@ export function ColumnMenu({
       className="lineage-column-menu"
       tabIndex={-1}
       onKeyDown={(event) => {
+        const typing = event.target === field();
         if (event.key === "Escape") {
           // The panel closes on Escape: this one only closes the list.
           event.preventDefault();
@@ -172,9 +190,27 @@ export function ColumnMenu({
           anchor.current?.focus();
           onClose();
         } else if (event.key === "Tab") onClose();
-        moveMenuFocus(event, [
-          ...menu.current!.querySelectorAll<HTMLElement>("button"),
-        ]);
+        else if (typing) {
+          // Home and End move within the typed name; arrows enter the list.
+          const listed = items();
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            listed.at(event.key === "ArrowDown" ? 0 : -1)?.focus();
+          } else if (event.key === "Enter" && filter.query.trim()) {
+            event.preventDefault();
+            listed[0]?.click();
+          }
+        } else if (
+          field() &&
+          event.key.length === 1 &&
+          event.key !== " " &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        )
+          // Typing in the list narrows it.
+          field()!.focus();
+        else moveMenuFocus(event, items());
       }}
     >
       {error && (
@@ -188,6 +224,12 @@ export function ColumnMenu({
           {t("loading")}
         </div>
       )}
+      <ColumnFilter filter={filter} />
+      {!filter.items.length && !!columns.length && (
+        <p className="lineage-column-menu-empty muted small">
+          {t("noColumnMatches")}
+        </p>
+      )}
       {data?.outputs.map((output) => (
         <div key={output.port}>
           {data.outputs.length > 1 && (
@@ -200,7 +242,7 @@ export function ColumnMenu({
             nodes={output.run_nodes}
             tables={output.tables}
           />
-          {!!output.columns.length && (
+          {output.columns.some((column) => shown.has(column)) && (
             <div
               role="menu"
               aria-label={
@@ -209,25 +251,27 @@ export function ColumnMenu({
                   : t("lineageChooseColumn")
               }
             >
-              {output.columns.map((column) => (
-                <button
-                  className="lineage-column-link"
-                  role="menuitemradio"
-                  aria-checked={chosen(output.port, column)}
-                  tabIndex={column.id === start ? 0 : -1}
-                  key={column.id}
-                  onClick={() => {
-                    anchor.current?.focus();
-                    onChoose(output.port, column.name);
-                  }}
-                >
-                  <strong>{column.name}</strong>
-                  <ColumnOrigin column={column} />
-                  {chosen(output.port, column) && (
-                    <Check size={13} aria-hidden="true" />
-                  )}
-                </button>
-              ))}
+              {output.columns
+                .filter((column) => shown.has(column))
+                .map((column) => (
+                  <button
+                    className="lineage-column-link"
+                    role="menuitemradio"
+                    aria-checked={chosen(output.port, column)}
+                    tabIndex={column.id === start ? 0 : -1}
+                    key={column.id}
+                    onClick={() => {
+                      anchor.current?.focus();
+                      onChoose(output.port, column.name);
+                    }}
+                  >
+                    <strong>{column.name}</strong>
+                    <ColumnOrigin column={column} />
+                    {chosen(output.port, column) && (
+                      <Check size={13} aria-hidden="true" />
+                    )}
+                  </button>
+                ))}
             </div>
           )}
         </div>
