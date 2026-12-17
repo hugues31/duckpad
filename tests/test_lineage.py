@@ -1,3 +1,4 @@
+import logging
 import threading
 import time
 
@@ -5,7 +6,7 @@ import pytest
 from helpers import pipeline, wait_run
 
 from duckpad.trace import TraceQuery
-from duckpad.util import Problem
+from duckpad.util import Problem, qi
 
 # A statement that would run for days.
 ENDLESS = "SELECT sum(a.range * b.range) FROM range(100000000) a, range(100000000) b"
@@ -354,3 +355,64 @@ def test_an_abandoned_explanation_starts_no_further_statement(services, tmp_path
     thread.join(30)
     assert not thread.is_alive()
     assert outcome == {"status": 409}
+
+
+def source_cells(lineage, worktree, dataset, row, column):
+    """The source cells a complete explanation reaches, followed through intermediate relations."""
+    result = lineage.explain(worktree, "dev", dataset, row, column, page_size=100)
+    if not result["complete"]:
+        return None
+    cells = set()
+    for c in result["contributions"]:
+        reached = (
+            {(c["row"], c["column"])}
+            if c["node"] == "source"
+            else source_cells(lineage, worktree, c["dataset"], c["row"], c["column"])
+        )
+        if reached is None:
+            return None
+        cells |= reached
+    return frozenset(cells)
+
+
+@pytest.mark.parametrize(
+    ("step", "query"),
+    [
+        (
+            "duckpad.materialize.qualify_query",
+            "SELECT a.id, b.value FROM {{ source }} a JOIN {{ source }} b ON a.grp=b.grp AND a.id<b.id;",
+        ),
+        (
+            "duckpad.set_stages.view_identity",
+            "WITH kept AS (SELECT category AS value FROM {{ source }} WHERE id>2) "
+            "SELECT value FROM kept INTERSECT SELECT category FROM {{ source }} WHERE value>20;",
+        ),
+    ],
+)
+def test_a_failing_capture_runs_the_statement_as_written(
+    services, tmp_path, monkeypatch, caplog, step, query
+):
+    worktree, preview, lineage = pipeline(services, tmp_path, query)
+    expected = {}
+    for row in preview["rows"]:
+        cells = source_cells(lineage, worktree, preview["id"], row["id"], "value")
+        assert cells is not None
+        expected.setdefault(tuple(row["values"]), set()).add(cells)
+
+    def broken(*args, **kwargs):
+        raise TypeError("A rewrite failed")
+
+    monkeypatch.setattr(step, broken)
+    with caplog.at_level(logging.WARNING):
+        worktree, preview, lineage = pipeline(services, tmp_path, query)
+    monkeypatch.undo()
+    assert any(record.levelno == logging.WARNING and record.exc_info for record in caplog.records)
+    context = services[3].context(worktree, "dev")
+    source = context.outputs["source"]["result"]
+    native = context.db.execute(query.replace("{{ source }}", qi(source.table))).fetchall()
+    assert sorted(tuple(row["values"]) for row in preview["rows"]) == sorted(native)
+    assert not [d for d in context.datasets.values() if d.id.startswith("set_stage_")]
+    # Without its capture, the step's lineage is either replayed exactly or reported as incomplete.
+    for row in preview["rows"]:
+        cells = source_cells(lineage, worktree, preview["id"], row["id"], "value")
+        assert cells is None or cells in expected[tuple(row["values"])]
