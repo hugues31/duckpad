@@ -158,7 +158,9 @@ class PartitionStorage:
             previous = self.result(node, entry["key_hash"])
             record = {**previous, "attempt": copy.deepcopy(state)}
             if state["status"] == "success":
-                record["success"] = {**copy.deepcopy(state), "artifacts": outputs or {}}
+                # A skipped node published nothing, so it keeps its earlier artifacts.
+                kept = previous.get("success", {}).get("artifacts", {}) if state.get("skipped") else {}
+                record["success"] = {**copy.deepcopy(state), "artifacts": outputs or kept}
                 replaced = previous.get("success", {}).get("artifact")
             statement = insert(m.PartitionResult).values(
                 worktree=self.worktree,

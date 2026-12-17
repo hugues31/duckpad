@@ -121,7 +121,9 @@ across the whole manifest. Remote writes remain serial even with parallel keys.
 
 Retrying **Failed** recalculates the list and shared inputs, then runs the currently
 failed keys. Exports whose latest attempt succeeded with the same key and computation fingerprint are
-skipped, including exports that succeeded earlier within a failed key. Unknown
+skipped, including exports that succeeded earlier within a failed key. A Python node
+counts as an export only when it has no outputs; one with outputs runs again, since the
+nodes below it read them. Unknown
 write outcomes after cancellation or a crash need care: retrying a non-idempotent
 external append can duplicate rows. A retry does not replay a past source snapshot.
 New keys are **Missing**; stale keys remain visible and can be recomputed with

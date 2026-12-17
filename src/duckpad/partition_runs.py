@@ -385,9 +385,13 @@ class PartitionRun:
                     self.collect_inputs(execution, key)
                     result = self.storage.result(key, entry["key_hash"])
                     old = result.get("success", {})
+                    parsed = execution.nodes[key]["parsed"]
+                    # Only a node without outputs can be skipped: skipping a node with
+                    # outputs would leave the nodes downstream without inputs.
                     if (
                         self.selection["mode"] != "all"
-                        and execution.nodes[key]["parsed"]["writes_external"]
+                        and parsed["writes_external"]
+                        and not parsed["outputs"]
                         and result.get("attempt", {}).get("status") == "success"
                         and old.get("fingerprint") == execution.fingerprints[key]
                     ):
