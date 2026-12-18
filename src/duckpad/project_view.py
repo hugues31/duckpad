@@ -7,7 +7,7 @@ from .node_code import code_path
 from .python_nodes import retained_contract
 from .python_policy import get_policy
 from .services import Services
-from .templates import parse_templates
+from .templates import parse_templates, with_type_parts
 from .types import Record
 
 
@@ -77,6 +77,8 @@ def definitions(result: Record) -> Record:
                 parsed = collection.get(path, {})
                 sources = templates if node.get("template") else (result["bundle"] or {}).get("node_sql", {})
                 retained = retained_contract(node, parsed, graph.get("edges", []), sources.get(path, ""))
+                # Parameters kept from flow.json carry only their name and type.
+                retained["parameters"] = [with_type_parts(p) for p in retained.get("parameters", [])]
                 result["parsed_nodes"][code_path(node["id"], parent, "python")] = retained
                 if retained.get("error"):
                     file = "templates/" + path if node.get("template") else path

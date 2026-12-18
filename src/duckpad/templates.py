@@ -193,6 +193,14 @@ def described(template):
     return {**template, "parameters": parameters}
 
 
+def with_type_parts(parameter):
+    """A parameter with the parts of its type, or unchanged when its type no longer parses."""
+    try:
+        return {**parameter, **parameter_type(parameter["type"])}
+    except Problem:
+        return parameter
+
+
 def parse_parameter(declaration):
     """Parse `name: type [= default] [label="..."] [description="..."] [-- comment]`.
 
