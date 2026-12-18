@@ -1,0 +1,43 @@
+{
+  "types": {
+    "text": null,
+    "number": null,
+    "boolean": null,
+    "date": null,
+    "choice": "options",
+    "keyword": "options",
+    "file": "connection",
+    "destination": "connection",
+    "connection": null,
+    "secret": "connection",
+    "column": "input",
+    "identifier": null,
+    "schema_name": "connection",
+    "table_name": "schema",
+    "expression": "input",
+    "expressions": null,
+    "schema": null,
+    "list": "item",
+    "column_selection": "input",
+    "value_cleaning": "input",
+    "conditions": "input",
+    "join_keys": "inputs",
+    "joined_columns": "inputs",
+    "group_columns": "input",
+    "measures": "input",
+    "ordering": "input",
+    "columns": "input"
+  },
+  "optionalArgument": ["file", "destination", "column", "expression"],
+  "listItems": ["text", "number", "boolean", "column"],
+  "guided": [
+    "conditions",
+    "join_keys",
+    "joined_columns",
+    "group_columns",
+    "measures",
+    "ordering",
+    "columns"
+  ],
+  "preparation": ["column_selection", "value_cleaning"]
+}

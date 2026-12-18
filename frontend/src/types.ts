@@ -1,5 +1,6 @@
 import type { AssistantOptions } from "./assistantTypes";
 import type { NodeName, NodeNames } from "./nodeNames";
+import type { TypeParts } from "./parameterType";
 import type {
   PartitionContext,
   PartitionDefinition,
@@ -41,8 +42,11 @@ export interface Graph {
 }
 /** How a template node is shown, from its ports and writes. */
 export type TemplateKind = "source" | "transform" | "export";
-/** A parameter declared by a template or exposed by a component. */
-export interface Parameter {
+/**
+ * A parameter declared by a template or exposed by a component. Parsed
+ * templates also send the parts of its type; read them with `typeParts`.
+ */
+export interface Parameter extends Partial<TypeParts> {
   label?: string;
   description?: string;
   python_type?: string;

@@ -26,7 +26,7 @@ it("allows SQL entry before columns are available", () => {
   render(
     <GuidedParameter
       type="ordering(orders)"
-      name="order"
+      label="order"
       value={[]}
       schemas={{}}
       worktree="worktree"
@@ -51,13 +51,13 @@ function offered(field: HTMLElement) {
   return names;
 }
 
-function Form({ type, saved }: { type: string; saved: Json }) {
+function Form({ type, saved }: { type: string; saved?: Json }) {
   const [value, setValue] = useState(saved);
   return (
     <>
       <GuidedParameter
         type={type}
-        name="custom_rules"
+        label="custom rules"
         value={value}
         schemas={schemas}
         onChange={setValue}
@@ -91,6 +91,38 @@ it("restores nested conditions from saved parameters and edits them without a te
   expect(screen.getByRole("status").textContent).toContain('"value":"001"');
   fireEvent.click(screen.getAllByText("Add condition")[1]);
   expect(screen.getAllByRole("combobox", { name: "Column" })).toHaveLength(2);
+});
+
+it("shows no join output columns before a choice is stored", () => {
+  render(<Form type="joined_columns(orders,customers)" />);
+  const select = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Output columns",
+  });
+  expect(select.value).toBe("");
+  expect(Array.from(select.options, (option) => option.text)).toEqual([
+    "Choose…",
+    "Both inputs",
+    "Left input only",
+  ]);
+  fireEvent.change(select, { target: { value: "all" } });
+  expect(screen.getByRole("status").textContent).toBe('"all"');
+});
+
+it("marks a stored setting the form does not offer instead of showing another", () => {
+  render(
+    <Form
+      type="measures(orders)"
+      saved={[{ function: "MEDIAN", column: "amount", alias: "middle" }]}
+    />,
+  );
+  const select = screen.getByLabelText<HTMLSelectElement>("Function", {
+    selector: "select",
+  });
+  expect(select.value).toBe("MEDIAN");
+  expect(select.selectedOptions[0].text).toBe("MEDIAN · Unavailable");
+  expect(select.selectedOptions[0].disabled).toBe(true);
+  fireEvent.change(select, { target: { value: "SUM" } });
+  expect(screen.getByRole("status").textContent).toContain('"function":"SUM"');
 });
 
 it("finds a column by typing a part of its name", () => {
@@ -153,7 +185,7 @@ it("keeps advanced SQL editable without silently replacing it with form state", 
   render(
     <GuidedParameter
       type="conditions(orders)"
-      name="custom"
+      label="custom"
       value="amount > 5"
       schemas={schemas}
       onChange={change}
@@ -193,7 +225,7 @@ it("offers the variables of the environment as a condition value", () => {
   render(
     <GuidedParameter
       type="conditions(orders)"
-      name="condition"
+      label="condition"
       value={{ column: "amount", operator: ">=", value: "10" }}
       schemas={schemas}
       expressionVariables={{

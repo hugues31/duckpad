@@ -19,7 +19,7 @@ import NodeDocumentation from "./NodeDocumentation";
 import NodeInfo from "./NodeInfo";
 import { numberBoundsError } from "./numberBounds";
 import { listInputError } from "./listValues";
-import { baseType, typeArgument } from "./parameterType";
+import { typeParts } from "./parameterType";
 import { PartitionInspector } from "./PartitionControls";
 import type { ResultsTab } from "./results";
 import ResultSummary from "./ResultSummary";
@@ -230,8 +230,9 @@ export default function Inspector({
   // Connection parameters naming where file and destination parameters live.
   const locations = new Set(
     parameters
-      .filter((p) => ["file", "destination"].includes(baseType(p.type)))
-      .map((p) => typeArgument(p.type)),
+      .map((p) => typeParts(p))
+      .filter(({ base }) => base === "file" || base === "destination")
+      .map(({ argument }) => argument),
   );
   const nodeProblems = snapshot.diagnostics.filter(
     (item) => item.file === "flow.json" && item.node === node.id,

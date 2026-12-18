@@ -6,7 +6,7 @@
  */
 import { decodeText, formatCsv, parseCsv, unescapeFormula } from "./csv";
 import type { Translate } from "./i18n";
-import { baseType, typeOptions } from "./parameterType";
+import { typeParts } from "./parameterType";
 import type { Environment, Json } from "./types";
 import {
   fill,
@@ -125,9 +125,9 @@ function listText(type: string, items: Json[]) {
 /** A declared value as a cell: typed when spreadsheets have the type, else text. */
 export function valueCell(type: string, value: Json | undefined) {
   if (value === undefined) return undefined;
-  if (baseType(type) === "list" && Array.isArray(value))
-    return listText(type, value);
-  if (baseType(type) === "date" && validValue("date", value))
+  const { base } = typeParts(type);
+  if (base === "list" && Array.isArray(value)) return listText(type, value);
+  if (base === "date" && validValue("date", value))
     return { date: value as string };
   if (typeof value === "number" || typeof value === "boolean") return value;
   if (typeof value === "string") return value === "" ? EMPTY_TEXT : value;
@@ -330,14 +330,10 @@ export function variablesWorkbook({
   const valueRange = (row: number) =>
     valueIndexes.map((i) => `${columnName(i)}${row}`).join(" ");
   entries.forEach(([, declaration], i) => {
-    const kind = baseType(declaration.type);
+    const { base: kind, options: choices = [] } = typeParts(declaration.type);
     if (declaration.from) return;
     const options =
-      kind === "choice"
-        ? typeOptions(declaration.type)
-        : kind === "boolean"
-          ? ["TRUE", "FALSE"]
-          : [];
+      kind === "choice" ? choices : kind === "boolean" ? ["TRUE", "FALSE"] : [];
     if (
       options.length &&
       !options.some((option) => /[",]/.test(option)) &&
@@ -497,7 +493,7 @@ export function cellValue(
   if (!cell) return {};
   if (cell.type === "error") return { error: "error" };
   if (cell.type === "formula") return { error: "formula" };
-  const kind = baseType(type);
+  const kind = typeParts(type).base;
   let value: Json | undefined;
   if (kind === "number")
     value =

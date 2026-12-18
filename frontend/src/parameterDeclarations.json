@@ -45,10 +45,7 @@
       "type": "choice(a|b)",
       "base": "choice",
       "argument": "a|b",
-      "options": [
-        "a",
-        "b"
-      ],
+      "options": ["a", "b"],
       "default": "a"
     }
   },
@@ -59,10 +56,7 @@
       "type": "choice(Paris, France|Lyon)",
       "base": "choice",
       "argument": "Paris, France|Lyon",
-      "options": [
-        "Paris, France",
-        "Lyon"
-      ]
+      "options": ["Paris, France", "Lyon"]
     }
   },
   {
@@ -72,10 +66,7 @@
       "type": "keyword(inner|left outer)",
       "base": "keyword",
       "argument": "inner|left outer",
-      "options": [
-        "inner",
-        "left outer"
-      ],
+      "options": ["inner", "left outer"],
       "default": "inner"
     }
   },
@@ -86,9 +77,7 @@
       "type": "conditions(source)",
       "base": "conditions",
       "argument": "source",
-      "ports": [
-        "source"
-      ]
+      "ports": ["source"]
     }
   },
   {
@@ -98,10 +87,7 @@
       "type": "join_keys(left,right)",
       "base": "join_keys",
       "argument": "left,right",
-      "ports": [
-        "left",
-        "right"
-      ],
+      "ports": ["left", "right"],
       "default": []
     }
   },
@@ -112,9 +98,7 @@
       "type": "column(source)",
       "base": "column",
       "argument": "source",
-      "ports": [
-        "source"
-      ]
+      "ports": ["source"]
     }
   },
   {
@@ -159,9 +143,7 @@
       "type": "list<text>",
       "base": "list",
       "item": "text",
-      "default": [
-        "Paris"
-      ]
+      "default": ["Paris"]
     }
   },
   {
@@ -171,10 +153,7 @@
       "type": "list<number>",
       "base": "list",
       "item": "number",
-      "default": [
-        1,
-        2.5
-      ]
+      "default": [1, 2.5]
     }
   },
   {
@@ -203,10 +182,7 @@
       "name": "columns",
       "type": "expressions",
       "base": "expressions",
-      "default": [
-        "amount",
-        "region"
-      ]
+      "default": ["amount", "region"]
     }
   },
   {

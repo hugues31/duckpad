@@ -1,7 +1,7 @@
 import { useT } from "./i18n";
 import { applyParameterChange } from "./nodeParameters";
 import ParameterField from "./ParameterField";
-import { baseType, typeArgument } from "./parameterType";
+import { typeParts } from "./parameterType";
 import ResourceBrowser from "./ResourceBrowser";
 import {
   databaseSource,
@@ -99,11 +99,9 @@ export default function InspectorParameters({
   // The parameter whose connection is being browsed.
   const [browsed, setBrowsed] = useState<string | null>(null);
   const browsedParameter = parameters.find((p) => p.name === browsed);
-  const browsedFile =
-    !!browsedParameter && baseType(browsedParameter.type) === "file";
-  const storage = browsedFile
-    ? valueOf(typeArgument(browsedParameter!.type))
-    : "";
+  const browsedType = browsedParameter && typeParts(browsedParameter);
+  const browsedFile = browsedType?.base === "file";
+  const storage = browsedFile ? valueOf(browsedType.argument) : "";
   const source = useMemo(
     () =>
       storage
@@ -181,9 +179,8 @@ export default function InspectorParameters({
           const reference = variableReference(value);
           const variableType = bindable ? variableTypeFor(type) : null;
           // Column parameters name the input port they choose from.
-          const port = typeArgument(parameter.type);
-          const folder = !!folderSource && type.startsWith("file");
-          const base = baseType(type);
+          const { base, argument: port } = typeParts(parameter);
+          const folder = !!folderSource && base === "file";
           // A file below a storage connection, or a table of the listed database.
           const browsable =
             base === "file"
@@ -271,8 +268,8 @@ export default function InspectorParameters({
                   : undefined
               }
               connections={connections}
-              location={type === "connection" && locations.has(parameter.name)}
-              projectFile={type.startsWith("file") && !valueOf(port) && !folder}
+              location={base === "connection" && locations.has(parameter.name)}
+              projectFile={base === "file" && !valueOf(port) && !folder}
               csv={csvSource}
               objects={objectNames(parameter)}
               onBrowse={

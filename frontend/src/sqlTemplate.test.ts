@@ -36,8 +36,12 @@ describe("outlineTemplate", () => {
         name: "status",
         line: 3,
         column: 11,
-        type: "text",
-        default: '"paid"',
+        parameter: {
+          name: "status",
+          type: "text",
+          base: "text",
+          default: "paid",
+        },
       },
       { kind: "output", name: "orders", line: 4, column: 12 },
       { kind: "output", name: "summary", line: 6, column: 12 },
@@ -143,22 +147,53 @@ SELECT * FROM {{ connection }}.{{ schema }}.{{ table }};`),
     ).toEqual(["unknownParameterType"]);
   });
 
-  it("warns about quoted references, which bind no value", () => {
+  it("locates quoted references, with their quotes when nothing else is quoted", () => {
     expect(
-      lintTemplate(`-- @input source
+      codes(`-- @input source
 -- @param status: text
 -- @output result
-SELECT * FROM {{ source }} WHERE status = '{{ status }}';`),
+SELECT * FROM {{ source }} WHERE status = '{{ status }}'
+  OR note = 'paid {{ status }}' OR "{{ status }}" = $$
+{{ status }}$$;`),
     ).toEqual([
-      {
-        code: "quotedReference",
-        subject: "status",
-        severity: "warning",
-        line: 4,
-        column: 43,
-        endColumn: 57,
-      },
+      ["quotedReference", "status", 4, 43],
+      ["quotedReference", "status", 5, 19],
+      ["quotedReference", "status", 5, 36],
+      ["quotedReference", "status", 6, 1],
     ]);
+    expect(
+      lintTemplate(
+        "-- @param status: text\n-- @output a\nSELECT '{{ status }}';",
+      )[0],
+    ).toMatchObject({ column: 8, endColumn: 22, severity: "error" });
+  });
+
+  it("reports declarations the server refuses where they are wrong", () => {
+    expect(
+      lintTemplate(`-- @input source
+-- @param status: text = paid
+-- @param limit: number(0..10)
+-- @param path: file(missing) = "a.csv"
+-- @param money: money
+-- @output result
+SELECT * FROM {{ source }} WHERE {{ status }} AND {{ limit }} AND {{ path }};`).map(
+        (p) => [p.code, p.subject, p.line, p.column, p.endColumn],
+      ),
+    ).toEqual([
+      ["invalidDefault", "status", 2, 26, 30],
+      ["parameterArgument", "limit", 3, 11, 16],
+      ["parameterArgument", "path", 4, 11, 15],
+      ["unknownParameterType", "money", 5, 18, 23],
+    ]);
+  });
+
+  it("does not report arguments naming a declaration that it already reports", () => {
+    expect(
+      codes(`-- @param connection: connection = files
+-- @param path: file(connection)
+-- @output result
+SELECT * FROM read_csv({{ path }});`),
+    ).toEqual([["invalidDefault", "connection", 1, 36]]);
   });
 });
 

@@ -4,14 +4,20 @@ import { useT } from "./i18n";
 import {
   listInputError,
   listItemText,
-  listItemType,
   parseListInput,
+  quoteListItem,
+  splitListText,
+  typedItems,
   validListItem,
 } from "./listValues";
+import { typeParts } from "./parameterType";
 import type { Json } from "./types";
 
-/** The values around the text field, which sits before `items[at]`. */
-type Edit = { items: Json[]; at: number; draft: string };
+/**
+ * The values around the text field, which sits before `items[at]`. While a
+ * value is edited, `original` holds it and the text stays one value.
+ */
+type Edit = { items: Json[]; at: number; draft: string; original?: Json };
 
 const examples: Record<string, string> = {
   number: "1, 2.5, -3",
@@ -21,10 +27,11 @@ const examples: Record<string, string> = {
 };
 
 /**
- * A list edited as separate values. A comma or Enter turns the typed text into
- * a value, clicking a value edits it in place, and Backspace takes the previous
- * one back into the text. Every change reports the whole list, typed text
- * included, so autosave and form validation see what the field shows.
+ * A list edited as separate values. A comma outside double quotes or Enter
+ * turns the typed text into a value, clicking a value edits it in place as one
+ * value, commas included, and Backspace takes the previous one back into the
+ * text. Every change reports the whole list, typed text included, so autosave
+ * and form validation see what the field shows.
  */
 export default function ListInput({
   type,
@@ -59,24 +66,27 @@ export default function ListInput({
   const input = useRef<HTMLInputElement>(null);
   const selectDraft = useRef(false);
   const [edit, setEdit] = useState<Edit | null>(null);
-  const itemType = listItemType(type) ?? "text";
+  const itemType = typeParts(type).item ?? "text";
   const saved: Json[] = Array.isArray(value)
     ? value
     : value == null
       ? []
       : [value];
-  const { items, at, draft } = edit ?? {
-    items: saved,
-    at: saved.length,
-    draft: "",
-  };
+  const current: Edit = edit ?? { items: saved, at: saved.length, draft: "" };
+  const { items, at, draft, original } = current;
+  const editing = original !== undefined;
+  /** The values of the typed text: an edited value stays one. */
+  const typed = (next: Edit) =>
+    next.original !== undefined
+      ? typedItems(type, [next.draft])
+      : parseListInput(type, next.draft);
   const merge = (next: Edit) => [
     ...next.items.slice(0, next.at),
-    ...parseListInput(type, next.draft),
+    ...typed(next),
     ...next.items.slice(next.at),
   ];
   // Every value, the typed text included.
-  const list = merge({ items, at, draft });
+  const list = merge(current);
   const error = listInputError(type, list, t);
   const offered = suggestions.filter((name) => !list.includes(name));
 
@@ -94,17 +104,22 @@ export default function ListInput({
   };
   /** The position in `list` of the value shown at `index`. */
   const position = (index: number) =>
-    index < at ? index : index + parseListInput(type, draft).length;
+    index < at ? index : index + typed(current).length;
   const focus = () => input.current?.focus();
 
-  const typeText = (text: string, commit = false) => {
-    const parts = text.split(",");
-    const rest = commit ? "" : parts.pop()!.trimStart();
-    const added = parseListInput(type, commit ? text : parts.join(","));
+  /** Type text in the field; `one` keeps it one value, commas included. */
+  const typeText = (text: string, commit = false, one = editing) => {
+    if (one && !commit) return change({ ...current, draft: text });
+    const {
+      items: done,
+      last,
+      rest,
+    } = one ? { items: [], last: text, rest: "" } : splitListText(text);
+    const added = typedItems(type, commit ? [...done, last] : done);
     change({
       items: [...items.slice(0, at), ...added, ...items.slice(at)],
       at: at + added.length,
-      draft: rest,
+      draft: commit ? "" : rest.trimStart(),
     });
   };
 
@@ -140,6 +155,7 @@ export default function ListInput({
                 items: list.filter((_, j) => j !== i),
                 at: i,
                 draft: text,
+                original: item,
               });
             }
             focus();
@@ -212,15 +228,20 @@ export default function ListInput({
             );
           }}
           onPaste={(e) => {
-            // Lines and cells copied from a spreadsheet become values.
+            // Lines and cells copied from a spreadsheet become values, commas kept.
             const pasted = e.clipboardData.getData("text");
             if (!/[\n\t]/.test(pasted)) return;
             e.preventDefault();
             const field = e.currentTarget;
             typeText(
               draft.slice(0, field.selectionStart ?? draft.length) +
-                pasted.replace(/[\r\n\t]+/g, ",") +
+                pasted
+                  .split(/[\r\n\t]+/)
+                  .map((cell) => quoteListItem(cell.trim()))
+                  .join(",") +
                 draft.slice(field.selectionEnd ?? draft.length),
+              false,
+              false,
             );
           }}
           onKeyDown={(e) => {
@@ -232,16 +253,27 @@ export default function ListInput({
               // Keep forms from submitting while a value is being typed.
               e.preventDefault();
               change({ items: list, at: list.length, draft: "" });
+            } else if (e.key === "Escape" && editing) {
+              // Cancel the edit: the value returns unchanged.
+              e.preventDefault();
+              e.stopPropagation();
+              const restored = [
+                ...items.slice(0, at),
+                original,
+                ...items.slice(at),
+              ];
+              change({ items: restored, at: restored.length, draft: "" });
             } else if (e.key === "Backspace" && !draft && at > 0) {
               e.preventDefault();
               change({
                 items: items.filter((_, i) => i !== at - 1),
                 at: at - 1,
                 draft: listItemText(items[at - 1]),
+                original: items[at - 1],
               });
             } else if (e.key === "Delete" && !draft && at < items.length) {
               e.preventDefault();
-              change({ items: items.filter((_, i) => i !== at), at, draft });
+              change({ ...current, items: items.filter((_, i) => i !== at) });
             } else if (e.key === "ArrowLeft" && start && at > 0) {
               e.preventDefault();
               change({ items: list, at: at - 1, draft: "" });

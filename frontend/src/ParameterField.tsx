@@ -1,14 +1,14 @@
 import { FolderSearch } from "lucide-react";
-import { useId, type ReactNode } from "react";
-import GuidedParameter, { GUIDED_TYPES } from "./GuidedParameter";
+import { useId, useState, type ReactNode } from "react";
+import GuidedParameter from "./GuidedParameter";
 import ColumnPreparation from "./ColumnPreparation";
 import { useT } from "./i18n";
 import ListInput from "./ListInput";
-import { listItemType } from "./listValues";
+import { listItemText } from "./listValues";
 import { numberBounds } from "./numberBounds";
 import ParameterInput from "./ParameterInput";
-import { baseType, typeOptions } from "./parameterType";
-import Select from "./Select";
+import { GUIDED_TYPES, PREPARATION_TYPES, typeParts } from "./parameterType";
+import Select, { StoredValueOptions } from "./Select";
 import SourceFileField from "./SourceFileField";
 import type { Column, Json, Parameter, Snapshot } from "./types";
 import {
@@ -73,11 +73,16 @@ export default function ParameterField({
   const objectList = useId();
   const id = useId();
   const name = parameter.name;
-  const type = parameter.type || "text";
-  const base = baseType(type);
+  const label = parameter.label || name.replaceAll("_", " ");
+  const { type, base, item, options } = typeParts(
+    parameter.type ? parameter : "text",
+  );
   const text = value == null ? "" : String(value);
+  // A choice, keyword or boolean select, which shows only a stored value.
+  const choices = base === "boolean" ? ["true", "false"] : options;
+  const stored = value == null ? undefined : text;
   // A location lists file storage; other connection parameters reach databases.
-  const choices = connections.filter(
+  const reachable = connections.filter(
     (c) => (c.family === "storage") === !!location,
   );
   if (base === "secret") return null;
@@ -85,7 +90,8 @@ export default function ParameterField({
     return (
       <GuidedParameter
         type={type}
-        name={name}
+        label={label}
+        description={parameter.description}
         value={value}
         schemas={inputColumns || {}}
         worktree={worktree}
@@ -94,7 +100,7 @@ export default function ParameterField({
         onBlur={onBlur}
       />
     );
-  if (["column_selection", "value_cleaning"].includes(base))
+  if (PREPARATION_TYPES.includes(base))
     return (
       <ColumnPreparation
         kind={base}
@@ -132,15 +138,21 @@ export default function ParameterField({
         <option key={name}>{name}</option>
       ))}
     </Select>
-  ) : base === "boolean" ? (
+  ) : choices ? (
     <Select
       id={id}
-      value={String(value ?? false)}
-      onChange={(e) => onChange(e.target.value === "true")}
+      value={text}
+      onChange={(e) =>
+        onChange(
+          base === "boolean" ? e.target.value === "true" : e.target.value,
+        )
+      }
       onBlur={onBlur}
     >
-      <option value="true">true</option>
-      <option value="false">false</option>
+      <StoredValueOptions value={stored} options={choices} />
+      {choices.map((x) => (
+        <option key={x}>{x}</option>
+      ))}
     </Select>
   ) : base === "connection" ? (
     <Select
@@ -154,26 +166,15 @@ export default function ParameterField({
       ) : (
         !text && <option value="">{t("notConnected")}</option>
       )}
-      {text && !choices.some((c) => c.id === text) && (
+      {text && !reachable.some((c) => c.id === text) && (
         <option value={text} disabled>
           {text} · {t("unavailableConnection")}
         </option>
       )}
-      {choices.map((c) => (
+      {reachable.map((c) => (
         <option key={c.id} value={c.id}>
           {c.name}
         </option>
-      ))}
-    </Select>
-  ) : base === "choice" || base === "keyword" ? (
-    <Select
-      id={id}
-      value={text}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onBlur}
-    >
-      {typeOptions(type).map((x: string) => (
-        <option key={x}>{x}</option>
       ))}
     </Select>
   ) : base === "list" ? (
@@ -184,7 +185,7 @@ export default function ParameterField({
       value={value}
       onChange={onChange}
       onBlur={onBlur}
-      suggestions={listItemType(type) === "column" ? schemas : undefined}
+      suggestions={item === "column" ? schemas : undefined}
     />
   ) : base === "number" ? (
     <ParameterInput
@@ -205,6 +206,13 @@ export default function ParameterField({
       onChange={onChange}
       onBlur={onBlur}
       singleLine={base === "file" || base === "destination"}
+    />
+  ) : base === "expressions" && Array.isArray(value) ? (
+    <ExpressionLines
+      id={id}
+      value={value}
+      onChange={onChange}
+      onBlur={onBlur}
     />
   ) : base === "expressions" || base === "expression" || base === "schema" ? (
     <textarea
@@ -235,9 +243,7 @@ export default function ParameterField({
     <div className="field">
       <span>
         <label htmlFor={id}>
-          {location && name === "connection"
-            ? t("location")
-            : parameter.label || name.replaceAll("_", " ")}
+          {location && name === "connection" ? t("location") : label}
         </label>
         {variable?.control}
         <small>
@@ -301,5 +307,45 @@ export default function ParameterField({
         </datalist>
       )}
     </div>
+  );
+}
+
+const lines = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+/**
+ * A list of expressions edited one per line, stored as its nonempty lines.
+ * The text keeps what is being typed, such as a new empty line.
+ */
+function ExpressionLines({
+  id,
+  value,
+  onChange,
+  onBlur,
+}: {
+  id: string;
+  value: Json[];
+  onChange: (value: Json) => void;
+  onBlur?: () => void;
+}) {
+  const shown = value.map(listItemText).join("\n");
+  const [text, setText] = useState(shown);
+  // Another change of the value, such as an undo, replaces the text.
+  if (lines(text).join("\n") !== lines(shown).join("\n")) setText(shown);
+  return (
+    <textarea
+      id={id}
+      rows={3}
+      className="code-input"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(lines(e.target.value));
+      }}
+      onBlur={onBlur}
+    />
   );
 }

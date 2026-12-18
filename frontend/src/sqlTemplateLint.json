@@ -30,6 +30,91 @@
     "errors": ["quotedReference"]
   },
   {
+    "name": "type arguments with spaces",
+    "sql": "-- @input source\n-- @param mode: choice( a | b ) = \"a\"\n-- @param amount: column( source )\n-- @param items: list< text > = [\"x\"]\n-- @param keys: join_keys( source , source )\n-- @output result\nSELECT * FROM {{ source }};",
+    "errors": []
+  },
+  {
+    "name": "column of an undeclared input",
+    "sql": "-- @input source\n-- @param amount: column(missing)\n-- @output a\nSELECT 1;",
+    "errors": ["parameterArgument"]
+  },
+  {
+    "name": "expression of an undeclared input",
+    "sql": "-- @input source\n-- @param rule: expression(missing)\n-- @output a\nSELECT 1;",
+    "errors": ["parameterArgument"]
+  },
+  {
+    "name": "argument of a type that takes none",
+    "sql": "-- @param limit: number(0..10)\n-- @output a\nSELECT 1;",
+    "errors": ["parameterArgument"]
+  },
+  {
+    "name": "choice default outside its options",
+    "sql": "-- @param mode: choice(a|b) = \"c\"\n-- @output a\nSELECT 1;",
+    "errors": ["invalidDefault"]
+  },
+  {
+    "name": "bare default",
+    "sql": "-- @param status: text = paid\n-- @output a\nSELECT 1;",
+    "errors": ["invalidDefault"]
+  },
+  {
+    "name": "label, description and comment",
+    "sql": "-- @param minimum: number = 100 label=\"Minimum amount\" description=\"Orders below it are dropped.\"  -- for readers\n-- @output a\nSELECT {{ minimum }} AS minimum;",
+    "errors": []
+  },
+  {
+    "name": "unknown declaration option",
+    "sql": "-- @param note: text help=\"x\"\n-- @output a\nSELECT 1;",
+    "errors": ["invalidParameter"]
+  },
+  {
+    "name": "reference in a dollar-quoted string",
+    "sql": "-- @param status: text\n-- @output a\nSELECT $$ {{ status }} $$ AS s;",
+    "errors": ["quotedReference"]
+  },
+  {
+    "name": "reference in a tagged dollar-quoted string",
+    "sql": "-- @param status: text\n-- @output a\nSELECT $tag$ $$ {{ status }} $tag$ AS s;",
+    "errors": ["quotedReference"]
+  },
+  {
+    "name": "reference in an escape string after an escaped quote",
+    "sql": "-- @param status: text\n-- @output a\nSELECT E'it\\'s {{ status }}' AS s;",
+    "errors": ["quotedReference"]
+  },
+  {
+    "name": "reference in a quoted identifier",
+    "sql": "-- @param status: text\n-- @output a\nSELECT 1 AS \"{{ status }}\";",
+    "errors": ["quotedReference"]
+  },
+  {
+    "name": "reference in a string continued across a declaration",
+    "sql": "-- @output a\nSELECT 'paid\n-- @param status: text\n{{ status }}' AS s;",
+    "errors": ["quotedReference"]
+  },
+  {
+    "name": "references in comments",
+    "sql": "-- @param status: text\n-- @output a\nSELECT 1 AS s -- {{ status }}\n/* {{ status }} /* nested */ {{ status }} */;",
+    "errors": []
+  },
+  {
+    "name": "reference after strings that end with a backslash or a doubled quote",
+    "sql": "-- @param status: text\n-- @output a\nSELECT 'a\\' AS s, 'it''s' AS t, {{ status }} AS u;",
+    "errors": []
+  },
+  {
+    "name": "reference after a parameter and a name with dollar signs",
+    "sql": "-- @param status: text\n-- @output a\nSELECT $1 AS a$$b, {{ status }} AS u;",
+    "errors": []
+  },
+  {
+    "name": "unclosed string left to compilation",
+    "sql": "-- @param status: text\n-- @output a\nSELECT '{{ status }} AS s;",
+    "errors": []
+  },
+  {
     "name": "forward reference",
     "sql": "-- @input source\n-- @output a\nSELECT * FROM {{ b }};\n-- @output b\nSELECT * FROM {{ source }};",
     "errors": ["undeclaredReference"]

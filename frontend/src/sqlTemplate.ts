@@ -7,16 +7,18 @@
  * `src/duckpad/templates.py`: an error reported here is always one there.
  */
 import { knownAppearance, type AppearanceKey } from "./nodeAppearance";
+import {
+  isParameterType,
+  PARAMETER_TYPES,
+  parseDeclaration,
+  WORD,
+  type ParameterType,
+  type ParsedParameter,
+} from "./parameterType";
 import { RESERVED_KEYWORDS } from "./samples";
 
-/** Python's `\w`, which matches any Unicode letter or digit. */
-const WORD = String.raw`[\p{L}\p{N}_]`;
 const DIRECTIVE = new RegExp(
   String.raw`^(\s*--\s*@)(${WORD}+)\s*(.*?)\s*$`,
-  "u",
-);
-const PARAMETER = new RegExp(
-  String.raw`^(${WORD}+)\s*:\s*([^=]+?)(?:\s*=\s*(.*))?$`,
   "u",
 );
 const REFERENCE = new RegExp(String.raw`\{\{\s*(${WORD}+)\s*\}\}`, "gu");
@@ -35,56 +37,6 @@ export const DIRECTIVES = [
 ] as const;
 export type DirectiveName = (typeof DIRECTIVES)[number];
 
-/**
- * Parameter types, with what their argument names: a connection parameter, a
- * declared input, a schema_name parameter, options or a list item type.
- */
-export const PARAMETER_TYPES = {
-  text: null,
-  number: null,
-  boolean: null,
-  date: null,
-  choice: "options",
-  keyword: "options",
-  file: "connection",
-  destination: "connection",
-  connection: null,
-  secret: "connection",
-  column: "input",
-  identifier: null,
-  schema_name: "connection",
-  table_name: "schema",
-  expression: "input",
-  expressions: null,
-  schema: null,
-  list: "item",
-  column_selection: "input",
-  value_cleaning: "input",
-  conditions: "input",
-  join_keys: "input",
-  joined_columns: "input",
-  group_columns: "input",
-  measures: "input",
-  ordering: "input",
-  columns: "input",
-} as const;
-export type ParameterType = keyof typeof PARAMETER_TYPES;
-/** Whether a name is a parameter type, not an inherited object key such as `constructor`. */
-export const isParameterType = (name: string): name is ParameterType =>
-  Object.hasOwn(PARAMETER_TYPES, name);
-export const LIST_ITEM_TYPES = ["text", "number", "boolean", "column"];
-const CONNECTION_BOUND = new Set([
-  "file",
-  "destination",
-  "secret",
-  "schema_name",
-]);
-
-/** `file(connection)` -> `file`, as Python's `base_type`. */
-const baseType = (type: string) => type.trim().split(/[<(]/)[0];
-/** `choice(a|b)` -> `a|b`, as Python's `type_argument`. */
-const typeArgument = (type: string) => /\((.*)\)/.exec(type)?.[1] || null;
-
 export type DeclarationKind = "input" | "parameter" | "output";
 export interface Declaration {
   kind: DeclarationKind;
@@ -92,9 +44,8 @@ export interface Declaration {
   /** 1-based line and columns of the name. */
   line: number;
   column: number;
-  /** Parameters only. */
-  type?: string;
-  default?: string;
+  /** Parameters only: the declaration as the server reads it, unless it refuses it. */
+  parameter?: ParsedParameter;
 }
 export interface TemplateBlock {
   /** The directive that opens it; null for statements before any of them. */
@@ -152,15 +103,15 @@ export function outlineTemplate(text: string): TemplateOutline {
         column: valueColumn,
       });
     else if (key === "param") {
-      const parameter = PARAMETER.exec(value);
-      if (parameter)
+      // A refused declaration still declares its name, so references to it are not reported too.
+      const parsed = parseDeclaration(value);
+      if (parsed.name !== undefined)
         outline.declarations.push({
           kind: "parameter",
-          name: parameter[1],
+          name: parsed.name,
           line: number,
           column: valueColumn,
-          type: parameter[2].trim(),
-          default: parameter[3],
+          ...("error" in parsed ? {} : { parameter: parsed }),
         });
     }
     if (key === "output" || key === "test" || key === "message") {
@@ -215,6 +166,7 @@ export type TemplateProblemCode =
   | "invalidTestSeverity"
   | "messageArguments"
   | "emptyCheck"
+  | "invalidDefault"
   | "quotedReference"
   | "unknownIcon"
   | "unknownColor";
@@ -289,14 +241,20 @@ export function lintTemplate(text: string): TemplateProblem[] {
       return;
     }
     if (key === "param") {
-      const parameter = PARAMETER.exec(value);
-      if (!parameter)
-        return at("invalidParameter", value, number, valueColumn, value.length);
-      const type = parameter[2];
-      if (!isParameterType(baseType(type))) {
-        const column = valueColumn + value.indexOf(type, parameter[1].length);
-        at("unknownParameterType", type.trim(), number, column, type.length);
-      }
+      const parsed = parseDeclaration(value);
+      if (!("error" in parsed)) return;
+      const { error, name = value, start, end } = parsed;
+      // Argument problems are reported on the name, as those of the template below.
+      if (error === "parameterArgument") at(error, name, number, valueColumn);
+      else
+        at(
+          error,
+          error === "unknownParameterType" ? value.slice(start, end) : name,
+          number,
+          valueColumn + start,
+          end - start,
+        );
+      return;
     }
     if (key === "output" || key === "test" || key === "message") {
       closeCheck();
@@ -362,37 +320,17 @@ export function lintTemplate(text: string): TemplateProblem[] {
   const inputs = outline.declarations
     .filter((d) => d.kind === "input")
     .map((d) => d.name);
-  for (const parameter of parameters.values()) {
-    const type = parameter.type!;
-    const kind = baseType(type);
-    const argument = typeArgument(type);
-    const valid = [
-      "column_selection",
-      "value_cleaning",
-      "conditions",
-      "group_columns",
-      "measures",
-      "ordering",
-      "columns",
-    ].includes(kind)
-      ? argument !== null && inputs.includes(argument)
-      : kind === "join_keys" || kind === "joined_columns"
-        ? argument !== null &&
-          argument.split(",").length === 2 &&
-          argument.split(",").every((p) => inputs.includes(p.trim()))
-        : kind === "table_name"
-          ? argument !== null &&
-            baseType(parameters.get(argument)?.type ?? "") === "schema_name"
-          : kind === "schema_name" && argument === null
-            ? false
-            : !CONNECTION_BOUND.has(kind) ||
-                (argument === null && kind !== "secret")
-              ? true
-              : argument !== null &&
-                parameters.get(argument)?.type === "connection";
-    if (!valid)
-      at("parameterArgument", parameter.name, parameter.line, parameter.column);
-  }
+  for (const declaration of parameters.values())
+    if (
+      declaration.parameter &&
+      !argumentAccepted(declaration.parameter, inputs, parameters)
+    )
+      at(
+        "parameterArgument",
+        declaration.name,
+        declaration.line,
+        declaration.column,
+      );
 
   // References, checked against what each block can read.
   const readable = new Map<TemplateBlock, Set<string>>();
@@ -405,25 +343,160 @@ export function lintTemplate(text: string): TemplateProblem[] {
       allowed = new Set(referencesAt(outline, number).map((d) => d.name));
       readable.set(block, allowed);
     }
-    for (const match of line.matchAll(REFERENCE)) {
-      const column = match.index + 1;
+    for (const match of line.matchAll(REFERENCE))
       if (!allowed.has(match[1]))
-        at("undeclaredReference", match[1], number, column, match[0].length);
-      else if (
-        line[match.index - 1] === "'" &&
-        line[match.index + match[0].length] === "'"
-      )
         at(
-          "quotedReference",
+          "undeclaredReference",
           match[1],
           number,
-          column - 1,
-          match[0].length + 2,
-          "warning",
+          match.index + 1,
+          match[0].length,
         );
-    }
   });
+  for (const block of outline.blocks)
+    for (const { name, line, column, length } of quotedReferences(lines, block))
+      at("quotedReference", name, line, column, length);
   return problems.sort((a, b) => a.line - b.line || a.column - b.column);
+}
+
+/**
+ * Whether the server accepts what the argument of a parameter's type names,
+ * as `validate_interface` checks it: declared inputs, a connection parameter,
+ * or a schema_name parameter.
+ */
+function argumentAccepted(
+  parameter: ParsedParameter,
+  inputs: string[],
+  parameters: Map<string, Declaration>,
+) {
+  const { base, argument, ports = [] } = parameter;
+  if (ports.some((port) => !inputs.includes(port))) return false;
+  const named = argument === undefined ? undefined : parameters.get(argument);
+  // A named declaration that the server refuses reports its own problem.
+  if (named && !named.parameter) return true;
+  if (base === "table_name") return named?.parameter?.base === "schema_name";
+  if (base === "schema_name" && argument === undefined) return false;
+  if (
+    PARAMETER_TYPES[base as ParameterType] !== "connection" ||
+    (argument === undefined && base !== "secret")
+  )
+    return true;
+  return named?.parameter?.type === "connection";
+}
+
+/**
+ * The references a block writes inside quotes, where SQL reads them as text:
+ * the server refuses them. The block's SQL is its lines without directives.
+ */
+function quotedReferences(lines: string[], block: TemplateBlock) {
+  const starts: number[] = [];
+  const numbers: number[] = [];
+  let sql = "";
+  for (let number = block.line; number <= block.end; number++) {
+    const line = lines[number - 1] ?? "";
+    if (readDirective(line)) continue;
+    starts.push(sql.length);
+    numbers.push(number);
+    sql += line + "\n";
+  }
+  const spans = quotedSpans(sql);
+  if (!spans) return [];
+  const found = [];
+  for (const match of sql.matchAll(REFERENCE)) {
+    const span = spans.find(
+      ([start, end]) => start <= match.index && match.index < end,
+    );
+    if (!span) continue;
+    // A reference that is the whole quoted text is marked with its quotes, which a quick fix removes.
+    const whole =
+      span[0] === match.index - 1 &&
+      span[1] === match.index + match[0].length + 1;
+    const offset = whole ? span[0] : match.index;
+    let index = starts.length - 1;
+    while (starts[index] > offset) index--;
+    found.push({
+      name: match[1],
+      line: numbers[index],
+      column: offset - starts[index] + 1,
+      length: match[0].length + (whole ? 2 : 0),
+    });
+  }
+  return found;
+}
+
+/** Characters of an unquoted name, which may continue with a dollar sign. */
+const NAME_CHARACTER = /[\p{L}\p{N}_$]/u;
+/** The opening of a dollar-quoted string, as in `$$...$$` or `$tag$...$tag$`. */
+const DOLLAR_TAG =
+  /\$(?:[A-Za-z_\u0080-\u{10ffff}][A-Za-z_0-9\u0080-\u{10ffff}]*)?\$/uy;
+
+/**
+ * Where SQL reads text literally, as DuckDB's tokenizer in the server finds
+ * it: strings ('…', or E'…' with backslash escapes), quoted identifiers and
+ * dollar-quoted strings, as [start, end) offsets. `--` and nested block
+ * comments are skipped. Null when one is not closed: the server then reports
+ * no quoted reference, and compiling the SQL explains the problem.
+ */
+export function quotedSpans(sql: string): [number, number][] | null {
+  const spans: [number, number][] = [];
+  // Where the unquoted name or number being read starts, or -1.
+  let word = -1;
+  let index = 0;
+  while (index < sql.length) {
+    const char = sql[index];
+    const start = index;
+    // A dollar sign continues a name, not a number: `a$b`, but `1$$x$$`.
+    const inName = word >= 0 && !/\d/.test(sql[word]);
+    if (sql.startsWith("--", index)) {
+      const end = sql.indexOf("\n", index);
+      index = end < 0 ? sql.length : end + 1;
+    } else if (sql.startsWith("/*", index)) {
+      let depth = 1;
+      index += 2;
+      while (depth && index < sql.length) {
+        if (sql.startsWith("/*", index)) depth++;
+        else if (sql.startsWith("*/", index)) depth--;
+        else {
+          index++;
+          continue;
+        }
+        index += 2;
+      }
+      if (depth) return null;
+    } else if (char === "'" || char === '"') {
+      // E'…' reads backslash escapes when the `e` starts its own word.
+      const escapes =
+        char === "'" && word === index - 1 && /[eE]/.test(sql[word]);
+      index++;
+      for (;;) {
+        if (index >= sql.length) return null;
+        if (escapes && sql[index] === "\\") index += 2;
+        else if (sql[index] !== char) index++;
+        // A doubled quote is a quote inside the text.
+        else if (sql[index + 1] === char) index += 2;
+        else break;
+      }
+      index++;
+      spans.push([escapes ? word : start, index]);
+    } else if (char === "$" && !inName) {
+      DOLLAR_TAG.lastIndex = index;
+      const tag = DOLLAR_TAG.exec(sql)?.[0];
+      // Otherwise a parameter, such as `$1`.
+      index++;
+      if (tag) {
+        const end = sql.indexOf(tag, start + tag.length);
+        if (end < 0) return null;
+        index = end + tag.length;
+        spans.push([start, index]);
+      }
+    } else {
+      word = NAME_CHARACTER.test(char) ? (word < 0 ? index : word) : -1;
+      index++;
+      continue;
+    }
+    word = -1;
+  }
+  return spans;
 }
 
 /** What the text before the cursor, on its line, is about to complete. */
