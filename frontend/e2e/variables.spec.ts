@@ -818,12 +818,16 @@ test("the editor normalizes imported types and rejects invalid choice declaratio
   const options = creation.getByLabel("Options, separated by commas", {
     exact: true,
   });
-  await options.fill("paid, paid");
-  await creation
-    .getByLabel("Default value", { exact: true })
-    .selectOption("paid");
+  await options.fill("paid, refunded");
+  const defaultValue = creation.getByLabel("Default value", { exact: true });
+  await defaultValue.selectOption("paid");
   const create = creation.getByRole("button", { name: "Create", exact: true });
+  await options.fill("paid, paid");
   await expect(create).toBeDisabled();
+  // A refused declaration offers no options: the stored default shows as unavailable.
+  await expect(defaultValue.locator("option")).toHaveText([
+    "paid · Unavailable",
+  ]);
   await options.fill("paid, refunded (partial)");
   await expect(create).toBeDisabled();
   await options.fill("paid, refunded");

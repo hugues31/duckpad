@@ -106,8 +106,8 @@ SELECT * FROM {{ right }};`;
   await expect(details).toContainText(
     before.parsed_templates.load_csv.description!,
   );
-  // The example links Load CSV, so it holds a copy that replaces the built-in.
-  await expect(subtitle).toHaveText("Source · Customized");
+  // The example links Load CSV: its unchanged copy replaces the built-in.
+  await expect(subtitle).toHaveText("Source · Built-in, linked copy");
   await palette
     .getByRole("button", { name: "Export CSV", exact: true })
     .click();
