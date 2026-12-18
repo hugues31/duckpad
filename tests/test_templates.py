@@ -406,6 +406,33 @@ def test_parameter_declarations_follow_one_strict_grammar(case):
         assert parse_parameter(case["declaration"]) == case["parameter"]
 
 
+TYPES_FILE = Path(__file__).parents[1] / "frontend" / "src" / "parameterTypes.json"
+
+
+@pytest.mark.skipif(not TYPES_FILE.exists(), reason="The sdist has no frontend sources")
+def test_the_code_editor_knows_every_parameter_type():
+    """parameterType.ts reads the types, and what their argument names, from parameterTypes.json."""
+    from duckpad import data_preparation, guided_parameters, templates
+
+    known = json.loads(TYPES_FILE.read_text())
+
+    def naming(*kinds):
+        return {name for name, kind in known["types"].items() if kind in kinds}
+
+    assert set(known["types"]) == templates.PARAMETER_TYPES
+    assert naming("options") == templates.OPTION_TYPES
+    assert naming("input", "inputs") == templates.INPUT_TYPES
+    assert naming("inputs") == guided_parameters.PAIRED_TYPES
+    assert naming("connection") == templates.CONNECTION_BOUND
+    # table_name names a schema_name parameter, so database object names take arguments too.
+    assert naming("options", "input", "inputs", "connection", "schema") == templates.ARGUMENT_TYPES
+    assert set(templates.OBJECT_NAMES) <= naming("connection", "schema")
+    assert set(known["optionalArgument"]) == templates.OPTIONAL_ARGUMENT
+    assert (naming("item"), tuple(known["listItems"])) == ({"list"}, templates.LIST_ITEM_TYPES)
+    assert set(known["guided"]) == guided_parameters.GUIDED_TYPES
+    assert set(known["preparation"]) == data_preparation.PREPARATION_TYPES
+
+
 @pytest.mark.parametrize(
     "reference",
     ["'{{ status }}'", '"{{ status }}"', "$${{ status }}$$", "'paid {{ status }} only'"],
