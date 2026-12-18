@@ -605,9 +605,19 @@ def postgres_project(isolated, port):
 @pytest.mark.parametrize("server", ["refused", "silent"])
 def test_an_unreachable_database_blocks_only_the_nodes_using_it(isolated, monkeypatch, server):
     monkeypatch.setenv("PGCONNECT_TIMEOUT", "1")
+    starts = []
+    start = sandbox.Database.__init__
+
+    def starting(self, *arguments, **options):
+        starts.append(self)
+        start(self, *arguments, **options)
+
+    monkeypatch.setattr(sandbox.Database, "__init__", starting)
     with silent_server() as silent:
         worktree = postgres_project(isolated, silent if server == "silent" else closed_port())
         run = wait_run(isolated.store, isolated.engine.launch(worktree, "dev"), timeout=60)
+    # The worker started for the run already tried the connection: it is not retried at once.
+    assert len(starts) == 1
     nodes = run["nodes"]
     assert nodes["files"]["status"] == "success", run
     assert nodes["read"]["status"] == "blocked"

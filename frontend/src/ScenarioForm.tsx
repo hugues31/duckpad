@@ -82,6 +82,12 @@ export function ScenarioForm({
     },
   );
   const variables = offered.data || {};
+  // Before the variables load, the launch values can only be kept for the Jobs they were saved with.
+  const savedJobs = scenario
+    ? [...new Set(scenario.steps.map((step) => step.job))].sort().join("\n")
+    : "";
+  const unchecked =
+    !offered.data && parameters.length > 0 && chosen.join("\n") !== savedJobs;
   const move = (index: number, offset: number) =>
     setSteps((current) => {
       const next = [...current];
@@ -95,7 +101,7 @@ export function ScenarioForm({
       className="scenario-form"
       onClose={onClose}
       submitLabel={t(scenario ? "save" : "create")}
-      disabled={!steps.length}
+      disabled={!steps.length || unchecked}
       onSubmit={async () => {
         const fields = {
           name,

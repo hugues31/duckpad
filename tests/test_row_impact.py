@@ -399,6 +399,21 @@ def test_a_long_impact_stops_after_the_lineage_timeout(services, tmp_path, monke
     assert outcome == {"status": 422}
 
 
+def test_a_recalculation_that_stops_an_impact_says_so(services, tmp_path, monkeypatch):
+    worktree, context, source = impact_pipeline(services, tmp_path)
+
+    def match(self):
+        # A recalculation of a node downstream of the traced one stops the trace.
+        cancel_lineage(context)
+        raise duckdb.InterruptException("Interrupted")
+
+    monkeypatch.setattr(Matcher, "match", match)
+    with pytest.raises(Problem) as raised:
+        trace(services[3], worktree, "dev", source.id, 0)
+    assert raised.value.status == 409
+    assert "Lineage interrupted by recalculation" in str(raised.value)
+
+
 @pytest.mark.parametrize("error", [TypeError("An internal error"), Problem("Row not found", 404)])
 def test_every_failure_of_a_replaced_impact_answers_409(services, tmp_path, monkeypatch, error):
     worktree, context, source = impact_pipeline(services, tmp_path)

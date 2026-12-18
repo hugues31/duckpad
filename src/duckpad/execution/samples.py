@@ -359,7 +359,8 @@ def reading(
             raise Problem(
                 f"Reading this result took more than {timeout:g} seconds and was stopped.", 422
             ) from error
-        if canceled.is_set():
+        # A lineage request that a recalculation stopped already explains it.
+        if canceled.is_set() and not (isinstance(error, Problem) and error.status == 409):
             raise Problem("This result was replaced while it was read. Reload it.", 409) from error
         raise
     finally:

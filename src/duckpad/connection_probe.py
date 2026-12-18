@@ -86,15 +86,15 @@ def run(
         message = message.replace(config["extension_directory"], "<extensions>")
         raise Problem(redact(message, secrets), 422)
     with _verified_lock:
-        _verified.update(key(connection, offline) for connection in captured.values())
+        _verified.update(key(config, connection, offline) for connection in captured.values())
     return json.loads(result.stdout)
 
 
-def key(connection: Record, offline: Record) -> str:
-    """The extension binaries a connection loads: its declarations and the imports replacing them."""
+def key(config: Record, connection: Record, offline: Record) -> str:
+    """The extension binaries a connection loads: its cache, declarations and the imports replacing them."""
     extensions = connection["definition"].get("extensions", [])
     imports = {e["name"]: offline[e["name"]] for e in extensions if e.get("name") in offline}
-    return json.dumps([extensions, imports], sort_keys=True)
+    return json.dumps([config["extension_directory"], extensions, imports], sort_keys=True)
 
 
 def check_extensions(config: Record, connection: Record, offline: Record, secrets: list[str]) -> None:
@@ -106,7 +106,7 @@ def check_extensions(config: Record, connection: Record, offline: Record, secret
     if not connection["definition"].get("extensions"):
         return
     with _verified_lock:
-        if key(connection, offline) in _verified:
+        if key(config, connection, offline) in _verified:
             return
     run(config, {"extensions": connection}, offline, secrets, setup=False)
 

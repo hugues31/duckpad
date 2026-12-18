@@ -26,7 +26,8 @@ START_TIMEOUT = 300.0
 # How often a call that can be canceled checks for it.
 CANCEL_POLL = 0.1
 # libpq waits forever for an unreachable PostgreSQL server unless a connection sets its own limit.
-POSTGRES_CONNECT_TIMEOUT = "30"
+# The postgres extension tries a first connection twice, so a silent server fails after 30 s.
+POSTGRES_CONNECT_TIMEOUT = "15"
 
 
 def python_timeout() -> float | None:
@@ -112,11 +113,9 @@ class Database:
             self.close()
             if isinstance(error, Problem) and error.status == 409:
                 raise
-            diagnostics = self.diagnostics
-            raise Problem(
-                "Cannot initialize execution worker: " + (diagnostics or str(error)),
-                503,
-            ) from None
+            # A missed deadline explains itself; the worker's output may only show where it waited.
+            detail = str(error) if isinstance(error, Problem) else self.diagnostics or str(error)
+            raise Problem("Cannot initialize execution worker: " + detail, 503) from None
         # The connections whose setup failed, with their errors.
         self.failed: dict[str, str] = started["failed"]
 

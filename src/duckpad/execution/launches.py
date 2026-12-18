@@ -640,11 +640,15 @@ class LaunchPlanner:
             else None
         )
         self.check_canceled(token)
+        existing = self.pool.find(worktree, environment)
+        previous = existing.db if existing else None
         context = self.pool.restart_for_run(
             worktree, environment, requirements=requirements, python_files=python_files
         )
         self.check_canceled(token)
-        self.pool.renew(context, python_files=python_files, references=references)
+        # A worker started just now already tried the connections it could not set up.
+        fresh = context.db is not previous
+        self.pool.renew(context, python_files=python_files, references=() if fresh else references)
         self.check_canceled(token)
         if getattr(context.db, "closed", False):
             # The results could not move to a worker with the new connections or environment.

@@ -27,6 +27,7 @@ const json = (body: unknown, status = 200) =>
 const project = { id: "p1", name: "Sales", role: "admin" } as Project;
 const jobs = [
   { slug: "load", name: "Load", environment: "dev" },
+  { slug: "report", name: "Report", environment: "dev" },
 ] as unknown as Job[];
 const scenario = {
   slug: "nightly",
@@ -123,3 +124,18 @@ it.each([
     expect(saved[0]).toMatchObject({ enabled: false, parameters: ["region"] });
   },
 );
+
+it("waits for the variables of newly chosen Jobs before saving launch values", async () => {
+  serve(() => new Promise<Response>(() => {}));
+  renderForm();
+  await act(async () => {});
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Save changes",
+  });
+  expect(submit.disabled).toBe(false);
+  fireEvent.change(screen.getByRole("combobox", { name: "Job of step 1" }), {
+    target: { value: "report" },
+  });
+  // The saved value could belong to the replaced Job, and nothing shows it yet.
+  expect(submit.disabled).toBe(true);
+});
