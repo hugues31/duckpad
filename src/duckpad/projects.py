@@ -98,6 +98,7 @@ class Projects:
         self.observed: dict[str, Files] = {}
         self.pending: dict[str, float] = {}
         self.commit_files: OrderedDict[tuple[str, str], Files] = OrderedDict()
+        self.commit_revisions: OrderedDict[tuple[str, str], str] = OrderedDict()
         self.revisions: OrderedDict[tuple[str, str], Files] = OrderedDict()
         self.snapshot_definitions: OrderedDict[tuple[str, str], Record] = OrderedDict()
         self.views: OrderedDict[tuple[str, str], Record] = OrderedDict()
@@ -523,22 +524,29 @@ class Projects:
             self.cached(self.commit_files, key, files)
         return dict(files)
 
-    def snapshot(self, worktree_id: str, committed: bool = False) -> Record:
+    def snapshot(self, worktree_id: str, committed: bool = False, *, shared: bool = False) -> Record:
         """Files of a worktree with their revision, the base of a later save.
 
         Committed files are read without a lock. Working files are read under the repository
         lock, so they never mix two parts of a save. Revisions are kept in memory only.
+        `shared` returns the cached definitions themselves, for callers that only serialize
+        them: the interface polls this snapshot, and copying a large bundle dominated its cost.
         """
         if committed:
             worktree = self.get(worktree_id)
             commit = self.git(worktree["path"], "rev-parse", "HEAD")
             files = self.revision_files(worktree["path"], commit)
+            revision = self.cached(self.commit_revisions, (worktree["path"], commit))
+            if revision is None:
+                revision = self.cached(self.commit_revisions, (worktree["path"], commit), digest(files))
         else:
             with self.locked(worktree_id) as worktree:
                 commit = self.git(worktree["path"], "rev-parse", "HEAD")
                 files = self.read_files(worktree)
-        revision = digest(files)
-        self.cached(self.revisions, (worktree_id, revision), dict(files))
+            revision = digest(files)
+        assert revision is not None
+        if self.cached(self.revisions, (worktree_id, revision)) is None:
+            self.cached(self.revisions, (worktree_id, revision), dict(files))
         key = (worktree_id, revision)
         definitions = self.cached(self.snapshot_definitions, key)
         if definitions is None:
@@ -549,7 +557,7 @@ class Projects:
             "worktree": worktree,
             "revision": revision,
             "commit": commit,
-            **copy.deepcopy(definitions),
+            **(definitions if shared else copy.deepcopy(definitions)),
             "files": files,
             "conflicts": [conflict_view(c) for c in self.store.conflicts(worktree_id)],
         }

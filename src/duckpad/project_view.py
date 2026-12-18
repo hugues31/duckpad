@@ -12,9 +12,10 @@ from .types import Record
 
 
 def project_view(services: Services, user: Record, worktree: str) -> Record:
+    """The snapshot the editor polls; its nested values are shared with caches: serialize only."""
     store, projects, catalog, engine = services.store, services.projects, services.catalog, services.engine
     access = engine.access
-    result = projects.snapshot(worktree, committed=True)
+    result = projects.snapshot(worktree, committed=True, shared=True)
     project = result["worktree"]["project"]
     result["role"] = access.role(user, project)
     # The release's code of every built-in, which a project only holds once it replaces or links it.
@@ -36,7 +37,7 @@ def project_view(services: Services, user: Record, worktree: str) -> Record:
     if derived is None:
         derived = definitions(result)
         projects.cached(projects.views, key, derived)
-    result.update(copy.deepcopy(derived))
+    result.update(derived)
     result["variables"] = (
         variables.summary(
             result["bundle"],
@@ -50,7 +51,9 @@ def project_view(services: Services, user: Record, worktree: str) -> Record:
         else None
     )
     result["partitions"] = {
-        environment: engine.partitions.describe(worktree, environment, bundle=result["bundle"])
+        environment: engine.partitions.describe(
+            worktree, environment, bundle=result["bundle"], revision=result["revision"]
+        )
         for environment in catalog.environment_names()
     }
     return result

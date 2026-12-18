@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import copy
 import json
 import threading
 from collections import OrderedDict
@@ -27,7 +26,13 @@ class PartitionResults:
         self.descriptions = OrderedDict()
         self.lock = threading.Lock()
 
-    def describe(self, worktree, environment, *, bundle=None):
+    def describe(self, worktree, environment, *, bundle=None, revision=None):
+        """The partition plan of a bundle with the environment's manifest.
+
+        Nested values are shared with the cache, so callers only read them: the editor's
+        snapshot carries this description for every environment on each poll. `revision`,
+        the digest of the files the bundle was read from, saves digesting the bundle.
+        """
         self.engine.catalog.environment(environment)
         bundle = (
             bundle
@@ -36,7 +41,7 @@ class PartitionResults:
         )
         if not bundle:
             return {"dimension": None, "manifest": None, "nodes": {}}
-        key = digest(bundle)
+        key = ("revision", revision) if revision else ("bundle", digest(bundle))
         with self.lock:
             description = self.descriptions.get(key)
         if description is None:
@@ -69,7 +74,7 @@ class PartitionResults:
             if dimension
             else None
         )
-        return {**copy.deepcopy(description), "manifest": manifest}
+        return {**description, "manifest": manifest}
 
     def selected(self, worktree, environment, context):
         if not context or not isinstance(context.get("manifest"), str):
