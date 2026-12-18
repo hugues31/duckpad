@@ -21,7 +21,7 @@ from ..templates import VARIABLE_REFERENCE, bind_variables, check_variables, var
 from ..types import Record, SQLCursor
 from ..util import Problem, qi, uid
 from ..value_types import INTEGER, base_type
-from ..views import DIRECTIONS, MAX_FILTER_LENGTH, MAX_SAMPLE_ROWS, METHODS
+from ..views import DIRECTIONS, MAX_FILTER_LENGTH, MAX_SAMPLE_ROWS, MAX_SEED, METHODS
 from .contexts import ReaderCursor, interrupt, settle
 
 # Samples, statistics and failing rows stop after this many seconds.
@@ -165,7 +165,7 @@ def check_sample(method: str, rows: int | None, seed: int) -> None:
         raise Problem("Sample rows are the first rows or a random sample")
     if rows is not None and not 1 <= rows <= MAX_SAMPLE_ROWS:
         raise Problem(f"A sample has between 1 and {MAX_SAMPLE_ROWS:,} rows")
-    if not 0 <= seed < 2**31:
+    if not 0 <= seed < MAX_SEED:
         raise Problem("The random seed must be a positive integer")
 
 

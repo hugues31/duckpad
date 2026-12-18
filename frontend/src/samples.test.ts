@@ -15,6 +15,7 @@ import {
   saveView,
   sampleFits,
   sampleKey,
+  sampleProblems,
   sampleQuery,
   sampleSql,
   storeSample,
@@ -219,6 +220,27 @@ describe("samples", () => {
     expect(outputViews("{", "node:orders")).toEqual([]);
     expect(outputViews(null, "node:orders")).toEqual([]);
   });
+});
+
+it("refuses the samples views.json rejects", () => {
+  const random = { method: "random" as const, rows: 100, seed: 7 };
+  expect(sampleProblems(random, t)).toEqual([]);
+  expect(sampleProblems({ method: "first", rows: 0 }, t)).toEqual([]);
+  expect(
+    sampleProblems({ ...random, rows: 2.5, seed: 2 ** 31 - 1 }, t),
+  ).toEqual(["Rows: enter a whole number from 1 to 10,000."]);
+  expect(sampleProblems({ ...random, rows: 10_001, seed: -5 }, t)).toEqual([
+    "Rows: enter a whole number from 1 to 10,000.",
+    "Seed: enter a whole number from 0 to 2,147,483,647.",
+  ]);
+  expect(sampleProblems({ ...random, seed: 2 ** 31 }, t)).toHaveLength(1);
+  expect(sampleProblems({ ...random, seed: 1.5 }, t)).toHaveLength(1);
+  expect(
+    sampleProblems({ method: "first", filter: ` ${"x".repeat(4000)} ` }, t),
+  ).toEqual([]);
+  expect(
+    sampleProblems({ method: "first", filter: "x".repeat(4001) }, t),
+  ).toEqual(["Filter: 4,000 characters at most, this one has 4,001."]);
 });
 
 it("updates shared views and appends tests without changing linked peers when detached", () => {
