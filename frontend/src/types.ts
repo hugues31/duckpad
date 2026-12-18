@@ -258,6 +258,8 @@ interface ConnectorParameter {
   type?: string;
   default?: Json;
   secret?: boolean;
+  /** The values a `choice` parameter accepts. */
+  choices?: string[];
   /** Shown in the connection form instead of the name. */
   label?: string;
   description?: string;

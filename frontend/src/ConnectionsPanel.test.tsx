@@ -163,3 +163,78 @@ it("reads a secret from a server variable or secret file instead of a stored val
     },
   ]);
 });
+
+it("offers a choice parameter's values and shows no value a save would not store", async () => {
+  const saved: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") saved.push(JSON.parse(String(init.body)));
+      return Promise.resolve(json({}));
+    }),
+  );
+  const typed = structuredClone(workspace);
+  typed.catalog.connectors.push({
+    id: "store",
+    name: "Store",
+    family: "storage",
+    parameters: [
+      {
+        name: "url_style",
+        type: "choice",
+        choices: ["vhost", "path"],
+        default: "vhost",
+      },
+      { name: "tier", type: "choice", choices: ["hot", "cold"] },
+      { name: "verify", type: "boolean" },
+    ],
+    capabilities: ["read"],
+  } as (typeof typed.catalog.connectors)[number]);
+  typed.catalog.connections.push({
+    id: "lake",
+    name: "Lake",
+    connector: "store",
+    environments: { dev: { tier: "warm" }, prod: {} },
+  });
+  render(
+    <ConnectionsPanel
+      workspace={typed}
+      refresh={async () => {}}
+      onEditor={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Lake/ }));
+  const select = (name: string) =>
+    screen.getByRole<HTMLSelectElement>("combobox", { name });
+  const options = (name: string) =>
+    Array.from(select(name).options, (option) => option.text);
+  // The default, which a save stores.
+  expect(select("url_style").value).toBe("vhost");
+  expect(options("url_style")).toEqual(["vhost", "path"]);
+  // A stored value the connector no longer offers.
+  expect(select("tier").value).toBe("warm");
+  expect(options("tier")).toEqual(["warm · Unavailable", "hot", "cold"]);
+  // Nothing stored and no default: nothing to show.
+  expect(select("verify").value).toBe("");
+  expect(options("verify")).toEqual(["Choose…", "true", "false"]);
+  fireEvent.change(select("tier"), { target: { value: "cold" } });
+  fireEvent.change(select("verify"), { target: { value: "false" } });
+  fireEvent.click(screen.getByRole("button", { name: "Prod" }));
+  expect(select("tier").value).toBe("");
+  fireEvent.change(select("tier"), { target: { value: "hot" } });
+  fireEvent.change(select("verify"), { target: { value: "true" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  });
+  expect(saved).toEqual([
+    {
+      id: "lake",
+      name: "Lake",
+      connector: "store",
+      environments: {
+        dev: { url_style: "vhost", tier: "cold", verify: false },
+        prod: { url_style: "vhost", tier: "hot", verify: true },
+      },
+    },
+  ]);
+});
