@@ -83,7 +83,7 @@ class Documentation(Definition):
 
 
 class ContractParameter(Definition):
-    name: Identity
+    name: Port
     type: str
 
 
