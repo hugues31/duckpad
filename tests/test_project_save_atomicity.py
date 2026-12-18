@@ -146,10 +146,14 @@ def test_partial_disk_write_leaves_no_temporary_files(services, monkeypatch):
                 raise OSError("Simulated partial write")
         return write_bytes(target, content)
 
+    flow = json.loads(before["files"]["flow.json"])
+    flow["description"] = "Rejected"
+    # Saves write only the files they change: this one changes two, and the second write fails.
+    proposal = {**before["files"], "README.md": "Rejected", "flow.json": dumps(flow)}
     with monkeypatch.context() as fault:
         fault.setattr(Path, "write_bytes", full_disk)
         with pytest.raises(OSError, match="partial write"):
-            projects.write(worktree["id"], before["revision"], {**before["files"], "README.md": "Rejected"})
+            projects.write(worktree["id"], before["revision"], proposal)
     assert writes == 2
     assert projects.read_files(worktree) == before["files"]
     assert projects.git(path, "status", "--porcelain") == ""

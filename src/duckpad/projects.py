@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import io
 import logging
+import os
 import shutil
 import stat
 import tarfile
@@ -46,6 +47,9 @@ QUIET_PERIOD = 0.5
 CACHED_REVISIONS = 256
 # After a restart, the base of a save is searched in this many latest commits of its branch.
 BASE_SEARCH = 32
+# A file modified this recently is read again: a later write in the same clock tick could keep
+# its modification time and size.
+SETTLED_AFTER = 2_000_000_000
 # A save merges again when files change outside Duckpad meanwhile, this many times at most.
 SAVE_ATTEMPTS = 3
 # A save keeps its backups in an untracked worktree folder named with this prefix.
@@ -81,6 +85,8 @@ class EditedMeanwhile(Exception):
 
 
 CachedValue = TypeVar("CachedValue")
+# What tells that a file changed without reading it: modification time, size and inode.
+FileSignature = tuple[int, int, int]
 
 
 # Wraps a conflict resolution, outside the repository lock; the callable it yields receives,
@@ -105,6 +111,8 @@ class Projects:
         self.pending: dict[str, float] = {}
         self.commit_files: OrderedDict[tuple[str, str], Files] = OrderedDict()
         self.commit_revisions: OrderedDict[tuple[str, str], str] = OrderedDict()
+        # The last text read from each declarative file, by worktree folder, with its signature.
+        self.file_texts: dict[str, dict[str, tuple[FileSignature, str]]] = {}
         self.revisions: OrderedDict[tuple[str, str], Files] = OrderedDict()
         self.snapshot_definitions: OrderedDict[tuple[str, str], Record] = OrderedDict()
         self.views: OrderedDict[tuple[str, str], Record] = OrderedDict()
@@ -307,6 +315,7 @@ class Projects:
         for worktree in worktrees:
             self.observed.pop(worktree["id"], None)
             self.pending.pop(worktree["id"], None)
+            self.file_texts.pop(str(Path(worktree["path"])), None)
             shutil.rmtree(worktree["path"], ignore_errors=True)
             shutil.rmtree(self.store.paths.exports(worktree["id"]), ignore_errors=True)
             shutil.rmtree(self.store.paths.python_status(worktree["id"]), ignore_errors=True)
@@ -351,27 +360,37 @@ class Projects:
         """The declarative files of a worktree folder; none may be, or be reached through, a symbolic link.
 
         Runs, saves and the watcher read these files continuously: each file costs one
-        `lstat` and each folder one resolution.
+        `lstat` and each folder one resolution. A file is read again only when its size,
+        modification time or inode changed, or when it changed too recently for its
+        modification time to tell a later write apart.
         """
         path = Path(worktree["path"])
         root = path.resolve()
-        inside: dict[Path, bool] = {}
-        regular = []
+        inside: dict[str, bool] = {}
+        known = self.file_texts.get(str(path), {})
+        texts: dict[str, tuple[FileSignature, str]] = {}
+        settled = time.time_ns() - SETTLED_AFTER
         for name in definition_names(path):
-            location = path / name
+            location = f"{path}/{name}"
             try:
-                mode = location.lstat().st_mode
+                status = os.lstat(location)
             except (FileNotFoundError, NotADirectoryError):
-                mode = None
+                status = None
             # A file that is not a link resolves inside the worktree when its folder does.
-            folder = location.parent
+            folder = name.rpartition("/")[0]
             if folder not in inside:
-                inside[folder] = folder.resolve().is_relative_to(root)
-            if (mode is not None and stat.S_ISLNK(mode)) or not inside[folder]:
+                inside[folder] = (path / folder).resolve().is_relative_to(root)
+            if (status is not None and stat.S_ISLNK(status.st_mode)) or not inside[folder]:
                 raise Problem("Project definitions cannot be symbolic links", 422)
-            if mode is not None and stat.S_ISREG(mode) and is_declarative(name):
-                regular.append((name, location))
-        return {name: decode(name, location.read_bytes()) for name, location in regular}
+            if status is None or not stat.S_ISREG(status.st_mode):
+                continue
+            signature = (status.st_mtime_ns, status.st_size, status.st_ino)
+            cached = known.get(name)
+            if cached is None or cached[0] != signature or signature[0] > settled:
+                cached = (signature, decode(name, Path(location).read_bytes()))
+            texts[name] = cached
+        self.file_texts[str(path)] = texts
+        return {name: text for name, (_, text) in texts.items()}
 
     def commit(
         self,
@@ -657,12 +676,15 @@ class Projects:
                 try:
                     with self._save_transaction(worktree["path"]):
                         self._unchanged(worktree, current)
+                        on_disk = current
                         # Retain the independent external save unit only if the whole save succeeds.
                         if external:
                             committed = self._commit(worktree["path"], CommitContext.EXTERNAL)
-                            self._unchanged(worktree, self.revision_files(worktree["path"], committed))
+                            # Committing can reconcile files, such as documentation of deleted nodes.
+                            on_disk = self.revision_files(worktree["path"], committed)
+                            self._unchanged(worktree, on_disk)
                         previous = self.git(worktree["path"], "rev-parse", "--verify", "HEAD", check=False)
-                        self._write_files(worktree, merged, current)
+                        self._write_files(worktree, merged, on_disk)
                         commit = self._commit(worktree["path"], context, message=message, assistant=assistant)
                 except EditedMeanwhile:
                     continue
@@ -889,12 +911,17 @@ class Projects:
             )
 
     def _write_files(self, worktree: Record, files: Files, previous: Files) -> None:
-        """Write merged files, whose names come from the checked proposal and the project files."""
+        """Write merged files over `previous`, the files on disk, leaving unchanged ones untouched.
+
+        Names come from the checked proposal and the project files. A rewritten file gets a new
+        inode and time, which would make the watcher read it again.
+        """
         path = Path(worktree["path"])
         for name in files.keys() | previous.keys():
             target = inside(path, name)
             if name in files:
-                atomic_write(target, files[name])
+                if files[name] != previous.get(name):
+                    atomic_write(target, files[name])
             elif target.exists():
                 target.unlink()
 
