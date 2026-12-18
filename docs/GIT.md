@@ -1,8 +1,9 @@
 # Project Git history and synchronization
 
-Duckpad versions project definitions automatically. Git synchronization applies to
-each project managed inside Duckpad. Results, uploaded source data, connection
-credentials, exports and databases remain outside its declarative repository.
+Duckpad versions project definitions automatically, even when the project's
+`.gitignore` matches them. Git synchronization applies to each project managed
+inside Duckpad. Results, uploaded source data, connection credentials, exports and
+databases remain outside its declarative repository.
 
 ## Commit authors
 
@@ -119,7 +120,9 @@ The review keeps the common base and exact heads under **Details**. Conflicts us
 node or component names with the file path underneath. For every conflicting field,
 inspect base/current/incoming values and choose one. Changed characters are
 highlighted: additions are underlined and removed base characters are struck
-through. File conflicts use a syntax-highlighted diff. A conflict in
+through. File conflicts use a syntax-highlighted diff. The project `.gitignore`
+is reviewed and merged as a text file too, so a pull keeps a collaborator's edit
+to it. A conflict in
 `variables.json` names its variable and field, such as **Variable order_status ·
 prod value**, so each variable is resolved on its own. Each choice recomputes
 the proposed changes and validates the combined definitions, references, ports and

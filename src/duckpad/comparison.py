@@ -260,6 +260,18 @@ def compare_files(before_files, after_files, impact=True):
             bundles.append(EMPTY)
             diagnostics.append({"side": side, "message": str(error)})
     left, right = (entities(bundle) for bundle in bundles)
+    # A file outside the project registry, such as the .gitignore of a merge review, is text.
+    for found, files in ((left, before_files), (right, after_files)):
+        for name, text in files.items():
+            if not project_files.is_declarative(name):
+                found[f"file/{name}"] = {
+                    "id": f"file/{name}",
+                    "kind": "file",
+                    "name": name,
+                    "value": text,
+                    "file": name,
+                    "scope": "",
+                }
     changes = []
     for key in sorted(left.keys() | right.keys()):
         a, b = left.get(key), right.get(key)

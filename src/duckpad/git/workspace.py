@@ -29,6 +29,8 @@ BLOB_BATCH = 256
 # A version that cannot be parsed: compared with nothing, like a malformed revision in a comparison.
 UNREADABLE = object()
 UNMERGED = "The branch has commits that are not merged into {}."
+# The only versioned file besides project definitions; merge reviews combine it as text.
+IGNORE_FILE = ".gitignore"
 
 
 def history_cache_key(repository):
@@ -677,7 +679,7 @@ class GitWorkspace:
                 if (
                     old_mode not in ("000000", "100644")
                     or new_mode not in ("000000", "100644")
-                    or not (is_declarative(name) or name == ".gitignore")
+                    or not (is_declarative(name) or name == IGNORE_FILE)
                 ):
                     self.reject(
                         "Git history contains unsupported files or file modes. Synchronize only declarative Duckpad project history.",
@@ -771,9 +773,9 @@ class GitWorkspace:
                 "base_head": base,
                 "source": source_ref.removeprefix("refs/heads/").removeprefix("refs/remotes/"),
                 "destination": target["branch"],
-                "base": self.projects.revision_files(path, base),
-                "current": current,
-                "incoming": incoming,
+                "base": self.with_ignore_file(path, base, self.projects.revision_files(path, base)),
+                "current": self.with_ignore_file(path, target_head, current),
+                "incoming": self.with_ignore_file(path, source_head, incoming),
                 "remote_guard": remote_guard
                 or (
                     digest(self.store.get("git_remote", target["project"], {}))
@@ -783,6 +785,19 @@ class GitWorkspace:
             }
             self.remember(self.reviews, key, review)
             return self.proposal(destination, key, {})
+
+    def with_ignore_file(self, path, commit, files):
+        """Project files with the commit's .gitignore, so that a merge keeps either side's edits."""
+        entry = self.git(path, "ls-tree", "--full-tree", commit, "--", IGNORE_FILE)
+        mode, _, blob = entry.partition("\t")[0].split() if entry else (None, None, None)
+        # A symbolic link or folder named .gitignore is no file to merge; history validation refuses it.
+        if mode != "100644":
+            return files
+        content = self.git(path, "cat-file", "blob", blob, binary=True)
+        try:
+            return {**files, IGNORE_FILE: content.decode("utf-8")}
+        except UnicodeDecodeError as error:
+            raise Problem(f"{IGNORE_FILE} is not valid UTF-8 text", 422) from error
 
     def review(self, worktree_id, key):
         review = self.reviews.get(key)
@@ -916,7 +931,10 @@ class GitWorkspace:
                 )
             self.verify_review(review)
             self.install(target, review, commit)
-            self.projects.observed[worktree_id] = files
+            # The watcher observes project definitions only.
+            self.projects.observed[worktree_id] = {
+                name: content for name, content in files.items() if is_declarative(name)
+            }
             self.projects.on_change(worktree_id)
             self.reviews.pop(key, None)
             return self.projects.snapshot(worktree_id)

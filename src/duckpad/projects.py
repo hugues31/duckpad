@@ -488,15 +488,15 @@ class Projects:
         except Problem:
             # An unavailable schema or malformed definition is never a deletion.
             pass
+        # A merge or an external edit can delete .gitignore: Git refuses to add a path it does not know.
+        ignore = Path(path) / ".gitignore"
+        ignored = [".gitignore"] if ignore.exists() or ignore.is_symlink() else []
         paths = sorted(
-            {
-                name
-                for name in [*tracked, *existing, ".gitignore"]
-                if name == ".gitignore" or is_declarative(name)
-            }
+            {name for name in [*tracked, *existing, *ignored] if name == ".gitignore" or is_declarative(name)}
         )
         if paths:
-            self.git(path, "add", "-A", "--", *paths)
+            # A .gitignore that matches project files, such as nodes/, never makes a save fail.
+            self.git(path, "add", "-A", "--force", "--", *paths)
         if self.git(path, "diff", "--cached", "--name-only", "--", *paths):
             if message is None:
                 message = commit_message(previous_files, self.read_files({"path": str(path)}), context)
