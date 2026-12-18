@@ -83,6 +83,10 @@ metadata must be literals. Dynamic inheritance, decorators on the node or `run`,
 custom constructors and computed contracts are unsupported. An invalid edit or
 removed connected port retains the last valid signature, edges and values and
 blocks execution until corrected. It never silently disconnects the graph.
+`flow.json` keeps only that signature: the ports and the parameters' names and
+types. Everything else, such as the label, the description and the parameters'
+labels and defaults, is read from the code. While the code does not parse, the
+node keeps the label, icon and color its class header declares.
 
 Each named argument to `run` must be a `dp.Relation`. A single `dp.Relation`
 return annotation creates `result`; a nested `dp.Outputs` class declares fixed

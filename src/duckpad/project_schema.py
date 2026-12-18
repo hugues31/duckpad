@@ -42,6 +42,12 @@ class ContractParameter(Definition):
 
 
 class PythonContract(Definition):
+    """The last valid signature of a Python node, which its edges and parameter values rely on.
+
+    Saves keep only these fields. Other fields, as older versions stored, still load: the next
+    save drops them.
+    """
+
     inputs: list[str]
     outputs: list[str]
     parameters: list[ContractParameter]

@@ -118,7 +118,7 @@ def expand(bundle, tolerant=False):
                             if not node.get("python_contract"):
                                 raise
                             template = {"error": str(error)}
-                        template = retained_contract(node, template, graph.get("edges", []))
+                        template = retained_contract(node, template, graph.get("edges", []), text)
                         if template.get("error"):
                             add_leaf(node, key, path, template, text, local_ports, template["error"])
                             continue
@@ -157,7 +157,7 @@ def expand(bundle, tolerant=False):
                     "parameters": [],
                 }
                 if node.get("language") == "python" and node.get("python_contract"):
-                    template = node["python_contract"]
+                    template = retained_contract(node, {"error": str(error)}, graph.get("edges", []), text)
                 add_leaf(node, key, path, template, text, local_ports, str(error))
         for edge in graph.get("edges", []):
             try:

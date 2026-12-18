@@ -36,6 +36,12 @@ class Split(dp.Node):
         return self.Outputs(valid=orders.filter(col(self.column) >= self.minimum),
                             rejected=orders.filter(col(self.column) < self.minimum))
 """
+# What flow.json keeps of SPLIT's contract.
+SIGNATURE = {
+    "inputs": ["orders"],
+    "outputs": ["valid", "rejected"],
+    "parameters": [{"name": "minimum", "type": "number"}, {"name": "column", "type": "column(orders)"}],
+}
 
 
 def flow(services, code=SPLIT):
@@ -314,6 +320,61 @@ def test_invalid_edits_keep_contract_edges_and_parameters(services):
         assert nodes["python"].get("error")
 
 
+def python_node(files):
+    return next(n for n in json.loads(files["flow.json"])["nodes"] if n["id"] == "python")
+
+
+def test_flow_json_keeps_only_the_python_signature(services):
+    from duckpad.project_view import definitions
+    from duckpad.util import dumps
+
+    _, projects, _, _ = services
+    worktree = flow(services)
+    snapshot = projects.snapshot(worktree["id"])
+    assert python_node(snapshot["files"])["python_contract"] == SIGNATURE
+    # Earlier versions kept the whole contract: such a project loads, and its next save slims it.
+    graph = json.loads(snapshot["files"]["flow.json"])
+    graph["nodes"][1]["python_contract"] = {**parse_python(SPLIT), "label": "Earlier label"}
+    (Path(worktree["path"]) / "flow.json").write_text(dumps(graph))
+    loaded = projects.snapshot(worktree["id"])
+    assert python_node(loaded["files"])["python_contract"]["label"] == "Earlier label"
+    assert not [d for d in loaded["diagnostics"] if d["file"] == "flow.json"]
+    assert definitions(loaded)["parsed_nodes"]["nodes/python.py"]["label"] == "Split"
+    saved = projects.write(worktree["id"], loaded["revision"], loaded["files"])
+    assert python_node(saved["files"])["python_contract"] == SIGNATURE
+
+
+def test_code_that_does_not_parse_shows_its_last_signature_and_its_header(services):
+    from duckpad.node_names import node_name
+    from duckpad.project_view import definitions
+
+    _, projects, _, _ = services
+    worktree = flow(services)
+    snapshot = projects.snapshot(worktree["id"])
+    # The editor saves as you type: a half-written line keeps the node's name and look.
+    broken = presented(keywords='label="Splitter", icon="split"').replace('processing orders")', "")
+    snapshot = projects.write(
+        worktree["id"], snapshot["revision"], {**snapshot["files"], "nodes/python.py": broken}
+    )
+    assert python_node(snapshot["files"])["python_contract"] == SIGNATURE
+    shown = definitions(snapshot)["parsed_nodes"]["nodes/python.py"]
+    assert shown["error"].startswith("Python line")
+    assert (shown["label"], shown["icon"], shown["inputs"], shown["outputs"]) == (
+        "Splitter",
+        "split",
+        ["orders"],
+        ["valid", "rejected"],
+    )
+    assert [p["name"] for p in shown["parameters"]] == ["minimum", "column"]
+    assert node_name(snapshot["bundle"], "python") == "Splitter"
+    # Without a readable header, the node is a Python node.
+    snapshot = projects.write(
+        worktree["id"], snapshot["revision"], {**snapshot["files"], "nodes/python.py": "class Split(:"}
+    )
+    assert definitions(snapshot)["parsed_nodes"]["nodes/python.py"]["label"] == "Python"
+    assert node_name(snapshot["bundle"], "python") == "Python"
+
+
 def test_python_traceback_starts_at_user_code(services):
     store, _, _, engine = services
     code = SPLIT.replace('print("processing orders")', "1 / 0")
@@ -346,14 +407,8 @@ def test_relabeling_python_code_keeps_fingerprints(services):
     snapshot = projects.write(worktree["id"], snapshot["revision"], proposal)
     styled, _ = engine.fingerprints.batch(snapshot["bundle"], "dev")
     assert styled == before
-    # The flow retains the signature the interface draws the node from.
-    contract = next(n for n in snapshot["bundle"]["flow"]["nodes"] if n["id"] == "python")["python_contract"]
-    assert (contract["label"], contract["icon"], contract["color"], contract["description"]) == (
-        "Reusable splitter",
-        "split",
-        "purple",
-        "Split orders into valid and rejected rows.",
-    )
+    # The flow keeps the signature edges and values rely on, whatever the node is named or looks like.
+    assert python_node(snapshot["files"])["python_contract"] == SIGNATURE
     snapshot = projects.write(
         worktree["id"], snapshot["revision"], {**proposal, "nodes/python.py": SPLIT + "\n# note\n"}
     )
@@ -469,34 +524,36 @@ def test_restyling_python_code_compares_as_documentation(services):
             ),
         },
     )
-    # The signature retained in the flow follows the code: a name and a look are not processing.
+    # Only the code changed, as the flow keeps no name or look: neither is processing.
     report = compare_files(before["files"], after["files"])
     changed = next(e for e in report["entities"] if e["id"] == "node/python")
     assert changed["categories"] == ["documentation"]
-    assert {"python_contract/icon", "python_contract/color", "python_contract/description"} <= set(
-        changed["fields"]
-    )
+    assert after["files"]["flow.json"] == before["files"]["flow.json"]
     assert report["impact"]["direct"] == []
     assert commit_message(before["files"], after["files"]).startswith("docs(node): ")
 
 
-def test_an_icon_removed_from_python_code_leaves_a_node_whose_ports_changed(services):
-    from duckpad.python_nodes import retained_contract
+def test_an_icon_removed_from_python_code_leaves_a_node_whose_ports_changed():
+    from duckpad.python_nodes import retained_contract, signature
 
-    styled = parse_python(presented(keywords='icon="split", color="teal"'))
-    node = {"id": "python", "language": "python", "python_contract": styled}
+    node = {"id": "python", "language": "python", "python_contract": signature(parse_python(SPLIT))}
     edges = [
         {"id": "e", "source": "python", "sourceHandle": "valid", "target": "x", "targetHandle": "source"}
     ]
     # The code no longer declares the connected output, nor the icon and the color.
-    renamed = parse_python(SPLIT.replace("valid", "accepted"))
-    retained = retained_contract(node, renamed, edges)
+    code = SPLIT.replace("valid", "accepted")
+    retained = retained_contract(node, parse_python(code), edges, code)
     assert "no longer declared" in retained["error"]
     assert "valid" in retained["outputs"] and "accepted" in retained["outputs"]
     assert "icon" not in retained and "color" not in retained
-    # Code that cannot be read says nothing: the node keeps the look it had.
-    unreadable = retained_contract(node, {"error": "Python line 1: invalid syntax"}, edges)
-    assert (unreadable["icon"], unreadable["color"]) == ("split", "teal")
+    # Code that cannot be read keeps the look its header declares, however the header is written.
+    header = (
+        'class Split(\n    dp.Node,\n    label="Split (EU)",  # )\n    icon="split",\n    color="teal",\n):\n'
+    )
+    broken = SPLIT.replace("class Split(dp.Node):\n", header).replace("print(", "print((")
+    unreadable = retained_contract(node, {"error": "Python line 1: invalid syntax"}, edges, broken)
+    assert (unreadable["label"], unreadable["icon"], unreadable["color"]) == ("Split (EU)", "split", "teal")
+    assert unreadable["outputs"] == ["valid", "rejected"]
 
 
 def test_python_syntax_error_is_reported_once_with_other_flow_problems(services):

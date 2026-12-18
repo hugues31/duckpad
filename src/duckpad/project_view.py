@@ -75,7 +75,8 @@ def definitions(result: Record) -> Record:
                 path = node.get("template") or code_path(node["id"], parent, "python")
                 collection = result["parsed_templates"] if node.get("template") else result["parsed_nodes"]
                 parsed = collection.get(path, {})
-                retained = retained_contract(node, parsed, graph.get("edges", []))
+                sources = templates if node.get("template") else (result["bundle"] or {}).get("node_sql", {})
+                retained = retained_contract(node, parsed, graph.get("edges", []), sources.get(path, ""))
                 result["parsed_nodes"][code_path(node["id"], parent, "python")] = retained
                 if retained.get("error"):
                     file = "templates/" + path if node.get("template") else path

@@ -355,16 +355,63 @@ def read_contract(source):
         parameters.append({"name": name, "type": kind, "python_type": annotation, **metadata})
     if len({p["name"] for p in parameters}) != len(parameters):
         fail(cls, "Parameter names must be unique")
+    return contract(cls.name, presented, ast.get_docstring(cls) or "", inputs, outputs, parameters)
+
+
+def contract(name, presented, description, inputs, outputs, parameters):
+    """The contract of the node class `name`, from what its code declares."""
     return {
-        "label": presented.get("label", default_label(cls.name)),
+        "label": presented.get("label", default_label(name)),
         **{key: presented[key] for key in APPEARANCE if key in presented},
-        "description": ast.get_docstring(cls) or "",
-        "class": cls.name,
+        "description": description,
+        "class": name,
         "language": "python",
         "inputs": inputs,
         "outputs": outputs,
         "parameters": parameters,
+        # Every Python node may write in write() and downloads its managed artifacts as one ZIP.
         "blocks": [],
         "writes_external": True,
         "download": {"parameter": "", "format": "zip"},
     }
+
+
+def header_contract(source):
+    """The contract of code that does not parse, read from its node class header alone.
+
+    The editor saves as you type: a half-written line further down keeps the node's label, icon
+    and color. The ports and parameters are not known; flow.json keeps the last valid ones.
+    """
+    lines = LINE.findall(source or "")
+    for index, line in enumerate(lines):
+        if not re.match(r"class\s", line):
+            continue
+        try:
+            header = class_header(lines[index:])
+            cls = node_class(ast.parse(header + " ...")) if header else None
+        except (tokenize.TokenError, SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+        if cls is not None:
+            try:
+                presented = presentation(cls)
+            except Problem:
+                presented = {}
+            return contract(cls.name, presented, "", [], [], [])
+    return contract("", {"label": "Python"}, "", [], [], [])
+
+
+def class_header(lines):
+    """The class header the lines start with, up to its colon, however it is laid out."""
+    rest = iter(lines)
+    depth = 0
+    for token in tokenize.generate_tokens(lambda: next(rest, "")):
+        if token.type != tokenize.OP:
+            continue
+        if token.string in ("(", "[", "{"):
+            depth += 1
+        elif token.string in (")", "]", "}"):
+            depth -= 1
+        elif token.string == ":" and not depth:
+            row, column = token.end
+            return "".join(lines[: row - 1]) + lines[row - 1][:column]
+    return None
