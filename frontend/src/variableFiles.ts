@@ -10,9 +10,8 @@ import { baseType, typeOptions } from "./parameterType";
 import type { Environment, Json } from "./types";
 import {
   fill,
-  hasUnsafeInteger,
+  addsUnsafeInteger,
   looksSecret,
-  sameValue,
   validValue,
   variableNameError,
   type Declaration,
@@ -679,7 +678,7 @@ export function readTables(
             ? before?.default
             : before?.environments?.[column.environment!];
         // Only a value the file leaves as it is keeps its exact integer.
-        if (hasUnsafeInteger(parsed.value) && !sameValue(parsed.value, kept))
+        if (addsUnsafeInteger(parsed.value, kept))
           error("importUnsafeInteger", {
             column: column.header,
             value: shownCell(cell!),

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Literal, TypeVar, Unpack, cast, overload
 
 from . import builtin_templates, project_extensions, python_environment
-from .artifacts import Artifacts
+from .artifacts import Artifacts, signature
 from .bundle import bundle_to_files, file_node_names, files_to_bundle, keep_exact_integers
 from .comparison import CommitContext, commit_message
 from .components import expand, reconcile_documentation
@@ -85,8 +85,6 @@ class EditedMeanwhile(Exception):
 
 
 CachedValue = TypeVar("CachedValue")
-# What tells that a file changed without reading it: modification time, size and inode.
-FileSignature = tuple[int, int, int]
 
 
 # Wraps a conflict resolution, outside the repository lock; the callable it yields receives,
@@ -112,7 +110,7 @@ class Projects:
         self.commit_files: OrderedDict[tuple[str, str], Files] = OrderedDict()
         self.commit_revisions: OrderedDict[tuple[str, str], str] = OrderedDict()
         # The last text read from each declarative file, by worktree folder, with its signature.
-        self.file_texts: dict[str, dict[str, tuple[FileSignature, str]]] = {}
+        self.file_texts: dict[str, dict[str, tuple[list[int], str]]] = {}
         self.revisions: OrderedDict[tuple[str, str], Files] = OrderedDict()
         self.snapshot_definitions: OrderedDict[tuple[str, str], Record] = OrderedDict()
         self.views: OrderedDict[tuple[str, str], Record] = OrderedDict()
@@ -360,15 +358,14 @@ class Projects:
         """The declarative files of a worktree folder; none may be, or be reached through, a symbolic link.
 
         Runs, saves and the watcher read these files continuously: each file costs one
-        `lstat` and each folder one resolution. A file is read again only when its size,
-        modification time or inode changed, or when it changed too recently for its
-        modification time to tell a later write apart.
+        `lstat` and each folder one resolution. A file is read again only when its `signature`
+        changed, or when it changed too recently for its modification time to tell a later write apart.
         """
         path = Path(worktree["path"])
         root = path.resolve()
         inside: dict[str, bool] = {}
         known = self.file_texts.get(str(path), {})
-        texts: dict[str, tuple[FileSignature, str]] = {}
+        texts: dict[str, tuple[list[int], str]] = {}
         settled = time.time_ns() - SETTLED_AFTER
         for name in definition_names(path):
             location = f"{path}/{name}"
@@ -384,10 +381,11 @@ class Projects:
                 raise Problem("Project definitions cannot be symbolic links", 422)
             if status is None or not stat.S_ISREG(status.st_mode):
                 continue
-            signature = (status.st_mtime_ns, status.st_size, status.st_ino)
+            # The change time also tells a rewrite whose modification time was restored.
+            current = signature(status)
             cached = known.get(name)
-            if cached is None or cached[0] != signature or signature[0] > settled:
-                cached = (signature, decode(name, Path(location).read_bytes()))
+            if cached is None or cached[0] != current or status.st_mtime_ns > settled:
+                cached = (current, decode(name, Path(location).read_bytes()))
             texts[name] = cached
         self.file_texts[str(path)] = texts
         return {name: text for name, (_, text) in texts.items()}

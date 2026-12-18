@@ -20,6 +20,7 @@ import {
   retainedConflict,
   send,
   sessionExpired,
+  signedIn,
 } from "./api";
 import AppAuthorization from "./AppAuthorization";
 import AssistantChat from "./AssistantChat";
@@ -100,6 +101,7 @@ function Session({
     signInReturn(sessionStorage.getItem(SSO_RETURN_KEY)),
   );
   const signIn = useCallback((user: User) => {
+    signedIn();
     setAccount(user);
     setExpired(false);
   }, []);
@@ -132,6 +134,7 @@ function Session({
           signIn(user);
           return;
         }
+        signedIn();
         setExpired(false);
         void drafts.resume();
       }}

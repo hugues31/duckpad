@@ -93,6 +93,8 @@ def keep_exact_integers(base: object, proposal: object) -> object:
     Wherever the proposal holds the double nearest to a large integer of the base, at the same
     place, the base's integer is kept: the browser could neither show nor type the difference.
     List entries with an `id`, such as nodes, are matched by it, other list entries by position.
+    A rounded number of a list, whose entries shift when one is removed, is also matched with
+    any integer of the base list.
     """
     if isinstance(proposal, dict):
         if not isinstance(base, dict):
@@ -109,15 +111,16 @@ def keep_exact_integers(base: object, proposal: object) -> object:
             for entry in base
             if isinstance(entry, dict) and isinstance(entry.get("id"), str)
         }
-        return [
-            keep_exact_integers(
-                identified.get(entry["id"])
-                if isinstance(entry, dict) and isinstance(entry.get("id"), str)
-                else (base[index] if index < len(base) else None),
-                entry,
-            )
-            for index, entry in enumerate(proposal)
-        ]
+
+        def kept(index: int, entry: object) -> object:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                return keep_exact_integers(identified.get(entry["id"]), entry)
+            exact = keep_exact_integers(base[index] if index < len(base) else None, entry)
+            if exact is not entry or isinstance(entry, dict | list):
+                return exact
+            return next((b for b in base if keep_exact_integers(b, entry) is not entry), entry)
+
+        return [kept(index, entry) for index, entry in enumerate(proposal)]
     if (
         type(base) is int
         and abs(base) > EXACT_DOUBLES

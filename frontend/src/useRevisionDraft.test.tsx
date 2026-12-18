@@ -572,20 +572,22 @@ describe("useDraftRegistry", () => {
     });
     expect(save).toHaveBeenCalledTimes(1);
 
-    act(() => registry.current!.resolved("c1"));
-    expect(handle.current!.draft).toBe("proposal, then edited");
-    // Sent on its old base, the draft would only conflict again: it waits for
-    // the revision that resolved the conflict, then builds on it.
-    await act(async () => {
-      await expect(handle.current!.persist()).rejects.toBe(conflict);
-    });
+    // The poll shows the resolution, which kept the proposal: edits typed
+    // since build on it instead of conflicting with it again.
     rerender(
       <Registry>
-        <Editor handle={handle} scope="page" save={save} autosave value="v2" />
+        <Editor
+          handle={handle}
+          scope="page"
+          save={save}
+          autosave
+          value="proposal"
+        />
       </Registry>,
     );
+    act(() => registry.current!.resolved("c1"));
     expect(handle.current!.draft).toBe("proposal, then edited");
-    expect(handle.current!.saved).toBe("v2");
+    expect(handle.current!.saved).toBe("proposal");
     await act(async () => {
       saving = handle.current!.persist();
     });
@@ -596,6 +598,40 @@ describe("useDraftRegistry", () => {
     });
     expect(handle.current!.dirty).toBe(false);
     unmount();
+  });
+
+  it("sends edits typed after a conflict on their old base when the resolution kept another version", async () => {
+    const handle = createRef<Draft>();
+    const { save, calls } = server();
+    const { rerender } = render(
+      <Registry>
+        <Editor handle={handle} scope="page" save={save} autosave />
+      </Registry>,
+    );
+    act(() => handle.current!.update(() => "proposal"));
+    let saving!: Promise<void>;
+    await act(async () => {
+      saving = handle.current!.persist();
+    });
+    await act(async () => {
+      const assertion = expect(saving).rejects.toThrow();
+      calls[0].reject(retained("c1"));
+      await assertion;
+    });
+    act(() => handle.current!.update(() => "proposal, then edited"));
+    // The resolution kept the file version: rebased on it, the draft would
+    // overwrite that choice. The server merges it with that version instead.
+    rerender(
+      <Registry>
+        <Editor handle={handle} scope="page" save={save} autosave value="v2" />
+      </Registry>,
+    );
+    act(() => registry.current!.resolved("c1"));
+    expect(handle.current!.draft).toBe("proposal, then edited");
+    await act(async () => {
+      saving = handle.current!.persist();
+    });
+    expect(calls[1]).toMatchObject({ draft: "proposal, then edited", base: 1 });
   });
 
   it("lets a draft edited back to its saved value follow the next revision without a hold", async () => {

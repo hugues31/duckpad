@@ -350,12 +350,27 @@ export function variableNameError(name: string, taken: string[], t: Translate) {
  * those (9007199254740993 reads as 9007199254740992), so the interface cannot
  * enter them exactly.
  */
-export const hasUnsafeInteger = (value: unknown): boolean =>
+export const hasUnsafeInteger = (value: unknown) =>
+  unsafeIntegers(value).length > 0;
+
+const unsafeIntegers = (value: unknown): number[] =>
   Array.isArray(value)
-    ? value.some(hasUnsafeInteger)
+    ? value.flatMap(unsafeIntegers)
     : typeof value === "number" &&
-      Number.isInteger(value) &&
-      !Number.isSafeInteger(value);
+        Number.isInteger(value) &&
+        !Number.isSafeInteger(value)
+      ? [value]
+      : [];
+
+/**
+ * Whether a value holds an integer beyond ±(2^53 − 1) that `kept`, the value it
+ * replaces, does not hold. Saves keep the exact integers the file holds, in a
+ * list whatever their position, so only an entered one loses digits.
+ */
+export function addsUnsafeInteger(value: unknown, kept: unknown) {
+  const loaded = new Set(unsafeIntegers(kept));
+  return unsafeIntegers(value).some((integer) => !loaded.has(integer));
+}
 
 /**
  * Why a value entered for a variable cannot be saved, or an empty string.
@@ -369,7 +384,7 @@ export function variableValueError(
   kept?: Json,
 ) {
   if (value === undefined) return "";
-  if (hasUnsafeInteger(value) && !sameValue(value, kept))
+  if (addsUnsafeInteger(value, kept))
     return fill(t("unsafeIntegerValue"), { limit: Number.MAX_SAFE_INTEGER });
   return validValue(type, value)
     ? ""

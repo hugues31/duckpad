@@ -144,8 +144,6 @@ export function useRevisionDraft<T, Revision>(
     draft: T;
     submitted: T;
     error: unknown;
-    /** The conflict was resolved: later edits wait for the revision that resolved it. */
-    resolved?: boolean;
   } | null>(null);
   // Discarding invalidates the result of a save still in flight.
   const generation = useRef(0);
@@ -162,17 +160,8 @@ export function useRevisionDraft<T, Revision>(
     setState({ draft, saved: savedValue });
   };
 
-  // Edits typed after a resolved conflict continue from the revision that
-  // resolved it: saved on its old base, they would only conflict again.
-  const rebase = () => {
-    if (Object.is(incoming.current.revision, base.current)) return;
-    base.current = incoming.current.revision;
-    rejected.current = null;
-    show(latest.current, incoming.current.value);
-  };
   const receive = useEffectEvent((value: T, revision: Revision) => {
     incoming.current = { value, revision };
-    if (rejected.current?.resolved && !saving.current) rebase();
     if (unsaved() || saving.current) return;
     base.current = revision;
     // Nothing is left of a rejected proposal once the draft follows a newer revision.
@@ -263,15 +252,21 @@ export function useRevisionDraft<T, Revision>(
       throw error;
     }
   };
+  // Called once the revision of the resolution arrived.
   const resolved = (conflict: string) => {
     if (holder() !== conflict) return;
-    // The resolution saved or dropped the proposal; later edits remain a draft,
-    // held until the revision of the resolution arrives.
-    if (rejected.current!.submitted === latest.current) discard();
-    else {
-      rejected.current!.resolved = true;
-      rebase();
+    const { submitted } = rejected.current!;
+    // The resolution saved or dropped the proposal.
+    if (submitted === latest.current) return discard();
+    rejected.current = null;
+    // It kept the proposal: edits typed since build on it.
+    if (equal(incoming.current.value, submitted)) {
+      base.current = incoming.current.revision;
+      show(latest.current, incoming.current.value);
     }
+    // Otherwise they keep their old base: the server merges them with the
+    // version the resolution kept, or retains another conflict, and never
+    // overwrites that choice.
   };
   const resume = async () => {
     if (sessionExpired(rejected.current?.error)) await flush();

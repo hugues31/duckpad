@@ -193,6 +193,25 @@ def test_a_browser_save_keeps_integers_beyond_two_to_the_53(client):
     assert saved["region"]["default"] == "south"
 
 
+def test_removing_an_entry_of_a_list_keeps_the_exact_integers_of_the_others(client):
+    worktree = client.post("/api/projects", json={"name": "Accounts"}).json()["id"]
+    created = client.get(f"/api/worktrees/{worktree}").json()
+    variables = {"ids": {"type": "list<number>", "default": [ACCOUNT, ACCOUNT + 2]}}
+    files = {**created["files"], "variables.json": json.dumps(variables)}
+    client.put(f"/api/worktrees/{worktree}", json={"revision": created["revision"], "files": files})
+
+    snapshot = browser_json(client.get(f"/api/worktrees/{worktree}"))
+    bundle = snapshot["bundle"]
+    # The browser removes the first entry: the second one shifts to its place.
+    del bundle["variables"]["ids"]["default"][0]
+    edited = client.put(
+        f"/api/worktrees/{worktree}", json={"revision": snapshot["revision"], "bundle": bundle}
+    )
+
+    assert edited.status_code == 200, edited.text
+    assert json.loads(edited.json()["files"]["variables.json"])["ids"]["default"] == [ACCOUNT + 2]
+
+
 def test_a_browser_save_can_still_change_a_large_integer(client):
     worktree = client.post("/api/projects", json={"name": "Accounts"}).json()["id"]
     created = client.get(f"/api/worktrees/{worktree}").json()

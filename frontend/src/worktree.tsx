@@ -348,10 +348,15 @@ export function WorktreeProvider({
       ahead.current.set(worktree, { snapshot: result, replaced });
     }
 
-    /** The latest saved state of the open branch: the poll's, unless a save of this session is newer. */
-    function latest() {
-      const shown = rendered.current!;
-      const saved = ahead.current.get(shown.worktree.id);
+    /**
+     * The latest saved state of a branch: the poll's, unless a save of this
+     * session is newer. A branch no longer shown is read again.
+     */
+    async function latest(worktree: string) {
+      const shown = rendered.current;
+      if (shown?.worktree.id !== worktree)
+        return api<Snapshot>(`/worktrees/${worktree}`);
+      const saved = ahead.current.get(worktree);
       return saved?.replaced.has(shown.revision) ? saved.snapshot : shown;
     }
 
@@ -415,8 +420,9 @@ export function WorktreeProvider({
       const previous = edits.current;
       const { answer, saved } = begin(id, async () => {
         await previous;
-        // The snapshot of the caller's render may not show the previous change yet.
-        const base = latest();
+        // The snapshot of the caller's render may not show the previous change
+        // yet, and the user may have opened another branch since.
+        const base = await latest(id);
         const bundle = structuredClone(base.bundle!);
         change(bundle);
         return putNow(base, { bundle });
@@ -457,9 +463,9 @@ export function WorktreeProvider({
           await flushWrites();
           return write(id, async () => {
             const base = await api<Snapshot>(`/worktrees/${id}`);
-            const result = await request(base);
-            if (conflict) drafts.resolved(conflict);
-            return remember(id, result);
+            // The drafts that the conflict held are released once the poll
+            // shows the resolution, so they can tell which version it kept.
+            return remember(id, await request(base));
           });
         })
         .finally(() => {

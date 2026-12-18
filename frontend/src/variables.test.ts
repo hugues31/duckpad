@@ -214,5 +214,14 @@ it("refuses entered integers that JavaScript numbers round", () => {
       default: [9007199254740992],
       environments: { dev: [1e300] },
     }),
+  ).toEqual([]); // Removing an entry shifts the others, which keep their exact integers.
+  expect(
+    variableProblems(
+      { ...draft, default: [9007199254740992], environments: {} },
+      "account",
+      [],
+      t,
+      { type: "list<number>", default: [1, 9007199254740992] },
+    ),
   ).toEqual([]);
 });

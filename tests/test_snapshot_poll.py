@@ -89,6 +89,22 @@ def test_a_file_rewritten_within_one_clock_tick_is_read_again(services):
     assert projects.read_files(worktree)["README.md"] == "Later text\n"
 
 
+def test_a_rewrite_that_restores_the_modification_time_is_read_again(services):
+    _, projects, _, _ = services
+    worktree = projects.create("Watched")
+    readme = Path(worktree["path"], "README.md")
+    readme.write_text("AAAA\n")
+    settle(worktree["path"])
+    written = readme.stat().st_mtime_ns
+    assert projects.read_files(worktree)["README.md"] == "AAAA\n"
+
+    # As rsync --inplace -t or touch -r do: only the change time tells.
+    time.sleep(0.01)
+    readme.write_text("BBBB\n")
+    os.utime(readme, ns=(written, written))
+    assert projects.read_files(worktree)["README.md"] == "BBBB\n"
+
+
 def test_a_save_rewrites_only_the_files_it_changes(services, monkeypatch):
     _, projects, _, _ = services
     worktree = projects.create("Watched")

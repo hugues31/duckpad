@@ -229,6 +229,61 @@ it("applies each canvas change to the result of the previous one", async () => {
   expect(worktree.saving).toBe(false);
 });
 
+it("applies a queued canvas change to its own branch after the user opened another one", async () => {
+  const answer = deferred();
+  const puts: { path: string; revision: string; order: string[] }[] = [];
+  const branch = {
+    ...initial,
+    revision: "saved 1",
+    bundle: { order: ["move"] },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method !== "PUT")
+        return json(
+          path.endsWith("/worktrees/branch") ? branch : mocks.snapshot,
+        );
+      const body = JSON.parse(init.body as string);
+      const count = puts.push({ path, ...body, order: body.bundle.order });
+      if (count === 1) await answer.promise;
+      return json({
+        ...branch,
+        revision: `saved ${count}`,
+        bundle: body.bundle,
+      });
+    }),
+  );
+  mocks.snapshot = { ...initial, bundle: { order: [] } };
+  const poll = mount();
+  let second!: Promise<Snapshot>;
+  act(() => {
+    void worktree.edit((bundle) => {
+      (bundle as unknown as { order: string[] }).order.push("move");
+    });
+    second = worktree.edit((bundle) => {
+      (bundle as unknown as { order: string[] }).order.push("delete");
+    });
+  });
+  await waitFor(() => expect(puts).toHaveLength(1));
+  act(() =>
+    poll({
+      ...initial,
+      worktree: { id: "other" },
+      revision: "other",
+      bundle: { order: ["other node"] },
+    }),
+  );
+  await act(async () => {
+    answer.resolve();
+    await second;
+  });
+  expect(puts.map((put) => [put.path, put.revision, put.order])).toEqual([
+    ["/api/worktrees/branch", "old", ["move"]],
+    ["/api/worktrees/branch", "saved 1", ["move", "delete"]],
+  ]);
+});
+
 it("waits for drafts, reads the current grouping revision, tracks flush and undoes the command", async () => {
   const drafts = deferred();
   const response = deferred();
@@ -288,7 +343,6 @@ it("resolves a retained proposal without resubmitting the rejected editor draft"
     });
   });
   expect(mocks.persist).not.toHaveBeenCalled();
-  expect(mocks.resolved).toHaveBeenCalledExactlyOnceWith("retained");
   mocks.persist.mockResolvedValue(undefined);
   await act(async () => {
     expect(await worktree.undo()).toBe(true);
