@@ -417,6 +417,22 @@ def test_every_failure_of_a_replaced_generation_answers_409(services, tmp_path, 
     assert raised.value.status == 409
 
 
+def test_an_internal_error_is_reported_apart_from_unsupported_sql(services, tmp_path, monkeypatch, caplog):
+    worktree, preview, lineage = pipeline(
+        services, tmp_path, "SELECT id, value * 2 AS twice FROM {{ source }};"
+    )
+
+    def trace(self, *args, **kwargs):
+        raise TypeError("An internal error")
+
+    monkeypatch.setattr(TraceQuery, "trace", trace)
+    with caplog.at_level(logging.WARNING):
+        result = lineage.explain(worktree, "dev", preview["id"], 0, "twice")
+    assert not result["complete"]
+    assert result["coverage_category"] == "internal_error"
+    assert any(record.levelno == logging.WARNING and record.exc_info for record in caplog.records)
+
+
 def source_cells(lineage, worktree, dataset, row, column):
     """The source cells a complete explanation reaches, followed through intermediate relations."""
     result = lineage.explain(worktree, "dev", dataset, row, column, page_size=100)

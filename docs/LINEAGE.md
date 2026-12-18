@@ -195,7 +195,9 @@ message. A **not_covered** operation stays in the eligible denominator. An **amb
 operation has several possible occurrence assignments consistent with the stored
 result. **outside_cell_lineage** covers schema metadata and legacy generations
 missing evidence now retained on a new run. The three legacy fixtures cover
-SEMI/ANTI joins, expanding projections and volatile operands.
+SEMI/ANTI joins, expanding projections and volatile operands. An
+**internal_error** is a Duckpad failure, not a SQL limitation; the server logs
+it as a warning with its traceback.
 
 The following Origin fixtures still admit several assignments. Impact and Column
 have no ambiguous fixtures in this inventory.

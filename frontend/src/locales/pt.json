@@ -325,6 +325,7 @@
   "lineageNotCovered": "A linhagem exata ainda não é suportada para esta operação.",
   "lineageAmbiguous": "O DuckDB podia escolher entre várias ocorrências. O resultado não identifica qual foi escolhida.",
   "lineageOutsideCell": "Este resultado não tem correspondência com células de origem para esta execução.",
+  "lineageInternalError": "O Duckpad falhou ao rastrear esta linhagem. É um erro do Duckpad, não uma limitação do SQL.",
   "lineageInterrupted": "Esta exploração foi interrompida por um recálculo ou uma edição. Selecione uma célula em um novo resultado válido.",
   "compileHint": "Compilar não executa o pipeline.",
   "bindings": "Parâmetros vinculados",

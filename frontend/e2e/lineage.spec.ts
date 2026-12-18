@@ -5,7 +5,7 @@ import fr from "../src/locales/fr.json" with { type: "json" };
 import pt from "../src/locales/pt.json" with { type: "json" };
 
 const COVERAGE_LIMIT =
-  /Coverage limitation|not yet supported|could choose between|no source-cell mapping/;
+  /Coverage limitation|not yet supported|could choose between|no source-cell mapping|error in Duckpad/;
 
 // The enriched example adds another join to every traced order.
 test.setTimeout(90000);

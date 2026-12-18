@@ -1,5 +1,6 @@
 """Forward lineage proves membership and rejection from immutable captured results."""
 
+import logging
 import threading
 
 import duckdb
@@ -411,3 +412,18 @@ def test_every_failure_of_a_replaced_impact_answers_409(services, tmp_path, monk
     with pytest.raises(Problem) as raised:
         trace(services[3], worktree, "dev", source.id, 0)
     assert raised.value.status == 409
+
+
+def test_an_internal_error_stops_only_its_impact_step(services, tmp_path, monkeypatch, caplog):
+    worktree, _, source = impact_pipeline(services, tmp_path)
+
+    def match(self):
+        raise TypeError("An internal error")
+
+    monkeypatch.setattr(Matcher, "match", match)
+    with caplog.at_level(logging.WARNING):
+        result = trace(services[3], worktree, "dev", source.id, 0)
+    assert [step["state"] for step in result["steps"]] == ["unknown"]
+    assert not result["complete"]
+    assert result["coverage_category"] == result["steps"][0]["coverage_category"] == "internal_error"
+    assert any(record.levelno == logging.WARNING and record.exc_info for record in caplog.records)

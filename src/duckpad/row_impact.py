@@ -1,10 +1,10 @@
 """Follow one captured row down each consumer path, with explicit coverage boundaries."""
 
+import logging
 import threading
 from pathlib import Path
 
 import duckdb
-import sqlglot
 from sqlglot import exp
 
 from .components import expand
@@ -13,7 +13,7 @@ from .node_names import node_name
 from .row_impact_match import Matcher
 from .sql_groups import parse_query
 from .trace import Coverage
-from .trace.coverage import OutsideCellLineage, limitation
+from .trace.coverage import INTERNAL_ERROR, OutsideCellLineage, limitation
 from .util import Problem, clean, digest, qi
 
 
@@ -259,10 +259,14 @@ class Walk:
                     entry.update(state="discarded", reason=reason)
             except Coverage as error:
                 entry.update(state="unknown", warning=str(error), coverage_category=error.category)
-            except (duckdb.Error, sqlglot.errors.SqlglotError):
+            except (Problem, duckdb.InterruptException):
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning("Row impact failed at a step", exc_info=True)
                 entry.update(
                     state="unknown",
-                    warning="The stored result has no provable row mapping for this SQL step.",
+                    warning="Duckpad could not follow the row through this step. The server log has the details.",
+                    coverage_category=INTERNAL_ERROR,
                 )
         entry["children"] = self.children(
             data,

@@ -9,12 +9,13 @@ import type {
 type Origin = { partition: PartitionEntry; run: string; row: number };
 
 export type CoverageCategory =
-  "not_covered" | "ambiguous" | "outside_cell_lineage";
+  "not_covered" | "ambiguous" | "outside_cell_lineage" | "internal_error";
 
 export const coverageMessage = {
   not_covered: "lineageNotCovered",
   ambiguous: "lineageAmbiguous",
   outside_cell_lineage: "lineageOutsideCell",
+  internal_error: "lineageInternalError",
 } as const satisfies Record<CoverageCategory, TranslationKey>;
 
 export type Cell = {

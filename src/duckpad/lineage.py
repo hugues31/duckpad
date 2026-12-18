@@ -18,7 +18,7 @@ from .projection import lineage_source
 from .sql_groups import parse_query
 from .sqlast import explained, sql
 from .trace import Coverage, TraceQuery
-from .trace.coverage import OutsideCellLineage, limitation
+from .trace.coverage import INTERNAL_ERROR, OutsideCellLineage, limitation
 from .trace.describe import Display, aggregate_operation
 from .util import Problem, clean, qi, uid
 
@@ -421,11 +421,11 @@ class Lineage:
                     raise Problem(INTERRUPTED, 409) from error
                 if isinstance(error, Problem):
                     raise
-                logging.getLogger(__name__).debug("Cell lineage replay failed", exc_info=True)
-                warning = "Exact cell lineage is not yet supported for this SQL step."
+                logging.getLogger(__name__).warning("Cell lineage replay failed", exc_info=True)
+                warning = "Duckpad could not explain this value. The server log has the details."
                 if rows_dataset is not None:
                     raise Problem(warning, 422) from error
-                return incomplete(response, warning)
+                return incomplete(response, warning, INTERNAL_ERROR)
 
     def abandon(self, worktree, environment, canceled):
         """Stop the explanation started with this event: its statement, then every later one."""

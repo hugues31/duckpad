@@ -19,6 +19,10 @@ class OutsideCellLineage(Coverage):
     category = "outside_cell_lineage"
 
 
+# Duckpad failed while tracing: unlike the categories above, this is not a SQL limitation.
+INTERNAL_ERROR = "internal_error"
+
+
 def metadata_rows(tree):
     source = tree.args.get("from_")
     return (
@@ -36,5 +40,6 @@ def limitation(category):
             "not_covered": "Exact lineage is not yet supported for this operation.",
             "ambiguous": "DuckDB could choose between several occurrences. The result does not identify its choice.",
             "outside_cell_lineage": "This result has no source-cell mapping for this execution.",
+            INTERNAL_ERROR: "Duckpad failed while tracing this lineage. This is an error in Duckpad, not a limitation of the SQL.",
         }[category],
     }
