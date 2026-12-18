@@ -19,9 +19,9 @@ async function project(page: Page) {
         {
           id: "e",
           source: "source",
-          sourceHandle: "result",
+          source_handle: "result",
           target: "total",
-          targetHandle: "input",
+          target_handle: "input",
         },
       ],
     }),

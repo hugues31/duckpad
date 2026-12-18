@@ -34,16 +34,16 @@ def bundle(path, code=CODE):
                 {
                     "id": "source-checked",
                     "source": "source",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "checked",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 },
                 {
                     "id": "checked-report",
                     "source": "checked",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "report",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 },
             ],
         },
@@ -330,9 +330,9 @@ def test_input_columns_follow_nested_component_boundaries_and_instance_wiring(se
         {
             "id": "into-component",
             "source": "source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "connected",
-            "targetHandle": "data",
+            "target_handle": "data",
         }
     )
     worktree = projects.create("Component inputs", value)["id"]

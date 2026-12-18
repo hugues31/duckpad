@@ -247,9 +247,9 @@ def test_export_warning_and_variables_match_the_requested_scope(instance):
         {
             "id": "edge",
             "source": "source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "rows",
+            "target_handle": "rows",
         }
     ]
     bundle["variables"] = {"threshold": {"type": "number", "default": 5}}

@@ -57,9 +57,9 @@ COMPONENT = {
         {
             "id": "inner",
             "source": "filter",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "sum",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     ],
     "inputs": {"orders": {"node": "filter", "port": "source"}},
@@ -74,9 +74,9 @@ def edge(source, target, port="source"):
     return {
         "id": f"{source}-{target}",
         "source": source,
-        "sourceHandle": "result",
+        "source_handle": "result",
         "target": target,
-        "targetHandle": port,
+        "target_handle": port,
     }
 
 

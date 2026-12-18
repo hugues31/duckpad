@@ -191,9 +191,9 @@ def test_owned_export_download_and_lineage_use_local_code(services, tmp_path):
         {
             "id": "export",
             "source": "total",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     # Removing templates proves that no execution or access validation falls back to the origin.

@@ -27,9 +27,9 @@ def test_cancel_interrupts_active_duckdb_and_prevents_later_branch(services, tmp
         {
             "id": "later_edge",
             "source": "source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "later",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     projects.write(worktree, snapshot["revision"], bundle_to_files(snapshot["bundle"]))
@@ -215,9 +215,9 @@ def test_retirement_holds_context_lock_while_lineage_adds_datasets(services, tmp
         {
             "id": "other_edge",
             "source": "other_source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "other_total",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     worktree = projects.create("Concurrent retirement", bundle)["id"]

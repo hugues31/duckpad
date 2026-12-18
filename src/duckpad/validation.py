@@ -85,7 +85,7 @@ def validate(bundle):
         errors.extend(variables.node_problems(bundle, nodes))
         seen_inputs = set()
         for edge in edges:
-            key = (edge["target"], edge["targetHandle"])
+            key = (edge["target"], edge["target_handle"])
             if key in seen_inputs:
                 raise Problem(f"Input {nodes[key[0]]['display_name']}.{key[1]} has more than one source")
             seen_inputs.add(key)

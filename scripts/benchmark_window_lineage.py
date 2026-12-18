@@ -42,9 +42,9 @@ def benchmark(instance, rows, ties=False, unbounded=False):
                     {
                         "id": n,
                         "source": "sales",
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": n,
-                        "targetHandle": "sales",
+                        "target_handle": "sales",
                     }
                     for n in queries
                 ],

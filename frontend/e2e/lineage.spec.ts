@@ -366,9 +366,9 @@ test("forks of the table path read like branches and deep ones wait folded", asy
   const edge = (source: string, target: string, input: string) => ({
     id: `${source}_${target}`,
     source,
-    sourceHandle: "result",
+    source_handle: "result",
     target,
-    targetHandle: input,
+    target_handle: input,
   });
   const saved = await page.request.put(`/api/worktrees/${tree.id}`, {
     data: {
@@ -633,9 +633,9 @@ test("six real calculations of the same column remain six visible steps", async 
       edges: ids.slice(1).map((id, i) => ({
         id: `e${i}`,
         source: ids[i],
-        sourceHandle: "result",
+        source_handle: "result",
         target: id,
-        targetHandle: "input",
+        target_handle: "input",
       })),
     }),
   };
@@ -883,9 +883,9 @@ test("a composed intersection shows the two paired occurrences", async ({
     edges: inputs.map((source) => ({
       id: source,
       source,
-      sourceHandle: "result",
+      source_handle: "result",
       target: "paired",
-      targetHandle: source,
+      target_handle: source,
     })),
   };
   const saved = await page.request.put(path, {
@@ -945,9 +945,9 @@ test("SQL reshape cells show the category, calculation and original input", asyn
     edges: ["wide", "long"].map((target) => ({
       id: target,
       source: "sales",
-      sourceHandle: "result",
+      source_handle: "result",
       target,
-      targetHandle: "sales",
+      target_handle: "sales",
     })),
   };
   const saved = await page.request.put(path, {
@@ -1014,9 +1014,9 @@ test("QUALIFY shows the retained rank and the original non-null neighbor", async
       {
         id: "orders",
         source: "orders",
-        sourceHandle: "result",
+        source_handle: "result",
         target: "ranked",
-        targetHandle: "orders",
+        target_handle: "orders",
       },
     ],
   };
@@ -1075,9 +1075,9 @@ test("grouped lineage distinguishes a subtotal and opens distinct tuple occurren
     edges: ["totals", "calendar"].map((target) => ({
       id: target,
       source: "sales",
-      sourceHandle: "result",
+      source_handle: "result",
       target,
-      targetHandle: "sales",
+      target_handle: "sales",
     })),
   };
   const saved = await page.request.put(path, {
@@ -1179,9 +1179,9 @@ test("nested SQL follows equal occurrences through scalar, membership and recurs
     edges: Object.keys(queries).map((target) => ({
       id: target,
       source: "sales",
-      sourceHandle: "result",
+      source_handle: "result",
       target,
-      targetHandle: "sales",
+      target_handle: "sales",
     })),
   };
   const saved = await page.request.put(path, {
@@ -1260,9 +1260,9 @@ test("filtering joins show the returned value, comparison cells and both impact 
       sources.map((source) => ({
         id: source + target,
         source,
-        sourceHandle: "result",
+        source_handle: "result",
         target,
-        targetHandle: source,
+        target_handle: source,
       })),
     ),
   };
@@ -1363,9 +1363,9 @@ async function projectionProject(
     edges: Object.keys(queries).map((target) => ({
       id: target,
       source: source,
-      sourceHandle: "result",
+      source_handle: "result",
       target,
-      targetHandle: source,
+      target_handle: source,
     })),
   };
   const saved = await page.request.put(path, {
@@ -1502,9 +1502,9 @@ test("nested boolean cells open their matching, absent and NULL comparison evide
       ["items", "keys"].map((source) => ({
         id: source + target,
         source,
-        sourceHandle: "result",
+        source_handle: "result",
         target,
-        targetHandle: source,
+        target_handle: source,
       })),
     ),
   };

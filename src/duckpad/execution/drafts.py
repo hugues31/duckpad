@@ -185,7 +185,7 @@ class DraftPreviews:
         self.catalog.environment(environment)
         located = self._locate(worktree, environment, full_node, component_inputs=True)
         context = self.pool.find(worktree, environment)
-        edges = {e["targetHandle"]: e for e in located.edges if e["target"] == full_node}
+        edges = {e["target_handle"]: e for e in located.edges if e["target"] == full_node}
         entries: dict[str, Record] = {}
         described: dict[str, Record] = {}
         for port in located.node["parsed"]["inputs"]:
@@ -196,17 +196,19 @@ class DraftPreviews:
             if partition_context and self.partitions:
                 try:
                     loaded = self.partitions.load(
-                        worktree, environment, edge["source"], edge["sourceHandle"], partition_context
+                        worktree, environment, edge["source"], edge["source_handle"], partition_context
                     )
                     dataset = (
-                        loaded[1] if loaded else self._retained(context, edge["source"], edge["sourceHandle"])
+                        loaded[1]
+                        if loaded
+                        else self._retained(context, edge["source"], edge["source_handle"])
                     )
                 except Problem:
                     # A failed or evicted partition must not hide healthy sibling inputs.
                     dataset = None
             else:
-                dataset = self._retained(context, edge["source"], edge["sourceHandle"])
-            entry = {"input": port, "node": edge["source"], "port": edge["sourceHandle"]}
+                dataset = self._retained(context, edge["source"], edge["source_handle"])
+            entry = {"input": port, "node": edge["source"], "port": edge["source_handle"]}
             if dataset is not None:
                 entries[port] = {
                     **entry,
@@ -264,9 +266,9 @@ class DraftPreviews:
             # Expansion connects directly to leaf inputs. Expose those same sources under
             # the component's public port names without changing the expanded graph.
             inputs = boundaries[full_node]["inputs"]
-            incoming = {(edge["target"], edge["targetHandle"]): edge for edge in edges}
+            incoming = {(edge["target"], edge["target_handle"]): edge for edge in edges}
             aliases = [
-                {**incoming[tuple(target)], "target": full_node, "targetHandle": port}
+                {**incoming[tuple(target)], "target": full_node, "target_handle": port}
                 for port, target in inputs.items()
                 if tuple(target) in incoming
             ]
@@ -306,16 +308,16 @@ class DraftPreviews:
     def _inputs(self, context: Context | None, located: Located) -> tuple[dict[str, Dataset], list[Record]]:
         """The retained result read by each input port, and the inputs without one."""
         node = located.node
-        edges = {e["targetHandle"]: e for e in located.edges if e["target"] == node["id"]}
+        edges = {e["target_handle"]: e for e in located.edges if e["target"] == node["id"]}
         inputs: dict[str, Dataset] = {}
         missing = []
         for port in node["parsed"]["inputs"]:
             edge = edges.get(port)
             if edge is None:
                 raise Problem(f"Connect input {port} before previewing", 422)
-            dataset = self._retained(context, edge["source"], edge["sourceHandle"])
+            dataset = self._retained(context, edge["source"], edge["source_handle"])
             if dataset is None:
-                missing.append({"input": port, "node": edge["source"], "port": edge["sourceHandle"]})
+                missing.append({"input": port, "node": edge["source"], "port": edge["source_handle"]})
             else:
                 inputs[port] = dataset
         return inputs, missing
@@ -505,10 +507,10 @@ class DraftPreviews:
             for edge in located.edges:
                 if edge["target"] != source:
                     continue
-                found = relation(cursor, edge["source"], edge["sourceHandle"], (*seen, source))
+                found = relation(cursor, edge["source"], edge["source_handle"], (*seen, source))
                 if found is None:
                     return None
-                inputs[edge["targetHandle"]], columns[edge["targetHandle"]] = found
+                inputs[edge["target_handle"]], columns[edge["target_handle"]] = found
             if set(inputs) != set(node["parsed"]["inputs"]):
                 return None
             try:
@@ -539,7 +541,7 @@ class DraftPreviews:
         try:
             with reading(context, retained) as cursor:
                 for port, edge in wanted.items():
-                    found = relation(cursor, edge["source"], edge["sourceHandle"], ())
+                    found = relation(cursor, edge["source"], edge["source_handle"], ())
                     result[port] = found[1] if found else None
         except (duckdb.Error, Problem):
             return result

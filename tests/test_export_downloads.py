@@ -41,9 +41,9 @@ def create(instance, format_name="csv", **params):
                 {
                     "id": "edge",
                     "source": "source",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "export",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 }
             ],
         },
@@ -423,7 +423,7 @@ def test_imported_and_custom_file_exports_offer_downloads(instance):
             '-- @param target: destination(connection) = "custom.csv"\n' + body
         )
         bundle["flow"]["nodes"][1].update(template="custom", params={})
-        bundle["flow"]["edges"][0]["targetHandle"] = "rows"
+        bundle["flow"]["edges"][0]["target_handle"] = "rows"
 
     edit(
         services,
@@ -512,9 +512,9 @@ def test_two_nodes_sharing_a_destination_keep_their_own_export(instance):
             {
                 "id": "second",
                 "source": "other",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "second",
-                "targetHandle": "source",
+                "target_handle": "source",
             }
         )
 

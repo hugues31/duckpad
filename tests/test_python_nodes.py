@@ -60,16 +60,16 @@ def flow(services, code=SPLIT):
             {
                 "id": "a",
                 "source": "source",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "python",
-                "targetHandle": "orders",
+                "target_handle": "orders",
             },
             {
                 "id": "b",
                 "source": "python",
-                "sourceHandle": "valid",
+                "source_handle": "valid",
                 "target": "total",
-                "targetHandle": "source",
+                "target_handle": "source",
             },
         ],
     )
@@ -538,7 +538,7 @@ def test_an_icon_removed_from_python_code_leaves_a_node_whose_ports_changed():
 
     node = {"id": "python", "language": "python", "python_contract": signature(parse_python(SPLIT))}
     edges = [
-        {"id": "e", "source": "python", "sourceHandle": "valid", "target": "x", "targetHandle": "source"}
+        {"id": "e", "source": "python", "source_handle": "valid", "target": "x", "target_handle": "source"}
     ]
     # The code no longer declares the connected output, nor the icon and the color.
     code = SPLIT.replace("valid", "accepted")
@@ -1016,9 +1016,9 @@ def test_shared_python_template_contracts_are_retained_per_node(tmp_path, revers
             {
                 "id": "edge",
                 "source": "first",
-                "sourceHandle": "old",
+                "source_handle": "old",
                 "target": "sink",
-                "targetHandle": "source",
+                "target_handle": "source",
             }
         ]
         code = "import duckpad as dp\nclass Shared(dp.Node):\n    class Outputs(dp.Outputs):\n        old: dp.Relation\n    def run(self) -> Outputs: pass\n"

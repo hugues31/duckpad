@@ -13,7 +13,7 @@ def port_error(node, contract, edges):
     missing = []
     for edge in edges:
         for end, direction in (("source", "outputs"), ("target", "inputs")):
-            port = edge[end + "Handle"]
+            port = edge[end + "_handle"]
             if edge[end] == node["id"] and port not in contract.get(direction, []):
                 missing.append(f"{direction[:-1]} {port}")
     if not missing:

@@ -39,9 +39,9 @@ def edge(source, target):
     return {
         "id": f"{source}-{target}",
         "source": source,
-        "sourceHandle": "result",
+        "source_handle": "result",
         "target": target,
-        "targetHandle": "source",
+        "target_handle": "source",
     }
 
 

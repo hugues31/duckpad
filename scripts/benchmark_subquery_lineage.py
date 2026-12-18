@@ -280,9 +280,9 @@ def benchmark_recursion(instance, rows, case):
                     {
                         "id": "edge",
                         "source": "source",
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": "recursive",
-                        "targetHandle": "input",
+                        "target_handle": "input",
                     }
                 ],
             },
@@ -394,8 +394,8 @@ def benchmark(instance, rows, case):
                         "id": "edge",
                         "source": "source",
                         "target": "nested",
-                        "sourceHandle": "result",
-                        "targetHandle": "input",
+                        "source_handle": "result",
+                        "target_handle": "input",
                     }
                 ],
             },

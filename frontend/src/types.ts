@@ -32,8 +32,8 @@ export interface FlowEdge {
   id: string;
   source: string;
   target: string;
-  sourceHandle: string;
-  targetHandle: string;
+  source_handle: string;
+  target_handle: string;
 }
 export interface Graph {
   nodes: FlowNode[];

@@ -165,8 +165,8 @@ def edit_flow(
                     "id": edit.id,
                     "source": edit.source,
                     "target": edit.target,
-                    "sourceHandle": edit.source_port,
-                    "targetHandle": edit.target_port,
+                    "source_handle": edit.source_port,
+                    "target_handle": edit.target_port,
                 }
             )
     return save(ctx, snapshot, bundle)

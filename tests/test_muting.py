@@ -79,9 +79,15 @@ SELECT error('skipped');
 SELECT error('skipped');"""
     bundle["flow"]["nodes"].append({"id": "second", "template": "second"})
     bundle["flow"]["edges"].append(
-        {"id": "c", "source": "second", "sourceHandle": "result", "target": "filter", "targetHandle": "other"}
+        {
+            "id": "c",
+            "source": "second",
+            "source_handle": "result",
+            "target": "filter",
+            "target_handle": "other",
+        }
     )
-    bundle["flow"]["edges"][1]["sourceHandle"] = "first"
+    bundle["flow"]["edges"][1]["source_handle"] = "first"
     target = "filter"
     ports = ["first", "second", "third"]
     if component:
@@ -114,7 +120,7 @@ def test_mute_inside_nested_component_and_component_with_identical_port_names(se
     # Component inputs and outputs can share names, unlike SQL template ports.
     definition = bundle["components"][definition]
     definition["outputs"] = {"input_1": next(iter(definition["outputs"].values()))}
-    bundle["flow"]["edges"][1]["sourceHandle"] = "input_1"
+    bundle["flow"]["edges"][1]["source_handle"] = "input_1"
     next(n for n in bundle["flow"]["nodes"] if n["id"] == target)["muted"] = True
     wt = projects.create("Same port names", bundle)["id"]
     run = wait_run(store, engine.launch(wt, "dev", "total"))
@@ -202,9 +208,9 @@ def test_changing_mute_routes_invalidates_results(services, tmp_path):
         {
             "id": "other",
             "source": "other",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "filter",
-            "targetHandle": "other",
+            "target_handle": "other",
         }
     )
     wt = projects.create("Route order", bundle)["id"]

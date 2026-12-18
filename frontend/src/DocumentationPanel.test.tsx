@@ -182,9 +182,9 @@ function edge(source: string, port: string, target: string, input: string) {
   return {
     id: `${source}-${target}`,
     source,
-    sourceHandle: port,
+    source_handle: port,
     target,
-    targetHandle: input,
+    target_handle: input,
   };
 }
 

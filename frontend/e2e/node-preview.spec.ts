@@ -32,9 +32,9 @@ test("edit a node's code, preview it on input samples, fix it and preview again"
     {
       id: "edge",
       source: "orders",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "countries",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   const code =

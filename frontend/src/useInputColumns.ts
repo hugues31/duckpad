@@ -34,13 +34,13 @@ export function useInputColumns(
       const location = resolveNodePath(bundle, target);
       if (!location) return null;
       const edge = location.graph.edges.find(
-        (edge) => edge.target === location.id && edge.targetHandle === port,
+        (edge) => edge.target === location.id && edge.target_handle === port,
       );
       if (edge)
         return outputSource(
           bundle,
           pathPrefix(location.path) + edge.source,
-          edge.sourceHandle,
+          edge.source_handle,
         );
       if (!location.parent) return null;
       const exposed = Object.entries(

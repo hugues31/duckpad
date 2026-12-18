@@ -86,9 +86,9 @@ def test_ui_run_reports_missing_inputs_only_in_its_scope(named_bundle, services)
         {
             "id": "input",
             "source": "node_source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "node_filter",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     ]
     connected = projects.create("Connected pipeline", named_bundle)["id"]
@@ -158,9 +158,9 @@ def test_commit_messages_name_added_removed_and_connected_nodes(named_bundle):
         {
             "id": "edge_1",
             "source": "node_source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "node_filter",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     ]
     assert commit_message(before, bundle_to_files(named_bundle)).startswith(

@@ -71,7 +71,7 @@ def worker(folder):
         {"id": "export", "template": "export_csv", "params": {"destination": str(folder / "totals.csv")}},
     ]
     edges = [
-        {"id": str(i), "source": source, "sourceHandle": "result", "target": target, "targetHandle": port}
+        {"id": str(i), "source": source, "source_handle": "result", "target": target, "target_handle": port}
         for i, (source, target, port) in enumerate(
             [
                 ("facts", "joined", "left"),

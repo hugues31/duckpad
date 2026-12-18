@@ -43,7 +43,7 @@ def benchmark(instance, rows):
             "flow": {
                 "nodes": [{"id": n} for n in [*statements, *sources, "cte"]],
                 "edges": [
-                    {"id": a + b, "source": a, "target": b, "sourceHandle": "result", "targetHandle": port}
+                    {"id": a + b, "source": a, "target": b, "source_handle": "result", "target_handle": port}
                     for a, b, port in edges
                 ],
             },

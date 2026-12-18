@@ -302,8 +302,8 @@ export function downstream(
     if (reached.get(id)!.has(input)) continue;
     reached.get(id)!.add(input);
     for (const edge of outgoing.get(id) ?? [])
-      if (linked(id, input, edge.sourceHandle))
-        pending.push([edge.target, edge.targetHandle]);
+      if (linked(id, input, edge.source_handle))
+        pending.push([edge.target, edge.target_handle]);
   }
   return (id, output) =>
     [...(reached.get(id) ?? [])].some((input) => linked(id, input, output));
@@ -312,7 +312,8 @@ export function downstream(
 /** Connect an input, replacing its previous source: an input has one source. */
 export function connectInput(graph: Graph, edge: Omit<FlowEdge, "id">) {
   graph.edges = graph.edges.filter(
-    (e) => !(e.target === edge.target && e.targetHandle === edge.targetHandle),
+    (e) =>
+      !(e.target === edge.target && e.target_handle === edge.target_handle),
   );
   graph.edges.push({ ...edge, id: identifier("edge") });
 }
@@ -329,7 +330,7 @@ export function reconnectInput(
       (edge) =>
         edge.id === id ||
         edge.target !== connection.target ||
-        edge.targetHandle !== connection.targetHandle,
+        edge.target_handle !== connection.target_handle,
     )
     .map((edge) => (edge.id === id ? { ...edge, ...connection } : edge));
 }

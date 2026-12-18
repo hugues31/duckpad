@@ -48,9 +48,9 @@ test("download a full CSV export and keep project ZIP separate", async ({
       {
         id: "edge",
         source: "source",
-        sourceHandle: "result",
+        source_handle: "result",
         target: "export",
-        targetHandle: "source",
+        target_handle: "source",
       },
     ];
     expect(

@@ -44,9 +44,9 @@ SELECT 1 AS amount;`;
     {
       id: "rows_filtered",
       source: "rows",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "filtered",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   expect(

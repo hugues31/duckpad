@@ -54,9 +54,9 @@ SELECT 2 AS value;`;
     {
       id: "existing",
       source: "source",
-      sourceHandle: "first",
+      source_handle: "first",
       target: "target",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   expect(
@@ -199,9 +199,9 @@ test("search and keyboard selection create and persist a node and the exact conn
       ...before.bundle!.flow.edges,
       expect.objectContaining({
         source: "source",
-        sourceHandle: "second",
+        source_handle: "second",
         target: created.id,
-        targetHandle: "right",
+        target_handle: "right",
       }),
     ]),
   );
@@ -233,9 +233,9 @@ test("dragging from an occupied input replaces only that input with a chosen com
   expect(after.bundle!.flow.edges).toEqual([
     expect.objectContaining({
       source: created.id,
-      sourceHandle: "rows",
+      source_handle: "rows",
       target: "target",
-      targetHandle: "source",
+      target_handle: "source",
     }),
   ]);
 });
@@ -273,7 +273,7 @@ test("valid connections, node bodies and drops outside the canvas do not open th
     .poll(
       async () =>
         (await (await page.request.get(url)).json()).bundle.flow.edges[0]
-          .sourceHandle,
+          .source_handle,
     )
     .toBe("second");
   await expect(palette(page)).toHaveCount(0);
@@ -313,9 +313,9 @@ test("nested additions stay in the opened component and exclude recursive defini
   expect(nested.edges).toEqual([
     expect.objectContaining({
       source: "inner",
-      sourceHandle: "result",
+      source_handle: "result",
       target: nested.nodes[1].id,
-      targetHandle: "source",
+      target_handle: "source",
     }),
   ]);
 });

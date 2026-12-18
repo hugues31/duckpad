@@ -105,16 +105,16 @@ class Filter(dp.Node):
     {
       id: "a",
       source: "sql",
-      sourceHandle: "result",
+      source_handle: "result",
       target: node.id,
-      targetHandle: "orders",
+      target_handle: "orders",
     },
     {
       id: "b",
       source: node.id,
-      sourceHandle: "result",
+      source_handle: "result",
       target: "total",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   const saved = await page.request.put(endpoint, {

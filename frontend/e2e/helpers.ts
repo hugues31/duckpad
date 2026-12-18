@@ -370,16 +370,16 @@ export async function createFilterProject(
     {
       id: "first",
       source: "rows",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "filtered",
-      targetHandle: "source",
+      target_handle: "source",
     },
     {
       id: "second",
       source: "filtered",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "output",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   change?.(bundle, initial);

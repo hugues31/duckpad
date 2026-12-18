@@ -75,8 +75,8 @@ class Edge(Definition):
     id: Identity
     source: Identity
     target: Identity
-    sourceHandle: Identity
-    targetHandle: Identity
+    source_handle: Identity
+    target_handle: Identity
 
 
 class Graph(Definition):

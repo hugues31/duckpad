@@ -76,9 +76,9 @@ def test_declarative_attached_connector_native_insert_and_environment_capture(se
                 {
                     "id": "input",
                     "source": "source",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "export",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 }
             ],
         },

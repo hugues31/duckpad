@@ -260,8 +260,8 @@ test("promote a constant to a variable, then reuse it on another node (workflows
       id: "enriched_result_refunds_source",
       source: "enriched",
       target: "refunds",
-      sourceHandle: "result",
-      targetHandle: "source",
+      source_handle: "result",
+      target_handle: "source",
     });
   });
   await run(page, url, "dev");
@@ -858,8 +858,8 @@ test("filter on a period with a variable, typed or chosen in the guided form (wo
       id: "orders_result_recent_source",
       source: "orders",
       target: "recent",
-      sourceHandle: "result",
-      targetHandle: "source",
+      source_handle: "result",
+      target_handle: "source",
     });
   });
   await run(page, url, "dev");

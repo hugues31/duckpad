@@ -38,8 +38,8 @@ def bundle(rows, composed=False):
                     "id": name + source,
                     "source": source,
                     "target": name,
-                    "sourceHandle": "result",
-                    "targetHandle": source,
+                    "source_handle": "result",
+                    "target_handle": source,
                 }
                 for name in OPERATORS
                 for source in inputs

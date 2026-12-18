@@ -81,9 +81,9 @@ test("nodes and connections persist in a plain HTTP context", async ({
     expect.objectContaining({
       id: expect.stringMatching(/^edge_[0-9a-f]{12}$/),
       source: graph.nodes[0].id,
-      sourceHandle: "result",
+      source_handle: "result",
       target: graph.nodes[1].id,
-      targetHandle: "source",
+      target_handle: "source",
     }),
   ]);
 

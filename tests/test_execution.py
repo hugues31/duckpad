@@ -190,9 +190,9 @@ def test_run_progress_waits_for_the_disk_only_around_external_writes(services, t
         {
             "id": "c",
             "source": "filter",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     worktree = projects.create("Durability", bundle)["id"]

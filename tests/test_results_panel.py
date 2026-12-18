@@ -54,9 +54,9 @@ def bundle(path, code=CODE, variables=None):
                 {
                     "id": "edge",
                     "source": "source",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "checked",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 }
             ],
         },

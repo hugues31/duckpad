@@ -34,9 +34,9 @@ it("loads expanded inputs only when their inputs or result generation change and
         edges: [
           {
             source: "source",
-            sourceHandle: "result",
+            source_handle: "result",
             target: "outer",
-            targetHandle: "external",
+            target_handle: "external",
           },
         ],
       },

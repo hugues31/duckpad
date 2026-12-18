@@ -399,9 +399,9 @@ def environment_pipeline(client, worktree):
         {
             "id": "edge",
             "source": "source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     ]
     response = client.put(path, json={"revision": snapshot["revision"], "bundle": bundle})
@@ -668,9 +668,9 @@ def executed_projects(app, client):
             {
                 "id": "edge",
                 "source": "source",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "double",
-                "targetHandle": "source",
+                "target_handle": "source",
             }
         ]
         response = client.put(path, json={"revision": snapshot["revision"], "bundle": bundle})

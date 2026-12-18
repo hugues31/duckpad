@@ -53,9 +53,9 @@ class PartitionRun:
             and "partition_selection" not in self.root
         )
         self.required = {
-            (e["source"], e["sourceHandle"])
+            (e["source"], e["source_handle"])
             for e in execution.edges
-            if e["targetHandle"] in execution.nodes[e["target"]].get("partition_collect_inputs", [])
+            if e["target_handle"] in execution.nodes[e["target"]].get("partition_collect_inputs", [])
         }
         self.root["partitions"] = {
             "dimension": self.dimension,
@@ -144,7 +144,7 @@ class PartitionRun:
     def ordinary_inputs(self, key, published):
         """The result generation a partitioned node reads from each input outside its zone."""
         return {
-            e["targetHandle"]: published[e["source"]][e["sourceHandle"]].id
+            e["target_handle"]: published[e["source"]][e["source_handle"]].id
             for e in self.execution.edges
             if e["target"] == key and e["source"] not in self.partitioned
         }
@@ -242,7 +242,7 @@ class PartitionRun:
             if (
                 a in parent
                 and b in parent
-                and edge["targetHandle"] not in execution.nodes[b].get("partition_collect_inputs", [])
+                and edge["target_handle"] not in execution.nodes[b].get("partition_collect_inputs", [])
             ):
                 parent[root(b)] = root(a)
         owners = {k: root(k) if k in parent else k for k in execution.order}
@@ -375,7 +375,7 @@ class PartitionRun:
             self.update_active()
             self.runner.journal.persist(self.root, execution.secrets)
         remaining = Counter(
-            (e["source"], e["sourceHandle"])
+            (e["source"], e["source_handle"])
             for e in execution.edges
             if e["source"] in unit and e["target"] in unit
         )
@@ -416,7 +416,7 @@ class PartitionRun:
                 self.persist(execution.run)
                 for edge in execution.edges:
                     if edge["target"] == key and edge["source"] in unit:
-                        remaining[edge["source"], edge["sourceHandle"]] -= 1
+                        remaining[edge["source"], edge["source_handle"]] -= 1
                 if not execution.canceled:
                     self.release(execution, unit, remaining)
             return any(execution.run["nodes"][k]["status"] != "success" for k in unit)
@@ -594,11 +594,11 @@ class PartitionRun:
 
     def collect_inputs(self, execution, key):
         for edge in execution.edges:
-            if edge["target"] != key or edge["targetHandle"] not in execution.nodes[key].get(
+            if edge["target"] != key or edge["target_handle"] not in execution.nodes[key].get(
                 "partition_collect_inputs", []
             ):
                 continue
-            source, port = edge["source"], edge["sourceHandle"]
+            source, port = edge["source"], edge["source_handle"]
             artifacts, missing = [], []
             for entry in self.entries:
                 record = self.storage.result(source, entry["key_hash"])

@@ -173,7 +173,13 @@ def benchmark_pipeline(
             "flow": {
                 "nodes": [{"id": n} for n in queries],
                 "edges": [
-                    {"id": f"{s}-{t}", "source": s, "sourceHandle": "result", "target": t, "targetHandle": s}
+                    {
+                        "id": f"{s}-{t}",
+                        "source": s,
+                        "source_handle": "result",
+                        "target": t,
+                        "target_handle": s,
+                    }
                     for s, t in edges
                 ],
             },

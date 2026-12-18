@@ -122,9 +122,9 @@ def test_a_format_without_its_extension_names_the_extension_to_enable(tmp_path, 
             {
                 "id": "e",
                 "source": "source",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "export",
-                "targetHandle": "source",
+                "target_handle": "source",
             }
         ]
         worktree = instance.projects.create("Avro", definitions)

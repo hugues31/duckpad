@@ -51,7 +51,7 @@ def benchmark(instance, rows, project_mask, case="rollup"):
             "flow": {
                 "nodes": [{"id": n} for n in [*inputs, "totals"]],
                 "edges": [
-                    {"id": n, "source": n, "sourceHandle": "result", "target": "totals", "targetHandle": n}
+                    {"id": n, "source": n, "source_handle": "result", "target": "totals", "target_handle": n}
                     for n in inputs
                 ],
             },

@@ -100,9 +100,9 @@ def literal_project(projects):
         return {
             "id": source + target,
             "source": source,
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": target,
-            "targetHandle": "source",
+            "target_handle": "source",
         }
 
     return projects.create(
@@ -295,9 +295,9 @@ def chain(projects, nodes, edges):
                     {
                         "id": f"{source}-{target}-{handle}",
                         "source": source,
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": target,
-                        "targetHandle": handle,
+                        "target_handle": handle,
                     }
                     for source, target, handle in edges
                 ],

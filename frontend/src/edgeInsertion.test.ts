@@ -10,8 +10,8 @@ const link = (source: string, target: string): FlowEdge => ({
   id: `${source}_${target}`,
   source,
   target,
-  sourceHandle: "rows",
-  targetHandle: "data",
+  source_handle: "rows",
+  target_handle: "data",
 });
 function context(): InsertionContext {
   return {
@@ -37,14 +37,14 @@ it("splits only the chosen branch and preserves endpoint ports and node configur
   insertOnEdge(graph, "c", plan!);
   expect(graph.nodes).toEqual(before.nodes);
   expect(graph.edges).toEqual([
-    { ...before.edges[0], source: "c", sourceHandle: "outgoing" },
+    { ...before.edges[0], source: "c", source_handle: "outgoing" },
     before.edges[1],
     {
       id: expect.any(String),
       source: "a",
-      sourceHandle: "rows",
+      source_handle: "rows",
       target: "c",
-      targetHandle: "incoming",
+      target_handle: "incoming",
     },
   ]);
 });
@@ -58,7 +58,7 @@ it("uses a component's exposed ports and permits existing consumers without cycl
     inputs: { input: { node: "inner", port: "data" } },
     outputs: { output: { node: "inner", port: "rows" } },
   };
-  graph.edges.push({ ...link("c", "d"), targetHandle: "other" });
+  graph.edges.push({ ...link("c", "d"), target_handle: "other" });
   expect(
     planEdgeInsertion(graph, graph.nodes[2], graph.edges[0]),
   ).toMatchObject({ input: "input", output: "output" });
@@ -113,7 +113,7 @@ it.each([
       graph.nodes.shift();
       break;
     case "missing endpoint port":
-      graph.edges[0].sourceHandle = "missing";
+      graph.edges[0].source_handle = "missing";
       break;
     case "duplicate input":
       graph.edges.push(link("d", "b"));
@@ -131,7 +131,7 @@ it.each(["deleted edge", "changed edge", "connected input", "deleted node"])(
     const plan = planEdgeInsertion(graph, graph.nodes[2], graph.edges[0])!;
     if (scenario === "deleted edge") graph.edges.shift();
     if (scenario === "changed edge")
-      graph.edges[0] = { ...graph.edges[0], targetHandle: "new" };
+      graph.edges[0] = { ...graph.edges[0], target_handle: "new" };
     if (scenario === "connected input") graph.edges.push(link("d", "c"));
     if (scenario === "deleted node") graph.nodes.splice(2, 1);
     const before = structuredClone(graph);

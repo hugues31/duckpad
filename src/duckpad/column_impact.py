@@ -247,9 +247,9 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
             review(key, "python" if item.get("language") == "python" else "incomplete")
             continue
         input_relations = {
-            e["targetHandle"]: qi(relation[(e["source"], e["sourceHandle"])])
+            e["target_handle"]: qi(relation[(e["source"], e["source_handle"])])
             for e in incoming
-            if (e["source"], e["sourceHandle"]) in relation
+            if (e["source"], e["source_handle"]) in relation
         }
         names = {p: relation[(key, p)] for p in item["parsed"]["outputs"] if (key, p) in relation}
         try:

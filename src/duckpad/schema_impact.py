@@ -67,9 +67,9 @@ def compile_schemas(engine, worktree, environment, bundle, retained, *, override
             entry = location(bundle, key)
             incoming = [e for e in edges if e["target"] == key]
             inputs = {
-                e["targetHandle"]: qi(names[(e["source"], e["sourceHandle"])])
+                e["target_handle"]: qi(names[(e["source"], e["source_handle"])])
                 for e in incoming
-                if (e["source"], e["sourceHandle"]) in names
+                if (e["source"], e["source_handle"]) in names
             }
             if node.get("language") == "python" or node.get("error"):
                 unknown.append(
@@ -87,7 +87,10 @@ def compile_schemas(engine, worktree, environment, bundle, retained, *, override
                     {p: names[key, p] for p in node["parsed"]["outputs"]},
                     captured,
                     files,
-                    {e["targetHandle"]: outputs.get((e["source"], e["sourceHandle"]), []) for e in incoming},
+                    {
+                        e["target_handle"]: outputs.get((e["source"], e["source_handle"]), [])
+                        for e in incoming
+                    },
                 )
             except (Problem, sqlglot.errors.SqlglotError, KeyError) as error:
                 unknown.append({**entry, "reason": "incomplete", "error": redact(str(error), secrets)})

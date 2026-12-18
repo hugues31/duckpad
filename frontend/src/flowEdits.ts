@@ -52,15 +52,15 @@ export function addFlowNode(
       connection.handleType === "source"
         ? {
             source: connection.nodeId,
-            sourceHandle: connection.handleId,
+            source_handle: connection.handleId,
             target: created.id,
-            targetHandle: connection.port,
+            target_handle: connection.port,
           }
         : {
             source: created.id,
-            sourceHandle: connection.port,
+            source_handle: connection.port,
             target: connection.nodeId,
-            targetHandle: connection.handleId,
+            target_handle: connection.handleId,
           },
     );
   return created.id;
@@ -147,9 +147,9 @@ export function addFlowFilter(
   g.nodes.push(created);
   connectInput(g, {
     source: node.id,
-    sourceHandle: port,
+    source_handle: port,
     target: created.id,
-    targetHandle: filter ? filter.input : "source",
+    target_handle: filter ? filter.input : "source",
   });
   return created.id;
 }

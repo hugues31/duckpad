@@ -193,9 +193,9 @@ def test_isolated_export_cancel_and_persisted_history_api(tmp_path):
                     {
                         "id": "edge",
                         "source": "source",
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": "export",
-                        "targetHandle": "source",
+                        "target_handle": "source",
                     }
                 ],
             },

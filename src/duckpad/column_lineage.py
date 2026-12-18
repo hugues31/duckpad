@@ -216,7 +216,7 @@ class ColumnLineage:
         nodes, edges, _ = static_nodes(bundle, environment, computed)
         if node not in nodes or nodes[node]["parsed"]["outputs"]:
             return {}
-        return {e["targetHandle"]: (e["source"], e["sourceHandle"]) for e in edges if e["target"] == node}
+        return {e["target_handle"]: (e["source"], e["source_handle"]) for e in edges if e["target"] == node}
 
     def _build(self, worktree, environment, snapshot, schemas, computed, stale=frozenset(), pivots=None):
         engine = self.engine
@@ -239,19 +239,19 @@ class ColumnLineage:
                 node = nodes[key]
                 incoming = [e for e in edges if e["target"] == key]
                 inputs = {
-                    e["targetHandle"]: qi(relations[(e["source"], e["sourceHandle"])])
+                    e["target_handle"]: qi(relations[(e["source"], e["source_handle"])])
                     for e in incoming
-                    if (e["source"], e["sourceHandle"]) in relations
+                    if (e["source"], e["source_handle"]) in relations
                 }
                 names = {port: f"relation_{index}_{i}" for i, port in enumerate(node["parsed"]["outputs"])}
                 relations.update({(key, port): name for port, name in names.items()})
                 dependencies = {
-                    relations[(e["source"], e["sourceHandle"])]: (e["source"], e["sourceHandle"])
+                    relations[(e["source"], e["source_handle"])]: (e["source"], e["source_handle"])
                     for e in incoming
-                    if (e["source"], e["sourceHandle"]) in relations
+                    if (e["source"], e["source_handle"]) in relations
                 }
                 columns = {
-                    e["targetHandle"]: outputs.get((e["source"], e["sourceHandle"]), {}).get("columns", [])
+                    e["target_handle"]: outputs.get((e["source"], e["source_handle"]), {}).get("columns", [])
                     for e in incoming
                 }
                 statements = {}
@@ -309,9 +309,9 @@ class ColumnLineage:
                                 describe_failed = True
                         try:
                             labels = {
-                                relations[(e["source"], e["sourceHandle"])]: e["targetHandle"]
+                                relations[(e["source"], e["source_handle"])]: e["target_handle"]
                                 for e in incoming
-                                if (e["source"], e["sourceHandle"]) in relations
+                                if (e["source"], e["source_handle"]) in relations
                             }
                             labels.update({value: name for name, value in names.items()})
                             analyzed = (
@@ -397,7 +397,7 @@ class ColumnLineage:
                             ]
                             if analysis
                             else [],
-                            "tables": [{"node": e["source"], "port": e["sourceHandle"]} for e in incoming],
+                            "tables": [{"node": e["source"], "port": e["source_handle"]} for e in incoming],
                             "description": descriptions.get(col["name"], ""),
                             "resource": {
                                 p["name"]: node.get("params", {}).get(p["name"], p.get("default"))
@@ -437,7 +437,7 @@ class ColumnLineage:
                         "status": status,
                         **(limitation(category) if status != "complete" else {}),
                         "run_nodes": missing,
-                        "tables": [{"node": e["source"], "port": e["sourceHandle"]} for e in incoming]
+                        "tables": [{"node": e["source"], "port": e["source_handle"]} for e in incoming]
                         if reason == "python"
                         else [],
                     }

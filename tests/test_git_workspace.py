@@ -55,16 +55,16 @@ def bundle():
                 {
                     "id": "a",
                     "source": "orders",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "filter",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 },
                 {
                     "id": "b",
                     "source": "filter",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "total",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 },
             ],
         },
@@ -261,9 +261,9 @@ def test_dirty_source_destination_and_invalid_combination_are_rejected(project):
             {
                 "id": "c",
                 "source": "total",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "copy",
-                "targetHandle": "source",
+                "target_handle": "source",
             }
         )
 

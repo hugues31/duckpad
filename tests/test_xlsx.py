@@ -100,7 +100,13 @@ def test_xlsx_import_transform_lineage_export_replacement_and_environments(xlsx_
         },
     ]
     bundle["flow"]["edges"] = [
-        {"id": str(i), "source": source, "sourceHandle": "result", "target": target, "targetHandle": "source"}
+        {
+            "id": str(i),
+            "source": source,
+            "source_handle": "result",
+            "target": target,
+            "target_handle": "source",
+        }
         for i, (source, target) in enumerate((("source", "totals"), ("totals", "export")))
     ]
     worktree = project(instance, bundle, ["workbooks"])

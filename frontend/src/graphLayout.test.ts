@@ -118,12 +118,12 @@ describe("layoutNodes", () => {
     measured: { width: 150, height },
     data: {},
   });
-  const edge = (source: string, target: string, targetHandle = "source") => ({
-    id: `${source}-${target}-${targetHandle}`,
+  const edge = (source: string, target: string, input = "source") => ({
+    id: `${source}-${target}-${input}`,
     source,
     target,
-    sourceHandle: "result",
-    targetHandle,
+    source_handle: "result",
+    target_handle: input,
   });
   type Box = ReturnType<typeof box>;
   const placed = (nodes: Box[]) =>

@@ -40,9 +40,9 @@ def measure(keys, rows, home):
                     {
                         "id": "e",
                         "source": "source",
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": "collect",
-                        "targetHandle": "data",
+                        "target_handle": "data",
                     }
                 ],
             },

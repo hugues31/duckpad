@@ -143,8 +143,10 @@ def expand(bundle, tolerant=False):
                 declared = directives(text)
                 inputs = {port for kind, port in declared if kind == "input" and IDENTIFIER.fullmatch(port)}
                 outputs = {port for kind, port in declared if kind == "output" and IDENTIFIER.fullmatch(port)}
-                inputs.update(e["targetHandle"] for e in graph.get("edges", []) if e["target"] == node["id"])
-                outputs.update(e["sourceHandle"] for e in graph.get("edges", []) if e["source"] == node["id"])
+                inputs.update(e["target_handle"] for e in graph.get("edges", []) if e["target"] == node["id"])
+                outputs.update(
+                    e["source_handle"] for e in graph.get("edges", []) if e["source"] == node["id"]
+                )
                 for direction, ports in (("inputs", inputs), ("outputs", outputs)):
                     ports.update(
                         p["port"] for p in graph.get(direction, {}).values() if p["node"] == node["id"]
@@ -161,8 +163,8 @@ def expand(bundle, tolerant=False):
                 add_leaf(node, key, path, template, text, local_ports, str(error))
         for edge in graph.get("edges", []):
             try:
-                source, output = local_ports[edge["source"]]["outputs"][edge["sourceHandle"]]
-                target, input_name = local_ports[edge["target"]]["inputs"][edge["targetHandle"]]
+                source, output = local_ports[edge["source"]]["outputs"][edge["source_handle"]]
+                target, input_name = local_ports[edge["target"]]["inputs"][edge["target_handle"]]
             except KeyError as error:
                 message = f"Invalid edge or incompatible interface: {edge.get('id', 'unknown')}"
                 if not tolerant:
@@ -176,9 +178,9 @@ def expand(bundle, tolerant=False):
                 {
                     "id": prefix + edge["id"],
                     "source": source,
-                    "sourceHandle": output,
+                    "source_handle": output,
                     "target": target,
-                    "targetHandle": input_name,
+                    "target_handle": input_name,
                 }
             )
         return local_ports
@@ -188,12 +190,12 @@ def expand(bundle, tolerant=False):
         edge
         for edge in edges
         if not nodes[edge["target"]].get("muted")
-        or edge["targetHandle"] in nodes[edge["target"]]["parsed"]["inputs"]
+        or edge["target_handle"] in nodes[edge["target"]]["parsed"]["inputs"]
     ]
     if tolerant:
         occupied = set()
         for edge in edges:
-            port = (edge["target"], edge["targetHandle"])
+            port = (edge["target"], edge["target_handle"])
             if port in occupied:
                 nodes[edge["target"]]["error"] = (
                     f"Input {nodes[edge['target']]['display_name']}.{port[1]} has more than one source"
@@ -262,15 +264,15 @@ def group(bundle, selection, label, exposed=None, parent=None):
         if a and b:
             definition["edges"].append(edge)
         elif b:
-            key = (edge["target"], edge["targetHandle"])
+            key = (edge["target"], edge["target_handle"])
             port = incoming_ports.setdefault(key, f"input_{len(incoming_ports) + 1}")
             definition["inputs"][port] = {"node": key[0], "port": key[1]}
-            outer.append({**edge, "target": instance_id, "targetHandle": port})
+            outer.append({**edge, "target": instance_id, "target_handle": port})
         elif a:
-            key = (edge["source"], edge["sourceHandle"])
+            key = (edge["source"], edge["source_handle"])
             port = outgoing_ports.setdefault(key, f"output_{len(outgoing_ports) + 1}")
             definition["outputs"][port] = {"node": key[0], "port": key[1]}
-            outer.append({**edge, "source": instance_id, "sourceHandle": port})
+            outer.append({**edge, "source": instance_id, "source_handle": port})
         else:
             outer.append(edge)
     # Preserve the containing component's boundary and exposed parameters.
@@ -302,7 +304,7 @@ def group(bundle, selection, label, exposed=None, parent=None):
         for output in outputs:
             key = (node["id"], output)
             if key not in outgoing_ports and not any(
-                e["source"] == key[0] and e["sourceHandle"] == key[1] for e in definition["edges"]
+                e["source"] == key[0] and e["source_handle"] == key[1] for e in definition["edges"]
             ):
                 port = f"output_{len(definition['outputs']) + 1}"
                 definition["outputs"][port] = {"node": key[0], "port": key[1]}

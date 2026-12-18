@@ -64,9 +64,9 @@ test("display names follow SQL and templates through messages, lineage, usages a
     {
       id: "edge",
       source: "node_report",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "node_filter",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   expect(

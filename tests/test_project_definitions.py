@@ -34,9 +34,9 @@ def mixed_bundle():
                 {
                     "id": "consume",
                     "source": "python",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "consumer",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 }
             ],
         },

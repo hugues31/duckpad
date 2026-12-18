@@ -50,8 +50,8 @@ each key. The final node reads the complete ordered union.
     {"id": "all_orders", "template": "collect_orders", "partitions": "all"}
   ],
   "edges": [
-    {"id": "collect", "source": "orders", "sourceHandle": "result",
-     "target": "all_orders", "targetHandle": "data"}
+    {"id": "collect", "source": "orders", "source_handle": "result",
+     "target": "all_orders", "target_handle": "data"}
   ]
 }
 ```

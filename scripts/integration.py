@@ -59,9 +59,9 @@ def edge(source, target, port="source"):
     return {
         "id": source + "_" + target,
         "source": source,
-        "sourceHandle": "result",
+        "source_handle": "result",
         "target": target,
-        "targetHandle": port,
+        "target_handle": port,
     }
 
 

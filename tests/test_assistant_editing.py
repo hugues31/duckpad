@@ -587,7 +587,7 @@ def test_null_flow_arguments_count_as_omitted(instance):
     ]
     assert bundle["node_sql"]["nodes/added.sql"] == SQL
     assert [
-        (e["source"], e["sourceHandle"], e["target"], e["targetHandle"]) for e in bundle["flow"]["edges"]
+        (e["source"], e["source_handle"], e["target"], e["target_handle"]) for e in bundle["flow"]["edges"]
     ] == [("first", "result", "consumer", "input")]
 
 
@@ -700,8 +700,8 @@ def seed_existing_nodes(app, client, component):
                 "id": f"link_{index}",
                 "source": source,
                 "target": target,
-                "sourceHandle": "result",
-                "targetHandle": "input",
+                "source_handle": "result",
+                "target_handle": "input",
             }
             for index, (source, target) in enumerate(pairwise(["first", *EXISTING_IDS, "last"]))
         ]

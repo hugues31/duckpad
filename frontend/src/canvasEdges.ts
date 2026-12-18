@@ -37,13 +37,13 @@ export function edgeEndpoints(
   for (const edge of edges) {
     const source = nodes.get(edge.source);
     const target = nodes.get(edge.target);
-    const output = socket(source, "source", edge.sourceHandle);
-    const input = socket(target, "target", edge.targetHandle);
+    const output = socket(source, "source", edge.source_handle);
+    const input = socket(target, "target", edge.target_handle);
     if (!source || !target || !output || !input) continue;
     // Outputs sit on the right of their socket, inputs on the left, as React Flow draws them.
     endpoints.push({
       id: edge.id,
-      output: `${edge.source}\0${edge.sourceHandle}`,
+      output: `${edge.source}\0${edge.source_handle}`,
       sourceX: source.internals.positionAbsolute.x + output.x + output.width,
       sourceY:
         source.internals.positionAbsolute.y + output.y + output.height / 2,
