@@ -17,6 +17,7 @@ const TYPE = new RegExp(
 const OPTION = new RegExp(String.raw`(${WORD}+)\s*=\s*`, "uy");
 const IDENTIFIER = new RegExp(String.raw`^[A-Za-z_]${WORD}*$`, "u");
 const KEYWORD = /^[A-Za-z]+(?: [A-Za-z]+)*$/;
+const LEADING_WORD = new RegExp(String.raw`^\s*(${WORD}*)`, "u");
 /** Options that document a parameter in the node's form, as Python's keywords do. */
 const OPTIONS = ["label", "description"] as const;
 
@@ -137,7 +138,7 @@ export function typeParts(
   return "error" in parsed
     ? {
         type: type.trim(),
-        base: new RegExp(`^\\s*(${WORD}*)`, "u").exec(type)![1],
+        base: LEADING_WORD.exec(type)![1],
       }
     : parsed;
 }

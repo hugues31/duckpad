@@ -222,6 +222,9 @@ const own = <T>(table: Record<string, T>, key: string): T | undefined =>
 const code = (text: string) =>
   text.includes("`") ? "`` " + text + " ``" : "`" + text + "`";
 const markdown = (value: string): Markdown => ({ value });
+/** Text shown as written, its Markdown characters escaped. */
+const plain = (text: string) =>
+  text.replace(/[\\`*_{}[\]()<>#+\-.!|~]/g, "\\$&");
 const json = (value: unknown) =>
   value === undefined ? "" : JSON.stringify(value);
 
@@ -491,13 +494,14 @@ const tableOf = (context: Context, name: string) =>
 function declarationHover(d: Declaration, context: Context): Markdown {
   const { t } = context;
   let text = `**${t(DECLARATION_LABELS[d.kind])}** ${code(d.name)}`;
-  if (d.kind === "parameter" && d.parameter) {
-    const { type, base, label, description } = d.parameter;
-    text += `: ${code(type)}`;
-    // The label and description the node's form shows, as written.
-    if (label) text += `\n\n${code(label)}`;
-    if (description) text += `\n\n${code(description)}`;
-    if ("default" in d.parameter)
+  if (d.kind === "parameter") {
+    // A declaration that the server refuses is underlined instead.
+    const { type, base = "", label, description } = d.parameter ?? {};
+    if (type) text += `: ${code(type)}`;
+    // The label and description that the node's form shows.
+    if (label) text += `\n\n**${plain(label)}**`;
+    if (description) text += `\n\n${plain(description)}`;
+    if (d.parameter && "default" in d.parameter)
       text += `\n\n${t("codeDefault")} ${code(json(d.parameter.default))}`;
     const value = context.parameters?.[d.name];
     if (value?.variable)

@@ -249,9 +249,10 @@ export default function Inspector({
       !(
         draft.params.file ?? parameters.find((p) => p.name === "file")?.default
       ));
-  const listedTable = parameters.find((p) =>
-    p.type.startsWith("table_name("),
-  )?.name;
+  const listedTable = parameters.find((p) => {
+    const { base, argument } = typeParts(p);
+    return base === "table_name" && argument !== undefined;
+  })?.name;
   const tablePreviewUrl =
     sourceKind === "load_table" &&
     database &&
