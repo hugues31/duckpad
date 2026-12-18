@@ -193,3 +193,26 @@ it("checks names only on creation and values only for literal declarations", () 
     ),
   ).toEqual([]);
 });
+
+it("refuses entered integers that JavaScript numbers round", () => {
+  const unsafe = en.unsafeIntegerValue.replace("{limit}", "9007199254740991");
+  // Typing 9007199254740993 gives 9007199254740992.
+  const draft = {
+    name: "account",
+    type: "list<number>",
+    default: [9007199254740992],
+    environments: { prod: [-9007199254740991], dev: [1e300] },
+  };
+  expect(variableProblems(draft, "account", [], t)).toEqual([
+    `${en.defaultValue}: ${unsafe}`,
+    `dev: ${unsafe}`,
+  ]);
+  // A value left as it was loaded keeps its exact integer when saved.
+  expect(
+    variableProblems(draft, "account", [], t, {
+      type: "list<number>",
+      default: [9007199254740992],
+      environments: { dev: [1e300] },
+    }),
+  ).toEqual([]);
+});

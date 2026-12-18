@@ -130,6 +130,11 @@ override when set, otherwise its default.
 | `identifier` | non-empty string | `identifier`, `column` | not allowed |
 | `list<text>`, `list<number>` | array | the same list type | not allowed |
 
+Integers are exact, however large. The browser rounds integers beyond
+±9007199254740991, so the Variables tab, the import and launch values refuse
+them; write such a value in `variables.json` from **Code**. Saving other changes
+keeps it exact.
+
 Bind a whole parameter by replacing its value with a reference in `flow.json`,
 including the value of an exposed parameter on a component instance. The
 variable type must suit the template parameter and every typed exposed

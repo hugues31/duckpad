@@ -26,7 +26,11 @@ import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 import { useRunHistory } from "./useRunHistory";
 import { VariableValueInput } from "./VariableFields";
-import { formatVariableValue } from "./variables";
+import {
+  formatVariableValue,
+  hasUnsafeInteger,
+  variableValueError,
+} from "./variables";
 
 type Values = Record<string, Json>;
 
@@ -328,8 +332,15 @@ function LaunchModal({
       title={t("runScenario")}
       submitLabel={t("runScenario")}
       onClose={onClose}
-      onSubmit={() =>
-        onLaunch(
+      onSubmit={() => {
+        const unsafe = scenario.parameters.find((item) =>
+          hasUnsafeInteger(values[item.name]),
+        );
+        if (unsafe)
+          throw new Error(
+            `${unsafe.name}: ${variableValueError(unsafe.type, values[unsafe.name], t)}`,
+          );
+        return onLaunch(
           // An empty field shows the project value, so the project value applies.
           Object.fromEntries(
             Object.entries(values).filter(
@@ -339,8 +350,8 @@ function LaunchModal({
                 !(Array.isArray(value) && !value.length),
             ),
           ) as Values,
-        )
-      }
+        );
+      }}
     >
       <p className="muted">{t("launchValuesHint")}</p>
       {scenario.parameters.map((item) => (

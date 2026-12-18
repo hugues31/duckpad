@@ -344,20 +344,55 @@ export function variableNameError(name: string, taken: string[], t: Translate) {
       ? t("variableExists")
       : "";
 }
+
+/**
+ * Whether a value holds an integer beyond ±(2^53 − 1). JavaScript numbers round
+ * those (9007199254740993 reads as 9007199254740992), so the interface cannot
+ * enter them exactly.
+ */
+export const hasUnsafeInteger = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.some(hasUnsafeInteger)
+    : typeof value === "number" &&
+      Number.isInteger(value) &&
+      !Number.isSafeInteger(value);
+
+/**
+ * Why a value entered for a variable cannot be saved, or an empty string.
+ * `kept` is the value it replaces: an integer left as it was loaded is not
+ * refused, because saves keep the exact integer the file holds.
+ */
+export function variableValueError(
+  type: string,
+  value: Json | undefined,
+  t: Translate,
+  kept?: Json,
+) {
+  if (value === undefined) return "";
+  if (hasUnsafeInteger(value) && !sameValue(value, kept))
+    return fill(t("unsafeIntegerValue"), { limit: Number.MAX_SAFE_INTEGER });
+  return validValue(type, value)
+    ? ""
+    : fill(t("invalidVariableValue"), { type });
+}
+
 export function variableDefaultError(
   type: string,
   value: Json | undefined,
   t: Translate,
+  kept?: Json,
 ) {
-  return value !== undefined && !validValue(type, value)
-    ? `${t("defaultValue")}: ${fill(t("invalidVariableValue"), { type })}`
-    : "";
+  const error = variableValueError(type, value, t, kept);
+  return error && `${t("defaultValue")}: ${error}`;
 }
+
+/** What prevents saving a declaration; `saved` is the declaration it replaces. */
 export function variableProblems(
   draft: Declaration & { name: string },
   name: string | null,
   taken: string[],
   t: Translate,
+  saved?: Declaration,
 ) {
   const kind = baseType(draft.type);
   const choices = typeOptions(draft.type);
@@ -372,12 +407,16 @@ export function variableProblems(
         choices.some((option) => !option || /[()]/.test(option)) ||
         new Set(choices).size !== choices.length) &&
       t("choiceOptionsRequired"),
-    !draft.from && variableDefaultError(draft.type, draft.default, t),
-    ...Object.entries(draft.from ? {} : values)
-      .filter(([, item]) => !validValue(draft.type, item))
-      .map(
-        ([key]) =>
-          `${key}: ${fill(t("invalidVariableValue"), { type: draft.type })}`,
-      ),
+    !draft.from &&
+      variableDefaultError(draft.type, draft.default, t, saved?.default),
+    ...Object.entries(draft.from ? {} : values).map(([key, item]) => {
+      const error = variableValueError(
+        draft.type,
+        item,
+        t,
+        saved?.environments?.[key],
+      );
+      return error && `${key}: ${error}`;
+    }),
   ].filter(Boolean) as string[];
 }

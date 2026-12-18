@@ -134,7 +134,7 @@ export function VariableEditor({
   );
   const values = draft.environments || {};
   const kind = baseType(draft.type);
-  const problems = variableProblems(draft, name, taken, t);
+  const problems = variableProblems(draft, name, taken, t, saved);
   const set = (change: Partial<Draft>) =>
     update((current) => ({ ...current, ...change }));
   const setEnvironment = (key: string, item: Json | undefined) =>

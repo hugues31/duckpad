@@ -35,6 +35,7 @@ const scenario = {
   parameters: [
     { name: "region", type: "text" },
     { name: "codes", type: "list<text>" },
+    { name: "account", type: "number" },
   ],
   schedules: [],
   webhook: false,
@@ -99,6 +100,25 @@ it("leaves cleared launch values to the project", async () => {
     );
   });
   expect(launched).toEqual([{ parameters: {}, confirmed: false }]);
+});
+
+it("refuses launch integers that JavaScript numbers round", async () => {
+  const launched = serve();
+  renderDetails();
+  fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "account" }), {
+    target: { value: "9007199254740993" },
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Run scenario" }),
+    );
+  });
+  expect(launched).toEqual([]);
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    "account: integers beyond ±9007199254740991 lose digits in the browser. Write the exact value in variables.json from the Code tab",
+  );
 });
 
 it("shows how many times a refused delivery was attempted", async () => {
