@@ -19,7 +19,9 @@ import {
   formatVariableValue,
   initialValue,
   looksSecret,
+  parameterUsages,
   sameValue,
+  usageDetail,
   VARIABLE_TYPES,
   variableNameError,
   variableProblems,
@@ -144,7 +146,9 @@ export function VariableEditor({
     });
   const usages = summary?.usages || [];
   const nodes = snapshot.bundle?.flow.nodes || [];
-  const usedNodes = [...new Set(usages.map((usage) => usage.node))];
+  const usedNodes = [
+    ...new Set(parameterUsages(usages).map((usage) => usage.node)),
+  ];
   const changed = saved
     ? changedEnvironments(
         saved,
@@ -430,7 +434,9 @@ export function VariableEditor({
           <h4 className="eyebrow">{t("usedBy")}</h4>
           {!usages.length && <p className="muted small">{t("notUsed")}</p>}
           {usages.map((usage) => {
-            const node = nodes.find((item) => item.id === usage.node);
+            const node =
+              usage.view === undefined &&
+              nodes.find((item) => item.id === usage.node);
             const type = node
               ? nodeInterface(
                   node,
@@ -441,7 +447,7 @@ export function VariableEditor({
               : undefined;
             return (
               <button
-                key={`${usage.node}:${usage.param}`}
+                key={`${usage.output ?? usage.node}:${usage.view ?? usage.param}`}
                 className="variable-usage-row"
                 onClick={() => onOpenNode(usage.node)}
               >
@@ -450,7 +456,7 @@ export function VariableEditor({
                     {displayNodeName(usage.name, usage.label, t)}
                   </strong>
                   <small>
-                    {usage.param}
+                    {usageDetail(usage, t)}
                     {type ? ` · ${type}` : ""}
                   </small>
                 </span>

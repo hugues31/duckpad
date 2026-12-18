@@ -1,10 +1,12 @@
 import type { Translate } from "./i18n";
+import { displayNodeName } from "./nodeNames";
 import { baseType, typeOptions } from "./parameterType";
 import type {
   Bundle,
   Json,
   Snapshot,
   VariableSummary,
+  VariableUsage,
   VariableValue,
 } from "./types";
 
@@ -180,6 +182,23 @@ export const variableSummary = (
   const declared = snapshot.variables?.declarations;
   return declared && Object.hasOwn(declared, name) ? declared[name] : undefined;
 };
+
+/**
+ * The node parameters among a variable's usages. Shared view filters only change which
+ * retained rows are shown, so they never make a result stale.
+ */
+export const parameterUsages = (usages: VariableUsage[]) =>
+  usages.filter((usage) => usage.view === undefined);
+
+/** What a usage reads in the variable: its parameter, or the shared view filtering with it. */
+export const usageDetail = (usage: VariableUsage, t: Translate) =>
+  usage.view === undefined
+    ? usage.param || ""
+    : fill(t("variableViewUsage"), { view: usage.view });
+
+/** "Node (parameter)" or "Node (view Name)", for lists of usages. */
+export const usageText = (usage: VariableUsage, t: Translate) =>
+  `${displayNodeName(usage.name, usage.label, t)} (${usageDetail(usage, t)})`;
 
 /** Root flow nodes downstream of the given ones, excluding them. */
 export function descendants(bundle: Bundle, nodes: string[]) {

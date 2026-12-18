@@ -787,6 +787,34 @@ def test_rename_rejects_unknown_existing_and_invalid_names():
     assert variables.rename(bundle, "threshold", "threshold") == bundle
 
 
+def test_shared_view_filters_count_as_variable_usages():
+    bundle = project_bundle()
+    bundle["components"]["large_orders"] = copy.deepcopy(COMPONENT)
+    bundle["flow"]["nodes"].append({"id": "summary", "component": "large_orders", "label": "Summary"})
+    bundle["variables"]["region"] = {"type": "text", "default": "North"}
+    bundle["views"] = {
+        # The seed breaks views.json, which must not hide its references.
+        "orders:result": [{"name": "Large", "seed": -1, "filter": "status = {{ var.region }}"}],
+        "summary::sum:result": [{"name": "Busy", "filter": "orders > {{ var.minimum_orders }}"}],
+    }
+    region = {"node": "orders", "label": "Orders", "name": [{"label": "Orders"}]}
+    summary = variables.summary(bundle, ["dev"])
+    assert summary["declarations"]["region"]["usages"] == [
+        {**region, "output": "orders:result", "view": "Large"}
+    ]
+    assert summary["undeclared"] == {
+        "minimum_orders": [
+            {
+                "node": "summary::sum",
+                "label": "Summary / SQL template",
+                "name": [{"label": "Summary"}, {"label": "SQL template", "template": "total"}],
+                "output": "summary::sum:result",
+                "view": "Busy",
+            }
+        ]
+    }
+
+
 # HTTP API
 
 

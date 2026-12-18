@@ -37,7 +37,7 @@ from .arguments import (
     UpdateVariable,
 )
 from .registry import tool
-from .tools import Dependencies, reading, variable_usages
+from .tools import Dependencies, reading
 
 
 def editable(ctx):
@@ -280,7 +280,7 @@ def edit_variable(
             patch["environments"] = {**updated["environments"], **overrides}
         declarations[name] = {**updated, **patch}
     else:
-        if name in variable_usages(bundle):
+        if name in variables.usages(bundle):
             raise Problem(
                 "Variable is still in use. Read its usages with read_variables before deleting.", 422
             )

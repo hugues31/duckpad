@@ -1,4 +1,3 @@
-import { displayNodeName } from "./nodeNames";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   Background,
@@ -20,6 +19,7 @@ import { useT, useTranslateValue } from "./i18n";
 import { projectFileLanguage } from "./projectFiles";
 import Select from "./Select";
 import type { FlowEdge } from "./types";
+import { usageText } from "./variables";
 
 type Side = "before" | "after";
 
@@ -485,13 +485,10 @@ export default function ComparisonView({
               </details>
               {active.kind === "variable" && (
                 <p className="comparison-usages">
-                  <strong>{t("affectedNodes")}</strong>:{" "}
+                  <strong>{t("usedBy")}</strong>:{" "}
                   {active.usages?.length
                     ? active.usages
-                        .map(
-                          (usage) =>
-                            `${displayNodeName(usage.name, usage.label, t)} (${usage.param})`,
-                        )
+                        .map((usage) => usageText(usage, t))
                         .join(", ")
                     : t("notUsed")}
                 </p>

@@ -274,7 +274,7 @@ function ImportDialog({
   );
   const used = (variable: string) =>
     !!snapshot.variables?.declarations[variable]?.usages.length;
-  // Like the editor, the import never deletes a variable that nodes still use.
+  // Like the editor, the import never deletes a variable that nodes or shared views still use.
   const deletable = plan?.missing.filter((item) => !used(item)) ?? [];
   const kept = plan?.missing.filter(used) ?? [];
   const removed = remove ? deletable : [];

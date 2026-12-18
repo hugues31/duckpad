@@ -4,10 +4,12 @@ import en from "./locales/en.json";
 import {
   changedEnvironments,
   completeReference,
+  parameterUsages,
   partialReference,
   referencedVariables,
   resolveValue,
   usableInExpressions,
+  usageText,
   variableDefaultError,
   variableNameError,
   variableProblems,
@@ -107,6 +109,27 @@ describe("expression references", () => {
     expect(
       ["identifier", "list<text>", "list<number>"].some(usableInExpressions),
     ).toBe(false);
+  });
+});
+
+describe("usages", () => {
+  const bound = { node: "large", label: "Large orders", param: "threshold" };
+  const view = {
+    node: "orders",
+    label: "Orders",
+    output: "orders:result",
+    view: "Large",
+  };
+
+  it("names the parameter or the shared view that uses a variable", () => {
+    expect([bound, view].map((usage) => usageText(usage, t))).toEqual([
+      "Large orders (threshold)",
+      "Orders (view Large)",
+    ]);
+  });
+
+  it("leaves view filters out of the usages that make results stale", () => {
+    expect(parameterUsages([bound, view])).toEqual([bound]);
   });
 });
 

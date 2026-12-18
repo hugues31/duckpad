@@ -9,6 +9,8 @@ invalidates a result, and promoting a literal to a variable holding the same val
 Expression parameters can also reference variables inside their text, as `{{ var.name }}`.
 Binding resolves each reference without changing the text; compilation turns it into a named
 DuckDB parameter holding the typed value, and fingerprints cover the type and value in its place.
+Shared result view filters reference variables the same way: they count as usages and follow
+renames.
 """
 
 import copy
@@ -17,7 +19,7 @@ import re
 from collections.abc import Iterable
 
 from .node_code import template_path
-from .node_names import graph_names, name_text
+from .node_names import graph_names, name_text, node_name_parts
 from .project_files import VARIABLES as DOCUMENT
 from .templates import VARIABLE_REFERENCE, directives, parse_parameter
 from .types import Record
@@ -662,8 +664,25 @@ def annotate(statements: list[Record], node: Record) -> list[Record]:
     return statements
 
 
+def filtered_views(bundle):
+    """(output, view) for each shared result view with a filter, read leniently.
+
+    A view filter references variables like an expression parameter. An invalid views.json
+    still counts, so a broken view never lets the variable it filters on be deleted.
+    """
+    saved = bundle.get("views")
+    for output, views in saved.items() if isinstance(saved, dict) else []:
+        for view in views if isinstance(views, list) else []:
+            if isinstance(view, dict) and "filter" in view:
+                yield output, view
+
+
 def usages(bundle):
-    """Variable name -> the root flow node parameters bound to it or referencing it in their text."""
+    """Variable name -> the root flow node parameters and shared result view filters using it.
+
+    A view usage names the node whose output the view shows, `output` and the `view` name
+    instead of a parameter.
+    """
     result: dict[str, list[Record]] = {}
     captions = graph_names(bundle)
     for node in bundle["flow"].get("nodes", []):
@@ -674,6 +693,19 @@ def usages(bundle):
         for param, names in sorted(referenced(node.get("params")).items()):
             for name in names:
                 result.setdefault(name, []).append({**usage, "param": param, "expression": True})
+    for output, view in filtered_views(bundle):
+        owner = output.rpartition(":")[0]
+        caption = node_name_parts(bundle, owner)
+        title = view.get("name")
+        usage = {
+            "node": owner,
+            "label": name_text(caption),
+            "name": caption,
+            "output": output,
+            "view": title if isinstance(title, str) else "",
+        }
+        for name in expression_references(view["filter"]):
+            result.setdefault(name, []).append(dict(usage))
     return result
 
 
@@ -758,11 +790,8 @@ def rename(bundle, old, new):
         for param in referenced(node.get("params")):
             node["params"][param] = substitute(node["params"][param], renamed)
     # Shared result views filter with the same references.
-    saved = result.get("views")
-    for views in saved.values() if isinstance(saved, dict) else []:
-        for view in views if isinstance(views, list) else []:
-            if isinstance(view, dict) and "filter" in view:
-                view["filter"] = substitute(view["filter"], renamed)
+    for _, view in filtered_views(result):
+        view["filter"] = substitute(view["filter"], renamed)
     return result
 
 

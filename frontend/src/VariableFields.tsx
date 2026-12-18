@@ -20,6 +20,7 @@ import {
   descendants,
   fill,
   formatVariableValue,
+  parameterUsages,
   sameValue,
   variableSummary,
 } from "./variables";
@@ -296,7 +297,9 @@ export function useStaleVariables(
   return Object.entries(run.data.variables).flatMap(([name, used]) => {
     const declared = variableSummary(snapshot, name);
     const current = declared?.values[environment];
-    const usages = (declared?.usages || []).map((usage) => usage.node);
+    const usages = parameterUsages(declared?.usages || []).map(
+      (usage) => usage.node,
+    );
     if (
       !declared ||
       !(usages.includes(root) || descendants(bundle, usages).has(root)) ||

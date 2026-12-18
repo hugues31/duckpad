@@ -18,6 +18,8 @@ import {
   computedDiagnostic,
   fill,
   formatVariableValue,
+  parameterUsages,
+  usageText,
   VARIABLES_FILE,
   variableSummary,
 } from "./variables";
@@ -154,7 +156,11 @@ export default function VariablesPanel({
           {fill(t("undeclaredVariableUsed"), {
             name,
             nodes: usages
-              .map((usage) => displayNodeName(usage.name, usage.label, t))
+              .map((usage) =>
+                usage.view === undefined
+                  ? displayNodeName(usage.name, usage.label, t)
+                  : usageText(usage, t),
+              )
               .join(", "),
           })}{" "}
           {editable && (
@@ -316,7 +322,19 @@ function VariableRow({
 }) {
   const t = useT();
   const problems = [...variable.errors, ...variable.warnings];
-  const count = new Set(variable.usages.map((usage) => usage.node)).size;
+  const bound = parameterUsages(variable.usages);
+  const nodes = new Set(bound.map((usage) => usage.node)).size;
+  const views = variable.usages.length - bound.length;
+  const used = [
+    nodes &&
+      fill(t(nodes === 1 ? "usedByOne" : "usedByMany"), { count: nodes }),
+    views &&
+      fill(t(views === 1 ? "usedByOneView" : "usedByManyViews"), {
+        count: views,
+      }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <tr
       className={selected ? "selected" : ""}
@@ -419,10 +437,8 @@ function VariableRow({
           </td>
         );
       })}
-      <td className={count ? "variable-usage" : "variable-unused"}>
-        {count
-          ? fill(t(count === 1 ? "usedByOne" : "usedByMany"), { count })
-          : t("notUsed")}
+      <td className={used ? "variable-usage" : "variable-unused"}>
+        {used || t("notUsed")}
       </td>
     </tr>
   );
