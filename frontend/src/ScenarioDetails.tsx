@@ -330,8 +330,14 @@ function LaunchModal({
       onClose={onClose}
       onSubmit={() =>
         onLaunch(
+          // An empty field shows the project value, so the project value applies.
           Object.fromEntries(
-            Object.entries(values).filter(([, value]) => value !== undefined),
+            Object.entries(values).filter(
+              ([, value]) =>
+                value !== undefined &&
+                value !== "" &&
+                !(Array.isArray(value) && !value.length),
+            ),
           ) as Values,
         )
       }
