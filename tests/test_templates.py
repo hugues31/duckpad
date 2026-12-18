@@ -5,7 +5,7 @@ import pytest
 
 from duckpad.builtin_templates import BUILTINS
 from duckpad.graph import connection_references
-from duckpad.templates import compile_template, directives, executable_sql, parse_template
+from duckpad.templates import compile_template, directives, executable_sql, parse_parameter, parse_template
 from duckpad.util import Problem
 
 EXPRESSIONS = parse_template(
@@ -389,3 +389,115 @@ def test_editor_lint_errors_are_parse_errors(case):
             parse_template(case["sql"])
     else:
         parse_template(case["sql"])
+
+
+DECLARATIONS_FILE = Path(__file__).parents[1] / "frontend" / "src" / "parameterDeclarations.json"
+DECLARATIONS = json.loads(DECLARATIONS_FILE.read_text()) if DECLARATIONS_FILE.exists() else []
+
+
+@pytest.mark.skipif(not DECLARATIONS_FILE.exists(), reason="The sdist has no frontend sources")
+@pytest.mark.parametrize("case", DECLARATIONS, ids=[case["declaration"] for case in DECLARATIONS])
+def test_parameter_declarations_follow_one_strict_grammar(case):
+    """The code editor reads the same declarations the same way (sqlTemplate.test.ts)."""
+    if "error" in case:
+        with pytest.raises(Problem):
+            parse_parameter(case["declaration"])
+    else:
+        assert parse_parameter(case["declaration"]) == case["parameter"]
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ["'{{ status }}'", '"{{ status }}"', "$${{ status }}$$", "'paid {{ status }} only'"],
+)
+def test_references_inside_quotes_are_refused(reference):
+    with pytest.raises(Problem, match="outside quotes"):
+        parse_template(
+            "-- @input source\n-- @param status: text\n-- @output result\n"
+            f"SELECT * FROM {{{{ source }}}} WHERE status = {reference};"
+        )
+
+
+def test_references_inside_comments_are_left_alone():
+    parse_template(
+        "-- @input source\n-- @param status: text\n-- @output result\n"
+        "SELECT * FROM {{ source }} -- WHERE status = {{ status }}\n;"
+    )
+
+
+@pytest.mark.parametrize("parameter", ["amount: column(orders)", "rule: expression(orders)"])
+def test_input_bound_types_must_name_a_declared_input(parameter):
+    with pytest.raises(Problem, match="declared input ports"):
+        parse_template(
+            f"-- @input source\n-- @param {parameter}\n-- @output result\nSELECT * FROM {{{{ source }}}};"
+        )
+
+
+def test_declarations_are_read_in_canonical_form():
+    template = parse_template(
+        '-- @input source\n-- @param mode: keyword( inner | left ) = "left"\n'
+        '-- @param status: choice(paid | refunded) = "paid" label="Status"\n-- @output result\n'
+        "SELECT * FROM {{ source }} {{ mode }} JOIN {{ source }} AS b ON TRUE WHERE status = {{ status }};"
+    )
+    mode, status = template["parameters"]
+    assert (mode["type"], status["type"], status["label"]) == (
+        "keyword(inner|left)",
+        "choice(paid|refunded)",
+        "Status",
+    )
+    [statement] = compile_template(template, {}, {"source": '"orders"'}, {"result": "out"}, {}, PROJECT_FILES)
+    assert " LEFT JOIN " in statement["sql"] and statement["bindings"] == {"status": "paid"}
+
+
+@pytest.mark.parametrize(
+    ("declaration", "value"),
+    [
+        ("expression", "status = 'paid' OR status = 'refunded'"),
+        ("conditions(source)", "status = 'paid' OR status = 'refunded'"),
+        (
+            "conditions(source)",
+            {
+                "mode": "or",
+                "conditions": [
+                    {"column": "status", "operator": "=", "value": "paid"},
+                    {"column": "status", "operator": "=", "value": "refunded"},
+                ],
+            },
+        ),
+    ],
+    ids=["expression", "advanced SQL", "form"],
+)
+def test_inserted_predicates_keep_their_meaning_next_to_other_conditions(declaration, value):
+    """Advanced SQL, a form value and an expression parameter compile alike, inside parentheses."""
+    template = parse_template(
+        f"-- @input source\n-- @param rule: {declaration}\n-- @output result\n"
+        "SELECT * FROM {{ source }} WHERE {{ rule }} AND amount > 0;"
+    )
+    [statement] = compile_template(
+        template, {"rule": value}, {"source": '"orders"'}, {"result": "out"}, {}, {}
+    )
+    sql = statement["sql"].replace('"status"', "status")
+    assert sql.endswith("WHERE (status = 'paid' OR status = 'refunded') AND amount > 0")
+
+
+@pytest.mark.parametrize("declaration", ["identifier", "column", "column(source)", "list<column>"])
+def test_names_with_dots_are_one_quoted_identifier_for_every_type(declaration):
+    template = parse_template(
+        f"-- @input source\n-- @param name: {declaration}\n-- @output result\n"
+        "SELECT *, 1 AS {{ name }} FROM {{ source }};"
+    )
+    value = ["rank.v2"] if declaration.startswith("list") else "rank.v2"
+    [statement] = compile_template(
+        template, {"name": value}, {"source": '"orders"'}, {"result": "out"}, {}, {}
+    )
+    assert 'AS "rank.v2" FROM' in statement["sql"]
+
+
+def test_python_parameters_carry_the_parts_of_their_type():
+    template = parse_template(
+        "import typing\n\nimport duckpad as dp\n\n\nclass Pick(dp.Node):\n"
+        "    mode: typing.Literal['a', 'b'] = 'a'\n\n    def run(self) -> None:\n        return None\n",
+        "python",
+    )
+    [mode] = template["parameters"]
+    assert (mode["type"], mode["base"], mode["options"]) == ("choice(a|b)", "choice", ["a", "b"])

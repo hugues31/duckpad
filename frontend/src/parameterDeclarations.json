@@ -1,0 +1,320 @@
+[
+  {
+    "declaration": "status: text = \"paid\"  -- order status",
+    "parameter": {
+      "name": "status",
+      "type": "text",
+      "base": "text",
+      "default": "paid"
+    }
+  },
+  {
+    "declaration": "note: text = \"a -- b\"",
+    "parameter": {
+      "name": "note",
+      "type": "text",
+      "base": "text",
+      "default": "a -- b"
+    }
+  },
+  {
+    "declaration": "minimum: number = 100 label=\"Minimum amount\" description=\"Orders below it are dropped.\"",
+    "parameter": {
+      "name": "minimum",
+      "type": "number",
+      "base": "number",
+      "default": 100,
+      "label": "Minimum amount",
+      "description": "Orders below it are dropped."
+    }
+  },
+  {
+    "declaration": "flag: boolean description=\"Keep refunds\" label=\"Refunds\"",
+    "parameter": {
+      "name": "flag",
+      "type": "boolean",
+      "base": "boolean",
+      "label": "Refunds",
+      "description": "Keep refunds"
+    }
+  },
+  {
+    "declaration": "mode: choice( a | b ) = \"a\"",
+    "parameter": {
+      "name": "mode",
+      "type": "choice(a|b)",
+      "base": "choice",
+      "argument": "a|b",
+      "options": [
+        "a",
+        "b"
+      ],
+      "default": "a"
+    }
+  },
+  {
+    "declaration": "city: choice(Paris, France|Lyon)",
+    "parameter": {
+      "name": "city",
+      "type": "choice(Paris, France|Lyon)",
+      "base": "choice",
+      "argument": "Paris, France|Lyon",
+      "options": [
+        "Paris, France",
+        "Lyon"
+      ]
+    }
+  },
+  {
+    "declaration": "join_type: keyword(inner | left outer) = \"inner\"",
+    "parameter": {
+      "name": "join_type",
+      "type": "keyword(inner|left outer)",
+      "base": "keyword",
+      "argument": "inner|left outer",
+      "options": [
+        "inner",
+        "left outer"
+      ],
+      "default": "inner"
+    }
+  },
+  {
+    "declaration": "rule: conditions( source )",
+    "parameter": {
+      "name": "rule",
+      "type": "conditions(source)",
+      "base": "conditions",
+      "argument": "source",
+      "ports": [
+        "source"
+      ]
+    }
+  },
+  {
+    "declaration": "keys: join_keys( left , right ) = []",
+    "parameter": {
+      "name": "keys",
+      "type": "join_keys(left,right)",
+      "base": "join_keys",
+      "argument": "left,right",
+      "ports": [
+        "left",
+        "right"
+      ],
+      "default": []
+    }
+  },
+  {
+    "declaration": "amount: column(source)",
+    "parameter": {
+      "name": "amount",
+      "type": "column(source)",
+      "base": "column",
+      "argument": "source",
+      "ports": [
+        "source"
+      ]
+    }
+  },
+  {
+    "declaration": "name: column",
+    "parameter": {
+      "name": "name",
+      "type": "column",
+      "base": "column"
+    }
+  },
+  {
+    "declaration": "rule: expression",
+    "parameter": {
+      "name": "rule",
+      "type": "expression",
+      "base": "expression"
+    }
+  },
+  {
+    "declaration": "path: file(connection) = \"\"",
+    "parameter": {
+      "name": "path",
+      "type": "file(connection)",
+      "base": "file",
+      "argument": "connection",
+      "default": ""
+    }
+  },
+  {
+    "declaration": "table: table_name(schema)",
+    "parameter": {
+      "name": "table",
+      "type": "table_name(schema)",
+      "base": "table_name",
+      "argument": "schema"
+    }
+  },
+  {
+    "declaration": "cities: list< text > = [\"Paris\"]",
+    "parameter": {
+      "name": "cities",
+      "type": "list<text>",
+      "base": "list",
+      "item": "text",
+      "default": [
+        "Paris"
+      ]
+    }
+  },
+  {
+    "declaration": "limits: list<number> = [1, 2.5]",
+    "parameter": {
+      "name": "limits",
+      "type": "list<number>",
+      "base": "list",
+      "item": "number",
+      "default": [
+        1,
+        2.5
+      ]
+    }
+  },
+  {
+    "declaration": "types: schema = {\"id\": \"INTEGER\"}",
+    "parameter": {
+      "name": "types",
+      "type": "schema",
+      "base": "schema",
+      "default": {
+        "id": "INTEGER"
+      }
+    }
+  },
+  {
+    "declaration": "start: date = \"2026-01-31\"",
+    "parameter": {
+      "name": "start",
+      "type": "date",
+      "base": "date",
+      "default": "2026-01-31"
+    }
+  },
+  {
+    "declaration": "columns: expressions = [\"amount\", \"region\"]",
+    "parameter": {
+      "name": "columns",
+      "type": "expressions",
+      "base": "expressions",
+      "default": [
+        "amount",
+        "region"
+      ]
+    }
+  },
+  {
+    "declaration": "status: text = paid",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "status: text = 'paid'",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "status: text = \"paid  -- unclosed",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "limit: number = \"10\"",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "limit: number = NaN",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "flag: boolean = 1",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "start: date = \"2026-02-30\"",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "mode: choice(a|b) = \"c\"",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "cities: list<text> = [1]",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "limit: number(0..10)",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "rule: expression()",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "note: text(source)",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "mode: choice",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "mode: choice(a||b)",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "mode: choice(a|a)",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "join_type: keyword(left; DROP TABLE x)",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "rule: conditions",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "keys: join_keys(left)",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "items: list",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "items: list<date>",
+    "error": "parameterArgument"
+  },
+  {
+    "declaration": "mode: choice(a|b",
+    "error": "invalidParameter"
+  },
+  {
+    "declaration": "note: text label=1",
+    "error": "invalidParameter"
+  },
+  {
+    "declaration": "note: text label=\"a\" label=\"b\"",
+    "error": "invalidParameter"
+  },
+  {
+    "declaration": "note: text help=\"a\"",
+    "error": "invalidParameter"
+  },
+  {
+    "declaration": "note: text = \"a\" extra",
+    "error": "invalidParameter"
+  },
+  {
+    "declaration": "note text",
+    "error": "invalidParameter"
+  },
+  {
+    "declaration": "note: money",
+    "error": "unknownParameterType"
+  }
+]

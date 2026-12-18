@@ -96,6 +96,31 @@ ending with a semicolon. Every query reads only declared inputs, earlier outputs
 resources and connections. A node with outputs cannot write; a node without
 outputs can write data, or only run tests and messages.
 
+## Declare parameters
+
+```sql
+-- @param minimum: number = 100 label="Minimum amount" description="Orders below it are dropped."
+-- @param status: choice(paid|refunded) = "paid"  -- a comment for readers of the code
+-- @param regions: list<text> = ["EU", "US"]
+```
+
+A declaration is `-- @param name: type`, then optionally `= default`, then
+optionally `label="..."` and `description="..."` in any order:
+
+- The type is one of the [types below](#parameter-values). Spaces inside its
+  argument are ignored: `choice(paid | refunded)` is `choice(paid|refunded)`.
+  A type takes an argument only where the table shows one, and that argument
+  must name what it refers to: declared options, a declared input, or a
+  declared connection or `schema_name` parameter. `number(0..10)` or
+  `column(missing)` is an error, not a plain `number` or `column`.
+- The default is a JSON value of the parameter's type: text in double quotes
+  (`"paid"`, not `paid` or `'paid'`), a number, `true` or `false`, a list or an
+  object. A `choice` or `keyword` default must be one of its options.
+- `label` and `description` are JSON texts in double quotes. The node's form
+  shows the label instead of the name and the description as help, as for
+  [Python parameters](PYTHON.md).
+- A `--` comment after the declaration is for readers of the code only.
+
 ## Reference inputs and earlier outputs
 
 ```sql
@@ -109,9 +134,11 @@ SELECT COUNT(*) AS orders, SUM(amount) AS revenue FROM {{ orders }};
 ```
 
 Connect a node output to the `source` input. References such as `{{ source }}`
-resolve to that table; `{{ status }}` becomes a bound value. Do not write
-`'{{ status }}'` or substitute a canvas label for a declared port. A CTE or
-subquery can read the same declared inputs.
+resolve to that table; `{{ status }}` becomes a bound value. A reference inside
+quotes, as in `'{{ status }}'` or `"{{ column }}"`, is an error: SQL would read
+it as text, while Duckpad already inserts a value, a quoted name or a table. One
+inside a `--` comment is left as written. Do not substitute a canvas label for a
+declared port. A CTE or subquery can read the same declared inputs.
 
 An output can read earlier outputs in the same file. Self references and forward
 references fail validation. All outputs publish together; a failed query or an
@@ -221,9 +248,9 @@ field for its `list<text>` and `list<number>` types.
 | `file(connection)`, `destination(connection)` | Explicit path or URI; relative local paths resolve against the connection root. With project files, relative files resolve under the project's resources (uploads) and destinations under the worktree/environment export directory |
 | `connection` | Logical instance connection ID; resolves to a collision-free runtime alias. Empty (`""`) selects project files for the parameters that reference it; the inspector labels it **Location** |
 | `secret(connection)` | Runtime secret name, for extension options; never a password |
-| `identifier`, `column(source)` | Quoted identifiers; input column suggestions use resolved schemas |
+| `identifier`, `column`, `column(source)` | One quoted identifier: a name containing a dot, such as `rank.v2`, stays one name, as in every column type. `column(source)` checks the name against the input's columns and suggests them |
 | `schema_name(connection)`, `table_name(schema)` | One quoted schema or table name of a database connection; the inspector suggests those of the selected environment. `table_name` names the `schema_name` parameter whose schema lists its tables |
-| `expression(source)` | Parsed scalar SQL expression; queries and side effects are rejected |
+| `expression`, `expression(source)` | Parsed scalar SQL expression, inserted in parentheses so that `WHERE {{ rule }} AND amount > 0` keeps the meaning of `rule`; queries and side effects are rejected. `(source)` suggests that input's columns |
 | `expressions` | Comma-separated or array expression list, for projections and aggregates |
 | `list<text>`, `list<number>`, `list<boolean>`, `list<column>` | A typed list emitted as literals or identifiers |
 | `schema` | JSON mapping of column names to DuckDB types, used for CSV overrides |
@@ -275,6 +302,8 @@ Inspect the current compiled SQL for configuration errors and the
 The default palette uses public `conditions(input)`, `join_keys(left,right)`,
 `joined_columns(left,right)`, `group_columns(input)`, `measures(input)`,
 `ordering(input)` and `columns(input)` types. Declare them in your own templates
-to get the same schema-aware forms. They also accept editable SQL strings. See
+to get the same schema-aware forms. They also accept editable SQL strings. A
+`conditions` or `join_keys` value, from the form or in SQL, is inserted in
+parentheses, like an `expression`. See
 [data preparation](DATA_PREPARATION.md#reusable-forms) for
 the value formats and examples; no special template identifier is required.

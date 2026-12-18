@@ -64,7 +64,9 @@ SQL definitions and parameters:
   -- @param minimum: number = 0
   -- @output result
   SELECT * FROM {{ source }} WHERE amount >= {{ minimum }};
-- Scalar placeholders are bound safely; never quote '{{ minimum }}'. Each output contains one
+- A declaration is -- @param name: type [= JSON default] [label="..."] [description="..."]; text
+  defaults use double quotes ("paid"). Placeholders are bound or quoted safely: a reference inside
+  quotes such as '{{ minimum }}' is an error. Each output contains one
   semicolon-terminated query. Outputs can reference earlier outputs, never themselves or later ones.
   Use DuckDB SQL (e.g. double-quoted identifiers, single-quoted strings, CAST and TRY_CAST).
   Read schemas before choosing columns. Canvas labels are not SQL table names. Inputs need edges

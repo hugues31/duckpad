@@ -104,7 +104,9 @@ def predicate(value, schema, depth=0):
         children = [c for c in rows(value["conditions"], "Conditions") if not empty_group(c)]
         if not children:
             return "TRUE"
-        return "(" + f" {mode.upper()} ".join(predicate(c, schema, depth + 1) for c in children) + ")"
+        joined = f" {mode.upper()} ".join(predicate(c, schema, depth + 1) for c in children)
+        # Inserting a parameter adds the outer parentheses; nested groups need their own.
+        return f"({joined})" if depth else joined
     fields(value, {"column", "operator", "value"})
     name = value.get("column")
     source = column(name, schema)

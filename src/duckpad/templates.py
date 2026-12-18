@@ -11,8 +11,8 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.tokens import TokenType
 
-from .data_preparation import PREPARATION_TYPES, render_preparation
-from .guided_parameters import GUIDED_TYPES, column, input_ports, render_guided
+from .data_preparation import PREPARATION_TYPES, identifier, render_preparation
+from .guided_parameters import GUIDED_TYPES, PAIRED_TYPES, column, input_ports, render_guided
 from .python_contract import APPEARANCE, parse_python
 from .sql_errors import SqlSourceError, source_context
 from .sql_groups import LineageDuckDB
@@ -24,7 +24,10 @@ REFERENCE = re.compile(r"{{\s*(\w+)\s*}}")
 VARIABLE_REFERENCE = re.compile(r"{{\s*var\.(\w+)\s*}}")
 IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
 DIRECTIVE = re.compile(r"^\s*--\s*@([\w]+)\s*(.*?)\s*$")
-PARAMETER = re.compile(r"(\w+)\s*:\s*([^=]+?)(?:\s*=\s*(.*))?")
+# `name: type`, then an optional `= default` and options; see parse_parameter.
+DECLARATION = re.compile(r"(\w+)\s*:\s*")
+TYPE = re.compile(r"(\w+)(?:\s*\(([^()]*)\)|\s*<([^<>]*)>)?")
+OPTION = re.compile(r"(\w+)\s*=\s*")
 URI = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://")
 PARAMETER_TYPES = {
     "text",
@@ -56,6 +59,28 @@ RESOURCE_TYPES = ("file", "destination")
 # Directives that document or style a template without changing what it computes.
 DESCRIPTIVE = ("label", "description", "icon", "color")
 LIST_ITEM_TYPES = ("text", "number", "boolean", "column")
+# Guided types whose value is one condition, inserted in parentheses.
+PREDICATE_TYPES = {"conditions", "join_keys"}
+# What the argument of a parametrized type names; the other types take none.
+OPTION_TYPES = {"choice", "keyword"}
+INPUT_TYPES = {"column", "expression", *PREPARATION_TYPES, *GUIDED_TYPES}
+OPTIONAL_ARGUMENT = {"file", "destination", "column", "expression"}
+ARGUMENT_TYPES = OPTION_TYPES | INPUT_TYPES | CONNECTION_BOUND | set(OBJECT_NAMES)
+KEYWORD = re.compile(r"[A-Za-z]+(?: [A-Za-z]+)*")
+# Options that document a parameter in the node's form, as Python's dp.param keywords do.
+PARAMETER_OPTIONS = ("label", "description")
+# Tokens whose text SQL reads literally: a reference inside one would never be a value.
+QUOTED = {
+    TokenType.STRING,
+    TokenType.IDENTIFIER,
+    TokenType.HEREDOC_STRING,
+    TokenType.BYTE_STRING,
+    TokenType.NATIONAL_STRING,
+    TokenType.RAW_STRING,
+    TokenType.HEX_STRING,
+    TokenType.BIT_STRING,
+    TokenType.UNICODE_STRING,
+}
 
 
 def directive(line):
@@ -71,7 +96,7 @@ def directives(sql):
 
 def parse_template(sql, language="sql"):
     if language == "python":
-        return parse_python(sql)
+        return described(parse_python(sql))
     template: dict[str, Any] = {
         "label": "SQL template",
         "description": "",
@@ -157,20 +182,166 @@ def parse_template(sql, language="sql"):
     return template
 
 
-def parse_parameter(declaration):
-    match = PARAMETER.fullmatch(declaration)
-    if not match:
-        raise Problem(f"Invalid parameter declaration: {declaration}")
-    name, type_name, default = match.groups()
-    if base_type(type_name) not in PARAMETER_TYPES:
-        raise Problem(f"Unsupported parameter type: {type_name}")
-    parameter = {"name": name, "type": type_name.strip()}
-    if default is not None:
+def described(template):
+    """A parsed interface whose parameters also carry the parts of their type."""
+    parameters = []
+    for parameter in template["parameters"]:
         try:
-            parameter["default"] = json.loads(default)
-        except json.JSONDecodeError:
-            parameter["default"] = default.strip("'\"")
+            parameters.append({**parameter, **parameter_type(parameter["type"])})
+        except Problem as error:
+            raise Problem(f"Parameter {parameter['name']}: {error}") from error
+    return {**template, "parameters": parameters}
+
+
+def parse_parameter(declaration):
+    """Parse `name: type [= default] [label="..."] [description="..."] [-- comment]`.
+
+    The type is returned in canonical form with its parts (see `parameter_type`), the default
+    is a JSON value of that type, and a trailing SQL comment is for readers of the code only.
+    """
+    match = DECLARATION.match(declaration)
+    found = match and TYPE.match(declaration, match.end())
+    if not match or not found:
+        raise Problem(f"Invalid parameter declaration: {declaration}; write name: type")
+    name = match[1]
+    index = skip_spaces(declaration, found.end())
+    if declaration.startswith(("(", "<"), index):
+        raise Problem(f"Parameter {name}: close the argument of its type, as in choice(a|b) or list<text>")
+    try:
+        parameter = {"name": name, **parameter_type(found[0])}
+    except Problem as error:
+        raise Problem(f"Parameter {name}: {error}") from error
+    if declaration.startswith("=", index):
+        index, parameter["default"] = json_value(declaration, skip_spaces(declaration, index + 1), name)
+        check_default(parameter)
+    while (index := skip_spaces(declaration, index)) < len(declaration):
+        if declaration.startswith("--", index):
+            break
+        option = OPTION.match(declaration, index)
+        if not option or option[1] not in PARAMETER_OPTIONS or option[1] in parameter:
+            unexpected = declaration[index:]
+            raise Problem(
+                f"Parameter {name}: unexpected {unexpected!r}; after the type, write = and a JSON default, "
+                'then label="..." or description="..."'
+            )
+        index, value = json_value(declaration, option.end(), name)
+        if not isinstance(value, str):
+            raise Problem(
+                f'Parameter {name}: write its {option[1]} as text in double quotes, {option[1]}="..."'
+            )
+        parameter[option[1]] = value
     return parameter
+
+
+def parameter_type(text):
+    """A parameter type in canonical form, with its parts.
+
+    `choice( a | b )` -> {"type": "choice(a|b)", "base": "choice", "argument": "a|b",
+    "options": ["a", "b"]}. Types bound to input ports list them as `ports`, lists their `item`.
+    """
+    found = TYPE.fullmatch(text.strip())
+    if not found:
+        raise Problem(f"invalid type {text!r}")
+    base, argument, item = found.groups()
+    if base not in PARAMETER_TYPES:
+        raise Problem(f"unsupported type {base}")
+    if base == "list" or item is not None:
+        item = (item or "").strip()
+        if base != "list" or item not in LIST_ITEM_TYPES:
+            raise Problem(f"write list<{'|'.join(LIST_ITEM_TYPES)}> with one item type")
+        return {"type": f"list<{item}>", "base": base, "item": item}
+    if argument is not None and not argument.strip() and base not in OPTION_TYPES:
+        raise Problem(f"{base}() has an empty argument; remove the parentheses or name what it refers to")
+    if argument is None or not argument.strip():
+        if base in OPTION_TYPES:
+            raise Problem(f"{base} needs options separated by |, as {base}(a|b)")
+        if base in INPUT_TYPES - OPTIONAL_ARGUMENT:
+            ports = "left,right" if base in PAIRED_TYPES else "source"
+            raise Problem(
+                f"{base} needs its input {'ports' if base in PAIRED_TYPES else 'port'}, as {base}({ports})"
+            )
+        # A missing connection or schema parameter is reported with the template's declarations.
+        return {"type": base, "base": base}
+    if base not in ARGUMENT_TYPES:
+        raise Problem(f"{base} takes no argument")
+    separator = "|" if base in OPTION_TYPES else ","
+    parts = [part.strip() for part in argument.split(separator)]
+    if base in OPTION_TYPES:
+        if not all(parts) or len(set(parts)) != len(parts):
+            raise Problem(f"{base} needs distinct, nonempty options separated by |")
+        if base == "keyword" and not all(KEYWORD.fullmatch(part) for part in parts):
+            raise Problem("keyword options are SQL keywords: letters and single spaces")
+    elif len(parts) != (2 if base in PAIRED_TYPES else 1) or not all(map(IDENTIFIER.fullmatch, parts)):
+        names = "two input ports separated by a comma" if base in PAIRED_TYPES else "one name"
+        raise Problem(f"{base} needs {names} in parentheses")
+    argument = separator.join(parts)
+    result = {"type": f"{base}({argument})", "base": base, "argument": argument}
+    if base in OPTION_TYPES:
+        result["options"] = parts
+    elif base in INPUT_TYPES:
+        result["ports"] = parts
+    return result
+
+
+def skip_spaces(text, index):
+    while index < len(text) and text[index].isspace():
+        index += 1
+    return index
+
+
+def json_value(text, index, name):
+    """The JSON value starting at `index` and the index after it."""
+
+    def refuse(constant):
+        raise ValueError(constant)
+
+    try:
+        value, end = json.JSONDecoder(parse_constant=refuse).raw_decode(text, index)
+    except ValueError as error:
+        raise Problem(
+            f"Parameter {name}: write values as JSON: text in double quotes, a number, true, false, "
+            f"a list or an object, at {text[index:]!r}"
+        ) from error
+    return end, value
+
+
+def check_default(parameter):
+    """Refuse a default that the parameter could never accept, before any node uses it."""
+    name, kind, default = parameter["name"], parameter["base"], parameter["default"]
+    if isinstance(default, dict) and "$var" in default:
+        # The project's check explains that a template cannot depend on a project variable.
+        return
+    if kind in OPTION_TYPES:
+        valid = default in parameter["options"]
+    elif kind == "list":
+        valid = isinstance(default, list) and all(list_item(parameter["item"], x) for x in default)
+    elif kind in ("number", "boolean"):
+        valid = list_item(kind, default)
+    elif kind == "date":
+        valid = is_date(default)
+    elif kind == "expressions":
+        valid = isinstance(default, str) or (
+            isinstance(default, list) and all(isinstance(x, str) for x in default)
+        )
+    elif kind == "schema":
+        valid = isinstance(default, dict) and all(isinstance(x, str) for x in default.values())
+    elif kind in PREPARATION_TYPES or kind in GUIDED_TYPES:
+        # Their settings depend on the input columns: rendering checks them.
+        valid = True
+    else:
+        valid = isinstance(default, str)
+    if not valid:
+        raise Problem(
+            f"Parameter {name}: the default {json.dumps(default)} is not a valid {parameter['type']}"
+        )
+
+
+def list_item(kind, value):
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return isinstance(value, str)
 
 
 def validate_interface(template):
@@ -181,12 +352,8 @@ def validate_interface(template):
     if any(not IDENTIFIER.fullmatch(n) for n in names):
         raise Problem("Port and parameter identifiers must contain letters, numbers or underscores")
     for parameter in template["parameters"]:
-        kind, argument = base_type(parameter["type"]), type_argument(parameter["type"])
-        if kind in PREPARATION_TYPES and argument not in template["inputs"]:
-            raise Problem(f"Parameter {parameter['name']} must reference a declared input port")
-        if kind in GUIDED_TYPES and any(
-            port not in template["inputs"] for port in input_ports(kind, argument)
-        ):
+        kind, argument = parameter["base"], parameter.get("argument")
+        if any(port not in template["inputs"] for port in parameter.get("ports", [])):
             raise Problem(f"Parameter {parameter['name']} must reference declared input ports")
         if kind == "table_name" and (
             argument is None or base_type(parameters.get(argument, {}).get("type", "")) != "schema_name"
@@ -203,12 +370,35 @@ def validate_interface(template):
         missing = set(REFERENCE.findall(block["sql"])) - available
         if missing:
             raise Problem("Undeclared, self or forward reference: " + ", ".join(sorted(missing)))
+        if quoted := quoted_references(block["sql"]):
+            references = ", ".join(f"{{{{ {name} }}}}" for name in quoted)
+            raise Problem(
+                f"Write {references} outside quotes: SQL reads a quoted reference as text. "
+                "A parameter is inserted as a value, a column name or a table, already quoted."
+            )
         if block["output"]:
             available.add(block["output"])
     if not template["blocks"]:
         raise Problem("Template has no SQL statements")
     if template["writes_external"] and template["outputs"]:
         raise Problem("Queries need an @output; external writes go in a node without outputs")
+
+
+def quoted_references(sql):
+    """The references written inside quotes, where SQL would read them as text.
+
+    Only a reference in SQL code starts with a brace token; one inside a comment is left alone.
+    """
+    matches = list(REFERENCE.finditer(sql))
+    if not matches:
+        return []
+    try:
+        tokens = sqlglot.tokenize(sql, read="duckdb")
+    except sqlglot.errors.TokenError:
+        # The statement does not tokenize: compiling it reports why.
+        return []
+    spans = [(token.start, token.end) for token in tokens if token.token_type in QUOTED]
+    return sorted({m[1] for m in matches if any(start <= m.start() <= end for start, end in spans)})
 
 
 def parse_templates(templates):
@@ -467,8 +657,9 @@ def render_parameter(
         return literal("<partition parameter: " + name + ">") if kind in RESOURCE_TYPES else None
     if kind in ("expression", "expressions"):
         value = bind_variables(name, value, variables or {}, placeholders or {})
+        # Parentheses keep an inserted expression whole, as `a OR b` in `{{ rule }} AND c`.
         return (
-            expression(value)
+            f"({expression(value)})"
             if kind == "expression"
             else ", ".join(expression(x) for x in expression_list(value))
         )
@@ -485,9 +676,10 @@ def render_parameter(
         except Problem as error:
             # Name the setting: a node has several forms and the message alone is ambiguous.
             raise Problem(f"{name}: {error}", error.status, error.detail) from error
-        return (
-            sql if isinstance(value, str) else bind_variables(name, sql, variables or {}, placeholders or {})
-        )
+        if not isinstance(value, str):
+            sql = bind_variables(name, sql, variables or {}, placeholders or {})
+        # A predicate is inserted whole, like an expression parameter.
+        return f"({sql})" if kind in PREDICATE_TYPES else sql
     if kind == "connection":
         if is_project_files(value):
             # Only file and destination parameters can resolve project files.
@@ -534,13 +726,14 @@ def render_parameter(
         return literal(
             authorize_path(template, path, root or str(project_files[kind]), kind, connections, reference)
         )
-    if kind == "column" and argument in template["inputs"]:
+    if kind in ("column", "identifier"):
+        # A name is one quoted identifier, dots included, as every column type renders it.
         try:
-            return column(value, (input_schemas or {}).get(argument))
+            if argument:
+                return column(value, (input_schemas or {}).get(argument))
+            return identifier(value)
         except Problem as error:
             raise Problem(f"{name}: {error}", error.status, error.detail) from error
-    if kind in ("column", "identifier"):
-        return ".".join(qi(part) for part in str(value).split("."))
     if kind in OBJECT_NAMES:
         if not isinstance(value, str) or not value.strip():
             raise Problem(f"Choose a {OBJECT_NAMES[kind]} for {name}")
@@ -610,6 +803,20 @@ def parse_block(sql):
     if len(trees) != 1:
         raise Problem("Each SQL block must contain exactly one statement")
     return trees[0]
+
+
+def without_outer_parentheses(tree):
+    """Drop the parentheses around a whole WHERE, HAVING, QUALIFY or JOIN condition.
+
+    Inserted predicates are parenthesized; when one is the whole condition, `WHERE a OR b` means the
+    same and reads better in compiled SQL and lineage explanations.
+    """
+    for paren in list(tree.find_all(exp.Paren)):
+        if isinstance(paren.parent, (exp.Where, exp.Having, exp.Qualify)) or (
+            isinstance(paren.parent, exp.Join) and paren.arg_key == "on"
+        ):
+            paren.replace(paren.this)
+    return tree
 
 
 def check_access(block, tree, allowed, connections, resources):
@@ -832,7 +1039,7 @@ def compile_template(
         source_location = source_context(block, values, physical_outputs)
         rendered = REFERENCE.sub(lambda m: values[m[1]], block["sql"])
         try:
-            tree = parse_block(rendered)
+            tree = without_outer_parentheses(parse_block(rendered))
         except Problem as error:
             raise SqlSourceError(error, source_location, rendered, phase="compilation") from error
         message_block = block.get("message_block")

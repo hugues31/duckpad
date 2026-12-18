@@ -309,7 +309,9 @@ def test_date_parameters_bind_iso_dates_that_compare_as_dates():
         '-- @input source\n-- @param start: date = "2026-01-01"\n-- @output result\n'
         "SELECT * FROM {{ source }} WHERE day >= {{ start }};"
     )
-    assert template["parameters"] == [{"name": "start", "type": "date", "default": "2026-01-01"}]
+    assert template["parameters"] == [
+        {"name": "start", "type": "date", "base": "date", "default": "2026-01-01"}
+    ]
 
     def compile_with(params):
         return compile_template(template, params, {"source": '"input"'}, {"result": "output"}, {}, Path())

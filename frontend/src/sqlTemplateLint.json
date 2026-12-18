@@ -25,9 +25,9 @@
     "errors": []
   },
   {
-    "name": "quoted reference only warns",
+    "name": "quoted reference",
     "sql": "-- @input source\n-- @param status: text\n-- @output result\nSELECT * FROM {{ source }} WHERE status = '{{ status }}';",
-    "errors": []
+    "errors": ["quotedReference"]
   },
   {
     "name": "forward reference",
