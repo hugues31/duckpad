@@ -131,7 +131,7 @@ def executable_python(source):
     source = source or ""
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return source
     cls = node_class(tree)
     if cls is None or len(cls.bases) != 1:
@@ -208,6 +208,14 @@ def parse_python(source):
 
 @lru_cache(maxsize=256)
 def parsed_contract(source):
+    try:
+        return read_contract(source)
+    except (RecursionError, MemoryError):
+        # Python's parser and the standard library recurse into nested expressions.
+        raise Problem("Python code nests expressions too deeply to read its contract", 422) from None
+
+
+def read_contract(source):
     try:
         tree = ast.parse(source)
     except SyntaxError as error:
