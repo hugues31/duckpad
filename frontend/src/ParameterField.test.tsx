@@ -201,6 +201,37 @@ it("edits a value holding a comma as one value", () => {
   expect(input.value).toBe("Paris, Texas");
   fireEvent.blur(input);
   expect(onChange).toHaveBeenLastCalledWith(["Lyon", "Paris, Texas"]);
+
+  // Lines pasted after it become values after it.
+  fireEvent.click(screen.getByText("Paris, Texas"));
+  input.setSelectionRange(input.value.length, input.value.length);
+  fireEvent.paste(input, {
+    clipboardData: { getData: () => "Rome\nOslo" },
+  });
+  expect(onChange).toHaveBeenLastCalledWith([
+    "Lyon",
+    "Paris, Texas",
+    "Rome",
+    "Oslo",
+  ]);
+});
+
+it("adds a value with a comma typed after one taken back without commas", () => {
+  const { input, chips, onChange } = renderList("list<number>", [1, 2]);
+  fireEvent.keyDown(input, { key: "Backspace" });
+  expect(input.value).toBe("2");
+  fireEvent.change(input, { target: { value: "2," } });
+  expect(chips()).toEqual(["1", "2"]);
+  fireEvent.change(input, { target: { value: "3" } });
+  expect(onChange).toHaveBeenLastCalledWith([1, 2, 3]);
+  expect(chips()).toEqual(["1", "2"]);
+
+  // Escape restores a value taken back while no comma completed another.
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.click(screen.getByText("3"));
+  fireEvent.change(input, { target: { value: "30" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(onChange).toHaveBeenLastCalledWith([1, 2, 3]);
 });
 
 it("keeps commas typed inside double quotes", () => {
@@ -626,6 +657,26 @@ it("edits a list of expressions one per line", () => {
     "upper(region)",
     "coalesce(a, b)",
   ]);
+});
+
+it("keeps an expression written over several lines whole", () => {
+  const onChange = vi.fn();
+  const value = ["CASE\n  WHEN a THEN 1\nEND", "b"];
+  render(
+    <ParameterField
+      parameter={{ name: "columns", type: "expressions" }}
+      value={value}
+      onChange={onChange}
+      connections={[]}
+    />,
+  );
+  const lines = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "columns",
+  });
+  // Blank lines separate the expressions.
+  expect(lines.value).toBe("CASE\n  WHEN a THEN 1\nEND\n\nb");
+  fireEvent.change(lines, { target: { value: `${lines.value}\n\nc` } });
+  expect(onChange).toHaveBeenLastCalledWith([...value, "c"]);
 });
 
 it("explains integer and bound errors on numeric Python fields", () => {

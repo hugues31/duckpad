@@ -204,17 +204,46 @@ function skipSpaces(text: string, index: number) {
 
 /**
  * The JSON value starting at `index` and the offset after it, as Python's
- * `raw_decode` reads it: the longest prefix that parses. A value can only
- * end with a quote, a bracket, a digit or the last letter of a literal.
+ * `raw_decode` reads it. The end is found in one pass, so a value still being
+ * typed (`[1, 2,`) costs one failed parse; numbers must be finite, as the
+ * server requires.
  */
 function jsonValue(text: string, index: number) {
-  for (let end = text.length; end > index; end--) {
-    if (!/["\]}\del]/.test(text[end - 1])) continue;
-    try {
-      return { value: JSON.parse(text.slice(index, end)) as Json, end };
-    } catch {
-      // A shorter prefix may still be a value.
-    }
+  const end = jsonEnd(text, index);
+  if (end === null) return null;
+  try {
+    const value = JSON.parse(text.slice(index, end), (_key, item: Json) => {
+      if (typeof item === "number" && !Number.isFinite(item))
+        throw new RangeError("not a finite double");
+      return item;
+    }) as Json;
+    return { value, end };
+  } catch {
+    return null;
+  }
+}
+
+const SCALAR = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+
+/** Where the JSON value starting at `index` ends: after its closing quote or bracket. */
+function jsonEnd(text: string, index: number) {
+  if (!'"[{'.includes(text[index] ?? "-")) {
+    SCALAR.lastIndex = index;
+    return SCALAR.test(text) ? SCALAR.lastIndex : null;
+  }
+  let depth = 0;
+  let quoted = false;
+  for (let at = index; at < text.length; at++) {
+    const char = text[at];
+    if (quoted) {
+      if (char === "\\") at++;
+      else if (char === '"') {
+        quoted = false;
+        if (depth === 0) return at + 1;
+      }
+    } else if (char === '"') quoted = true;
+    else if (char === "[" || char === "{") depth++;
+    else if ((char === "]" || char === "}") && --depth === 0) return at + 1;
   }
   return null;
 }

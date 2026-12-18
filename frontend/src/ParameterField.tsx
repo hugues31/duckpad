@@ -310,15 +310,21 @@ export default function ParameterField({
   );
 }
 
-const lines = (text: string) =>
+/**
+ * The expressions of the text: one per line, or separated by blank lines when
+ * one of them spans several lines.
+ */
+const expressionItems = (text: string, blank: boolean) =>
   text
-    .split("\n")
-    .map((line) => line.trim())
+    .split(blank ? /\r?\n[^\S\n]*\r?\n/ : /\r?\n/)
+    .map((item) => item.trim())
     .filter(Boolean);
 
 /**
  * A list of expressions edited one per line, stored as its nonempty lines.
- * The text keeps what is being typed, such as a new empty line.
+ * An expression written over several lines keeps them, and blank lines then
+ * separate the expressions. The text keeps what is being typed, such as a new
+ * empty line.
  */
 function ExpressionLines({
   id,
@@ -331,19 +337,25 @@ function ExpressionLines({
   onChange: (value: Json) => void;
   onBlur?: () => void;
 }) {
-  const shown = value.map(listItemText).join("\n");
-  const [text, setText] = useState(shown);
+  const items = value.map(listItemText);
+  const multiline = items.some((item) => item.includes("\n"));
+  const shown = items.join(multiline ? "\n\n" : "\n");
+  const [edit, setEdit] = useState({ text: shown, blank: multiline });
   // Another change of the value, such as an undo, replaces the text.
-  if (lines(text).join("\n") !== lines(shown).join("\n")) setText(shown);
+  if (
+    expressionItems(edit.text, edit.blank).join("\0") !==
+    expressionItems(shown, multiline).join("\0")
+  )
+    setEdit({ text: shown, blank: multiline });
   return (
     <textarea
       id={id}
       rows={3}
       className="code-input"
-      value={text}
+      value={edit.text}
       onChange={(e) => {
-        setText(e.target.value);
-        onChange(lines(e.target.value));
+        setEdit({ ...edit, text: e.target.value });
+        onChange(expressionItems(e.target.value, edit.blank));
       }}
       onBlur={onBlur}
     />

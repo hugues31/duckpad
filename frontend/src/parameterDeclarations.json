@@ -300,5 +300,23 @@
   {
     "declaration": "limits: list<number> = [1, 1e400]",
     "error": "invalidDefault"
+  },
+  {
+    "declaration": "rule: conditions(source) = 1e400",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "tags: list<text> = [\"a\", \"b\",",
+    "error": "invalidDefault"
+  },
+  {
+    "declaration": "note: text = \"a \\\" ] b\" label=\"N\"",
+    "parameter": {
+      "name": "note",
+      "type": "text",
+      "base": "text",
+      "default": "a \" ] b",
+      "label": "N"
+    }
   }
 ]

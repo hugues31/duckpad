@@ -47,7 +47,9 @@ export function StoredValueOptions({
   options: string[];
 }) {
   const t = useT();
-  if (value === undefined) return <option value="">{t("chooseValue")}</option>;
+  // An empty stored value, as a cleared field leaves, is no value either.
+  if (value === undefined || (value === "" && !options.includes("")))
+    return <option value="">{t("chooseValue")}</option>;
   return options.includes(value) ? null : (
     <option value={value} disabled>
       {value} · {t("unavailableValue")}
