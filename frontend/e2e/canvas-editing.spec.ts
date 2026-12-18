@@ -1033,13 +1033,20 @@ test("quick successive moves and a deletion build on each other instead of confl
   const { endpoint, read } = await prepare(page);
   const position = async (id: string) =>
     (await read()).bundle!.flow.nodes.find((item) => item.id === id)?.position;
-  /** Answer the next save only once `release` is called, after it was applied. */
+  /**
+   * Answer the next save only once `release` is called, after it was applied.
+   * Snapshot reads wait too, so the page only learns that save from its answer.
+   */
   async function holdNextSave() {
     const applied = deferred();
     const release = deferred();
     let held = false;
     await page.route(`**${endpoint}`, async (route) => {
-      if (route.request().method() !== "PUT" || held) return route.fallback();
+      if (route.request().method() !== "PUT") {
+        if (held) await release.promise;
+        return route.fallback();
+      }
+      if (held) return route.fallback();
       held = true;
       const response = await route.fetch();
       applied.resolve();
