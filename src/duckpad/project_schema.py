@@ -1,13 +1,59 @@
 """Validate document structure before any graph or reference traversal."""
 
+import re
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
-from . import project_files
+from . import identifiers, project_files
 from .util import Problem
 
-Identity = Annotated[str, Field(min_length=1)]
+ID_RULE = "use 1 to 100 ASCII letters, digits, _ or -, not starting with -"
+
+
+def grammar(pattern, name, rule):
+    """A validator of one rule of the identifier grammar that states the rule when it refuses a value."""
+    compiled = re.compile(pattern)
+
+    def check(value):
+        if not compiled.fullmatch(value):
+            raise PydanticCustomError(
+                "identifier",
+                "{value} is not a valid {name}: {rule}",
+                {"value": repr(value), "name": name, "rule": rule},
+            )
+        return value
+
+    return AfterValidator(check)
+
+
+Identity = Annotated[str, grammar(identifiers.ID, "ID", ID_RULE)]
+TemplateIdentity = Annotated[
+    str, grammar(identifiers.TEMPLATE_ID, "template ID", ID_RULE + "; add .py for Python")
+]
+Port = Annotated[
+    str,
+    grammar(
+        identifiers.PORT, "port or parameter name", "start with a letter or _, then letters, digits or _"
+    ),
+]
+
+
+def case_clashes(names, file_name=str):
+    """Names whose files would be one file on a case-insensitive file system, as `a, A; b, B`."""
+    groups: dict[str, list[str]] = {}
+    for name in names:
+        groups.setdefault(file_name(name).lower(), []).append(name)
+    return "; ".join(", ".join(group) for group in groups.values() if len(group) > 1)
 
 
 class Definition(BaseModel):
@@ -16,12 +62,12 @@ class Definition(BaseModel):
 
 class ParameterTarget(Definition):
     node: Identity
-    param: Identity
+    param: Port
 
 
 class PortTarget(Definition):
     node: Identity
-    port: Identity
+    port: Port
 
 
 class Parameter(Definition):
@@ -57,8 +103,8 @@ class Node(Definition):
     id: Identity
     muted: bool = False
     params: dict[str, Any] = Field(default_factory=dict)
-    template: str | None = None
-    component: str | None = None
+    template: TemplateIdentity | None = None
+    component: Identity | None = None
     language: str = "sql"
     python_contract: PythonContract = Field(
         default_factory=lambda: PythonContract(inputs=[], outputs=[], parameters=[])
@@ -75,24 +121,27 @@ class Edge(Definition):
     id: Identity
     source: Identity
     target: Identity
-    source_handle: Identity
-    target_handle: Identity
+    source_handle: Port
+    target_handle: Port
 
 
 class Graph(Definition):
     documentation: Documentation = Field(default_factory=Documentation)
     nodes: list[Node] = Field(default_factory=list)
     edges: list[Edge] = Field(default_factory=list)
-    parameters: dict[str, Parameter] = Field(default_factory=dict)
-    inputs: dict[str, PortTarget] = Field(default_factory=dict)
-    outputs: dict[str, PortTarget] = Field(default_factory=dict)
+    parameters: dict[Port, Parameter] = Field(default_factory=dict)
+    inputs: dict[Port, PortTarget] = Field(default_factory=dict)
+    outputs: dict[Port, PortTarget] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def identities(self):
-        for name in ("nodes", "edges"):
-            values = getattr(self, name)
-            if len({v.id for v in values}) != len(values):
-                raise ValueError(f"{name} identifiers must be unique")
+        # Node IDs name code files; edge IDs name nothing on disk.
+        if clashes := case_clashes(node.id for node in self.nodes):
+            raise PydanticCustomError(
+                "unique", "node IDs must be unique ignoring case: {clashes}", {"clashes": clashes}
+            )
+        if len({edge.id for edge in self.edges}) != len(self.edges):
+            raise PydanticCustomError("unique", "edge IDs must be unique")
         return self
 
 
@@ -101,9 +150,14 @@ OBJECT = TypeAdapter(dict[str, Any])
 DOCUMENTATION = TypeAdapter(Documentation)
 TEXTS = TypeAdapter(dict[str, str])
 TEXT = TypeAdapter(str)
+# The sections keyed by an ID, which names their files.
+KEYS = {
+    "templates": ("template", TypeAdapter(TemplateIdentity)),
+    "components": ("component", TypeAdapter(Identity)),
+}
 
 
-def check(adapter, value, file):
+def check(adapter, value, file, subject="document"):
     try:
         adapter.validate_python(value, strict=True)
     except ValidationError as error:
@@ -111,11 +165,21 @@ def check(adapter, value, file):
             {
                 "file": file,
                 "code": "project_structure",
-                "message": f"{'.'.join(map(str, item['loc'])) or 'document'}: {item['msg']}",
+                "message": f"{'.'.join(map(str, item['loc'])) or subject}: {item['msg']}",
             }
             for item in error.errors(include_input=False, include_url=False)
         ]
     return []
+
+
+def key_problems(spec, value):
+    """Problems of the IDs of a section keyed by ID: each one valid, and unique ignoring case."""
+    noun, adapter = KEYS[spec.section]
+    errors = [error for key in value for error in check(adapter, key, spec.filename(key), "file name")]
+    if not errors and (clashes := case_clashes(value, spec.filename)):
+        message = f"{noun} IDs must be unique ignoring case: {clashes}"
+        errors.append({"file": spec.path, "code": "project_structure", "message": message})
+    return errors
 
 
 def problems(bundle):
@@ -137,6 +201,8 @@ def problems(bundle):
         if spec.pattern:
             value = bundle.get(spec.section, {})
             section_errors = check(OBJECT if spec.entity == "graph" else TEXTS, value, spec.path)
+            if not section_errors and spec.section in KEYS:
+                section_errors = key_problems(spec, value)
             errors.extend(section_errors)
             if section_errors:
                 continue

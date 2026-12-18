@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Literal
 
+from .identifiers import ID
 from .json_read import loads
 from .node_code import template_path
 from .types import Files, Record
@@ -269,7 +270,7 @@ COPY {{ source }} TO {{ destination }} (FORMAT PARQUET, COMPRESSION {{ compressi
 PUBLISHED: dict[str, list[str]] = json.loads(
     Path(__file__).with_name("builtin_template_versions.json").read_text()
 )
-GRAPH = re.compile(r"flow\.json|components/[A-Za-z0-9_-]+\.json")
+GRAPH = re.compile(rf"flow\.json|components/{ID}\.json")
 
 
 def palette(templates: Mapping[str, str]) -> dict[str, str]:

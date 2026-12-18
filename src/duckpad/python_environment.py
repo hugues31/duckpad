@@ -48,6 +48,7 @@ MODULES = (
     "extensions.py",
     "project_extensions.py",
     "project_files.py",
+    "identifiers.py",
     "json_document.py",
     "json_read.py",
     "node_code.py",

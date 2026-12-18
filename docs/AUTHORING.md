@@ -63,6 +63,23 @@ modules/**/*.py        Shared Python helper modules
 Project prose belongs in `README.md`; `documentation.json` rejects a `project`
 entry. A missing or empty README means no project overview.
 
+### IDs, ports and parameters
+
+Node, edge, component and template IDs use 1 to 100 ASCII letters, digits, `_`
+and `-`, and do not start with `-`. Node, template and component IDs name files,
+so they must also be unique ignoring case within their folder: the nodes of one
+graph, the project's templates, the project's components. `nodes/Orders.sql`
+and `nodes/orders.sql` are one file on macOS and Windows. A template's ID is its
+file name under `templates/` without the default `.sql`: `templates/join.sql` is
+the template `join`, while a Python template keeps its extension
+(`templates/clean.py` is `clean.py`).
+
+Ports and parameter names, including the ports and parameters a component
+exposes, start with a letter or `_`, followed by letters, digits or `_`, as SQL
+and Python identifiers do. An edge names the ports it joins in `source_handle`
+and `target_handle`. Saving or opening a project reports any other name as a
+project structure problem, with its location in the file.
+
 The palette's built-in templates come from the running Duckpad release, not from
 project files: a new project has no `templates/` folder. That folder holds the
 project's own templates and the built-ins it depends on. Linking a node to a

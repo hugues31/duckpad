@@ -107,8 +107,8 @@ def edit_flow(
     Read the flow and SQL first. IDs are stable. Add takes at most one of sql, python, template or
     component; a normal node defaults to SELECT 1 with a result output. Update changes the label,
     position (x and y) or params: params merges the supplied keys and remove_parameters deletes
-    overrides. Edit existing code with write_sql. Connect takes source and target node IDs; ports
-    default to result and input. Include connections in the same call when a node has required inputs;
+    overrides. Edit existing code with write_sql. Connect takes source and target node IDs; its
+    source_handle and target_handle ports default to result and input. Include connections in the same call when a node has required inputs;
     the resulting bundle must be valid. Set component to edit a shared component definition; omit it
     for the root flow.
     """
@@ -165,8 +165,8 @@ def edit_flow(
                     "id": edit.id,
                     "source": edit.source,
                     "target": edit.target,
-                    "source_handle": edit.source_port,
-                    "target_handle": edit.target_port,
+                    "source_handle": edit.source_handle,
+                    "target_handle": edit.target_handle,
                 }
             )
     return save(ctx, snapshot, bundle)

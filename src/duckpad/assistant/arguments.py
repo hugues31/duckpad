@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, model_validator
 
-from ..project_schema import Identity
+from ..project_schema import Identity, Port
 
 
 class Arguments(BaseModel):
@@ -116,10 +116,6 @@ class Position(Arguments):
     y: FiniteFloat
 
 
-# Existing nodes and edges keep whatever ID their project gave them: only created ones are limited.
-NewNodeId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$", max_length=100)]
-
-
 class NodeChange(Arguments):
     """Fields shared by adding and updating a node."""
 
@@ -133,7 +129,6 @@ class AddNode(NodeChange):
     """Add a node with at most one of sql, python, template or component; SELECT 1 by default."""
 
     operation: Literal["add"]
-    id: NewNodeId
     template: str | None = None
     component: str | None = None
     sql: str | None = None
@@ -173,11 +168,11 @@ class ConnectEdge(Arguments):
     """Connect an output port of the source node to an input port of the target node."""
 
     operation: Literal["connect"]
-    id: str = Field(min_length=1, max_length=100)
+    id: Identity
     source: Identity
     target: Identity
-    source_port: str = "result"
-    target_port: str = "input"
+    source_handle: Port = "result"
+    target_handle: Port = "input"
 
 
 class DisconnectEdge(Arguments):
