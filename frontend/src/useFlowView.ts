@@ -1,6 +1,7 @@
 import { useState } from "react";
-import type { NodeKind, PathPart } from "./graph";
+import { openablePath, type NodeKind, type PathPart } from "./graph";
 import type { Cell } from "./lineageGraph";
+import type { Bundle } from "./types";
 
 export interface FlowLocation {
   worktree: string;
@@ -26,8 +27,14 @@ export interface FlowLocation {
  * The opened component, selected node and explained cell of the flow tab.
  * WorktreePage keeps them while other tabs are shown. They reset when another
  * working branch opens, and the explanation when the environment changes.
+ * When the opened component disappears from the bundle, the path stops at
+ * the last level that still resolves, without the selection inside it.
  */
-export function useFlowView(worktree: string, environment: string) {
+export function useFlowView(
+  worktree: string,
+  environment: string,
+  bundle: Bundle | null,
+) {
   const empty: FlowLocation = {
     worktree,
     environment,
@@ -39,9 +46,12 @@ export function useFlowView(worktree: string, environment: string) {
     paletteNode: null,
   };
   const [view, setView] = useState(empty);
+  const path = bundle ? openablePath(bundle, view.path) : view.path;
   if (view.worktree !== worktree) setView(empty);
   else if (view.environment !== environment)
     setView({ ...view, environment, cell: null });
+  else if (path !== view.path)
+    setView({ ...view, path, selected: null, cell: null });
   return {
     ...view,
     change: (update: Partial<FlowLocation>) =>

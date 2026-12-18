@@ -18,13 +18,23 @@ from . import command
 from .command import GitError
 
 MAX_REPORTS = 128
+# Element history and summaries read the latest MAX_HISTORY commits.
 MAX_HISTORY = 10000
+# Parsed node versions kept across requests, keyed by graph blob and node: a few elements'
+# histories, sharing one copy of each distinct version.
+MAX_PARSED_NODES = 65536
+# Commits that one history validation reads beyond those validated before; reading 200,000
+# takes about 3 seconds.
+MAX_VALIDATION = 1_000_000
+VALIDATION_TIMEOUT = 120
 MAX_SAFE_HEADS = 128
 # Blobs read by one cat-file process while summarizing an element's history.
 BLOB_BATCH = 256
 # A version that cannot be parsed: compared with nothing, like a malformed revision in a comparison.
 UNREADABLE = object()
 UNMERGED = "The branch has commits that are not merged into {}."
+# The only versioned file besides project definitions; merge reviews combine it as text.
+IGNORE_FILE = ".gitignore"
 
 
 def history_cache_key(repository):
@@ -119,6 +129,8 @@ class GitWorkspace:
         # each rejected head and offending commit.
         self.safe_heads = OrderedDict()
         self.rejected = OrderedDict()
+        # A node's version in each graph blob; a blob never changes, in any repository.
+        self.parsed_nodes = OrderedDict()
 
     def remember(self, cache, key, value):
         with self.reports_lock:
@@ -208,9 +220,14 @@ class GitWorkspace:
         head = self.resolve(path, ref)
         limit = min(max(limit, 1), 100)
         offset = max(offset, 0)
+        complete = True
         if entity:
             graph, code, node = entity_sources(entity)
-            rows = self.git(path, "rev-list", "--parents", head, "--").splitlines()
+            rows = self.git(
+                path, "rev-list", "--parents", f"--max-count={MAX_HISTORY + 1}", head, "--"
+            ).splitlines()
+            complete = len(rows) <= MAX_HISTORY
+            rows = rows[:MAX_HISTORY]
             # Read only the element's blobs, once each, rather than every project archive.
             versions = self.versions(path, {c for row in rows for c in row.split()}, graph, code, node)
             commits = []
@@ -229,7 +246,13 @@ class GitWorkspace:
         for tag in self.tags(worktree_id):
             tags.setdefault(tag["commit"], []).append(tag["name"])
         items = [{**self.metadata(path, commit), "tags": tags.get(commit, [])} for commit in commits[:limit]]
-        return {"items": items, "head": head, "next": offset + limit if len(commits) > limit else None}
+        return {
+            "items": items,
+            "head": head,
+            "next": offset + limit if len(commits) > limit else None,
+            # Element history lists the changes of the latest MAX_HISTORY commits only.
+            "complete": complete,
+        }
 
     def element_summary(self, worktree_id, entity, ref="HEAD"):
         """Who created a node or template, who changed it last, and how many commits changed it.
@@ -294,42 +317,74 @@ class GitWorkspace:
         }
 
     def versions(self, path, commits, graph, code, node):
-        """An element's version in each commit, parsing each distinct file content once."""
-        commits = sorted(commits)
-        python_code = code.removesuffix(".sql") + ".py" if node is not None and code else None
-        names = [name for name in (graph, code, python_code) if name]
+        """An element's version in each commit, reading only the files that define it there.
+
+        A node linked to a template or a component has no code of its own; another node reads
+        the code file of its language.
+        """
+        if node is None:
+            return self.texts(path, dict.fromkeys(commits, code))
+        graphs = self.locate(path, dict.fromkeys(commits, graph))
+        nodes = self.graph_nodes(path, {blob for blob in graphs.values() if blob}, node)
+        declared = {commit: nodes.get(blob) for commit, blob in graphs.items()}
+        files = {
+            commit: code.removesuffix(".sql") + ".py" if found.get("language") == "python" else code
+            for commit, found in declared.items()
+            if code and isinstance(found, dict) and not found.get("template") and not found.get("component")
+        }
+        sources = self.texts(path, files)
+        return {commit: entity_value(found, sources.get(commit)) for commit, found in declared.items()}
+
+    def locate(self, path, files):
+        """The blob of each commit's file, None where the commit has no such file."""
+        if not files:
+            return {}
         listing = self.git(
             path,
             "cat-file",
             "--batch-check=%(objecttype) %(objectname)",
-            input="".join(f"{commit}:{name}\n" for commit in commits for name in names),
+            input="".join(f"{commit}:{name}\n" for commit, name in files.items()),
         ).splitlines()
         # Missing paths print "<commit>:<path> missing"; anything but a blob is no file.
-        objects = iter(line.removeprefix("blob ") if line.startswith("blob ") else None for line in listing)
-        located = {commit: {name: next(objects) for name in names} for commit in commits}
-
-        def contents(name, parse):
-            return self.blobs(path, {files[name] for files in located.values() if files[name]}, parse)
-
-        sources = contents(code, text) if code else {}
-        if python_code:
-            sources.update(contents(python_code, text))
-        if node is None:
-            return {commit: sources.get(files[code]) for commit, files in located.items()}
-        nodes = contents(graph, lambda content: graph_node(content, node))
-
-        def source(files):
-            declaration = nodes.get(files[graph])
-            selected = (
-                python_code
-                if isinstance(declaration, dict) and declaration.get("language") == "python"
-                else code
-            )
-            return sources.get(files[selected]) if selected else None
-
         return {
-            commit: entity_value(nodes.get(files[graph]), source(files)) for commit, files in located.items()
+            commit: line.removeprefix("blob ") if line.startswith("blob ") else None
+            for commit, line in zip(files, listing, strict=True)
         }
+
+    def texts(self, path, files):
+        """The text of each commit's file, reading each distinct content once."""
+        located = self.locate(path, files)
+        contents = self.blobs(path, {blob for blob in located.values() if blob}, text)
+        return {commit: contents.get(blob) for commit, blob in located.items()}
+
+    def graph_nodes(self, path, blobs, node):
+        """A node's version in each graph blob, read and parsed once across requests.
+
+        Almost every save writes a new graph, so an element's history spans thousands of blobs.
+        """
+        with self.reports_lock:
+            found = {
+                blob: self.parsed_nodes[blob, node] for blob in blobs if (blob, node) in self.parsed_nodes
+            }
+            for blob in found:
+                self.parsed_nodes.move_to_end((blob, node))
+        if missing := blobs - found.keys():
+            # Most saves leave this node as it was: keep one copy of each of its versions. Graphs
+            # list keys in a stable order, so equal versions have the same representation.
+            shared = {}
+
+            def parse(content):
+                value = graph_node(content, node)
+                return shared.setdefault(repr(value), value) if isinstance(value, dict) else value
+
+            parsed = self.blobs(path, missing, parse)
+            with self.reports_lock:
+                for blob, value in parsed.items():
+                    self.parsed_nodes[blob, node] = value
+                while len(self.parsed_nodes) > MAX_PARSED_NODES:
+                    self.parsed_nodes.popitem(last=False)
+            found.update(parsed)
+        return found
 
     def blobs(self, path, objects, parse):
         """parse(content) of each blob, reading at most BLOB_BATCH contents per Git process."""
@@ -634,55 +689,57 @@ class GitWorkspace:
             raise Problem(message, 422)
         # Raw diffs include every parent of merges and the root tree. Disabling renames makes each
         # record have exactly one NUL-delimited path, including unusual or malicious file names.
-        records = iter(
-            self.git(
-                path,
-                "log",
-                "--raw",
-                "-r",
-                "-m",
-                "--root",
-                "--no-abbrev",
-                "--no-renames",
-                "--no-ext-diff",
-                "--format=%H",
-                "-z",
-                f"--max-count={MAX_HISTORY + 1}",
-                "--ignore-missing",
-                head,
-                "--not",
-                *tips,
-                "--",
-            ).split("\0")
-        )
-        commits = set()
-        commit = head
-        for record in records:
-            record = record.lstrip("\n")
-            if not record:
-                continue
-            if not record.startswith(":"):
-                commit = record
-                commits.add(commit)
-                if message := self.rejected.get(commit):
-                    self.reject(message, head)
-                continue
-            old_mode, new_mode, *_ = record[1:].split()
-            name = next(records)
-            if (
-                old_mode not in ("000000", "100644")
-                or new_mode not in ("000000", "100644")
-                or not (is_declarative(name) or name == ".gitignore")
-            ):
-                self.reject(
-                    "Git history contains unsupported files or file modes. Synchronize only declarative Duckpad project history.",
-                    head,
-                    commit,
-                )
-        if len(commits) > MAX_HISTORY:
+        # Records are read as Git prints them, so a long history never sits in memory.
+        commits, commit = 0, None
+        with command.records(
+            path,
+            "log",
+            "--raw",
+            "-r",
+            "-m",
+            "--root",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-ext-diff",
+            "--format=%H",
+            "-z",
+            f"--max-count={MAX_VALIDATION + 1}",
+            "--ignore-missing",
+            head,
+            "--not",
+            *tips,
+            "--",
+            timeout=VALIDATION_TIMEOUT,
+        ) as records:
+            for record in records:
+                record = record.lstrip("\n")
+                if not record:
+                    continue
+                if not record.startswith(":"):
+                    # A merge is printed again for each parent.
+                    if record != commit:
+                        commit = record
+                        commits += 1
+                    if message := self.rejected.get(commit):
+                        self.reject(message, head)
+                    continue
+                old_mode, new_mode, *_ = record[1:].split()
+                name = next(records)
+                if (
+                    old_mode not in ("000000", "100644")
+                    or new_mode not in ("000000", "100644")
+                    or not (is_declarative(name) or name == IGNORE_FILE)
+                ):
+                    self.reject(
+                        "Git history contains unsupported files or file modes. Synchronize only declarative Duckpad project history.",
+                        head,
+                        commit,
+                    )
+        if commits > MAX_VALIDATION:
             # A later validated ancestor can make this request small enough; do not cache the limit.
             raise Problem(
-                "Unvalidated history exceeds the validation limit; validate an earlier revision first.", 422
+                f"Git history is too long to check: more than {MAX_VALIDATION:,} commits were never validated.",
+                422,
             )
         with self.reports_lock:
             self.safe_heads[repository, head] = None
@@ -765,9 +822,9 @@ class GitWorkspace:
                 "base_head": base,
                 "source": source_ref.removeprefix("refs/heads/").removeprefix("refs/remotes/"),
                 "destination": target["branch"],
-                "base": self.projects.revision_files(path, base),
-                "current": current,
-                "incoming": incoming,
+                "base": self.with_ignore_file(path, base, self.projects.revision_files(path, base)),
+                "current": self.with_ignore_file(path, target_head, current),
+                "incoming": self.with_ignore_file(path, source_head, incoming),
                 "remote_guard": remote_guard
                 or (
                     digest(self.store.get("git_remote", target["project"], {}))
@@ -777,6 +834,19 @@ class GitWorkspace:
             }
             self.remember(self.reviews, key, review)
             return self.proposal(destination, key, {})
+
+    def with_ignore_file(self, path, commit, files):
+        """Project files with the commit's .gitignore, so that a merge keeps either side's edits."""
+        entry = self.git(path, "ls-tree", "--full-tree", commit, "--", IGNORE_FILE)
+        mode, _, blob = entry.partition("\t")[0].split() if entry else (None, None, None)
+        # A symbolic link or folder named .gitignore is no file to merge; history validation refuses it.
+        if mode != "100644":
+            return files
+        content = self.git(path, "cat-file", "blob", blob, binary=True)
+        try:
+            return {**files, IGNORE_FILE: content.decode("utf-8")}
+        except UnicodeDecodeError as error:
+            raise Problem(f"{IGNORE_FILE} is not valid UTF-8 text", 422) from error
 
     def review(self, worktree_id, key):
         review = self.reviews.get(key)
@@ -910,7 +980,10 @@ class GitWorkspace:
                 )
             self.verify_review(review)
             self.install(target, review, commit)
-            self.projects.observed[worktree_id] = files
+            # The watcher observes project definitions only.
+            self.projects.observed[worktree_id] = {
+                name: content for name, content in files.items() if is_declarative(name)
+            }
             self.projects.on_change(worktree_id)
             self.reviews.pop(key, None)
             return self.projects.snapshot(worktree_id)

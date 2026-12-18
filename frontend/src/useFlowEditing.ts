@@ -68,7 +68,7 @@ export function useFlowEditing({
     canEdit,
     saving,
     settle,
-    save,
+    edit,
     commit,
   } = useLoadedWorktree();
   const bundle = snapshot.bundle;
@@ -82,9 +82,11 @@ export function useFlowEditing({
   const [removing, setRemoving] = useState(false);
   const removalPending = useRef(false);
   const busy = addingNode || reverting > 0 || removing;
+  // Canvas changes apply to the latest saved bundle rather than to this render's
+  // snapshot, so quick successive changes build on each other instead of conflicting.
   async function updateGraph(change: (graph: Graph) => void) {
     if (!canEdit) return;
-    await save(snapshot, (value) => change(graphAt(value, path)));
+    await edit((value) => change(graphAt(value, path)));
   }
   async function toggleMute(ids: string[]) {
     if (!canEdit || busy || saving || !bundle) return;
@@ -111,7 +113,7 @@ export function useFlowEditing({
     setAddingNode(true);
     try {
       let id = "";
-      await save(snapshot, (value) => {
+      await edit((value) => {
         id = change(value);
       });
       select(id);
@@ -191,7 +193,7 @@ export function useFlowEditing({
         ...upload,
         id: identifier(),
       }));
-      await save(snapshot, (value) => {
+      await edit((value) => {
         selected = dropFlowFiles(value, path, prepared, position);
       });
       select(selected);
@@ -201,7 +203,7 @@ export function useFlowEditing({
     }
   }
   async function removeNodes(ids: string[], edges: string[] = []) {
-    const { change } = await save(snapshot, (value) =>
+    const { change } = await edit((value) =>
       removeFlowNodes(value, path, ids, edges),
     );
     if (selected && ids.includes(selected)) select(null);

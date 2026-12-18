@@ -2,6 +2,7 @@
 
 import logging
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -50,6 +51,25 @@ def test_a_hanging_git_command_times_out(app, worktree):
         )
     assert time.monotonic() - started < 5
     assert caught.value.status == 504 and "did not respond in time" in str(caught.value)
+
+
+def test_streamed_records_report_failures_and_stop_git(app, worktree, monkeypatch):
+    path = worktree["path"]
+    head = app.state.services.projects.git(path, "rev-parse", "HEAD")
+    with command.records(path, "log", "-z", "--format=%H", "HEAD") as records:
+        assert list(records) == [head]
+    with pytest.raises(GitError), command.records(path, "log", "missing") as records:
+        list(records)
+    endless = "import sys\nwhile True: sys.stdout.buffer.write(b'x\\0')"
+    monkeypatch.setattr(command, "command", lambda *_: [sys.executable, "-c", endless])
+    # Leaving early stops a command that would otherwise print forever.
+    with command.records(path, "log") as records:
+        assert next(records) == "x"
+    monkeypatch.setattr(command, "command", lambda *_: ["sleep", "10"])
+    started = time.monotonic()
+    with pytest.raises(GitTimeout), command.records(path, "log", timeout=0.5) as records:
+        list(records)
+    assert time.monotonic() - started < 5
 
 
 @pytest.mark.parametrize("name", ["experiment/", "", "feature//change", "two words", "branch.lock"])

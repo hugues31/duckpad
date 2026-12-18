@@ -385,6 +385,35 @@ describe("variable files", () => {
     ]);
   });
 
+  it("refuses integers that JavaScript numbers would round", () => {
+    // variables.json holds 9007199254740993, which the browser reads rounded.
+    const current: Declarations = {
+      account: { type: "number", default: 9007199254740992 },
+      ids: { type: "list<number>" },
+    };
+    const result = plan(
+      current,
+      [
+        "name,type,default,dev,prod",
+        "account,,9007199254740992,12345678901234567890,9007199254740991",
+        'ids,,"[1, 9007199254740993]",,',
+      ].join("\n"),
+    );
+    expect(result.errors.map((issue) => [issue.row, issue.message])).toEqual([
+      [
+        2,
+        "dev: “12345678901234567890” is an integer beyond ±9007199254740991, which the import cannot keep exactly. Write the exact value in variables.json from the Code tab.",
+      ],
+      [
+        3,
+        "default: “[1, 9007199254740993]” is an integer beyond ±9007199254740991, which the import cannot keep exactly. Write the exact value in variables.json from the Code tab.",
+      ],
+    ]);
+    // The unchanged default and the largest safe integer go through.
+    expect(result.changes[0].after.default).toBe(9007199254740992);
+    expect(result.changes[0].after.environments?.prod).toBe(9007199254740991);
+  });
+
   it("refuses formulas without values and error cells", () => {
     const file = readTables(
       [

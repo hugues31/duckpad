@@ -13,18 +13,20 @@ values are recorded with executions and never written back to `variables.json`.
 ## Create and edit values
 
 The **Variables** tab lists each variable with its description, type, default,
-value in every environment and the number of nodes using it. The selected
+value in every environment and the number of nodes and shared result views using
+it. The selected
 environment's column is highlighted. Values that an environment inherits from
 the default appear in grey; its own values stand out in bold.
 Select a variable to edit its type, description, default and environment values:
 turn off **Default** for an environment to give it its own value. Before you
 save, a note names the nodes that the change makes stale and in which
-environments; nothing runs automatically. **Used by** lists the bound parameters
-and the expressions that reference the variable, and opens each node in the
-flow. **Rename…** changes the declaration and every reference in one commit,
-including `{{ var.name }}` in expressions, and **Delete** stays disabled while a
-parameter or an expression uses the variable. Readers can browse the tab;
-editors and project administrators change it.
+environments; nothing runs automatically. **Used by** lists the bound parameters,
+the expressions and the shared result view filters that reference the variable,
+and opens each node in the flow; a view filter makes no result stale. **Rename…**
+changes the declaration and every reference in one commit, including
+`{{ var.name }}` in expressions and view filters, and **Delete** stays disabled
+while a parameter, an expression or a view filter uses the variable. Readers can
+browse the tab; editors and project administrators change it.
 
 ## Import and export
 
@@ -127,6 +129,11 @@ override when set, otherwise its default.
 | `choice(a\|b)` | one of the options | `text`, and `choice` or `keyword` parameters offering every option | `VARCHAR` parameter |
 | `identifier` | non-empty string | `identifier`, `column` | not allowed |
 | `list<text>`, `list<number>` | array | the same list type | not allowed |
+
+Integers are exact, however large. The browser rounds integers beyond
+±9007199254740991, so the Variables tab, the import and launch values refuse
+them; write such a value in `variables.json` from **Code**. Saving other changes
+keeps it exact.
 
 Bind a whole parameter by replacing its value with a reference in `flow.json`,
 including the value of an exposed parameter on a component instance. The

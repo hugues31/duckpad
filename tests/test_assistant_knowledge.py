@@ -114,7 +114,7 @@ def test_reader_can_page_variable_usages_but_cannot_delete(instance):
             assert result["total"] == 3
             assert result["next_offset"] == (offset + 1 if offset < 2 else None)
             found += result["items"]
-        assert [u.get("node", u.get("view")) for u in found] == ["first", "second", "Regional"]
+        assert [u.get("view", u["node"]) for u in found] == ["first", "second", "Regional"]
         with pytest.raises(Problem, match="role does not allow"):
             edit_variable(ctx, DeleteVariable(operation="delete", name="region"))
         app.state.access.member(worktree["project"], user["id"], None)

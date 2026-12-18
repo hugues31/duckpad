@@ -21,7 +21,7 @@ from ..uploads import body_limit, limited_body
 from ..util import Problem, uid
 from ..value_types import base_type, type_argument
 from .context import Context
-from .http import MAX_UPLOAD_BYTES, UPLOAD_CHUNK, Encoded, upload_name
+from .http import MAX_UPLOAD_BYTES, UPLOAD_CHUNK, Encoded, unless_unchanged, upload_name
 from .security import (
     conflict_role,
     worktree_role,
@@ -76,8 +76,9 @@ def router(ctx: Context) -> APIRouter:
     @api.get(
         "/api/worktrees/{worktree}", response_model=None, dependencies=[Depends(worktree_role("reader"))]
     )
-    def get_project(worktree: str, request: Request) -> Record:
-        return project_view(ctx.services, request.state.user, worktree)
+    def get_project(worktree: str, request: Request) -> Response:
+        # The editor polls it every second: an unchanged snapshot is answered with 304.
+        return unless_unchanged(request, Encoded(project_view(ctx.services, request.state.user, worktree)))
 
     @api.get(
         "/api/worktrees/{worktree}/connections/{connection}/preview",
@@ -128,7 +129,11 @@ def router(ctx: Context) -> APIRouter:
     )
     @body_limit(MAX_PROJECT_BYTES)
     def save_project(worktree: str, data: schemas.Save) -> Record:
-        proposal = data.files if data.files is not None else bundle_to_files(data.bundle)
+        if data.files is not None:
+            proposal = data.files
+        else:
+            assert data.bundle is not None
+            proposal = bundle_to_files(projects.exact(worktree, data.revision, data.bundle))
         return projects.write(worktree, data.revision, proposal)
 
     @api.post(

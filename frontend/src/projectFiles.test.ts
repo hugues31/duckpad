@@ -77,6 +77,10 @@ describe("projectFileLanguage", () => {
     expect(projectFileLanguage("pyproject.toml")).toBe("ini");
   });
 
+  it("shows .gitignore as plain text", () => {
+    expect(projectFileLanguage(".gitignore")).toBe("plaintext");
+  });
+
   it("falls back to JSON for other files", () => {
     expect(projectFileLanguage("flow.json")).toBe("json");
     expect(projectFileLanguage("LICENSE")).toBe("json");

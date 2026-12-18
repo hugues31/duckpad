@@ -76,12 +76,23 @@ def network_environment(home, ssh_command):
     }
 
 
+def ssh_file(path):
+    """A path as one SSH option value, read literally.
+
+    OpenSSH splits an unquoted value on whitespace and expands `%` tokens in file options, so an
+    instance home such as `/srv/My Data` or `/srv/100%d` would name other files.
+    """
+    escaped = str(path).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'"{escaped}"'
+
+
 def ssh_command(identity, known_hosts):
     # -F /dev/null skips the user and system SSH configuration, including Host aliases and proxies.
     options = [
+        f"IdentityFile={ssh_file(identity)}",
         "IdentitiesOnly=yes",
         "IdentityAgent=none",
-        f"UserKnownHostsFile={known_hosts}",
+        f"UserKnownHostsFile={ssh_file(known_hosts)}",
         f"GlobalKnownHostsFile={os.devnull}",
         "StrictHostKeyChecking=yes",
         "UpdateHostKeys=no",
@@ -92,7 +103,7 @@ def ssh_command(identity, known_hosts):
         "ControlPath=none",
         "ConnectTimeout=10",
     ]
-    arguments = ["ssh", "-F", os.devnull, "-i", str(identity)]
+    arguments = ["ssh", "-F", os.devnull]
     for option in options:
         arguments += ["-o", option]
     return shlex.join(arguments)

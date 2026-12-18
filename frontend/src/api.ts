@@ -23,6 +23,10 @@ export const retainedConflict = (error: unknown) =>
     ? (errorDetail(error).id as string | undefined)
     : undefined;
 
+/** Whether the API refused a request because the session ended. */
+export const sessionExpired = (error: unknown) =>
+  error instanceof ApiError && error.status === 401;
+
 type Query = Record<string, string | number | boolean | undefined>;
 
 /** Build an API path with encoded query parameters; undefined values are omitted. */
@@ -37,6 +41,13 @@ export function withQuery(path: string, query: Query) {
 export const apiUrl = (path: string) => "/api" + path;
 
 const expiryListeners = new Set<() => void>();
+// Counts sign-ins: a request sent before the latest one carried the ended session.
+let sessions = 0;
+
+/** Record that the user signed in, so refusals of earlier requests no longer end the session. */
+export function signedIn() {
+  sessions++;
+}
 
 /** Call `listener` whenever the API rejects the session; returns an unsubscribe function. */
 export function onSessionExpired(listener: () => void) {
@@ -46,9 +57,9 @@ export function onSessionExpired(listener: () => void) {
   };
 }
 
-async function readError(response: Response) {
+async function readError(response: Response, session = sessions) {
   // Every request reports an expired session here, so callers never check for 401 themselves.
-  if (response.status === 401)
+  if (response.status === 401 && session === sessions)
     for (const listener of expiryListeners) listener();
   const json = response.headers
     .get("content-type")
@@ -74,8 +85,9 @@ export async function api<T = unknown>(
   options?: RequestInit,
   onResponse?: (response: Response) => void,
 ): Promise<T> {
+  const session = sessions;
   const response = await request(path, options);
-  if (!response.ok) throw await readError(response);
+  if (!response.ok) throw await readError(response, session);
   onResponse?.(response);
   return response.json();
 }
@@ -90,6 +102,7 @@ export async function apiUnlessUnchanged<T = unknown>(
   tag: string | null,
   options?: RequestInit,
 ): Promise<{ value: T; tag: string | null } | null> {
+  const session = sessions;
   const response = await request(
     path,
     tag
@@ -97,7 +110,7 @@ export async function apiUnlessUnchanged<T = unknown>(
       : options,
   );
   if (tag && response.status === 304) return null;
-  if (!response.ok) throw await readError(response);
+  if (!response.ok) throw await readError(response, session);
   return {
     value: (await response.json()) as T,
     tag: response.headers.get("ETag"),

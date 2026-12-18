@@ -7,6 +7,7 @@ import { api, apiUrl, send } from "./api";
 import DuckMark from "./DuckMark";
 import { useT } from "./i18n";
 import { PreferenceButtons, type Preferences } from "./preferences";
+import type { User } from "./types";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -22,14 +23,21 @@ function setupTokenFrom(hash: string) {
 export default function LoginPage({
   preferences,
   onSuccess,
+  username: account = "admin",
+  notice,
 }: {
   preferences: Preferences;
-  onSuccess: () => void;
+  /** Receives the account that signed in. */
+  onSuccess: (user: User) => void;
+  /** The account suggested in the form. */
+  username?: string;
+  /** Why signing in is asked again, shown above the form. */
+  notice?: string;
 }) {
   const t = useT();
   const location = useLocation();
   const navigate = useNavigate();
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState(account);
   const [password, setPassword] = useState("");
   // Local sign-in remains available during discovery failures.
   const { data: provider } = useApiResource<{ label: string } | null>(
@@ -69,6 +77,11 @@ export default function LoginPage({
       <span className="eyebrow">{t("localDataWorkspace")}</span>
       <h1>{t("signIn")}</h1>
       <p>{t("loginDescription")}</p>
+      {notice && (
+        <div className="notice" role="status">
+          {notice}
+        </div>
+      )}
       {ssoError && (
         <div className="notice error" role="alert">
           {t("ssoFailed")}
@@ -94,8 +107,7 @@ export default function LoginPage({
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            await api("/login", send({ username, password }));
-            onSuccess();
+            onSuccess(await api<User>("/login", send({ username, password })));
           });
         }}
       >
@@ -181,7 +193,7 @@ function SetupForm({
   onSignIn,
 }: {
   token: string;
-  onSuccess: () => void;
+  onSuccess: (user: User) => void;
   onSignIn: () => void;
 }) {
   const t = useT();
@@ -201,8 +213,7 @@ function SetupForm({
             return;
           }
           void run(async () => {
-            await api("/setup", send({ token, password }));
-            onSuccess();
+            onSuccess(await api<User>("/setup", send({ token, password })));
           });
         }}
       >

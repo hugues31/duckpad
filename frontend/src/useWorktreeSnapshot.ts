@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { api, ApiError, apiUnlessUnchanged, withQuery } from "./api";
+import { ApiError, apiUnlessUnchanged, withQuery } from "./api";
 import type { Run, Snapshot, Statuses } from "./types";
 import { usePolling } from "./usePolling";
 
@@ -15,6 +15,12 @@ interface PolledStatuses {
   tag: string | null;
 }
 const EMPTY: PolledStatuses = { statuses: EMPTY_STATUSES, tag: null };
+
+interface PolledSnapshot {
+  snapshot: Snapshot;
+  /** The entity tag the server sent with this snapshot, so that an unchanged poll downloads nothing. */
+  tag: string | null;
+}
 
 function snapshotVersion(snapshot: Snapshot) {
   // revision hashes files. The server derives these other fields only from
@@ -53,7 +59,7 @@ export function useWorktreeSnapshot(
     onUnavailable: () => Promise<unknown>;
   },
 ) {
-  const [state, setState] = useState<Snapshot | null>(null);
+  const [state, setState] = useState<PolledSnapshot | null>(null);
   const [polled, setPolled] = useState<PolledStatuses>(EMPTY);
   const statuses = polled.statuses;
   const [loadError, setLoadError] = useState("");
@@ -67,6 +73,7 @@ export function useWorktreeSnapshot(
   }
   const current = useRef(worktree);
   const statusTag = useRef<string | null>(null);
+  const snapshotTag = useRef<string | null>(null);
   // Incremented after every change, so reads started before it are discarded.
   const epoch = useRef(0);
   const unavailable = useRef(onUnavailable);
@@ -74,15 +81,29 @@ export function useWorktreeSnapshot(
     current.current = worktree;
     unavailable.current = onUnavailable;
     statusTag.current = polled.tag;
+    // A reset state drops its tag: a poll answered 304 would otherwise never fill it again.
+    snapshotTag.current = state?.tag ?? null;
   });
 
   const load = useCallback(async (id: string, signal?: AbortSignal) => {
     const started = epoch.current;
     try {
-      const value = await api<Snapshot>(`/worktrees/${id}`, { signal });
+      const read = await apiUnlessUnchanged<Snapshot>(
+        `/worktrees/${id}`,
+        id === current.current ? snapshotTag.current : null,
+        { signal },
+      );
       if (id !== current.current || started !== epoch.current) return;
       setLoadError("");
-      setState((old) => (unchanged(old, value) ? old : value));
+      // Null: the server still holds the snapshot of the tag sent.
+      if (!read) return;
+      setState((old) =>
+        old && unchanged(old.snapshot, read.value)
+          ? old.tag === read.tag
+            ? old
+            : { snapshot: old.snapshot, tag: read.tag }
+          : { snapshot: read.value, tag: read.tag },
+      );
     } catch (e) {
       if (id === current.current && !signal?.aborted)
         setLoadError((e as Error).message);
@@ -141,7 +162,7 @@ export function useWorktreeSnapshot(
   );
 
   return {
-    snapshot: state?.worktree.id === worktree ? state : null,
+    snapshot: state?.snapshot.worktree.id === worktree ? state.snapshot : null,
     statuses,
     /** Whether the branch's statuses were read, so "no results" is known. */
     statusesLoaded: statuses !== EMPTY_STATUSES,

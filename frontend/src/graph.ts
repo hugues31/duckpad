@@ -51,6 +51,24 @@ export const graphAt = (bundle: Bundle, path: PathPart[]): Graph =>
     ? bundle.components[path[path.length - 1].definition]
     : bundle.flow;
 
+/**
+ * The start of an opened component path that still resolves: each instance is
+ * still in the graph above it and still uses the definition opened. Undoing
+ * Group from inside the new component, or a collaborator deleting or renaming
+ * it, cuts the path there instead of leaving the flow on a graph that is gone.
+ */
+export function openablePath(bundle: Bundle, path: PathPart[]) {
+  let graph: Graph = bundle.flow;
+  for (const [depth, part] of path.entries()) {
+    const instance = graph.nodes.find((node) => node.id === part.instance);
+    const definition = bundle.components[part.definition];
+    if (instance?.component !== part.definition || !definition)
+      return path.slice(0, depth);
+    graph = definition;
+  }
+  return path;
+}
+
 /** Prefix of expanded node IDs inside the opened component instance. */
 export const pathPrefix = (path: PathPart[]) =>
   path.map((part) => part.instance + "::").join("");

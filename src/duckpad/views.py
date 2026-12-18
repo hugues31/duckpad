@@ -10,9 +10,12 @@ from .project_files import VIEWS as DOCUMENT
 from .util import Problem
 
 FILE = DOCUMENT.file
-# Samples show at most this many rows, like a preview page.
+# Samples show at most this many rows, like a preview page. frontend/src/samples.ts mirrors
+# these limits so the Sample popover never saves a view this module rejects.
 MAX_SAMPLE_ROWS = 10_000
 MAX_FILTER_LENGTH = 4_000
+# Random samples take a seed in [0, MAX_SEED).
+MAX_SEED = 2**31
 METHODS = ("first", "random")
 DIRECTIONS = ("asc", "desc")
 FIELDS = {"name", "rows", "method", "seed", "filter", "order"}
@@ -29,7 +32,7 @@ def check_view(key, view):
     if rows is not None and (type(rows) is not int or not 1 <= rows <= MAX_SAMPLE_ROWS):
         raise Problem(f"{FILE}: view {name} shows between 1 and {MAX_SAMPLE_ROWS} rows", 422)
     seed = view.get("seed", 0)
-    if type(seed) is not int or not 0 <= seed < 2**31:
+    if type(seed) is not int or not 0 <= seed < MAX_SEED:
         raise Problem(f"{FILE}: view {name} needs a positive integer seed", 422)
     condition = view.get("filter", "")
     if not isinstance(condition, str) or len(condition) > MAX_FILTER_LENGTH:

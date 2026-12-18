@@ -127,14 +127,20 @@ export interface Bundle {
   /** Charts of charts.json by `node:port`, its raw text when malformed. */
   charts?: Record<string, Json> | string | null;
 }
-/** A root flow node parameter bound to a project variable. */
+/** A root flow node parameter or a shared result view filter using a project variable. */
 export interface VariableUsage {
   name?: NodeName;
+  /** The root flow node, or for a view the expanded ID of the node it shows. */
   node: string;
   label: string;
-  param: string;
+  /** The parameter bound to the variable; a view has none. */
+  param?: string;
   /** Whether the parameter references the variable inside its expression text. */
   expression?: boolean;
+  /** The shared result view whose filter references the variable. */
+  view?: string;
+  /** The `node:port` output that view shows. */
+  output?: string;
 }
 /** A variable's value in one environment, or why it has none. */
 export interface VariableValue {

@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import RunContext
 
-from .. import builtin_templates, variables, views
+from .. import builtin_templates, variables
 from ..column_documentation import column_types, described_columns
 from ..components import expand_for
 from ..execution.aggregates import Measure
@@ -595,18 +595,6 @@ def read_documentation(
     return page(searched(items, query) if query.strip() else items, offset, limit)
 
 
-def variable_usages(bundle):
-    """Variable name -> its node bindings (whole parameters, expressions, paths) and saved view filters."""
-    found = variables.usages(bundle)
-    for output, saved in views.declarations(bundle).items():
-        for view in saved:
-            for name in variables.expression_references(view.get("filter", "")):
-                found.setdefault(name, []).append(
-                    {"output": output, "view": view["name"], "file": "views.json"}
-                )
-    return found
-
-
 @tool
 def read_variables(
     ctx: RunContext[Dependencies],
@@ -628,11 +616,11 @@ def read_variables(
     if section == "usages":
         if not name:
             raise Problem("Choose a variable to inspect its usages", 422)
-        return page(variable_usages(bundle).get(name, []), offset, limit)
+        return page(variables.usages(bundle).get(name, []), offset, limit)
     summary = variables.summary(bundle, ctx.deps.services.catalog.environment_names())
     if name and name not in summary["declarations"]:
         raise Problem("Variable not found", 404)
-    used = variable_usages(bundle)
+    used = variables.usages(bundle)
     items = [
         {
             "name": key,

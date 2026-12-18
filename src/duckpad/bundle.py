@@ -83,6 +83,57 @@ def bundle_to_files(bundle):
     return result
 
 
+# Integers beyond this magnitude have no exact double: JavaScript rounds them when it parses JSON.
+EXACT_DOUBLES = 2**53
+
+
+def keep_exact_integers(base: object, proposal: object) -> object:
+    """A browser's edit of `base` with the exact integers that its JSON parser rounded.
+
+    Wherever the proposal holds the double nearest to a large integer of the base, at the same
+    place, the base's integer is kept: the browser could neither show nor type the difference.
+    List entries with an `id`, such as nodes, are matched by it, other list entries by position.
+    A rounded number of a list, whose entries shift when one is removed, is also matched with
+    any integer of the base list.
+    """
+    if isinstance(proposal, dict):
+        if not isinstance(base, dict):
+            return proposal
+        return {
+            key: keep_exact_integers(base[key], value) if key in base else value
+            for key, value in proposal.items()
+        }
+    if isinstance(proposal, list):
+        if not isinstance(base, list):
+            return proposal
+        identified = {
+            entry["id"]: entry
+            for entry in base
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+        }
+
+        def kept(index: int, entry: object) -> object:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                return keep_exact_integers(identified.get(entry["id"]), entry)
+            exact = keep_exact_integers(base[index] if index < len(base) else None, entry)
+            if exact is not entry or isinstance(entry, dict | list):
+                return exact
+            return next((b for b in base if keep_exact_integers(b, entry) is not entry), entry)
+
+        return [kept(index, entry) for index, entry in enumerate(proposal)]
+    if (
+        type(base) is int
+        and abs(base) > EXACT_DOUBLES
+        and isinstance(proposal, int | float)
+        and not isinstance(proposal, bool)
+        and proposal != base
+    ):
+        with suppress(OverflowError):
+            if float(proposal) == float(base):
+                return base
+    return proposal
+
+
 def file_node_names(*versions: Files) -> dict[str, Name]:
     """Prefer the current version, retaining names of nodes removed in other versions."""
     names = {}

@@ -10,6 +10,7 @@ import { baseType, typeOptions } from "./parameterType";
 import type { Environment, Json } from "./types";
 import {
   fill,
+  addsUnsafeInteger,
   looksSecret,
   validValue,
   variableNameError,
@@ -665,13 +666,25 @@ export function readTables(
           variable.from = { node, ...(port ? { port } : {}), column };
         } else variable.from = null;
       }
+      const before = Object.hasOwn(current, name) ? current[name] : undefined;
       columns.forEach((column, i) => {
         if (column?.environment === undefined && column?.field !== "default")
           return;
         const cell = row[i] ?? null;
         const parsed = cellValue(type, cell, decimalComma);
         if (cell) variable.values.push(column.header);
-        if (parsed.error)
+        const kept =
+          column.field === "default"
+            ? before?.default
+            : before?.environments?.[column.environment!];
+        // Only a value the file leaves as it is keeps its exact integer.
+        if (addsUnsafeInteger(parsed.value, kept))
+          error("importUnsafeInteger", {
+            column: column.header,
+            value: shownCell(cell!),
+            limit: Number.MAX_SAFE_INTEGER,
+          });
+        else if (parsed.error)
           error(
             parsed.error === "error"
               ? "importCellError"

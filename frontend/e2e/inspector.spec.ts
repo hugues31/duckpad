@@ -216,6 +216,49 @@ test("Info tab tells who changed the node and opens its history", async ({
   await expect(dialog.locator(".git-commit")).toHaveCount(Number(revisions));
 });
 
+test("the Info summary reloads when its node changes, not on other saves", async ({
+  page,
+}) => {
+  const { endpoint, inspector } = await openInspector(page);
+  const summaries: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/git/history/summary"))
+      summaries.push(request.url());
+  });
+  await inspector.getByRole("button", { name: "Info", exact: true }).click();
+  const changes = inspector.getByRole("region", { name: "Changes" });
+  await expect(changes.locator("dt", { hasText: "Revisions" })).toBeVisible();
+  const loaded = summaries.length;
+  expect(loaded).toBeGreaterThan(0);
+
+  // Saves made elsewhere, by another session for instance, reach the canvas.
+  const rename = async (current: string, name: string) => {
+    const snapshot: Snapshot = await (await page.request.get(endpoint)).json();
+    snapshot.bundle!.flow.nodes.find((n) => n.label === current)!.label = name;
+    const saved = await page.request.put(endpoint, {
+      data: { revision: snapshot.revision, bundle: snapshot.bundle },
+    });
+    expect(saved.ok()).toBeTruthy();
+    await expect(
+      page.locator(".react-flow__node").filter({ hasText: name }),
+    ).toBeVisible();
+  };
+  // Another node's change moves the project revision, never this summary.
+  const snapshot: Snapshot = await (await page.request.get(endpoint)).json();
+  const other = snapshot.bundle!.flow.nodes.find(
+    (n) => n.label && n.label !== "Paid orders" && !n.component,
+  )!;
+  await rename(other.label!, "Renamed elsewhere");
+  await page.waitForTimeout(500);
+  expect(summaries).toHaveLength(loaded);
+
+  await rename("Paid orders", "Reviewed orders");
+  await expect.poll(() => summaries.length).toBeGreaterThan(loaded);
+  await expect(
+    changes.locator("dt", { hasText: "Last modified" }).locator("+ dd"),
+  ).toContainText("Documentation");
+});
+
 test("the result summary opens the matching tab of the results panel", async ({
   page,
 }) => {

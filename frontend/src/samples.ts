@@ -1,9 +1,15 @@
 import type { Translate } from "./i18n";
 import { detachNode, nodeCode, nodeGraph, setNodeCode } from "./nodeCode";
 import type { Bundle, Json } from "./types";
+import { fill } from "./variables";
 
+// The limits of MAX_SAMPLE_ROWS, MAX_SEED and MAX_FILTER_LENGTH in
+// src/duckpad/views.py, which refuses views beyond them.
 /** Samples show at most this many rows, like a preview page. */
 export const MAX_SAMPLE_ROWS = 10_000;
+/** Random samples take a seed in [0, MAX_SEED). */
+export const MAX_SEED = 2 ** 31;
+export const MAX_FILTER_LENGTH = 4_000;
 export type SortDirection = "asc" | "desc";
 
 /**
@@ -35,6 +41,26 @@ export function normalizedSample(sample: Sample): Sample {
   if (sample.filter?.trim()) result.filter = sample.filter.trim();
   if (sample.order?.length) result.order = sample.order;
   return result;
+}
+
+/** Why views.json and the preview would refuse a sample, as messages. */
+export function sampleProblems(sample: Sample, t: Translate) {
+  const { rows, seed = 0 } = sample;
+  const length = sample.filter?.trim().length ?? 0;
+  return [
+    // No rows, or 0, shows every matching row.
+    !!rows &&
+      !(Number.isInteger(rows) && rows >= 1 && rows <= MAX_SAMPLE_ROWS) &&
+      fill(t("sampleRowsInvalid"), { max: MAX_SAMPLE_ROWS.toLocaleString() }),
+    sample.method === "random" &&
+      !(Number.isInteger(seed) && seed >= 0 && seed < MAX_SEED) &&
+      fill(t("sampleSeedInvalid"), { max: (MAX_SEED - 1).toLocaleString() }),
+    length > MAX_FILTER_LENGTH &&
+      fill(t("sampleFilterTooLong"), {
+        max: MAX_FILTER_LENGTH.toLocaleString(),
+        count: length.toLocaleString(),
+      }),
+  ].filter((problem): problem is string => !!problem);
 }
 
 export const sameSample = (a: Sample, b: Sample) =>

@@ -355,6 +355,37 @@ def test_element_summary_credits_the_commits_that_changed_the_element(project):
             summary(main["id"], entity)
 
 
+def test_element_history_parses_each_graph_once_within_a_bounded_window(project, monkeypatch):
+    from duckpad.git import workspace as module
+
+    projects, main = project
+    workspace = projects.versioning
+    for x in range(1, 5):
+        edit(projects, main, lambda b, x=x: b["flow"]["nodes"][0]["position"].update(x=x))
+    parse, parsed = module.graph_node, []
+    monkeypatch.setattr(
+        module, "graph_node", lambda content, node: parsed.append(node) or parse(content, node)
+    )
+    summary = workspace.element_summary(main["id"], "node/orders")
+    assert summary["changes"] == 5 and summary["complete"]
+    graphs = len(parsed)
+    assert graphs == 5
+    # Graph blobs never change: later requests, from any viewer, parse only new ones.
+    assert len(workspace.history(main["id"], entity="node/orders")["items"]) == 5
+    assert workspace.element_summary(main["id"], "node/orders") == summary
+    assert len(parsed) == graphs
+    edit(projects, main, lambda b: b["flow"]["nodes"][1].update(label="Paid"))
+    assert workspace.element_summary(main["id"], "node/orders")["changes"] == 5
+    assert len(parsed) == graphs + 1
+    # Like the summary, element history reads only the latest commits; the cache stays bounded.
+    monkeypatch.setattr(module, "MAX_HISTORY", 3)
+    monkeypatch.setattr(module, "MAX_PARSED_NODES", 4)
+    edit(projects, main, lambda b: b["flow"]["nodes"][0]["position"].update(x=9))
+    history = workspace.history(main["id"], entity="node/orders")
+    assert len(history["items"]) == 2 and history["next"] is None and not history["complete"]
+    assert len(workspace.parsed_nodes) == 4
+
+
 def integrated_feature(projects, main):
     feature = projects.branch(main["id"], "feature")
     edit(projects, feature, lambda b: b["documentation"].update(project="Ready"))
@@ -689,6 +720,73 @@ def test_fetch_first_publication_incoming_pull_and_push(local_remote):
     assert projects.snapshot(main["id"])["bundle"]["documentation"]["project"] == "Remote documentation"
 
 
+def edit_ignore_file(projects, worktree, lines):
+    """Append lines to .gitignore outside Duckpad, then let Duckpad commit the external edit."""
+    ignore = Path(worktree["path"], ".gitignore")
+    ignore.write_text(ignore.read_text() + lines)
+    projects.flush(worktree["id"])
+    return ignore.read_text()
+
+
+def test_pull_reviews_and_keeps_an_incoming_gitignore_edit(local_remote):
+    projects, main, remote, state = local_remote
+    state = push(projects, main, projects.remotes.fetch(main["id"], state["config_revision"]))
+    collaborator = projects.branch(main["id"], "collaborator")
+    expected = edit_ignore_file(projects, collaborator, "scratch/\n")
+    projects.git(collaborator["path"], "push", str(remote), "HEAD:main")
+    edit(projects, main, lambda b: b["flow"]["nodes"][1].update(label="Local"))
+    state = projects.remotes.fetch(main["id"], state["config_revision"])
+    review = projects.remotes.pull(
+        main["id"], state["config_revision"], state["local_head"], state["remote_head"]
+    )
+    change = next(e for e in review["comparison"]["entities"] if e["id"] == "file/.gitignore")
+    assert change["status"] == "modified" and change["after"] == expected
+    apply(projects, review)
+    assert Path(main["path"], ".gitignore").read_text() == expected
+    assert projects.read_files(main) == projects.observed[main["id"]]
+    push(projects, main, projects.remotes.status(main["id"]))
+    # The merge pushed to origin keeps the collaborator's edit instead of reverting it.
+    assert projects.git(remote, "show", "main:.gitignore") == expected.strip()
+
+
+def test_conflicting_gitignore_edits_are_resolved_in_the_review(project):
+    projects, main = project
+    feature = projects.branch(main["id"], "feature")
+    incoming = edit_ignore_file(projects, feature, "scratch/\n")
+    edit_ignore_file(projects, main, "cache/\n")
+    review = projects.versioning.prepare(main["id"], "refs/heads/feature")
+    assert review["unresolved"] == [".gitignore"]
+    apply(projects, review, {".gitignore": "incoming"})
+    assert Path(main["path"], ".gitignore").read_text() == incoming
+
+
+def test_saves_continue_after_a_merge_deletes_gitignore(project):
+    projects, main = project
+    feature = projects.branch(main["id"], "feature")
+    Path(feature["path"], ".gitignore").unlink()
+    projects.flush(feature["id"])
+    review = projects.versioning.prepare(main["id"], "refs/heads/feature")
+    apply(projects, review)
+    assert not Path(main["path"], ".gitignore").exists()
+
+    edit(projects, main, lambda b: b["flow"]["nodes"][1].update(label="After the merge"))
+    assert ".gitignore" not in projects.git(main["path"], "ls-files").splitlines()
+    assert not projects.git(main["path"], "status", "--porcelain")
+
+
+def test_saves_add_project_files_that_gitignore_matches(project):
+    projects, main = project
+    edit_ignore_file(projects, main, "nodes/\n")
+
+    def add_node(b):
+        b["flow"]["nodes"].append({"id": "custom", "params": {}, "position": {"x": 0, "y": 200}})
+        b["node_sql"] = {"nodes/custom.sql": "-- @output result\nSELECT 1 AS value;"}
+
+    edit(projects, main, add_node)
+    assert "nodes/custom.sql" in projects.git(main["path"], "ls-files").splitlines()
+    assert not projects.git(main["path"], "status", "--porcelain")
+
+
 def test_remote_divergence_race_dirty_state_and_configuration_changes(local_remote, monkeypatch):
     projects, main, remote, state = local_remote
     state = push(projects, main, projects.remotes.fetch(main["id"], state["config_revision"]))
@@ -788,15 +886,15 @@ def test_rejected_history_is_never_walked_under_the_repository_lock(local_remote
     projects.git(incoming["path"], "commit", "-m", "chore: remove accidental file")
     projects.git(incoming["path"], "push", str(remote), "HEAD:main")
     state = projects.remotes.fetch(main["id"], state["config_revision"])
-    lock, git, walks = projects.repository(main["project"]), projects.versioning.git, []
+    lock, records, walks = projects.repository(main["project"]), command.records, []
 
     def record(path, *args, **options):
         if args[0] == "log" and "--raw" in args:
             # A walk under the lock would stall saves and statuses of every worktree of the project.
             walks.append(lock._is_owned())
-        return git(path, *args, **options)
+        return records(path, *args, **options)
 
-    monkeypatch.setattr(projects.versioning, "git", record)
+    monkeypatch.setattr(command, "records", record)
     for _ in range(2):
         with pytest.raises(Problem, match="unsupported files"):
             projects.remotes.pull(
@@ -837,20 +935,77 @@ def test_large_history_validation_is_incremental_and_survives_restart(local_remo
     # A new service reads the trusted tips from instance storage, rather than losing them at restart.
     workspace = GitWorkspace(projects)
     projects.versioning = projects.remotes.workspace = workspace
-    git, calls = workspace.git, []
+    records, calls = command.records, []
 
     def record(path, *args, **options):
         if args[0] == "log" and "--raw" in args:
             calls.append(args)
-        return git(path, *args, **options)
+        return records(path, *args, **options)
 
-    monkeypatch.setattr(workspace, "git", record)
+    monkeypatch.setattr(command, "records", record)
     state = push(projects, main, projects.remotes.status(main["id"]))
     assert state["state"] == "up_to_date"
     assert len(calls) == 1 and checkpoint in calls[0]
-    assert int(git(main["path"], "rev-list", "--count", "HEAD")) > 10000
+    assert int(projects.git(main["path"], "rev-list", "--count", "HEAD")) > 10000
     workspace.prepare(target["id"], "refs/heads/main")
     assert len(calls) == 1
+
+
+def autosaves(projects, worktree, count):
+    """Commit `count` canvas moves, each changing flow.json like a save from the editor."""
+    flow = json.loads(projects.read_files(worktree)["flow.json"])
+    parent = projects.git(worktree["path"], "rev-parse", "HEAD")
+    commits = []
+    for index in range(1, count + 1):
+        flow["nodes"][index % len(flow["nodes"])]["position"]["x"] = index
+        content = json.dumps(flow, indent=2).encode() + b"\n"
+        commits.append(
+            f"commit refs/heads/{worktree['branch']}\nmark :{index}\n"
+            f"committer Ada <ada@example.invalid> {1700000000 + index} +0000\n"
+            f"data 22\nstyle(canvas): move it\nfrom {parent if index == 1 else f':{index - 1}'}\n"
+            f"M 100644 inline flow.json\ndata {len(content)}\n".encode()
+            + content
+            + b"\n"
+        )
+    projects.git(worktree["path"], "fast-import", "--quiet", input=b"".join(commits), binary=True)
+    projects.git(worktree["path"], "reset", "--hard", "--quiet", "HEAD")
+
+
+def test_first_push_reads_a_long_autosave_history_once(local_remote, monkeypatch):
+    projects, main, _, state = local_remote
+    autosaves(projects, main, 10050)
+    edit(projects, main, lambda b: b["flow"]["nodes"][1]["params"].update(minimum=3))
+    Path(main["path"], "README.md").write_text("Edited outside Duckpad\n")
+    projects.flush(main["id"])
+    state = push(projects, main, projects.remotes.fetch(main["id"], state["config_revision"]))
+    assert state["state"] == "up_to_date"
+    assert int(projects.git(main["path"], "rev-list", "--count", "HEAD")) > 10050
+    # Later pushes read only the commits made since.
+    records, walks = command.records, []
+
+    def record(path, *args, **options):
+        if args[0] == "log" and "--raw" in args:
+            walks.append(args)
+        return records(path, *args, **options)
+
+    monkeypatch.setattr(command, "records", record)
+    edit(projects, main, lambda b: b["flow"]["nodes"][2].update(label="Revenue"))
+    published = state["local_head"]
+    state = push(projects, main, projects.remotes.status(main["id"]))
+    assert state["state"] == "up_to_date" and len(walks) == 1 and published in walks[0]
+
+
+def test_history_validation_refuses_more_commits_than_it_can_read(project, monkeypatch):
+    from duckpad.git import workspace as module
+
+    projects, main = project
+    monkeypatch.setattr(module, "MAX_VALIDATION", 5)
+    autosaves(projects, main, 5)
+    head = projects.versioning.resolve(main["path"], "HEAD")
+    with pytest.raises(Problem, match="more than 5 commits were never validated"):
+        projects.versioning.validate_history(main["path"], head)
+    projects.versioning.validate_history(main["path"], head + "~1")
+    projects.versioning.validate_history(main["path"], head)
 
 
 @pytest.mark.parametrize("rejection", ["hook", "stale"])

@@ -252,6 +252,9 @@ export default function GitCompareTab({
           </CommitRow>
         ))}
         <TabStatus error={gitHistory.error} onRetry={gitHistory.retry} />
+        {history && history.next === null && !history.complete && (
+          <p className="muted small">{t("elementHistoryWindow")}</p>
+        )}
         {history && history.next !== null && !gitHistory.error && (
           <button
             className="button secondary"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import io
 import logging
+import os
 import shutil
 import stat
 import tarfile
@@ -18,8 +19,8 @@ from pathlib import Path
 from typing import Literal, TypeVar, Unpack, cast, overload
 
 from . import builtin_templates, project_extensions, python_environment
-from .artifacts import Artifacts
-from .bundle import bundle_to_files, file_node_names, files_to_bundle
+from .artifacts import Artifacts, signature
+from .bundle import bundle_to_files, file_node_names, files_to_bundle, keep_exact_integers
 from .comparison import CommitContext, commit_message
 from .components import expand, reconcile_documentation
 from .git import command
@@ -46,6 +47,11 @@ QUIET_PERIOD = 0.5
 CACHED_REVISIONS = 256
 # After a restart, the base of a save is searched in this many latest commits of its branch.
 BASE_SEARCH = 32
+# A file modified this recently is read again: a later write in the same clock tick could keep
+# its modification time and size.
+SETTLED_AFTER = 2_000_000_000
+# A save merges again when files change outside Duckpad meanwhile, this many times at most.
+SAVE_ATTEMPTS = 3
 # A save keeps its backups in an untracked worktree folder named with this prefix.
 SAVE_BACKUPS = ".duckpad-save-"
 OPEN_FAILURE = "Git could not open this branch. It may be checked out outside Duckpad."
@@ -74,6 +80,10 @@ def conflict_view(conflict: Record) -> Record:
     }
 
 
+class EditedMeanwhile(Exception):
+    """Files changed outside Duckpad while a save was merging them."""
+
+
 CachedValue = TypeVar("CachedValue")
 
 
@@ -98,6 +108,9 @@ class Projects:
         self.observed: dict[str, Files] = {}
         self.pending: dict[str, float] = {}
         self.commit_files: OrderedDict[tuple[str, str], Files] = OrderedDict()
+        self.commit_revisions: OrderedDict[tuple[str, str], str] = OrderedDict()
+        # The last text read from each declarative file, by worktree folder, with its signature.
+        self.file_texts: dict[str, dict[str, tuple[list[int], str]]] = {}
         self.revisions: OrderedDict[tuple[str, str], Files] = OrderedDict()
         self.snapshot_definitions: OrderedDict[tuple[str, str], Record] = OrderedDict()
         self.views: OrderedDict[tuple[str, str], Record] = OrderedDict()
@@ -300,6 +313,7 @@ class Projects:
         for worktree in worktrees:
             self.observed.pop(worktree["id"], None)
             self.pending.pop(worktree["id"], None)
+            self.file_texts.pop(str(Path(worktree["path"])), None)
             shutil.rmtree(worktree["path"], ignore_errors=True)
             shutil.rmtree(self.store.paths.exports(worktree["id"]), ignore_errors=True)
             shutil.rmtree(self.store.paths.python_status(worktree["id"]), ignore_errors=True)
@@ -344,27 +358,37 @@ class Projects:
         """The declarative files of a worktree folder; none may be, or be reached through, a symbolic link.
 
         Runs, saves and the watcher read these files continuously: each file costs one
-        `lstat` and each folder one resolution.
+        `lstat` and each folder one resolution. A file is read again only when its `signature`
+        changed, or when it changed too recently for its modification time to tell a later write apart.
         """
         path = Path(worktree["path"])
         root = path.resolve()
-        inside: dict[Path, bool] = {}
-        regular = []
+        inside: dict[str, bool] = {}
+        known = self.file_texts.get(str(path), {})
+        texts: dict[str, tuple[list[int], str]] = {}
+        settled = time.time_ns() - SETTLED_AFTER
         for name in definition_names(path):
-            location = path / name
+            location = f"{path}/{name}"
             try:
-                mode = location.lstat().st_mode
+                status = os.lstat(location)
             except (FileNotFoundError, NotADirectoryError):
-                mode = None
+                status = None
             # A file that is not a link resolves inside the worktree when its folder does.
-            folder = location.parent
+            folder = name.rpartition("/")[0]
             if folder not in inside:
-                inside[folder] = folder.resolve().is_relative_to(root)
-            if (mode is not None and stat.S_ISLNK(mode)) or not inside[folder]:
+                inside[folder] = (path / folder).resolve().is_relative_to(root)
+            if (status is not None and stat.S_ISLNK(status.st_mode)) or not inside[folder]:
                 raise Problem("Project definitions cannot be symbolic links", 422)
-            if mode is not None and stat.S_ISREG(mode) and is_declarative(name):
-                regular.append((name, location))
-        return {name: decode(name, location.read_bytes()) for name, location in regular}
+            if status is None or not stat.S_ISREG(status.st_mode):
+                continue
+            # The change time also tells a rewrite whose modification time was restored.
+            current = signature(status)
+            cached = known.get(name)
+            if cached is None or cached[0] != current or status.st_mtime_ns > settled:
+                cached = (current, decode(name, Path(location).read_bytes()))
+            texts[name] = cached
+        self.file_texts[str(path)] = texts
+        return {name: text for name, (_, text) in texts.items()}
 
     def commit(
         self,
@@ -407,13 +431,15 @@ class Projects:
                 shutil.copy2(index, saved_index)
             try:
                 yield
-            except Exception:
-                for name in present(path) - original:
-                    (path / name).unlink(missing_ok=True)
-                for name in original:
-                    target = path / name
-                    if not target.is_file() or target.read_bytes() != (backup / name).read_bytes():
-                        (backup / name).replace(target)
+            except Exception as error:
+                # Files edited outside Duckpad during the save are theirs: only Git is restored.
+                if not isinstance(error, EditedMeanwhile):
+                    for name in present(path) - original:
+                        (path / name).unlink(missing_ok=True)
+                    for name in original:
+                        target = path / name
+                        if not target.is_file() or target.read_bytes() != (backup / name).read_bytes():
+                            (backup / name).replace(target)
                 # A timeout can arrive after Git has already advanced the branch.
                 latest = self.git(path, "rev-parse", "--verify", "HEAD", check=False)
                 if latest != head:
@@ -460,15 +486,15 @@ class Projects:
         except Problem:
             # An unavailable schema or malformed definition is never a deletion.
             pass
+        # A merge or an external edit can delete .gitignore: Git refuses to add a path it does not know.
+        ignore = Path(path) / ".gitignore"
+        ignored = [".gitignore"] if ignore.exists() or ignore.is_symlink() else []
         paths = sorted(
-            {
-                name
-                for name in [*tracked, *existing, ".gitignore"]
-                if name == ".gitignore" or is_declarative(name)
-            }
+            {name for name in [*tracked, *existing, *ignored] if name == ".gitignore" or is_declarative(name)}
         )
         if paths:
-            self.git(path, "add", "-A", "--", *paths)
+            # A .gitignore that matches project files, such as nodes/, never makes a save fail.
+            self.git(path, "add", "-A", "--force", "--", *paths)
         if self.git(path, "diff", "--cached", "--name-only", "--", *paths):
             if message is None:
                 message = commit_message(previous_files, self.read_files({"path": str(path)}), context)
@@ -523,22 +549,29 @@ class Projects:
             self.cached(self.commit_files, key, files)
         return dict(files)
 
-    def snapshot(self, worktree_id: str, committed: bool = False) -> Record:
+    def snapshot(self, worktree_id: str, committed: bool = False, *, shared: bool = False) -> Record:
         """Files of a worktree with their revision, the base of a later save.
 
         Committed files are read without a lock. Working files are read under the repository
         lock, so they never mix two parts of a save. Revisions are kept in memory only.
+        `shared` returns the cached definitions themselves, for callers that only serialize
+        them: the interface polls this snapshot, and copying a large bundle dominated its cost.
         """
         if committed:
             worktree = self.get(worktree_id)
             commit = self.git(worktree["path"], "rev-parse", "HEAD")
             files = self.revision_files(worktree["path"], commit)
+            revision = self.cached(self.commit_revisions, (worktree["path"], commit))
+            if revision is None:
+                revision = self.cached(self.commit_revisions, (worktree["path"], commit), digest(files))
         else:
             with self.locked(worktree_id) as worktree:
                 commit = self.git(worktree["path"], "rev-parse", "HEAD")
                 files = self.read_files(worktree)
-        revision = digest(files)
-        self.cached(self.revisions, (worktree_id, revision), dict(files))
+            revision = digest(files)
+        assert revision is not None
+        if self.cached(self.revisions, (worktree_id, revision)) is None:
+            self.cached(self.revisions, (worktree_id, revision), dict(files))
         key = (worktree_id, revision)
         definitions = self.cached(self.snapshot_definitions, key)
         if definitions is None:
@@ -549,7 +582,7 @@ class Projects:
             "worktree": worktree,
             "revision": revision,
             "commit": commit,
-            **copy.deepcopy(definitions),
+            **(definitions if shared else copy.deepcopy(definitions)),
             "files": files,
             "conflicts": [conflict_view(c) for c in self.store.conflicts(worktree_id)],
         }
@@ -570,6 +603,22 @@ class Projects:
             if digest(files) == revision:
                 return files
         return None
+
+    def exact(self, worktree_id: str, revision: str, bundle: Record) -> Record:
+        """A bundle that a browser parsed and edited, with the exact integers of its revision.
+
+        The browser parses the snapshot's JSON numbers as doubles: without this, saving any
+        edit would round every integer beyond 2^53 of the project, such as an account ID.
+        """
+        base = self.base(self.get(worktree_id), revision, {})
+        if base is None:
+            # The save reports the unknown revision.
+            return bundle
+        try:
+            edited = files_to_bundle(base)
+        except Problem:
+            return bundle
+        return cast(Record, keep_exact_integers(edited, bundle))
 
     def transform(
         self,
@@ -613,75 +662,138 @@ class Projects:
             proposal = self._locked_dependencies(record, proposal)
         with self.locked(worktree_id) as worktree:
             self.writable(worktree)
-            current = self.read_files(worktree)
-            base = self.base(worktree, revision, current)
-            if base is None:
-                raise Problem("The editing revision is unavailable. Reload before saving.", 409)
-            proposal = project_extensions.activate_file_readers(base, proposal)
-            proposal = builtin_templates.link_builtins(base, proposal)
-            manifest_edited = proposal.get("pyproject.toml") != base.get("pyproject.toml")
-            if not manifest_edited and current.get("pyproject.toml") != base.get("pyproject.toml"):
-                # Another save changed the dependencies: this one keeps its base lock, so the
-                # merge takes that save's manifest together with the lock resolved for it.
-                if "uv.lock" in base:
-                    proposal["uv.lock"] = base["uv.lock"]
-                else:
-                    proposal.pop("uv.lock", None)
-            try:
-                removed = owned_paths(files_to_bundle(base)) - owned_paths(files_to_bundle(proposal))
-                for name in removed:
-                    proposal.pop(name, None)
-            except Problem:
-                # Malformed graph edits cannot establish ownership changes.
-                pass
-            merged, paths = merge_files(base, current, proposal)
-            if paths:
-                if assistant:
-                    # Choosing the incoming side must still preserve independent later edits.
-                    proposal, _ = merge_files(
-                        base, current, proposal, choices=dict.fromkeys(paths, "incoming"), evidence=[]
-                    )
-                conflict = {
-                    "id": uid("conflict_"),
-                    "worktree": worktree_id,
-                    "base": base,
-                    "current": current,
-                    "proposal": proposal,
-                    "paths": paths,
-                    "revision": digest(current),
-                    "created": now(),
-                    "assistant": assistant,
-                }
-                self.store.put("conflict", conflict["id"], conflict)
-                raise Problem("Concurrent edits conflict. Both versions have been retained.", 409, conflict)
-            if (
-                manifest_edited
-                and merged.get("pyproject.toml") != proposal.get("pyproject.toml")
-                and any(name.endswith(".py") for name in merged)
-            ):
-                raise Problem(
-                    "Python dependencies changed concurrently. Reload and save to resolve the merged manifest.",
-                    409,
+            # An editor outside Duckpad can save while this save merges and validates: its
+            # edit then joins the current files of another attempt instead of being overwritten.
+            for _ in range(SAVE_ATTEMPTS):
+                current = self.read_files(worktree)
+                merged = self._merged(
+                    worktree, revision, proposal, current, validate=validate, assistant=assistant
                 )
-
-            merged = remember_contracts(merged)
-            if validate:
-                # Problems already saved, such as an input not connected yet, do not block the change.
-                require_valid(merged, "The proposed changes are invalid", baseline=current)
-            # Check before creating the transaction's untracked backup directory.
-            external = self.git(worktree["path"], "status", "--porcelain")
-            with self._save_transaction(worktree["path"]):
-                # Retain the independent external save unit only if the whole save succeeds.
-                if external:
-                    self._commit(worktree["path"], CommitContext.EXTERNAL)
-                previous = self.git(worktree["path"], "rev-parse", "--verify", "HEAD", check=False)
-                self._write_files(worktree, merged, current)
-                commit = self._commit(worktree["path"], context, message=message, assistant=assistant)
-            self.observed[worktree_id] = self.read_files(worktree)
+                # Check before creating the transaction's untracked backup directory.
+                external = self.git(worktree["path"], "status", "--porcelain")
+                try:
+                    with self._save_transaction(worktree["path"]):
+                        self._unchanged(worktree, current)
+                        on_disk = current
+                        # Retain the independent external save unit only if the whole save succeeds.
+                        if external:
+                            committed = self._commit(worktree["path"], CommitContext.EXTERNAL)
+                            # Committing can reconcile files, such as documentation of deleted nodes.
+                            on_disk = self.revision_files(worktree["path"], committed)
+                            self._unchanged(worktree, on_disk)
+                        previous = self.git(worktree["path"], "rev-parse", "--verify", "HEAD", check=False)
+                        self._write_files(worktree, merged, on_disk)
+                        commit = self._commit(worktree["path"], context, message=message, assistant=assistant)
+                except EditedMeanwhile:
+                    continue
+                break
+            else:
+                raise Problem("Project files are changing continuously; retry once saves settle", 409)
+            # What was committed, so the watcher commits an edit that follows as an external save.
+            self.observed[worktree_id] = self.revision_files(worktree["path"], commit)
             self.pending.pop(worktree_id, None)
             self.on_change(worktree_id)
             # The commit of this save, which an undo reverts; None when it changed nothing.
             return {**self.snapshot(worktree_id), "change": commit if commit != previous else None}
+
+    def _unchanged(self, worktree: Record, files: Files) -> None:
+        """Raise EditedMeanwhile when the worktree's files are no longer `files`."""
+        if self.read_files(worktree) != files:
+            raise EditedMeanwhile
+
+    def _merged(
+        self,
+        worktree: Record,
+        revision: str,
+        proposal: Files,
+        current: Files,
+        *,
+        validate: bool,
+        assistant: str | None,
+    ) -> Files:
+        """The files a save writes: its proposal merged with the current files, under the repository lock.
+
+        A conflict is retained and raised; the proposal itself is never changed.
+        """
+        base = self.base(worktree, revision, current)
+        if base is None:
+            raise Problem("The editing revision is unavailable. Reload before saving.", 409)
+        proposal = project_extensions.activate_file_readers(base, proposal)
+        proposal = builtin_templates.link_builtins(base, proposal)
+        manifest_edited = proposal.get("pyproject.toml") != base.get("pyproject.toml")
+        if not manifest_edited and current.get("pyproject.toml") != base.get("pyproject.toml"):
+            # Another save changed the dependencies: this one keeps its base lock, so the
+            # merge takes that save's manifest together with the lock resolved for it.
+            proposal = dict(proposal)
+            if "uv.lock" in base:
+                proposal["uv.lock"] = base["uv.lock"]
+            else:
+                proposal.pop("uv.lock", None)
+        try:
+            removed = owned_paths(files_to_bundle(base)) - owned_paths(files_to_bundle(proposal))
+            proposal = {name: text for name, text in proposal.items() if name not in removed}
+        except Problem:
+            # Malformed graph edits cannot establish ownership changes.
+            pass
+        merged, paths = merge_files(base, current, proposal)
+        if paths:
+            if assistant:
+                # Choosing the incoming side must still preserve independent later edits.
+                proposal, _ = merge_files(
+                    base, current, proposal, choices=dict.fromkeys(paths, "incoming"), evidence=[]
+                )
+            conflict = self._retain_conflict(worktree["id"], base, current, proposal, paths, assistant)
+            raise Problem("Concurrent edits conflict. Both versions have been retained.", 409, conflict)
+        if (
+            manifest_edited
+            and merged.get("pyproject.toml") != proposal.get("pyproject.toml")
+            and any(name.endswith(".py") for name in merged)
+        ):
+            raise Problem(
+                "Python dependencies changed concurrently. Reload and save to resolve the merged manifest.",
+                409,
+            )
+        merged = cast(Files, remember_contracts(merged))
+        if validate:
+            # Problems already saved, such as an input not connected yet, do not block the change.
+            require_valid(merged, "The proposed changes are invalid", baseline=current)
+        return merged
+
+    def _retain_conflict(
+        self,
+        worktree_id: str,
+        base: Files,
+        current: Files,
+        proposal: Files,
+        paths: list[str],
+        assistant: str | None,
+    ) -> Record:
+        """Retain a refused proposal, or refresh the conflict already retaining it.
+
+        Each conflict holds every project file three times: a client sending the same refused
+        proposal again must find the conflict it already has, not add another one.
+        """
+        retained = next(
+            (
+                c
+                for c in self.store.conflicts(worktree_id)
+                if c["base"] == base and c["proposal"] == proposal and c.get("assistant") == assistant
+            ),
+            None,
+        )
+        conflict = {
+            "id": retained["id"] if retained else uid("conflict_"),
+            "worktree": worktree_id,
+            "base": base,
+            "current": current,
+            "proposal": proposal,
+            "paths": paths,
+            "revision": digest(current),
+            "created": retained["created"] if retained else now(),
+            "assistant": assistant,
+        }
+        self.store.put("conflict", conflict["id"], conflict)
+        return conflict
 
     def revert(
         self,
@@ -751,13 +863,21 @@ class Projects:
         }
 
     def prune_column_documentation(
-        self, worktree_id: str, node: str, columns: dict[str, list[str]], current: Callable[[Record], bool]
+        self,
+        worktree_id: str,
+        node: str,
+        columns: dict[str, list[str]],
+        current: Callable[[Record], bool],
+        elsewhere: Callable[[], dict[str, list[str]]] = dict,
     ) -> None:
         """Remove the documentation of columns that a node's published outputs no longer have.
 
         `columns` lists the column names of each output port. `current(bundle)` tells whether
         those outputs still match the files; the documentation of an outdated result is kept.
-        Component outputs that expose a port of the node are pruned with it.
+        Documentation belongs to the branch, not to an environment: `elsewhere()` lists the
+        columns of each port in the other environments' results, whose descriptions stay too.
+        Both are called only when a description would be removed. Component outputs that
+        expose a port of the node are pruned with it.
         """
         with self.locked(worktree_id) as worktree:
             if worktree.get("read_only"):
@@ -767,23 +887,12 @@ class Projects:
             if not bundle:
                 return
             documentation = bundle["documentation"].get("columns", {})
-            schemas = {f"{node}:{port}": set(names) for port, names in columns.items()}
-            # Only an instance that contains the node can expose its ports.
-            if any(node.startswith(key.rpartition(":")[0] + "::") for key in documentation):
-                try:
-                    _, _, boundaries = expand(bundle, tolerant=True)
-                    for parent, boundary in boundaries.items():
-                        for port, target in boundary["outputs"].items():
-                            if target[0] == node and target[1] in columns:
-                                schemas[f"{parent}:{port}"] = schemas[f"{node}:{target[1]}"]
-                except Problem:
-                    pass
-            pruned = {}
-            for key, names in schemas.items():
-                if key in documentation:
-                    kept = {name: text for name, text in documentation[key].items() if name in names}
-                    if kept != documentation[key]:
-                        pruned[key] = kept
+            pruned = self._pruned_documentation(bundle, node, columns)
+            if pruned:
+                kept = elsewhere()
+                pruned = self._pruned_documentation(
+                    bundle, node, {port: [*names, *kept.get(port, [])] for port, names in columns.items()}
+                )
             # Most results remove nothing: only a removal has the files fingerprinted.
             if not pruned or not current(bundle):
                 return
@@ -796,13 +905,42 @@ class Projects:
                 relock=False,
             )
 
+    @staticmethod
+    def _pruned_documentation(bundle: Record, node: str, columns: dict[str, list[str]]) -> Record:
+        """The column documentation of a node's outputs, and of component outputs exposing them,
+        reduced to `columns`, for each output whose documentation that reduces."""
+        documentation = bundle["documentation"].get("columns", {})
+        schemas = {f"{node}:{port}": set(names) for port, names in columns.items()}
+        # Only an instance that contains the node can expose its ports.
+        if any(node.startswith(key.rpartition(":")[0] + "::") for key in documentation):
+            try:
+                _, _, boundaries = expand(bundle, tolerant=True)
+                for parent, boundary in boundaries.items():
+                    for port, target in boundary["outputs"].items():
+                        if target[0] == node and target[1] in columns:
+                            schemas[f"{parent}:{port}"] = schemas[f"{node}:{target[1]}"]
+            except Problem:
+                pass
+        pruned = {}
+        for key, names in schemas.items():
+            if key in documentation:
+                kept = {name: text for name, text in documentation[key].items() if name in names}
+                if kept != documentation[key]:
+                    pruned[key] = kept
+        return pruned
+
     def _write_files(self, worktree: Record, files: Files, previous: Files) -> None:
-        """Write merged files, whose names come from the checked proposal and the project files."""
+        """Write merged files over `previous`, the files on disk, leaving unchanged ones untouched.
+
+        Names come from the checked proposal and the project files. A rewritten file gets a new
+        inode and time, which would make the watcher read it again.
+        """
         path = Path(worktree["path"])
         for name in files.keys() | previous.keys():
             target = inside(path, name)
             if name in files:
-                atomic_write(target, files[name])
+                if files[name] != previous.get(name):
+                    atomic_write(target, files[name])
             elif target.exists():
                 target.unlink()
 

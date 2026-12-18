@@ -4,10 +4,12 @@ import en from "./locales/en.json";
 import {
   changedEnvironments,
   completeReference,
+  parameterUsages,
   partialReference,
   referencedVariables,
   resolveValue,
   usableInExpressions,
+  usageText,
   variableDefaultError,
   variableNameError,
   variableProblems,
@@ -110,6 +112,27 @@ describe("expression references", () => {
   });
 });
 
+describe("usages", () => {
+  const bound = { node: "large", label: "Large orders", param: "threshold" };
+  const view = {
+    node: "orders",
+    label: "Orders",
+    output: "orders:result",
+    view: "Large",
+  };
+
+  it("names the parameter or the shared view that uses a variable", () => {
+    expect([bound, view].map((usage) => usageText(usage, t))).toEqual([
+      "Large orders (threshold)",
+      "Orders (view Large)",
+    ]);
+  });
+
+  it("leaves view filters out of the usages that make results stale", () => {
+    expect(parameterUsages([bound, view])).toEqual([bound]);
+  });
+});
+
 it("shares variable validation between declaration, rename and creation", () => {
   expect(variableNameError("bad name", [], t)).toBe(en.invalidVariableName);
   expect(variableNameError("amount", ["amount"], t)).toBe(en.variableExists);
@@ -167,6 +190,38 @@ it("checks names only on creation and values only for literal declarations", () 
       "amount",
       [],
       t,
+    ),
+  ).toEqual([]);
+});
+
+it("refuses entered integers that JavaScript numbers round", () => {
+  const unsafe = en.unsafeIntegerValue.replace("{limit}", "9007199254740991");
+  // Typing 9007199254740993 gives 9007199254740992.
+  const draft = {
+    name: "account",
+    type: "list<number>",
+    default: [9007199254740992],
+    environments: { prod: [-9007199254740991], dev: [1e300] },
+  };
+  expect(variableProblems(draft, "account", [], t)).toEqual([
+    `${en.defaultValue}: ${unsafe}`,
+    `dev: ${unsafe}`,
+  ]);
+  // A value left as it was loaded keeps its exact integer when saved.
+  expect(
+    variableProblems(draft, "account", [], t, {
+      type: "list<number>",
+      default: [9007199254740992],
+      environments: { dev: [1e300] },
+    }),
+  ).toEqual([]); // Removing an entry shifts the others, which keep their exact integers.
+  expect(
+    variableProblems(
+      { ...draft, default: [9007199254740992], environments: {} },
+      "account",
+      [],
+      t,
+      { type: "list<number>", default: [1, 9007199254740992] },
     ),
   ).toEqual([]);
 });

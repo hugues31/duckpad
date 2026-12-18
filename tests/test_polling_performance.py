@@ -42,8 +42,10 @@ def test_snapshot_reuses_definitions_but_refreshes_permissions_and_connections(s
     monkeypatch.setattr(store, "_open", no_secrets)
     monkeypatch.setattr("duckpad.projects.diagnose", no_parse)
     monkeypatch.setattr("duckpad.project_view.parse_templates", no_parse)
-    first["bundle"]["templates"].clear()
+    # The polled view shares the cache and is only serialized; snapshots handed to editing code are copies.
+    projects.snapshot(tree["id"], committed=True)["bundle"]["templates"].clear()
     second = project_view(service_record(services), user, tree["id"])
+    assert second["bundle"]["templates"] == first["bundle"]["templates"]
     assert second["bundle"]["templates"]
     assert second["connections"][0]["name"] == "Files"
     engine.access.grant_connections(tree["project"], [])

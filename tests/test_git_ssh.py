@@ -2,6 +2,7 @@
 
 import getpass
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -12,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from duckpad.app import create_app
+from duckpad.git.remote import ssh_command
 
 SSHD = shutil.which("sshd") or next((p for p in ("/usr/sbin/sshd",) if os.access(p, os.X_OK)), None)
 pytestmark = pytest.mark.skipif(
@@ -127,7 +129,21 @@ def server_credentials(tmp_path, ssh_server, monkeypatch):
     subprocess.run(["ssh-agent", "-k"], env={**os.environ, "SSH_AGENT_PID": variables["SSH_AGENT_PID"]})
 
 
-def test_network_git_uses_only_the_account_key(tmp_path, ssh_server, server_credentials):
+def test_ssh_options_read_paths_literally(tmp_path):
+    folder = tmp_path / 'My   "Data" \\ 100%d'
+    arguments = shlex.split(ssh_command(folder / "identity", folder / "known_hosts"))
+    printed = subprocess.run(
+        [*arguments, "-G", "example.invalid"], capture_output=True, text=True, check=True
+    ).stdout
+    settings = dict(line.split(" ", 1) for line in printed.splitlines())
+    # OpenSSH reads an unquoted value as several files, split at each run of whitespace, and
+    # expands `%d` to the account's home directory.
+    assert settings["userknownhostsfile"] == str(folder / "known_hosts")
+
+
+# SSH reads the key and known_hosts copies of an instance whose home has spaces or `%` in its path.
+@pytest.mark.parametrize("home", ["instance", "My   Data 100%d"])
+def test_network_git_uses_only_the_account_key(tmp_path, ssh_server, server_credentials, home):
     remote = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
     url = f"ssh://{getpass.getuser()}@127.0.0.1:{ssh_server['port']}{remote}"
@@ -135,7 +151,7 @@ def test_network_git_uses_only_the_account_key(tmp_path, ssh_server, server_cred
     subprocess.run(["git", "ls-remote", url], check=True, capture_output=True, timeout=30)
     ssh_server["log"].write_text("")
 
-    app = create_app(tmp_path / "instance", watch=False)
+    app = create_app(tmp_path / home, watch=False)
     with TestClient(app) as client:
         assert (
             client.post(

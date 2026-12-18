@@ -1,5 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
-import { chooseOption, signIn } from "./helpers";
+import en from "../src/locales/en.json" with { type: "json" };
+import {
+  chooseOption,
+  deferred,
+  editCode,
+  signIn,
+  submitLogin,
+} from "./helpers";
 import type { Snapshot } from "../src/types";
 
 /** A filter reading a SQL node, and a CSV source that accepts uploads. */
@@ -472,4 +479,185 @@ test("a save failure after hiding the Inspector is reported once", async ({
   await expect(
     page.getByRole("alert").filter({ hasText: "Late Inspector failure" }),
   ).toHaveCount(1);
+});
+
+test("a draft that a retained conflict holds is not sent again, and waits for that conflict's resolution", async ({
+  page,
+}) => {
+  const { endpoint, read, saved } = await prepare(page);
+  const conflicts = async () => (await read()).conflicts.length;
+  await select(page, "filtered");
+  const input = page.locator(".inspector").getByRole("textbox", {
+    name: "Display name",
+    exact: true,
+  });
+  const sent = deferred();
+  const release = deferred();
+  await page.route(`**${endpoint}`, async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    sent.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  await input.fill("Mine");
+  await input.blur();
+  await sent.promise;
+  // While the autosave is on its way, a collaborator renames the node...
+  const remote = await read();
+  remote.bundle!.flow.nodes.find((item) => item.id === "filtered")!.label =
+    "Theirs";
+  expect(
+    (
+      await page.request.put(endpoint, {
+        data: { revision: remote.revision, bundle: remote.bundle },
+      })
+    ).ok(),
+  ).toBe(true);
+  // ...and two others leave an unrelated conflict, first in the banner.
+  const base = await read();
+  for (const label of ["Their rows", "Other rows"]) {
+    const bundle = structuredClone(base.bundle!);
+    bundle.flow.nodes.find((item) => item.id === "rows")!.label = label;
+    await page.request.put(endpoint, {
+      data: { revision: base.revision, bundle },
+    });
+  }
+  expect(await conflicts()).toBe(1);
+  release.resolve();
+  await page.unrouteAll({ behavior: "wait" });
+  await expect.poll(conflicts).toBe(2);
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith(endpoint))
+      writes.push(request.url());
+  });
+  const toast = page.locator(".toast");
+  const dismiss = () =>
+    toast.getByRole("button", { name: en.close, exact: true }).click();
+
+  await page.getByRole("button", { name: en.runFlow, exact: true }).click();
+  await expect(toast).toHaveText(en.resolveConflictFirst);
+  await dismiss();
+  await page.getByRole("link", { name: en.flow, exact: true }).focus();
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect(toast).toHaveText(en.resolveConflictFirst);
+  await dismiss();
+  await page.getByRole("link", { name: en.code, exact: true }).click();
+  const guard = page.getByRole("dialog", {
+    name: en.unsavedChanges,
+    exact: true,
+  });
+  await expect(guard).toContainText(en.resolveConflictFirst);
+  await guard.getByRole("button", { name: en.stayOnPage, exact: true }).click();
+  await expect(page).toHaveURL(/\/flow(\?|$)/);
+  await expect(input).toHaveValue("Mine");
+  expect(writes).toEqual([]);
+  expect(await conflicts()).toBe(2);
+
+  // The banner resolves the older conflict first: the draft waits for its own.
+  const resolve = async (choice: "keepCurrent" | "keepProposal") => {
+    await page.getByRole("button", { name: en.resolve, exact: true }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: en[choice], exact: true })
+      .click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await resolve("keepCurrent");
+  await expect.poll(conflicts).toBe(1);
+  await expect(input).toHaveValue("Mine");
+  await expect(page.locator(".save-status")).toHaveText(en.unsavedChanges);
+  await page.getByRole("button", { name: en.runFlow, exact: true }).click();
+  await expect(toast).toHaveText(en.resolveConflictFirst);
+  // Resolving its conflict saves the proposal, so the draft has nothing left.
+  await resolve("keepProposal");
+  await expect.poll(conflicts).toBe(0);
+  await expect(page.locator(".save-status")).toHaveText(en.saved);
+  await expect(input).toHaveValue("Mine");
+  expect((await saved("filtered"))?.label).toBe("Mine");
+  expect(writes).toEqual([]);
+});
+
+test("signing out settles autosaves and asks before discarding a Code draft", async ({
+  page,
+}) => {
+  const { read, saved } = await prepare(page);
+  const logouts: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/logout")) logouts.push(request.url());
+  });
+  await page.getByRole("link", { name: en.code, exact: true }).click();
+  await editCode(page, "-- unsaved Code draft");
+  await expect(page.locator(".save-status")).toHaveText(en.unsavedChanges);
+  await page.getByRole("link", { name: en.flow, exact: true }).click();
+  await select(page, "filtered");
+  // Signed out before the typing pause, the label still reaches the server.
+  await page
+    .locator(".inspector")
+    .getByRole("textbox", { name: "Display name", exact: true })
+    .fill("Saved on sign-out");
+  const signOut = async () => {
+    await page
+      .getByRole("button", { name: "Account menu", exact: true })
+      .click();
+    await page.getByRole("menuitem", { name: en.signOut, exact: true }).click();
+  };
+  await signOut();
+  const guard = page.getByRole("dialog", {
+    name: en.unsavedChanges,
+    exact: true,
+  });
+  await expect(guard).toContainText(en.signOutHint);
+  expect((await saved("filtered"))?.label).toBe("Saved on sign-out");
+  const files = (await read()).files;
+  await guard.getByRole("button", { name: en.stayOnPage, exact: true }).click();
+  await page.getByRole("link", { name: en.code, exact: true }).click();
+  await expect(page.locator(".save-status")).toHaveText(en.unsavedChanges);
+  expect(logouts).toEqual([]);
+
+  await signOut();
+  await guard
+    .getByRole("button", { name: en.discardAndSignOut, exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: en.signInAction, exact: true }),
+  ).toBeVisible();
+  expect(logouts).toHaveLength(1);
+  await submitLogin(page);
+  expect((await read()).files).toEqual(files);
+});
+
+test("an ended session asks to sign in over the workspace and keeps its drafts", async ({
+  page,
+}) => {
+  const { saved } = await prepare(page);
+  await page.getByRole("link", { name: en.code, exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
+  await editCode(page, "-- typed before the session ended");
+  await page.getByRole("link", { name: en.flow, exact: true }).click();
+  await select(page, "filtered");
+  const input = page.locator(".inspector").getByRole("textbox", {
+    name: "Display name",
+    exact: true,
+  });
+  // The session ends before the typing pause: its autosave is refused too.
+  await input.fill("Typed as it ended");
+  await page.context().clearCookies();
+  const renewal = page.getByRole("dialog", {
+    name: en.sessionEnded,
+    exact: true,
+  });
+  await expect(renewal).toContainText(en.sessionEndedHint);
+  await expect(input).toHaveValue("Typed as it ended");
+  await submitLogin(page);
+  await expect(renewal).toHaveCount(0);
+  await expect
+    .poll(async () => (await saved("filtered"))?.label)
+    .toBe("Typed as it ended");
+  await page.getByRole("link", { name: en.code, exact: true }).click();
+  await page.getByRole("treeitem", { name: "README.md", exact: true }).click();
+  await expect(page.locator(".code-workspace")).toContainText(
+    "typed before the session ended",
+  );
+  await expect(page.locator(".save-status")).toHaveText(en.unsavedChanges);
 });

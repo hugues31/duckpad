@@ -1,8 +1,9 @@
 # Project Git history and synchronization
 
-Duckpad versions project definitions automatically. Git synchronization applies to
-each project managed inside Duckpad. Results, uploaded source data, connection
-credentials, exports and databases remain outside its declarative repository.
+Duckpad versions project definitions automatically, even when the project's
+`.gitignore` matches them. Git synchronization applies to each project managed
+inside Duckpad. Results, uploaded source data, connection credentials, exports and
+databases remain outside its declarative repository.
 
 ## Commit authors
 
@@ -81,7 +82,8 @@ reads source data, publishes outputs, switches branches or flushes external edit
 
 **Element history**, also opened by
 **View change history** in the node inspector's **Info** tab, filters by a node,
-template or component ID. **Compare with
+template or component ID. Like the **Info** tab's summary, it lists the changes
+made in the latest 10,000 commits. **Compare with
 parent** uses the actual first Git parent; merge commits also offer their other
 parents. A root commit compares with an empty tree.
 
@@ -119,7 +121,9 @@ The review keeps the common base and exact heads under **Details**. Conflicts us
 node or component names with the file path underneath. For every conflicting field,
 inspect base/current/incoming values and choose one. Changed characters are
 highlighted: additions are underlined and removed base characters are struck
-through. File conflicts use a syntax-highlighted diff. A conflict in
+through. File conflicts use a syntax-highlighted diff. The project `.gitignore`
+is reviewed and merged as a text file too, so a pull keeps a collaborator's edit
+to it. A conflict in
 `variables.json` names its variable and field, such as **Variable order_status ·
 prod value**, so each variable is resolved on its own. Each choice recomputes
 the proposed changes and validates the combined definitions, references, ports and
@@ -222,8 +226,11 @@ and synchronization explanations are under **Details**.
 Publication and adoption validate the complete reachable history for allowed
 declarative files, regular file modes and the project `.gitignore`. A deleted
 non-project file still exists in history and therefore blocks synchronization.
-Repositories with more than 10,000 reachable commits require a smaller project
-repository. These checks do not inspect data sources or run project SQL.
+Later checks read only the commits made since a validated one, so the first push
+of a project with a long autosave history reads it once, at about 200,000 commits
+in 3 seconds. A history with more than 1,000,000 commits that were never
+validated requires a smaller project repository. These checks do not inspect data
+sources or run project SQL.
 
 Readers can inspect authorized comparisons, history and synchronization state.
 Project editors can create/open branches, fetch, review/apply integration, publish

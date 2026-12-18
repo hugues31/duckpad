@@ -140,6 +140,8 @@ export interface HistoryPage {
   head: string;
   /** Offset of the next page, or null on the last one. */
   next: number | null;
+  /** False when an element history lists only the changes of the latest commits. */
+  complete: boolean;
 }
 
 type SyncState =

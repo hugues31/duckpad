@@ -1,10 +1,12 @@
 import type { Translate } from "./i18n";
+import { displayNodeName } from "./nodeNames";
 import { baseType, typeOptions } from "./parameterType";
 import type {
   Bundle,
   Json,
   Snapshot,
   VariableSummary,
+  VariableUsage,
   VariableValue,
 } from "./types";
 
@@ -181,6 +183,23 @@ export const variableSummary = (
   return declared && Object.hasOwn(declared, name) ? declared[name] : undefined;
 };
 
+/**
+ * The node parameters among a variable's usages. Shared view filters only change which
+ * retained rows are shown, so they never make a result stale.
+ */
+export const parameterUsages = (usages: VariableUsage[]) =>
+  usages.filter((usage) => usage.view === undefined);
+
+/** What a usage reads in the variable: its parameter, or the shared view filtering with it. */
+export const usageDetail = (usage: VariableUsage, t: Translate) =>
+  usage.view === undefined
+    ? usage.param || ""
+    : fill(t("variableViewUsage"), { view: usage.view });
+
+/** "Node (parameter)" or "Node (view Name)", for lists of usages. */
+export const usageText = (usage: VariableUsage, t: Translate) =>
+  `${displayNodeName(usage.name, usage.label, t)} (${usageDetail(usage, t)})`;
+
 /** Root flow nodes downstream of the given ones, excluding them. */
 export function descendants(bundle: Bundle, nodes: string[]) {
   const found = new Set<string>();
@@ -325,20 +344,70 @@ export function variableNameError(name: string, taken: string[], t: Translate) {
       ? t("variableExists")
       : "";
 }
+
+/**
+ * Whether a value holds an integer beyond ±(2^53 − 1). JavaScript numbers round
+ * those (9007199254740993 reads as 9007199254740992), so the interface cannot
+ * enter them exactly.
+ */
+export const hasUnsafeInteger = (value: unknown) =>
+  unsafeIntegers(value).length > 0;
+
+const unsafeIntegers = (value: unknown): number[] =>
+  Array.isArray(value)
+    ? value.flatMap(unsafeIntegers)
+    : typeof value === "number" &&
+        Number.isInteger(value) &&
+        !Number.isSafeInteger(value)
+      ? [value]
+      : [];
+
+/**
+ * Whether a value holds an integer beyond ±(2^53 − 1) that `kept`, the value it
+ * replaces, does not hold. Saves keep the exact integers the file holds, in a
+ * list whatever their position, so only an entered one loses digits.
+ */
+export function addsUnsafeInteger(value: unknown, kept: unknown) {
+  const loaded = new Set(unsafeIntegers(kept));
+  return unsafeIntegers(value).some((integer) => !loaded.has(integer));
+}
+
+/**
+ * Why a value entered for a variable cannot be saved, or an empty string.
+ * `kept` is the value it replaces: an integer left as it was loaded is not
+ * refused, because saves keep the exact integer the file holds.
+ */
+export function variableValueError(
+  type: string,
+  value: Json | undefined,
+  t: Translate,
+  kept?: Json,
+) {
+  if (value === undefined) return "";
+  if (addsUnsafeInteger(value, kept))
+    return fill(t("unsafeIntegerValue"), { limit: Number.MAX_SAFE_INTEGER });
+  return validValue(type, value)
+    ? ""
+    : fill(t("invalidVariableValue"), { type });
+}
+
 export function variableDefaultError(
   type: string,
   value: Json | undefined,
   t: Translate,
+  kept?: Json,
 ) {
-  return value !== undefined && !validValue(type, value)
-    ? `${t("defaultValue")}: ${fill(t("invalidVariableValue"), { type })}`
-    : "";
+  const error = variableValueError(type, value, t, kept);
+  return error && `${t("defaultValue")}: ${error}`;
 }
+
+/** What prevents saving a declaration; `saved` is the declaration it replaces. */
 export function variableProblems(
   draft: Declaration & { name: string },
   name: string | null,
   taken: string[],
   t: Translate,
+  saved?: Declaration,
 ) {
   const kind = baseType(draft.type);
   const choices = typeOptions(draft.type);
@@ -353,12 +422,16 @@ export function variableProblems(
         choices.some((option) => !option || /[()]/.test(option)) ||
         new Set(choices).size !== choices.length) &&
       t("choiceOptionsRequired"),
-    !draft.from && variableDefaultError(draft.type, draft.default, t),
-    ...Object.entries(draft.from ? {} : values)
-      .filter(([, item]) => !validValue(draft.type, item))
-      .map(
-        ([key]) =>
-          `${key}: ${fill(t("invalidVariableValue"), { type: draft.type })}`,
-      ),
+    !draft.from &&
+      variableDefaultError(draft.type, draft.default, t, saved?.default),
+    ...Object.entries(draft.from ? {} : values).map(([key, item]) => {
+      const error = variableValueError(
+        draft.type,
+        item,
+        t,
+        saved?.environments?.[key],
+      );
+      return error && `${key}: ${error}`;
+    }),
   ].filter(Boolean) as string[];
 }

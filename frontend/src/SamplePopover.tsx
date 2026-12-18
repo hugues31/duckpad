@@ -15,8 +15,10 @@ import type { ResultsTarget } from "./results";
 import {
   ALL_ROWS,
   MAX_SAMPLE_ROWS,
+  MAX_SEED,
   normalizedSample,
   sameSample,
+  sampleProblems,
   sampleSql,
   usesVariables,
   type Sample,
@@ -123,8 +125,8 @@ export function SamplePopover({
   const order = draft.order || [];
   const setOrder = (next: [string, SortDirection][]) =>
     setDraft({ ...draft, order: next });
-  const rowsValid =
-    !draft.rows || (draft.rows >= 1 && draft.rows <= MAX_SAMPLE_ROWS);
+  // Views and previews beyond the server's limits are refused there.
+  const problems = sampleProblems(draft, t);
   const filterVariables = usesVariables(filter);
   const { popover, placement } = usePopoverPlacement();
   return (
@@ -205,6 +207,7 @@ export function SamplePopover({
               <input
                 type="number"
                 min={0}
+                max={MAX_SEED - 1}
                 aria-label={t("seed")}
                 value={draft.seed ?? 0}
                 onChange={(e) =>
@@ -350,6 +353,11 @@ export function SamplePopover({
           <p className="notice error small">{copy.error || insert.error}</p>
         )}
       </section>
+      {problems.length > 0 && (
+        <p className="notice error small" role="alert">
+          {problems.join(" ")}
+        </p>
+      )}
       <footer>
         <button className="text-button" onClick={() => setDraft(ALL_ROWS)}>
           {t("resetSample")}
@@ -358,7 +366,7 @@ export function SamplePopover({
         {canEdit && (
           <button
             className="button secondary small"
-            disabled={!rowsValid || sameSample(draft, ALL_ROWS)}
+            disabled={!!problems.length || sameSample(draft, ALL_ROWS)}
             onClick={() => onSaveView(normalizedSample(draft))}
           >
             <Bookmark size={12} aria-hidden="true" />
@@ -367,7 +375,7 @@ export function SamplePopover({
         )}
         <button
           className="button primary small"
-          disabled={!rowsValid}
+          disabled={!!problems.length}
           onClick={() => onApply(normalizedSample(draft))}
         >
           {t("apply")}

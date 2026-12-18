@@ -40,7 +40,7 @@ import {
 } from "./projectDocumentation";
 import { outputKey } from "./results";
 import type { Environment } from "./types";
-import { formatVariableValue } from "./variables";
+import { formatVariableValue, parameterUsages } from "./variables";
 
 const KIND_LABELS = {
   source: "source",
@@ -467,9 +467,9 @@ function Variables({
                   );
                 })}
                 <td>
-                  {variable.usages.length ? (
+                  {parameterUsages(variable.usages).length ? (
                     <Links
-                      links={variable.usages
+                      links={parameterUsages(variable.usages)
                         .map((usage) => ({
                           id: usage.node,
                           label: usage.label,

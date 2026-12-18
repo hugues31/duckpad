@@ -504,18 +504,26 @@ def component_paths(bundle):
 
 
 def reconcile_documentation(previous, current):
-    """Copy imported documentation and prune the documentation and named documents of deleted nodes."""
+    """Seed new component instances with their definition's documentation, and prune the
+    documentation and named documents of deleted nodes.
+
+    A definition's documentation applies only to the instances that a change creates or
+    imports: afterwards an instance's documentation is its own, and a description cleared or
+    deleted there stays so. Descriptions of nodes the definition no longer has are not copied.
+    """
     documentation = current.setdefault("documentation", {})
-    paths = component_paths(current)
-    for identity, prefixes in paths.items():
-        defaults = current["components"][identity].get("documentation", {})
+    old_paths = component_paths(previous) if previous else {}
+    for identity, prefixes in component_paths(current).items():
+        definition = current["components"][identity]
+        created = [prefix for prefix in prefixes if prefix not in old_paths.get(identity, [])]
+        nodes = {node.get("id") for node in definition.get("nodes", [])}
         for section in DOCUMENTATION_SECTIONS:
-            for key, value in defaults.get(section, {}).items():
-                for prefix in prefixes:
-                    documentation.setdefault(section, {}).setdefault(prefix + key, copy.deepcopy(value))
+            for key, value in definition.get("documentation", {}).get(section, {}).items():
+                if key.partition(":")[0] in nodes:
+                    for prefix in created:
+                        documentation.setdefault(section, {}).setdefault(prefix + key, copy.deepcopy(value))
     if not previous:
         return
-    old_paths = component_paths(previous)
     pairs = [(previous["flow"], current["flow"], [""])]
     pairs.extend(
         (old, current["components"][key], old_paths.get(key, []))

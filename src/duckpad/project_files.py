@@ -1,5 +1,6 @@
 """The project file registry: paths, bundle sections, merges and comparison entities."""
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,18 +80,50 @@ def is_declarative(path):
     return matching(path) is not None
 
 
+def _names(folder):
+    """A folder's sorted entries as (name, folder, link), following a link to the folder itself."""
+    try:
+        with os.scandir(folder) as found:
+            return sorted((entry.name, entry.is_dir(), entry.is_symlink()) for entry in found)
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _modules(root, folder="modules"):
+    """Paths under modules/, without entering linked folders, like a recursive glob."""
+    for name, directory, link in _names(f"{root}/{folder}"):
+        if not directory:
+            yield f"{folder}/{name}"
+        elif not link:
+            yield from _modules(root, f"{folder}/{name}")
+
+
+def _candidates(root, spec):
+    """The paths a pattern of the registry can match under a project folder."""
+    if spec.path == "modules/**/*.py":
+        return _modules(root)
+    folder, _, rest = spec.path.partition("/")
+    entries = _names(f"{root}/{folder}")
+    if rest != "*/*":
+        return (f"{folder}/{name}" for name, _, _ in entries)
+    return (
+        f"{folder}/{name}/{inner}"
+        for name, directory, _ in entries
+        if directory
+        for inner, _, _ in _names(f"{root}/{folder}/{name}")
+    )
+
+
 def definition_names(path):
-    """The files a project folder can hold, relative to it: root files, then each pattern's matches."""
-    depth = len(path.parts)
+    """The files a project folder can hold, relative to it: root files, then each pattern's matches.
+
+    The watcher lists every worktree several times a second, so folders are scanned directly.
+    """
+    root = os.fspath(path)
     names = list(ROOT_FILES)
     for spec in FILES:
         if spec.pattern:
-            for found in sorted(path.glob(spec.path)):
-                # The watcher lists every worktree several times a second: join the parts
-                # of each match instead of building its relative path.
-                name = "/".join(found.parts[depth:])
-                if spec.matches(name):
-                    names.append(name)
+            names.extend(name for name in _candidates(root, spec) if spec.matches(name))
     return names
 
 

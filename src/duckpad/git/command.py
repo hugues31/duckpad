@@ -7,7 +7,7 @@ import os
 import subprocess
 import tempfile
 import threading
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, TypedDict, overload
@@ -17,6 +17,8 @@ from ..util import Problem
 logger = logging.getLogger(__name__)
 
 TIMEOUT = 30
+# The most output that `records` reads at once.
+CHUNK = 1 << 16
 FAILURE = "Git could not complete the operation. Reload and retry."
 TIMED_OUT = (
     "Git did not respond in time. Retry; if this persists, ask an administrator to check the server logs."
@@ -212,6 +214,64 @@ def session(
             if process.returncode:
                 errors.seek(0)
                 log_failure(path, args, process.returncode, errors.read().decode("utf-8", "replace").strip())
+
+
+@contextmanager
+def records(
+    path: str | Path, *args: str, timeout: float = TIMEOUT, failure: str = FAILURE
+) -> Generator[Iterator[str], None, None]:
+    """The NUL-separated records a Git command prints, read while it runs.
+
+    Output of any length, such as a long history, never sits in memory. Leaving the block early
+    stops Git; reading to the end raises like `run` when Git failed or timed out.
+    """
+    expired = threading.Event()
+    with (
+        tempfile.TemporaryFile() as errors,
+        subprocess.Popen(
+            command(path, args),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            # A file, unlike a pipe, never fills up and blocks Git while the caller reads stdout.
+            stderr=errors,
+            env=environment(),
+        ) as process,
+    ):
+
+        def expire() -> None:
+            expired.set()
+            process.kill()
+
+        def read() -> Iterator[str]:
+            assert process.stdout is not None
+            pending = b""
+            while chunk := process.stdout.read(CHUNK):
+                *complete, pending = (pending + chunk).split(b"\0")
+                for record in complete:
+                    yield record.decode("utf-8", "replace")
+            if pending:
+                yield pending.decode("utf-8", "replace")
+            process.wait()
+            if expired.is_set():
+                logger.warning(
+                    "Git %s timed out after %s seconds in %s", args[0] if args else "", timeout, path
+                )
+                raise GitTimeout
+            if process.returncode:
+                errors.seek(0)
+                output = errors.read().decode("utf-8", "replace")
+                log_failure(path, args, process.returncode, output.strip())
+                raise GitError(failure, output=output)
+
+        watchdog = threading.Timer(timeout, expire)
+        watchdog.start()
+        try:
+            yield read()
+        finally:
+            watchdog.cancel()
+            watchdog.join()
+            if process.poll() is None:
+                process.kill()
 
 
 def check_branch_name(path: str | Path, name: str) -> None:

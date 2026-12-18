@@ -498,7 +498,7 @@ test("try another value on a branch and compare it with main (workflow 5)", asyn
   await change.click();
   await expect(git.locator(".comparison-values")).toContainText("refunded");
   await expect(git.locator(".comparison-usages")).toHaveText(
-    "Nodes using this variable: Paid orders (status)",
+    "Used by: Paid orders (status)",
   );
   await expect(git.locator(".git-impact summary")).toContainText(
     "downstream elements",

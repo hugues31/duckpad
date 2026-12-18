@@ -335,8 +335,11 @@ def test_network_git_isolates_server_credentials(team, monkeypatch, tmp_path):
 
     def run(command, env, **kwargs):
         ssh = shlex.split(env["GIT_SSH_COMMAND"])
-        identity = Path(ssh[ssh.index("-i") + 1])
-        known_hosts = next(o.split("=", 1)[1] for o in ssh if o.startswith("UserKnownHostsFile="))
+        # File options are quoted; this instance home has no character that SSH would escape.
+        files = dict(o.split("=", 1) for o in ssh if o.startswith(("IdentityFile=", "UserKnownHostsFile=")))
+        identity, known_hosts = (
+            Path(files[name].strip('"')) for name in ("IdentityFile", "UserKnownHostsFile")
+        )
         seen.update(
             command=command,
             env=env,
@@ -344,7 +347,7 @@ def test_network_git_isolates_server_credentials(team, monkeypatch, tmp_path):
             identity=identity,
             mode=identity.stat().st_mode & 0o777 if identity.exists() else None,
             key=identity.read_text() if identity.exists() else None,
-            known_hosts=Path(known_hosts).read_text(),
+            known_hosts=known_hosts.read_text(),
         )
         return subprocess.CompletedProcess(command, 0, "", "")
 

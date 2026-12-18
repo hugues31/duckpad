@@ -131,7 +131,8 @@ export interface Conversation {
   turns: AssistantTurn[];
 }
 export type AssistantEvent =
-  | { type: "start"; conversation: string }
+  /** The server saved the turn: it is in the conversation from now on. */
+  | { type: "start"; conversation: string; turn: string }
   | { type: "text"; text: string }
   | { type: "tool"; tool: AssistantTool }
   | { type: "done"; turn: AssistantTurn };

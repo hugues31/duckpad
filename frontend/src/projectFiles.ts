@@ -10,6 +10,8 @@ export function projectFileLanguage(path: string): string {
   if (path.endsWith(".md")) return "markdown";
   // Monaco's INI tokenizer covers TOML sections, keys, strings and comments.
   if (path.endsWith(".toml")) return "ini";
+  // Merge reviews combine the project's .gitignore as plain text.
+  if (path === ".gitignore") return "plaintext";
   return "json";
 }
 export function initialProjectFile(snapshot: Snapshot, selectedNode: string) {

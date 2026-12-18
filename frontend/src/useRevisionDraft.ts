@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { retainedConflict, sessionExpired } from "./api";
 
 /** The navigation that unmounts a draft: leaving its page or its worktree. */
 export type DraftScope = "page" | "worktree";
@@ -18,7 +19,10 @@ interface Draft {
   autosave: boolean;
   discard: () => void;
   persist: () => Promise<void>;
-  rejection?: () => unknown;
+  /** End the hold of a retained conflict that was resolved. */
+  resolved?: (conflict: string) => void;
+  /** Save again a draft whose save an expired session refused. */
+  resume?: () => Promise<void>;
 }
 
 /** Registers an unsaved draft and returns its unregistration. */
@@ -58,14 +62,21 @@ export function useDraftRegistry() {
       /** Discard unsaved changes, optionally only those of one scope. */
       discard: (scope?: DraftScope) =>
         matching(scope).forEach((draft) => draft.discard()),
-      /** Accept a reviewed proposal without dropping edits typed since its rejection. */
-      discardRejected: (matches: (error: unknown) => boolean) =>
-        matching().forEach((draft) => {
-          if (matches(draft.rejection?.())) draft.discard();
-        }),
+      /**
+       * A retained conflict was resolved, here or elsewhere: discard the proposals
+       * it held without dropping edits typed since their rejection.
+       */
+      resolved: (conflict: string) =>
+        matching().forEach((draft) => draft.resolved?.(conflict)),
       /** Save each editor against its own base, stopping on a rejected save. */
       persist: async () => {
         for (const draft of matching()) await draft.persist();
+      },
+      /** Save again, once signed in, the drafts whose save the expired session refused. */
+      resume: async () => {
+        for (const draft of matching())
+          // Each editor keeps a failure with its draft for the user to retry.
+          await draft.resume?.().catch(() => undefined);
       },
     };
   }, [drafts, register]);
@@ -104,7 +115,9 @@ interface DraftOptions<T> {
 
 /** Keep immutable edits tied to their revision and serialize explicit saves.
  * Incoming values replace the draft only while it holds no unsaved edits.
- * Unsaved drafts are registered with the enclosing navigation guard.
+ * A draft whose proposal a conflict retained is not sent again until that
+ * conflict is resolved. Unsaved drafts are registered with the enclosing
+ * navigation guard.
  * Remount the owner when switching to a different document.
  */
 export function useRevisionDraft<T, Revision>(
@@ -127,9 +140,11 @@ export function useRevisionDraft<T, Revision>(
   const incoming = useRef({ value, revision });
   const saving = useRef<{ draft: T; promise: Promise<void> } | null>(null);
   // A rejected draft was already reported; closing the editor must not resend it.
-  const rejected = useRef<{ draft: T; submitted: T; error: unknown } | null>(
-    null,
-  );
+  const rejected = useRef<{
+    draft: T;
+    submitted: T;
+    error: unknown;
+  } | null>(null);
   // Discarding invalidates the result of a save still in flight.
   const generation = useRef(0);
   const mounted = useRef(false);
@@ -149,6 +164,8 @@ export function useRevisionDraft<T, Revision>(
     incoming.current = { value, revision };
     if (unsaved() || saving.current) return;
     base.current = revision;
+    // Nothing is left of a rejected proposal once the draft follows a newer revision.
+    rejected.current = null;
     show(value, value);
   });
   useEffect(() => {
@@ -166,13 +183,17 @@ export function useRevisionDraft<T, Revision>(
     show(incoming.current.value, incoming.current.value);
   };
 
-  const persist = async (): Promise<void> => {
+  // A conflict that retained the submitted proposal holds the draft until it is
+  // resolved: its base is stale, so saving it again would only retain another one.
+  const holder = () => retainedConflict(rejected.current?.error);
+
+  const send = async (): Promise<void> => {
     if (saving.current) {
       // Blur and click can request the same save. A duplicate request must
       // not also save edits typed after that click.
       const needsFollowUp = latest.current !== saving.current.draft;
       await saving.current.promise;
-      if (needsFollowUp) return persist();
+      if (needsFollowUp) return send();
       return;
     }
     if (!unsaved()) return;
@@ -203,12 +224,18 @@ export function useRevisionDraft<T, Revision>(
     setPending(true);
     await promise;
   };
+  const persist = async () => {
+    if (holder()) throw rejected.current!.error;
+    await send();
+  };
 
   const close = () => {
     if (!autosave || !unsaved() || rejected.current?.draft === latest.current)
       return;
     // The owner reports save failures; nothing is left to display them here.
-    persist().catch(() => undefined);
+    // Edits typed after a conflict are sent even so: once the editor closes,
+    // only another retained conflict can keep them.
+    send().catch(() => undefined);
   };
   const flush = async () => {
     try {
@@ -225,11 +252,30 @@ export function useRevisionDraft<T, Revision>(
       throw error;
     }
   };
+  // Called once the revision of the resolution arrived.
+  const resolved = (conflict: string) => {
+    if (holder() !== conflict) return;
+    const { submitted } = rejected.current!;
+    // The resolution saved or dropped the proposal.
+    if (submitted === latest.current) return discard();
+    rejected.current = null;
+    // It kept the proposal: edits typed since build on it.
+    if (equal(incoming.current.value, submitted)) {
+      base.current = incoming.current.revision;
+      show(latest.current, incoming.current.value);
+    }
+    // Otherwise they keep their old base: the server merges them with the
+    // version the resolution kept, or retains another conflict, and never
+    // overwrites that choice.
+  };
+  const resume = async () => {
+    if (sessionExpired(rejected.current?.error)) await flush();
+  };
   const register = useContext(DraftContext);
   // The registry and the unmount use the actions of the latest render.
-  const actions = useRef({ discard, close, flush });
+  const actions = useRef({ discard, close, flush, resolved, resume });
   useLayoutEffect(() => {
-    actions.current = { discard, close, flush };
+    actions.current = { discard, close, flush, resolved, resume };
   });
   useEffect(() => {
     if (!dirty || !register) return;
@@ -238,10 +284,8 @@ export function useRevisionDraft<T, Revision>(
       autosave,
       discard: () => actions.current.discard(),
       persist: () => actions.current.flush(),
-      rejection: () =>
-        rejected.current?.submitted === latest.current
-          ? rejected.current?.error
-          : undefined,
+      resolved: (conflict) => actions.current.resolved(conflict),
+      resume: () => actions.current.resume(),
     });
   }, [dirty, register, scope, autosave]);
   useEffect(() => {
@@ -261,7 +305,10 @@ export function useRevisionDraft<T, Revision>(
     update,
     persist,
     discard,
-    /** Whether a failed save already reported the current draft; only an explicit save resends it. */
+    /**
+     * Whether a failed save already reported the current draft; only an explicit
+     * save resends it, and not while a retained conflict holds it.
+     */
     rejected: () => rejected.current?.draft === latest.current,
     /** Why the current draft was rejected, if it was. */
     rejection: () =>
