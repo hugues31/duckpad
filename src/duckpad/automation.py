@@ -204,7 +204,8 @@ def run_log(run):
         if node.get("error"):
             lines.append(f"  error: {line(node['error'])}")
         if node.get("external_outcome"):
-            lines.append(f"  external outcome: {line(node['external_outcome'])}")
+            # Outcomes are tokens such as partial_or_unknown; the log reads them as words.
+            lines.append(f"  external outcome: {line(node['external_outcome'].replace('_', ' '))}")
         if node.get("finished"):
             lines.append(f"  finished: {line(node['finished'])}")
     if run.get("error"):

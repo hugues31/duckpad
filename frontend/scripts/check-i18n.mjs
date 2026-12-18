@@ -24,7 +24,6 @@ const DYNAMIC_KEYS = [
   "interrupted",
   "completed",
   "unknown",
-  "partial or unknown",
   // Worktree states reported by the Git workspace.
   "clean",
   "closed",

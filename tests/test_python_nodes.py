@@ -805,7 +805,7 @@ def test_cancel_or_timeout_stops_python_and_preserves_other_contexts(services, m
         engine.cancel(run["id"])
     result = wait_run(store, run, timeout=10)
     assert result["status"] == ("failed" if timeout else "canceled")
-    assert result["nodes"]["python"]["external_outcome"] == "partial or unknown"
+    assert result["nodes"]["python"]["external_outcome"] == "partial_or_unknown"
     if timeout:
         assert "Python execution timed out" in result["nodes"]["python"]["error"]
     assert engine.context(other["id"], "dev") is other_context

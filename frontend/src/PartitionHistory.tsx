@@ -2,6 +2,7 @@ import { useState } from "react";
 import { withQuery } from "./api";
 import { useT, useTranslateValue } from "./i18n";
 import { partitionMessage, type PartitionPage } from "./partitions";
+import { EXTERNAL_OUTCOME_LABELS } from "./runSummary";
 import type { Run } from "./types";
 import Select from "./Select";
 import { useApiResource } from "./useApiResource";
@@ -88,7 +89,7 @@ export function PartitionHistory({
               className="button secondary small"
               disabled={!!worktree.statuses.active || worktree.starting}
               onClick={() =>
-                worktree.run(run.scope === "project" ? undefined : run.scope, {
+                worktree.run(run.scope ?? undefined, {
                   partitions: { mode: "failed" },
                   ancestors: run.ancestors,
                 })
@@ -118,7 +119,7 @@ export function PartitionHistory({
                   {translate(state?.status || "not_started")}
                   {state?.skipped && ` · ${t("partitionSkipped")}`}
                   {state?.attempt?.external_outcome &&
-                    ` · ${t("externalOutcome")}: ${translate(state.attempt.external_outcome)}`}
+                    ` · ${t("externalOutcome")}: ${t(EXTERNAL_OUTCOME_LABELS[state.attempt.external_outcome])}`}
                 </td>
                 <td>{state?.rows ?? "—"}</td>
                 <td>

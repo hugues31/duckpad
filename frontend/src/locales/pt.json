@@ -557,7 +557,7 @@
   "executionConfiguration": "Configuração da execução",
   "externalOutcome": "Resultado da gravação externa",
   "completed": "Concluída",
-  "partial or unknown": "Parcial ou desconhecido",
+  "partialOrUnknown": "Parcial ou desconhecido",
   "canvasControls": "Controles do canvas",
   "zoomIn": "Ampliar",
   "zoomOut": "Reduzir",

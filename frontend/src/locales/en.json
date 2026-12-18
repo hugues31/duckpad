@@ -557,7 +557,7 @@
   "executionConfiguration": "Execution configuration",
   "externalOutcome": "External write outcome",
   "completed": "Completed",
-  "partial or unknown": "Partial or unknown",
+  "partialOrUnknown": "Partial or unknown",
   "canvasControls": "Canvas controls",
   "zoomIn": "Zoom in",
   "zoomOut": "Zoom out",

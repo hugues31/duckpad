@@ -11,7 +11,7 @@ const launched: Run = {
   branch: "main",
   environment: "dev",
   commit: "0123abc",
-  scope: "project",
+  scope: null,
   scope_name: [],
   trigger: "manual",
   entry_point: "ui",

@@ -1,5 +1,5 @@
 import type { Translate } from "./i18n";
-import type { Json, NodeResult, Statement } from "./types";
+import type { ExternalOutcome, Json, NodeResult, Statement } from "./types";
 
 export type PartitionType = "text" | "number" | "date" | "boolean";
 export interface PartitionDefinition {
@@ -53,7 +53,7 @@ export interface PartitionEntry {
       attempt?: NodeResult & {
         statements?: Statement[];
         status: string;
-        external_outcome?: string;
+        external_outcome?: ExternalOutcome;
       };
     }
   >;

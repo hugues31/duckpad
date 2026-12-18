@@ -479,6 +479,10 @@ export interface SqlDiagnostic {
   executed_sql: string;
 }
 
+/** What became of a node's write outside Duckpad, such as an export. */
+export type ExternalOutcome =
+  "completed" | "failed" | "partial_or_unknown" | "unknown";
+
 /** What a run did with one node. */
 export interface NodeRun {
   diagnostic?: SqlDiagnostic | null;
@@ -507,7 +511,7 @@ export interface NodeRun {
   duration?: number;
   /** Previous successful duration in this worktree and environment, in seconds. */
   estimated_duration?: number;
-  external_outcome?: "completed" | "failed" | "partial or unknown" | "unknown";
+  external_outcome?: ExternalOutcome;
   started?: string;
   finished?: string;
   statements?: (Statement & {
@@ -583,8 +587,8 @@ export interface Run {
   branch: string;
   environment: string;
   commit: string;
-  /** The node whose subtree ran, or "project". */
-  scope: string;
+  /** The node whose subtree ran, or null for the whole project. */
+  scope: string | null;
   /** Only the upstream nodes of `scope` ran, for its preview. */
   ancestors?: boolean;
   /** The run kept the valid results in its scope and computed the other nodes. */

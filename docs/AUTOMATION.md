@@ -349,7 +349,8 @@ external write was undone: an export can have a partial or unknown outcome.
 
 The `/log` route returns a **text/plain** snapshot, available while active and after
 completion. It includes node statuses and timing, retained execution messages,
-errors, export outcomes and the current run outcome. Re-read it for progress; it
+errors, export outcomes (`completed`, `failed`, `partial or unknown` or `unknown`)
+and the current run outcome. Re-read it for progress; it
 is not a streaming endpoint. It uses the persisted, secret-redacted run data and
 retains the execution service's message limits. Historical Job runs stay readable
 after the Job is deleted. Ad hoc interface runs are outside the v1 API.

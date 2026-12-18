@@ -557,7 +557,7 @@
   "executionConfiguration": "Ausführungskonfiguration",
   "externalOutcome": "Ergebnis des externen Schreibvorgangs",
   "completed": "Abgeschlossen",
-  "partial or unknown": "Teilweise oder unbekannt",
+  "partialOrUnknown": "Teilweise oder unbekannt",
   "canvasControls": "Steuerung der Arbeitsfläche",
   "zoomIn": "Vergrößern",
   "zoomOut": "Verkleinern",

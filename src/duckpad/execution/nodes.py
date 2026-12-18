@@ -172,7 +172,7 @@ class NodeExecutor:
                 context.errors[key] = message
             if state.get("writes_external") and state.get("external_outcome") != "completed":
                 state["external_outcome"] = (
-                    "partial or unknown" if state.get("external_started") else "failed"
+                    "partial_or_unknown" if state.get("external_started") else "failed"
                 )
         state.update(finished=now(), duration=time.monotonic() - node_start)
         self.journal.persist(run, secrets)

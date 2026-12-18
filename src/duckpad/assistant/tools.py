@@ -689,6 +689,8 @@ def read_schemas(
 def read_runs(ctx: RunContext[Dependencies], offset: int = 0, limit: int = 10, worktree: str = "") -> dict:
     """Read a page of a branch's run history, newest first: IDs, status, scope and timing.
 
+    A run's scope is the node whose subtree ran, or null for a run of the whole project.
+
     Use inspect_run for a run's node outcomes, errors and messages. This does not launch or
     cancel executions.
     """
