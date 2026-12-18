@@ -27,9 +27,9 @@ def unavailable_sandbox(*args, **kwargs):
 @pytest.fixture
 def local(tmp_path, monkeypatch):
     # The shared worker must start without requesting unavailable filesystem isolation.
-    def trusted_worker(policy):
+    def trusted_worker(policy, **options):
         assert policy["isolated"] is False
-        return WorkerDatabase(policy)
+        return WorkerDatabase(policy, **options)
 
     monkeypatch.setattr("duckpad.sandbox.Database", trusted_worker)
     app = create_app(tmp_path / "instance", watch=False, trusted_local=True)

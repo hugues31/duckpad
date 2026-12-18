@@ -22,7 +22,7 @@ from ..types import Record, SQLCursor
 from ..util import Problem, qi, uid
 from ..value_types import INTEGER, base_type
 from ..views import DIRECTIONS, MAX_FILTER_LENGTH, MAX_SAMPLE_ROWS, METHODS
-from .contexts import interrupt
+from .contexts import interrupt, settle
 
 # Samples, statistics and failing rows stop after this many seconds.
 READ_TIMEOUT = 30.0
@@ -306,6 +306,7 @@ def reading(
     interrupts it first, and it stops after `timeout` seconds.
     """
     datasets = list(datasets)
+    settle(context)
     database = context.db
     assert database is not None
     cursor = database.cursor()
@@ -323,8 +324,10 @@ def reading(
     timer.daemon = True
     with context.lock:
         # A run that changed connection settings may have moved the results to a new worker.
-        if context.db is not database or any(
-            context.datasets.get(dataset.id) is not dataset for dataset in datasets
+        if (
+            context.db is not database
+            or not context.moved.is_set()
+            or any(context.datasets.get(dataset.id) is not dataset for dataset in datasets)
         ):
             cursor.close()
             raise Problem("This result was replaced. Reload it.", 409)

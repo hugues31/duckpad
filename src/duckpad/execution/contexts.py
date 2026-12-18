@@ -7,8 +7,8 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Mapping
-from contextlib import suppress
+from collections.abc import Generator, Iterable, Mapping
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ from ..components import expand
 from ..datasets import Context
 from ..materialize import drop_dataset
 from ..projects import Projects
+from ..python_environment import PREPARATION_CANCEL
 from ..python_policy import get_policy
 from ..store import Store
 from ..templates import URI
@@ -32,6 +33,9 @@ logger = logging.getLogger(__name__)
 
 # How often a writer waits for lineage readers to release results it drops.
 READER_POLL_INTERVAL = 0.005
+# How long a reader waits for a run to move the results to a new worker.
+MOVE_WAIT = 30.0
+MOVING = "The results are moving to a new SQL session. Try again in a moment."
 # URL prefixes that DuckDB scopes to each object storage secret type by default.
 REMOTE_PREFIXES = {"s3": ("s3://", "s3a://", "s3n://"), "r2": ("r2://",), "gcs": ("gcs://", "gs://")}
 SECRET_OPTIONS = re.compile(r"\bSECRET\s+\{\{\s*secret_name\s*\}\}\s*\(([^)]*)", re.IGNORECASE)
@@ -139,22 +143,75 @@ class ReaderCursor:
         self.cursor.close()
 
 
-def transfer(database: SQLDatabase, path: Path, *, save: bool) -> None:
+def transfer(
+    database: SQLDatabase, path: Path, *, save: bool, canceled: threading.Event | None = None
+) -> None:
     """Copy every table and view of a worker's database to a DuckDB file in its sandbox, or back.
 
     Results are immutable, so their row identifiers, which lineage and samples use, stay unchanged.
+    Setting `canceled`, as stopping a run does, interrupts the copy.
     """
     cursor = database.cursor()
     try:
+        # An earlier transfer interrupted while it detached leaves the alias behind.
+        cursor.execute("DETACH DATABASE IF EXISTS handoff")
         cursor.execute(f"ATTACH {literal(str(path))} AS handoff{'' if save else ' (READ_ONLY)'}")
         try:
-            cursor.execute(
-                "COPY FROM DATABASE memory TO handoff" if save else "COPY FROM DATABASE handoff TO memory"
-            )
+            with interrupted_on(canceled, cursor):
+                cursor.execute(
+                    "COPY FROM DATABASE memory TO handoff" if save else "COPY FROM DATABASE handoff TO memory"
+                )
         finally:
             cursor.execute("DETACH handoff")
     finally:
         cursor.close()
+    if canceled is not None and canceled.is_set():
+        raise Problem("Execution canceled", 409)
+
+
+@contextmanager
+def interrupted_on(canceled: threading.Event | None, cursor: SQLCursor) -> Generator[None]:
+    """Interrupt the cursor's statement, again until the block ends, once `canceled` is set.
+
+    DuckDB forgets an interruption that arrives before the statement starts.
+    """
+    if canceled is None:
+        yield
+        return
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(READER_POLL_INTERVAL * 50):
+            if canceled.is_set():
+                with suppress(duckdb.Error, Problem):
+                    cursor.interrupt()
+
+    watcher = threading.Thread(target=watch, name="transfer-cancel", daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        done.set()
+        watcher.join()
+
+
+def settle(context: Context) -> None:
+    """Wait until a run finished moving the context's results to a new worker."""
+    if not context.moved.wait(MOVE_WAIT):
+        raise Problem(MOVING, 409)
+
+
+def failures(database: SQLDatabase, connections: Connections, secrets: list[str]) -> dict[str, str]:
+    """The errors of the connections a worker could not set up, without secret values."""
+    failed = getattr(database, "failed", {})
+    return {
+        reference: redact(error, secrets) for reference, error in failed.items() if reference in connections
+    }
+
+
+def preparation_canceled() -> threading.Event | None:
+    """The cancellation event of the run being prepared in this thread, if any."""
+    return PREPARATION_CANCEL.get()
 
 
 def attached(connections: Connections) -> str:
@@ -199,8 +256,13 @@ class ContextPool:
         return self._get(worktree, environment, create=create)
 
     def ensure_started(self, worktree: str, environment: str) -> Context:
-        """Start an absent or dead context without replacing a live reader or run's results."""
-        return self._get(worktree, environment, create=True)
+        """Start an absent or dead context without replacing a live reader or run's results.
+
+        A context whose results a run is moving to a new worker is ready once they arrived.
+        """
+        context = self._get(worktree, environment, create=True)
+        settle(context)
+        return context
 
     def restart_for_run(
         self,
@@ -295,6 +357,7 @@ class ContextPool:
             with self.lock:
                 if self.contexts.get(key) is context and context.db is None:
                     context.db, context.connections, context.secrets = database, connections, secrets
+                    context.connection_errors = failures(database, connections, secrets)
                     context.python_files = python_files
                     return context
             # Another request published its database first, or the context was discarded meanwhile.
@@ -354,21 +417,26 @@ class ContextPool:
             return existing.python_files
         return None
 
-    def renew(self, context: Context, python_files: Files | None = None) -> None:
+    def renew(
+        self, context: Context, python_files: Files | None = None, references: Iterable[str] = ()
+    ) -> None:
         """Move a context's results to a new worker when its connections or Python environment changed.
 
         A worker attaches its connections once, then locks its configuration: new settings or
-        credentials need a new worker, as does a run that needs another project environment. The
-        old worker keeps serving its results until the new one has started, so a connection that
-        fails to start, such as a wrong password, leaves them untouched. Only the run that owns
-        the worktree may call this.
+        credentials need a new worker, as does a run that needs another project environment, or
+        a connection among `references` that the worker could not set up. The old worker keeps
+        serving its results until the new one has started. A connection that fails to start,
+        such as one with a wrong password, blocks only the nodes using it. Only the run that owns
+        the worktree may call this; setting the run's cancellation event stops the move.
         """
         previous = context.db
         if previous is None or getattr(previous, "closed", False):
             return
         python_files = self._python_files(context.worktree, python_files, context)
         connections, secrets = context.connections, context.secrets
-        changed = python_files != context.python_files
+        changed = python_files != context.python_files or any(
+            reference in context.connection_errors for reference in references
+        )
         if self.isolated:
             project = self.projects.get(context.worktree)["project"]
             connections, secrets = self.connections.configured(project, context.environment)
@@ -401,12 +469,15 @@ class ContextPool:
         )
         handoff = self.store.paths.exports(context.worktree, context.environment) / ".temporary"
         handoff = handoff / f"handoff-{uid()}.duckdb"
+        canceled = preparation_canceled()
         try:
             try:
                 # Readers keep reading the old worker meanwhile; only the owning run writes.
-                transfer(previous, handoff, save=True)
+                transfer(previous, handoff, save=True, canceled=canceled)
             except (duckdb.Error, Problem) as error:
                 candidate.close()
+                if canceled is not None and canceled.is_set():
+                    raise Problem("Execution canceled", 409) from None
                 raise Problem(
                     "Cannot move the results to a new execution worker: "
                     f"{redact(str(error), context.secrets)}. Check the free disk space of the Duckpad server.",
@@ -414,22 +485,28 @@ class ContextPool:
                 ) from None
             with context.lock:
                 cancel_lineage(context)
+                # Readers wait until the results arrived instead of holding the lock meanwhile.
+                context.moved.clear()
                 context.db, context.connections, context.secrets = candidate, connections, secrets
+                context.connection_errors = failures(candidate, connections, secrets)
                 context.python_files = python_files
-                # Release the old worker's memory before the new one loads the results.
+            try:
+                # Release the old worker's memory before the new one loads the results. Stop
+                # waits for the load, which reads a local file, rather than lose the results.
                 previous.close()
-                try:
-                    transfer(candidate, handoff, save=False)
-                except (duckdb.Error, Problem):
-                    logger.warning(
-                        "Cannot load the results of worktree %s in %s into its new SQL session; "
-                        "they will be recalculated",
-                        context.worktree,
-                        context.environment,
-                        exc_info=True,
-                    )
-                    # A closed database makes the next request start the context without results.
-                    candidate.close()
+                transfer(candidate, handoff, save=False)
+            except (duckdb.Error, Problem):
+                logger.warning(
+                    "Cannot load the results of worktree %s in %s into its new SQL session; "
+                    "they will be recalculated",
+                    context.worktree,
+                    context.environment,
+                    exc_info=True,
+                )
+                # A closed database makes the next request start the context without results.
+                candidate.close()
+            finally:
+                context.moved.set()
         finally:
             for path in (handoff, handoff.with_name(handoff.name + ".wal")):
                 path.unlink(missing_ok=True)
@@ -494,7 +571,8 @@ class ContextPool:
                     "temporary": str(temporary),
                     "remote_paths": remote_prefixes(captured),
                     "resources": resource_config(resources),
-                }
+                },
+                canceled=preparation_canceled(),
             )
             return database, captured, secrets
         except Problem as error:

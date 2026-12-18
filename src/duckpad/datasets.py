@@ -9,6 +9,12 @@ from .types import Connections, Files, LineageRequest, Record, SQLDatabase
 from .util import now
 
 
+def settled_event() -> threading.Event:
+    event = threading.Event()
+    event.set()
+    return event
+
+
 @dataclass
 class Dataset:
     id: str
@@ -94,6 +100,8 @@ class Context:
     # The connections an isolated worker attached, with their secrets; kept in memory only.
     connections: Connections = field(default_factory=dict)
     secrets: list[str] = field(default_factory=list)
+    # The errors of the connections its worker could not set up, which block the nodes using them.
+    connection_errors: dict[str, str] = field(default_factory=dict)
     outputs: dict[str, dict[str, Dataset]] = field(default_factory=dict)
     datasets: dict[str, Dataset] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
@@ -108,3 +116,5 @@ class Context:
     lineage: dict[str, LineageRequest] = field(default_factory=dict)
     lock: threading.RLock = field(default_factory=threading.RLock)
     trace_lock: threading.RLock = field(default_factory=threading.RLock)
+    # Cleared while a run moves the results to a new worker, outside the lock.
+    moved: threading.Event = field(default_factory=settled_event)

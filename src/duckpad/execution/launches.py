@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .. import partitions, project_extensions, value_sources, variables
@@ -355,7 +356,8 @@ class LaunchPlanner:
         phase |= partition_plan["value_phase"]
         if needs_python:
             snapshot = self.lock_python(snapshot, bundle, token)
-        context = self.open_context(worktree, environment, bundle, token, needs_python)
+        references = {r for key in admission.scope for r in connection_references(admission.nodes[key])}
+        context = self.open_context(worktree, environment, bundle, token, needs_python, references)
         values = self.pool.computed(worktree, environment, bundle)
         nodes, edges, _ = expand_for(bundle, environment, computed=values)
         scope = self.partition_scope(
@@ -622,8 +624,15 @@ class LaunchPlanner:
         return snapshot
 
     def open_context(
-        self, worktree: str, environment: str, bundle: Record, token: RunToken, needs_python: bool
+        self,
+        worktree: str,
+        environment: str,
+        bundle: Record,
+        token: RunToken,
+        needs_python: bool,
+        references: Iterable[str] = (),
     ) -> Context:
+        """The run's context, on a worker with current settings and the connections it references."""
         requirements = project_extensions.enabled(bundle.get("extensions"))
         python_files = (
             {"pyproject.toml": bundle["pyproject"], "uv.lock": bundle["python_lock"]}
@@ -635,7 +644,7 @@ class LaunchPlanner:
             worktree, environment, requirements=requirements, python_files=python_files
         )
         self.check_canceled(token)
-        self.pool.renew(context, python_files=python_files)
+        self.pool.renew(context, python_files=python_files, references=references)
         self.check_canceled(token)
         if getattr(context.db, "closed", False):
             # The results could not move to a worker with the new connections or environment.

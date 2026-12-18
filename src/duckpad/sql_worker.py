@@ -9,7 +9,7 @@ import duckdb
 from . import project_extensions
 from .native import Cursor
 from .python_execution import execute as execute_python
-from .util import clean, literal
+from .util import Problem, clean, literal
 from .worker_connections import setup_connections
 
 
@@ -94,15 +94,23 @@ def serve(stream, channel, message):
             policy.get("offline_extensions", {}),
             policy.get("allow_unsigned_extensions", False),
         )
-        # Administrator-authored connection setup runs before the lock.
-        setup_connections(db, policy.pop("captured", {}), policy.get("offline_extensions", {}))
+        # Administrator-authored connection setup runs before the lock. A connection that
+        # cannot start blocks only the nodes using it.
+        failed = {}
+        for reference, connection in policy.pop("captured", {}).items():
+            try:
+                setup_connections(db, {reference: connection}, policy.get("offline_extensions", {}))
+            except Problem as error:
+                failed[reference] = str(error)
+            except Exception as error:
+                failed[reference] = f"Cannot attach connection {connection['name']}: {error}"
         allowed = [str(Path(p).resolve()) + "/" for p in policy["read_paths"] + policy["write_paths"]]
         allowed += policy["remote_paths"]
         if policy.get("isolated", True):
             db.execute("SET allowed_directories = [" + ",".join(literal(p) for p in allowed) + "]")
             db.execute("SET enable_external_access = false")
             db.execute("SET lock_configuration = true")
-        reply(message, True)
+        reply(message, {"failed": failed})
     except Exception as error:
         reply(message, error=error)
         return

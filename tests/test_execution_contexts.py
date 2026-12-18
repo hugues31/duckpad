@@ -81,10 +81,10 @@ def test_blocked_worker_startup_blocks_neither_statuses_nor_other_cancellations(
     class BlockedAttach(sandbox.Database):
         """A worker whose connection setup, such as an unreachable ATTACH, does not return."""
 
-        def __init__(self, policy):
+        def __init__(self, policy, **options):
             entered.set()
             release.wait(60)
-            super().__init__(policy)
+            super().__init__(policy, **options)
 
     monkeypatch.setattr(sandbox, "Database", BlockedAttach)
     starting = project(
@@ -142,7 +142,7 @@ def test_concurrent_startup_closes_unpublished_database(isolated, monkeypatch, d
     engine = isolated.engine
     worktree = project(isolated, "Concurrent startup")["id"]
     entered, release = threading.Event(), threading.Event()
-    unused, published = Mock(closed=False), Mock(closed=False)
+    unused, published = Mock(closed=False, failed={}), Mock(closed=False, failed={})
     databases = iter([unused, published])
 
     def open_database(*_args, **_kwargs):
@@ -204,7 +204,7 @@ def test_remote_access_follows_the_secret_type_rather_than_the_connector_id(isol
 
         closed = False
 
-        def __init__(self, policy):
+        def __init__(self, policy, **_options):
             policies.append(policy)
 
         def close(self):
