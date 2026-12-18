@@ -18,6 +18,19 @@ GUIDED_TYPES = {
     "columns",
 }
 PAIRED_TYPES = {"join_keys", "joined_columns"}
+
+
+def empty_form(kind):
+    """The value a guided form shows before anything is stored, which a run then uses."""
+    return (
+        {"mode": "and", "conditions": []}
+        if kind == "conditions"
+        else "all"
+        if kind == "joined_columns"
+        else []
+    )
+
+
 NUMERIC = re.compile(
     r"^(U?(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|BIGNUM|FLOAT|DOUBLE|DECIMAL\b)", re.IGNORECASE
 )

@@ -12,7 +12,7 @@ from sqlglot import exp
 from sqlglot.tokens import TokenType
 
 from .data_preparation import PREPARATION_TYPES, identifier, render_preparation
-from .guided_parameters import GUIDED_TYPES, PAIRED_TYPES, column, input_ports, render_guided
+from .guided_parameters import GUIDED_TYPES, PAIRED_TYPES, column, empty_form, input_ports, render_guided
 from .python_contract import APPEARANCE, parse_python
 from .sql_errors import SqlSourceError, source_context
 from .sql_groups import LineageDuckDB
@@ -1008,6 +1008,10 @@ def compile_template(
     bindings.update({placeholders[name]: variable["value"] for name, variable in variables.items()})
     for parameter in template["parameters"]:
         name = parameter["name"]
+        kind = base_type(parameter["type"])
+        if parameters[name] is None and kind in GUIDED_TYPES | PREPARATION_TYPES:
+            # The form shows its empty value before anything is stored: run what it shows.
+            parameters[name] = empty_form(kind)
         # A connection without a value selects project files.
         if (
             parameters[name] is None

@@ -501,3 +501,17 @@ def test_python_parameters_carry_the_parts_of_their_type():
     )
     [mode] = template["parameters"]
     assert (mode["type"], mode["base"], mode["options"]) == ("choice(a|b)", "choice", ["a", "b"])
+
+
+def test_guided_forms_without_a_stored_value_run_what_they_show():
+    template = parse_template(
+        "-- @input source\n-- @param rule: conditions(source)\n-- @param keys: columns(source)\n"
+        "-- @output result\nSELECT * FROM {{ source }} WHERE {{ rule }};\n"
+        "-- @output keyed\nSELECT {{ keys }} FROM {{ source }};"
+    )
+    with pytest.raises(Problem, match="Choose at least one column"):
+        compile_template(template, {}, {"source": '"orders"'}, {"result": "a", "keyed": "b"}, {}, {})
+    statements = compile_template(
+        template, {"keys": ["id"]}, {"source": '"orders"'}, {"result": "a", "keyed": "b"}, {}, {}
+    )
+    assert statements[0]["sql"].endswith("WHERE TRUE")
