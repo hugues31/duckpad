@@ -46,6 +46,8 @@ QUIET_PERIOD = 0.5
 CACHED_REVISIONS = 256
 # After a restart, the base of a save is searched in this many latest commits of its branch.
 BASE_SEARCH = 32
+# A save merges again when files change outside Duckpad meanwhile, this many times at most.
+SAVE_ATTEMPTS = 3
 # A save keeps its backups in an untracked worktree folder named with this prefix.
 SAVE_BACKUPS = ".duckpad-save-"
 OPEN_FAILURE = "Git could not open this branch. It may be checked out outside Duckpad."
@@ -72,6 +74,10 @@ def conflict_view(conflict: Record) -> Record:
         **conflict_details(conflict),
         "node_names": file_node_names(conflict["base"], conflict["proposal"], conflict["current"]),
     }
+
+
+class EditedMeanwhile(Exception):
+    """Files changed outside Duckpad while a save was merging them."""
 
 
 CachedValue = TypeVar("CachedValue")
@@ -408,13 +414,15 @@ class Projects:
                 shutil.copy2(index, saved_index)
             try:
                 yield
-            except Exception:
-                for name in present(path) - original:
-                    (path / name).unlink(missing_ok=True)
-                for name in original:
-                    target = path / name
-                    if not target.is_file() or target.read_bytes() != (backup / name).read_bytes():
-                        (backup / name).replace(target)
+            except Exception as error:
+                # Files edited outside Duckpad during the save are theirs: only Git is restored.
+                if not isinstance(error, EditedMeanwhile):
+                    for name in present(path) - original:
+                        (path / name).unlink(missing_ok=True)
+                    for name in original:
+                        target = path / name
+                        if not target.is_file() or target.read_bytes() != (backup / name).read_bytes():
+                            (backup / name).replace(target)
                 # A timeout can arrive after Git has already advanced the branch.
                 latest = self.git(path, "rev-parse", "--verify", "HEAD", check=False)
                 if latest != head:
@@ -621,75 +629,135 @@ class Projects:
             proposal = self._locked_dependencies(record, proposal)
         with self.locked(worktree_id) as worktree:
             self.writable(worktree)
-            current = self.read_files(worktree)
-            base = self.base(worktree, revision, current)
-            if base is None:
-                raise Problem("The editing revision is unavailable. Reload before saving.", 409)
-            proposal = project_extensions.activate_file_readers(base, proposal)
-            proposal = builtin_templates.link_builtins(base, proposal)
-            manifest_edited = proposal.get("pyproject.toml") != base.get("pyproject.toml")
-            if not manifest_edited and current.get("pyproject.toml") != base.get("pyproject.toml"):
-                # Another save changed the dependencies: this one keeps its base lock, so the
-                # merge takes that save's manifest together with the lock resolved for it.
-                if "uv.lock" in base:
-                    proposal["uv.lock"] = base["uv.lock"]
-                else:
-                    proposal.pop("uv.lock", None)
-            try:
-                removed = owned_paths(files_to_bundle(base)) - owned_paths(files_to_bundle(proposal))
-                for name in removed:
-                    proposal.pop(name, None)
-            except Problem:
-                # Malformed graph edits cannot establish ownership changes.
-                pass
-            merged, paths = merge_files(base, current, proposal)
-            if paths:
-                if assistant:
-                    # Choosing the incoming side must still preserve independent later edits.
-                    proposal, _ = merge_files(
-                        base, current, proposal, choices=dict.fromkeys(paths, "incoming"), evidence=[]
-                    )
-                conflict = {
-                    "id": uid("conflict_"),
-                    "worktree": worktree_id,
-                    "base": base,
-                    "current": current,
-                    "proposal": proposal,
-                    "paths": paths,
-                    "revision": digest(current),
-                    "created": now(),
-                    "assistant": assistant,
-                }
-                self.store.put("conflict", conflict["id"], conflict)
-                raise Problem("Concurrent edits conflict. Both versions have been retained.", 409, conflict)
-            if (
-                manifest_edited
-                and merged.get("pyproject.toml") != proposal.get("pyproject.toml")
-                and any(name.endswith(".py") for name in merged)
-            ):
-                raise Problem(
-                    "Python dependencies changed concurrently. Reload and save to resolve the merged manifest.",
-                    409,
+            # An editor outside Duckpad can save while this save merges and validates: its
+            # edit then joins the current files of another attempt instead of being overwritten.
+            for _ in range(SAVE_ATTEMPTS):
+                current = self.read_files(worktree)
+                merged = self._merged(
+                    worktree, revision, proposal, current, validate=validate, assistant=assistant
                 )
-
-            merged = remember_contracts(merged)
-            if validate:
-                # Problems already saved, such as an input not connected yet, do not block the change.
-                require_valid(merged, "The proposed changes are invalid", baseline=current)
-            # Check before creating the transaction's untracked backup directory.
-            external = self.git(worktree["path"], "status", "--porcelain")
-            with self._save_transaction(worktree["path"]):
-                # Retain the independent external save unit only if the whole save succeeds.
-                if external:
-                    self._commit(worktree["path"], CommitContext.EXTERNAL)
-                previous = self.git(worktree["path"], "rev-parse", "--verify", "HEAD", check=False)
-                self._write_files(worktree, merged, current)
-                commit = self._commit(worktree["path"], context, message=message, assistant=assistant)
-            self.observed[worktree_id] = self.read_files(worktree)
+                # Check before creating the transaction's untracked backup directory.
+                external = self.git(worktree["path"], "status", "--porcelain")
+                try:
+                    with self._save_transaction(worktree["path"]):
+                        self._unchanged(worktree, current)
+                        # Retain the independent external save unit only if the whole save succeeds.
+                        if external:
+                            committed = self._commit(worktree["path"], CommitContext.EXTERNAL)
+                            self._unchanged(worktree, self.revision_files(worktree["path"], committed))
+                        previous = self.git(worktree["path"], "rev-parse", "--verify", "HEAD", check=False)
+                        self._write_files(worktree, merged, current)
+                        commit = self._commit(worktree["path"], context, message=message, assistant=assistant)
+                except EditedMeanwhile:
+                    continue
+                break
+            else:
+                raise Problem("Project files are changing continuously; retry once saves settle", 409)
+            # What was committed, so the watcher commits an edit that follows as an external save.
+            self.observed[worktree_id] = self.revision_files(worktree["path"], commit)
             self.pending.pop(worktree_id, None)
             self.on_change(worktree_id)
             # The commit of this save, which an undo reverts; None when it changed nothing.
             return {**self.snapshot(worktree_id), "change": commit if commit != previous else None}
+
+    def _unchanged(self, worktree: Record, files: Files) -> None:
+        """Raise EditedMeanwhile when the worktree's files are no longer `files`."""
+        if self.read_files(worktree) != files:
+            raise EditedMeanwhile
+
+    def _merged(
+        self,
+        worktree: Record,
+        revision: str,
+        proposal: Files,
+        current: Files,
+        *,
+        validate: bool,
+        assistant: str | None,
+    ) -> Files:
+        """The files a save writes: its proposal merged with the current files, under the repository lock.
+
+        A conflict is retained and raised; the proposal itself is never changed.
+        """
+        base = self.base(worktree, revision, current)
+        if base is None:
+            raise Problem("The editing revision is unavailable. Reload before saving.", 409)
+        proposal = project_extensions.activate_file_readers(base, proposal)
+        proposal = builtin_templates.link_builtins(base, proposal)
+        manifest_edited = proposal.get("pyproject.toml") != base.get("pyproject.toml")
+        if not manifest_edited and current.get("pyproject.toml") != base.get("pyproject.toml"):
+            # Another save changed the dependencies: this one keeps its base lock, so the
+            # merge takes that save's manifest together with the lock resolved for it.
+            proposal = dict(proposal)
+            if "uv.lock" in base:
+                proposal["uv.lock"] = base["uv.lock"]
+            else:
+                proposal.pop("uv.lock", None)
+        try:
+            removed = owned_paths(files_to_bundle(base)) - owned_paths(files_to_bundle(proposal))
+            proposal = {name: text for name, text in proposal.items() if name not in removed}
+        except Problem:
+            # Malformed graph edits cannot establish ownership changes.
+            pass
+        merged, paths = merge_files(base, current, proposal)
+        if paths:
+            if assistant:
+                # Choosing the incoming side must still preserve independent later edits.
+                proposal, _ = merge_files(
+                    base, current, proposal, choices=dict.fromkeys(paths, "incoming"), evidence=[]
+                )
+            conflict = self._retain_conflict(worktree["id"], base, current, proposal, paths, assistant)
+            raise Problem("Concurrent edits conflict. Both versions have been retained.", 409, conflict)
+        if (
+            manifest_edited
+            and merged.get("pyproject.toml") != proposal.get("pyproject.toml")
+            and any(name.endswith(".py") for name in merged)
+        ):
+            raise Problem(
+                "Python dependencies changed concurrently. Reload and save to resolve the merged manifest.",
+                409,
+            )
+        merged = cast(Files, remember_contracts(merged))
+        if validate:
+            # Problems already saved, such as an input not connected yet, do not block the change.
+            require_valid(merged, "The proposed changes are invalid", baseline=current)
+        return merged
+
+    def _retain_conflict(
+        self,
+        worktree_id: str,
+        base: Files,
+        current: Files,
+        proposal: Files,
+        paths: list[str],
+        assistant: str | None,
+    ) -> Record:
+        """Retain a refused proposal, or refresh the conflict already retaining it.
+
+        Each conflict holds every project file three times: a client sending the same refused
+        proposal again must find the conflict it already has, not add another one.
+        """
+        retained = next(
+            (
+                c
+                for c in self.store.conflicts(worktree_id)
+                if c["base"] == base and c["proposal"] == proposal and c.get("assistant") == assistant
+            ),
+            None,
+        )
+        conflict = {
+            "id": retained["id"] if retained else uid("conflict_"),
+            "worktree": worktree_id,
+            "base": base,
+            "current": current,
+            "proposal": proposal,
+            "paths": paths,
+            "revision": digest(current),
+            "created": retained["created"] if retained else now(),
+            "assistant": assistant,
+        }
+        self.store.put("conflict", conflict["id"], conflict)
+        return conflict
 
     def revert(
         self,
