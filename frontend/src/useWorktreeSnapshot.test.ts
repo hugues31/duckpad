@@ -389,6 +389,68 @@ describe("useWorktreeSnapshot", () => {
     expect(sent).toEqual([undefined, undefined, undefined]);
   });
 
+  it("sends the snapshot's tag back and keeps it while the server answers 304", async () => {
+    let current = { body: snapshot("main", "r1"), tag: 'W/"s1"' };
+    const sent: (string | undefined)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes("/status?")) return json(statuses);
+        const held = (init?.headers as Record<string, string> | undefined)?.[
+          "If-None-Match"
+        ];
+        sent.push(held);
+        if (held === current.tag) return new Response(null, { status: 304 });
+        const response = json(current.body);
+        response.headers.set("ETag", current.tag);
+        return response;
+      }),
+    );
+    const { result } = watch({ worktree: "main", environment: "dev" });
+    await advance();
+    const first = result.current.snapshot;
+    expect(first?.revision).toBe("r1");
+
+    await advance(1000);
+    await advance(1000);
+    expect(result.current.snapshot).toBe(first);
+    expect(sent).toEqual([undefined, 'W/"s1"', 'W/"s1"']);
+
+    current = { body: snapshot("main", "r2"), tag: 'W/"s2"' };
+    await act(() => result.current.refresh());
+    expect(result.current.snapshot?.revision).toBe("r2");
+    await advance(1000);
+    expect(sent.slice(3)).toEqual(['W/"s1"', 'W/"s2"']);
+  });
+
+  it("reads the whole snapshot again after a reset", async () => {
+    const sent: (string | undefined)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes("/status?")) return json(statuses);
+        const held = (init?.headers as Record<string, string> | undefined)?.[
+          "If-None-Match"
+        ];
+        sent.push(held);
+        if (held) return new Response(null, { status: 304 });
+        const response = json(snapshot("main", "r1"));
+        response.headers.set("ETag", 'W/"s1"');
+        return response;
+      }),
+    );
+    const { result, rerender } = watch({
+      worktree: "main",
+      environment: "dev",
+    });
+    await advance();
+    rerender({ worktree: "main", environment: "dev", enabled: false });
+    rerender({ worktree: "main", environment: "dev", enabled: true });
+    await advance();
+    expect(result.current.snapshot?.revision).toBe("r1");
+    expect(sent).toEqual([undefined, undefined]);
+  });
+
   it("shows a run as active on its own branch only", async () => {
     serve((path) =>
       path === "/worktrees/main"
