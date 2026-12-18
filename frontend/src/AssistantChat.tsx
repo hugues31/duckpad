@@ -42,7 +42,7 @@ export default function AssistantChat() {
   const t = useT();
   const providerName = useProviderName();
   const explainError = useAssistantError();
-  const { workspace, environment, drafts, openModal } = useShell();
+  const { workspace, environment, openModal } = useShell();
   const worktree = useWorktree();
   const route = usePageRoute();
   const options = workspace?.assistant;
@@ -119,7 +119,6 @@ export default function AssistantChat() {
     setTitle,
     list,
     worktree,
-    drafts,
     context,
     selected,
     undoing,
@@ -188,8 +187,7 @@ export default function AssistantChat() {
     setUndoing(true);
     setError("");
     try {
-      await drafts.persist();
-      await worktree.flush();
+      await worktree.settle();
       const value = await api<Conversation>(
         `/assistant/conversations/${conversation.id}/undo`,
         send({

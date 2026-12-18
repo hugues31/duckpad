@@ -23,6 +23,10 @@ export const retainedConflict = (error: unknown) =>
     ? (errorDetail(error).id as string | undefined)
     : undefined;
 
+/** Whether the API refused a request because the session ended. */
+export const sessionExpired = (error: unknown) =>
+  error instanceof ApiError && error.status === 401;
+
 type Query = Record<string, string | number | boolean | undefined>;
 
 /** Build an API path with encoded query parameters; undefined values are omitted. */

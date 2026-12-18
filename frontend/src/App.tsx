@@ -14,7 +14,13 @@ import {
   useNavigate,
 } from "react-router";
 import { Loader2 } from "lucide-react";
-import { api, onSessionExpired, send } from "./api";
+import {
+  api,
+  onSessionExpired,
+  retainedConflict,
+  send,
+  sessionExpired,
+} from "./api";
 import AppAuthorization from "./AppAuthorization";
 import AssistantChat from "./AssistantChat";
 import DuckMark from "./DuckMark";
@@ -39,13 +45,14 @@ import { ShellContext, type Shell } from "./shell";
 import { Toast, useToast } from "./Toast";
 import TopBar from "./TopBar";
 import ProjectTabs from "./ProjectTabs";
-import type { Workspace } from "./types";
+import type { User, Workspace } from "./types";
 import { usePolling } from "./usePolling";
 import { usePanelVisibility } from "./WorkspacePanels";
 import {
   DraftContext,
   useDraftRegistry,
   type DraftRegistry,
+  type DraftScope,
 } from "./useRevisionDraft";
 import { useWorktree, WorktreeProvider } from "./worktree";
 
@@ -73,7 +80,10 @@ export default function App() {
   );
 }
 
-/** Show the sign-in page until the API accepts the session. */
+/**
+ * Show the sign-in page until the API accepts the session. A session that ends
+ * while signed in is renewed over the mounted workspace, which keeps its drafts.
+ */
 function Session({
   preferences,
   drafts,
@@ -82,45 +92,100 @@ function Session({
   /** Unsaved drafts of the mounted editors. */
   drafts: DraftRegistry;
 }) {
-  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  // The signed-in account: undefined until known, null when signed out.
+  const [account, setAccount] = useState<User | null>();
+  const [expired, setExpired] = useState(false);
   const { pathname } = useLocation();
   const [signInDestination] = useState(() =>
     signInReturn(sessionStorage.getItem(SSO_RETURN_KEY)),
   );
-  const endSession = useCallback(() => setAuthenticated(false), []);
-  useEffect(() => onSessionExpired(endSession), [endSession]);
-  useEffect(() => {
-    api("/session")
-      .then(() => setAuthenticated(true))
-      .catch(() => setAuthenticated(false));
+  const signIn = useCallback((user: User) => {
+    setAccount(user);
+    setExpired(false);
   }, []);
+  const endSession = useCallback(() => {
+    setAccount(null);
+    setExpired(false);
+  }, []);
+  useEffect(() => onSessionExpired(() => setExpired(true)), []);
+  useEffect(() => {
+    api<User>("/session").then(signIn, endSession);
+  }, [signIn, endSession]);
   usePageTitle();
-  if (authenticated === null)
+  if (account === undefined)
     return (
       <div className="startup">
         <DuckMark size={48} />
         <Loader2 className="spin" />
       </div>
     );
-  if (!authenticated)
-    return (
-      <LoginPage
-        preferences={preferences}
-        onSuccess={() => setAuthenticated(true)}
-      />
-    );
+  if (!account)
+    return <LoginPage preferences={preferences} onSuccess={signIn} />;
+  const renewal = expired && (
+    <SessionRenewal
+      preferences={preferences}
+      username={account.username}
+      onSuccess={(user) => {
+        if (user.id !== account.id) {
+          // Another account must not save the drafts of this one.
+          drafts.discard();
+          signIn(user);
+          return;
+        }
+        setExpired(false);
+        void drafts.resume();
+      }}
+    />
+  );
   // Apps ask for access outside the workspace, on the sign-in card.
   if (pathname === APP_AUTHORIZATION_PATH)
     return (
-      <AppAuthorization preferences={preferences} onSignOut={endSession} />
+      <>
+        <AppAuthorization preferences={preferences} onSignOut={endSession} />
+        {renewal}
+      </>
     );
   return (
-    <SignedIn
-      preferences={preferences}
-      drafts={drafts}
-      signInDestination={signInDestination}
-      endSession={endSession}
-    />
+    <>
+      <SignedIn
+        // Signing in with another account starts its own workspace.
+        key={account.id}
+        preferences={preferences}
+        drafts={drafts}
+        signInDestination={signInDestination}
+        endSession={endSession}
+        expired={expired}
+      />
+      {renewal}
+    </>
+  );
+}
+
+/** The sign-in page over a workspace whose session ended. */
+function SessionRenewal({
+  preferences,
+  username,
+  onSuccess,
+}: {
+  preferences: Preferences;
+  username: string;
+  onSuccess: (user: User) => void;
+}) {
+  const t = useT();
+  return (
+    <div
+      className="session-renewal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("sessionEnded")}
+    >
+      <LoginPage
+        preferences={preferences}
+        onSuccess={onSuccess}
+        username={username}
+        notice={t("sessionEndedHint")}
+      />
+    </div>
   );
 }
 
@@ -147,11 +212,14 @@ function SignedIn({
   drafts,
   signInDestination,
   endSession,
+  expired,
 }: {
   preferences: Preferences;
   drafts: DraftRegistry;
   signInDestination: string | null;
   endSession: () => void;
+  /** The session ended: the workspace waits, inert, for the user to sign in again. */
+  expired: boolean;
 }) {
   const { message, notify, dismiss } = useToast();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -264,12 +332,14 @@ function SignedIn({
       endSession,
     ],
   );
+  const [signingOut, setSigningOut] = useState(false);
   const signOut = async () => {
     try {
       await api("/logout", send({}));
       endSession();
     } catch (e) {
-      notify((e as Error).message, true);
+      if (sessionExpired(e)) endSession();
+      else notify((e as Error).message, true);
     }
   };
   return (
@@ -284,7 +354,7 @@ function SignedIn({
               : "")
         }
       >
-        <div className="app-shell">
+        <div className="app-shell" inert={expired}>
           <div className="workspace-shell">
             <TopBar
               pipelineUrl={
@@ -293,7 +363,7 @@ function SignedIn({
                   : "/projects"
               }
               onSearch={openSearch}
-              onSignOut={signOut}
+              onSignOut={() => setSigningOut(true)}
             />
             {searchOpen && workspace && (
               <InstanceSearch
@@ -316,6 +386,17 @@ function SignedIn({
           </div>
           <AssistantChat />
           <NavigationGuard drafts={drafts} />
+          {signingOut && (
+            <LeaveGuard
+              drafts={drafts}
+              hint="signOutHint"
+              leave="discardAndSignOut"
+              onFinish={(leave) => {
+                setSigningOut(false);
+                if (leave) void signOut();
+              }}
+            />
+          )}
           <PageFocus ready={!!workspace} />
           <Toast message={message} onDismiss={dismiss} />
           <ModalHost modal={modal} onClose={closeModal} />
@@ -378,21 +459,10 @@ function PendingNavigation({
   blocker: Extract<ReturnType<typeof useBlocker>, { state: "blocked" }>;
   drafts: DraftRegistry;
 }) {
-  const t = useT();
   const navigate = useNavigate();
-  const { id: worktree, flush, saving } = useWorktree();
-  const scope = isWorktreePage(blocker.location.pathname, worktree)
-    ? "page"
-    : undefined;
-  const [pending, setPending] = useState(true);
-  const [error, setError] = useState("");
-  const finished = useRef(false);
+  const { id: worktree } = useWorktree();
   const finish = useCallback(
     (leave: boolean) => {
-      // Discard updates the registry before the route unmounts. Resolve each
-      // blocked navigation only once, even if that update reruns the effect.
-      if (finished.current) return;
-      finished.current = true;
       if (!leave) return blocker.reset();
       try {
         blocker.proceed();
@@ -404,6 +474,52 @@ function PendingNavigation({
       }
     },
     [blocker, navigate],
+  );
+  return (
+    <LeaveGuard
+      drafts={drafts}
+      scope={
+        isWorktreePage(blocker.location.pathname, worktree) ? "page" : undefined
+      }
+      hint="leavePageHint"
+      leave="leavePage"
+      onFinish={finish}
+    />
+  );
+}
+
+/**
+ * Finish the saves and autosaves of the drafts that leaving closes, then leave,
+ * or ask whether to discard what could not be saved.
+ */
+function LeaveGuard({
+  drafts,
+  scope,
+  hint,
+  leave,
+  onFinish,
+}: {
+  drafts: DraftRegistry;
+  /** The drafts that leaving closes; all of them by default. */
+  scope?: DraftScope;
+  hint: "leavePageHint" | "signOutHint";
+  leave: "leavePage" | "discardAndSignOut";
+  onFinish: (leave: boolean) => void;
+}) {
+  const t = useT();
+  const { flush, saving } = useWorktree();
+  const [pending, setPending] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const finished = useRef(false);
+  const finish = useCallback(
+    (leave: boolean) => {
+      // Discard updates the registry before the route unmounts. Resolve each
+      // request to leave only once, even if that update reruns the effect.
+      if (finished.current) return;
+      finished.current = true;
+      onFinish(leave);
+    },
+    [onFinish],
   );
   const settle = useEffectEvent(async () => {
     // Back can leave a field focused. Finish its blur now, so focusing an
@@ -432,7 +548,7 @@ function PendingNavigation({
     let live = true;
     settle()
       .catch((error: Error) => {
-        if (live) setError(error.message);
+        if (live) setError(error);
       })
       .finally(() => {
         if (live) setPending(false);
@@ -451,8 +567,13 @@ function PendingNavigation({
   if (pending || saving || !confirm) return null;
   return (
     <Modal title={t("unsavedChanges")} onClose={() => finish(false)}>
-      {error && <p className="notice error">{error}</p>}
-      <p>{t("leavePageHint")}</p>
+      {error && (
+        <p className="notice error">
+          {/* The conflict retained that draft; saving it again would not help. */}
+          {retainedConflict(error) ? t("resolveConflictFirst") : error.message}
+        </p>
+      )}
+      <p>{t(hint)}</p>
       <footer>
         <button
           className="button secondary"
@@ -469,7 +590,7 @@ function PendingNavigation({
             finish(true);
           }}
         >
-          {t("leavePage")}
+          {t(leave)}
         </button>
       </footer>
     </Modal>

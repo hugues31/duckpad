@@ -3,6 +3,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -79,6 +81,11 @@ export interface Worktree {
   settle: () => Promise<void>;
   /** Save a change applied to a copy of the bundle of `base`; it can be undone. */
   save: (base: Snapshot, change: (bundle: Bundle) => void) => Promise<Snapshot>;
+  /**
+   * Save a change of the canvas applied to the latest saved bundle; it can be undone.
+   * Changes wait for each other: each one applies to the result of the previous one.
+   */
+  edit: (change: (bundle: Bundle) => void) => Promise<Snapshot>;
   /** Finish drafts, then commit against the current revision with undo support. */
   commit: <T extends Snapshot>(
     request: (base: Snapshot) => Promise<T>,
@@ -109,6 +116,12 @@ export interface Worktree {
 }
 
 const WorktreeContext = createContext<Worktree | null>(null);
+
+/** What this session saved last on a branch, and the revisions shown before it. */
+interface Saved {
+  snapshot: Snapshot;
+  replaced: Set<string>;
+}
 
 /** Whether two diagnostics report the same unconnected input. */
 export const sameInput = (a: Diagnostic, b: Diagnostic) =>
@@ -173,6 +186,11 @@ export function WorktreeProvider({
   const pendingWrites = useRef(new Set<Promise<Snapshot>>());
   const pendingCommits = useRef(new Set<Promise<Snapshot>>());
   const commits = useRef<Promise<unknown>>(Promise.resolve());
+  // Canvas changes in order; each waits for the answer to the previous one.
+  const edits = useRef<Promise<unknown>>(Promise.resolve());
+  // The latest save of this session on each branch, while the polled snapshot
+  // may still show a revision it replaced.
+  const ahead = useRef(new Map<string, Saved>());
   // The commits of the session's saves by working branch, which undo reverts.
   const histories = useRef(new Map<string, History>());
   // Undos and redos run one after another, each on the history the last one left.
@@ -294,38 +312,119 @@ export function WorktreeProvider({
     await refresh();
   }, [refreshWorkspace, refresh, reloadRemote]);
 
+  // The snapshot shown last, which queued canvas changes read when their turn comes.
+  const rendered = useRef(snapshot);
+  useLayoutEffect(() => {
+    rendered.current = snapshot;
+    const saved = snapshot && ahead.current.get(snapshot.worktree.id);
+    // The poll shows that save now, or a later change made elsewhere.
+    if (saved && !saved.replaced.has(snapshot.revision))
+      ahead.current.delete(snapshot.worktree.id);
+  }, [snapshot]);
+  // A conflict no longer listed was resolved, in this tab or elsewhere.
+  const listed = useRef<{ worktree: string; conflicts: string[] } | null>(null);
+  const resolved = useEffectEvent((conflict: string) =>
+    drafts.resolved(conflict),
+  );
+  useEffect(() => {
+    if (!snapshot) return;
+    const previous = listed.current;
+    const conflicts = snapshot.conflicts.map((conflict) => conflict.id);
+    listed.current = { worktree: snapshot.worktree.id, conflicts };
+    if (previous?.worktree !== snapshot.worktree.id) return;
+    for (const conflict of previous.conflicts)
+      if (!conflicts.includes(conflict)) resolved(conflict);
+  }, [snapshot]);
+
   const value = useMemo<Worktree>(() => {
+    /** Record a save's result as the latest state of its branch. */
+    function advance(worktree: string, result: Snapshot, shown?: string) {
+      const previous = ahead.current.get(worktree);
+      const replaced = new Set(previous?.replaced);
+      if (previous) replaced.add(previous.snapshot.revision);
+      if (shown) replaced.add(shown);
+      // Content digests repeat when a change is undone.
+      replaced.delete(result.revision);
+      ahead.current.set(worktree, { snapshot: result, replaced });
+    }
+
+    /** The latest saved state of the open branch: the poll's, unless a save of this session is newer. */
+    function latest() {
+      const shown = rendered.current!;
+      const saved = ahead.current.get(shown.worktree.id);
+      return saved?.replaced.has(shown.revision) ? saved.snapshot : shown;
+    }
+
+    /**
+     * Send a change: `answer` settles with the reply of the server, `saved` once
+     * the snapshot was read again.
+     */
+    function begin<T extends Snapshot>(
+      worktree: string,
+      request: () => Promise<T>,
+    ) {
+      // Whatever the page shows now precedes the result.
+      const shown =
+        rendered.current?.worktree.id === worktree
+          ? rendered.current.revision
+          : undefined;
+      setSaves((count) => count + 1);
+      const answer = Promise.resolve()
+        .then(request)
+        .then((result) => {
+          advance(worktree, result, shown);
+          return result;
+        });
+      const saved = answer.finally(async () => {
+        // Show the saved revision, or the one that rejected the change.
+        await refresh(worktree);
+        pendingWrites.current.delete(saved);
+        setSaves((count) => count - 1);
+      });
+      pendingWrites.current.add(saved);
+      return { answer, saved };
+    }
+
     async function write<T extends Snapshot>(
       worktree: string,
       request: () => Promise<T>,
     ) {
       if (!canEdit) throw new Error(t("readerNotice"));
-      setSaves((count) => count + 1);
-      const pending = Promise.resolve()
-        .then(request)
-        .finally(async () => {
-          // Show the saved revision, or the one that rejected the change.
-          await refresh(worktree);
-          pendingWrites.current.delete(pending);
-          setSaves((count) => count - 1);
-        });
-      pendingWrites.current.add(pending);
-      return pending;
+      return begin(worktree, request).saved;
     }
+
+    const putNow = async (
+      base: Snapshot,
+      change: { bundle: Bundle } | { files: Record<string, string> },
+    ) =>
+      remember(
+        base.worktree.id,
+        await api<Snapshot>(
+          `/worktrees/${base.worktree.id}`,
+          send({ revision: base.revision, ...change }, "PUT"),
+        ),
+      );
 
     const put = (
       base: Snapshot,
       change: { bundle: Bundle } | { files: Record<string, string> },
-    ) =>
-      write(base.worktree.id, async () =>
-        remember(
-          base.worktree.id,
-          await api<Snapshot>(
-            `/worktrees/${base.worktree.id}`,
-            send({ revision: base.revision, ...change }, "PUT"),
-          ),
-        ),
-      );
+    ) => write(base.worktree.id, () => putNow(base, change));
+
+    async function edit(change: (bundle: Bundle) => void) {
+      if (!canEdit) throw new Error(t("readerNotice"));
+      const previous = edits.current;
+      const { answer, saved } = begin(id, async () => {
+        await previous;
+        // The snapshot of the caller's render may not show the previous change yet.
+        const base = latest();
+        const bundle = structuredClone(base.bundle!);
+        change(bundle);
+        return putNow(base, { bundle });
+      });
+      // The next change waits for this answer, not for the refresh after it.
+      edits.current = answer.catch(() => undefined);
+      return saved;
+    }
 
     const history = (worktree: string) => {
       let entry = histories.current.get(worktree);
@@ -354,15 +453,12 @@ export function WorktreeProvider({
           await flushWrites();
           // A resolution already contains the retained proposal. Retrying its
           // rejected editor draft would create another conflict before resolving it.
-          if (!conflict) await drafts.persist();
+          if (!conflict) await persistDrafts();
           await flushWrites();
           return write(id, async () => {
             const base = await api<Snapshot>(`/worktrees/${id}`);
             const result = await request(base);
-            if (conflict)
-              drafts.discardRejected(
-                (error) => retainedConflict(error) === conflict,
-              );
+            if (conflict) drafts.resolved(conflict);
             return remember(id, result);
           });
         })
@@ -411,10 +507,25 @@ export function WorktreeProvider({
         ]);
     }
 
+    /** Save the open drafts; one that a retained conflict holds waits for its resolution. */
+    async function persistDrafts() {
+      try {
+        await drafts.persist();
+      } catch (error) {
+        throw retainedConflict(error)
+          ? new ApiError(
+              t("resolveConflictFirst"),
+              409,
+              (error as ApiError).detail,
+            )
+          : error;
+      }
+    }
+
     async function settle() {
       // Observe failures from saves already in flight before persisting drafts.
       await flush();
-      await drafts.persist();
+      await persistDrafts();
       await flush();
     }
 
@@ -516,6 +627,7 @@ export function WorktreeProvider({
         change(bundle);
         return put(base, { bundle });
       },
+      edit,
       saveFiles: (files, base) => put(base, { files }),
       undo: (change) => revert("undo", change),
       redo: () => revert("redo"),

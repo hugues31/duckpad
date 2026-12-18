@@ -4,7 +4,6 @@ import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { streamAssistant } from "./api";
 import type { AssistantTurn, Conversation } from "./assistantTypes";
-import type { useShell } from "./shell";
 import { useAssistantStream } from "./useAssistantStream";
 import type { useWorktree } from "./worktree";
 
@@ -36,7 +35,6 @@ function useChat() {
     setTitle: () => {},
     list: async () => {},
     worktree: { id: "" } as ReturnType<typeof useWorktree>,
-    drafts: {} as ReturnType<typeof useShell>["drafts"],
     context,
     selected: { provider: "primary", kind: "openai", model: "test" },
     undoing: false,

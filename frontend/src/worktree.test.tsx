@@ -7,24 +7,26 @@ import { WorktreeProvider, useWorktree, type Worktree } from "./worktree";
 import type { Snapshot } from "./types";
 import { ApiError } from "./api";
 import { I18n, type Language } from "./i18n";
+import en from "./locales/en.json";
 import fr from "./locales/fr.json";
 
 const mocks = vi.hoisted(() => ({
   persist: vi.fn(),
-  discardRejected: vi.fn(),
+  resolved: vi.fn(),
   refresh: vi.fn(),
   notify: vi.fn(),
   snapshot: {
     worktree: { id: "branch" },
     role: "editor",
     diagnostics: [],
+    conflicts: [] as { id: string }[],
     revision: "old",
-    bundle: {},
+    bundle: {} as Record<string, unknown>,
   },
 }));
 vi.mock("./shell", () => ({
   useShell: () => ({
-    drafts: { persist: mocks.persist, discardRejected: mocks.discardRejected },
+    drafts: { persist: mocks.persist, resolved: mocks.resolved },
     environment: "dev",
     closeModal: vi.fn(),
     notify: mocks.notify,
@@ -46,16 +48,22 @@ function Probe() {
   });
   return null;
 }
+const tree = (language: Language) => (
+  <I18n.Provider value={{ language, setLanguage: () => {} }}>
+    <MemoryRouter>
+      <WorktreeProvider worktree="branch">
+        <Probe />
+      </WorktreeProvider>
+    </MemoryRouter>
+  </I18n.Provider>
+);
 function mount(language: Language = "en") {
-  render(
-    <I18n.Provider value={{ language, setLanguage: () => {} }}>
-      <MemoryRouter>
-        <WorktreeProvider worktree="branch">
-          <Probe />
-        </WorktreeProvider>
-      </MemoryRouter>
-    </I18n.Provider>,
-  );
+  const { rerender } = render(tree(language));
+  /** Render again, as a poll that read `snapshot` would. */
+  return (snapshot: typeof mocks.snapshot) => {
+    mocks.snapshot = snapshot;
+    rerender(tree(language));
+  };
 }
 const json = (value: unknown) => new Response(JSON.stringify(value));
 function deferred() {
@@ -65,7 +73,10 @@ function deferred() {
   });
   return { promise, resolve };
 }
+const initial = mocks.snapshot;
 beforeEach(() => {
+  mocks.snapshot = initial;
+  mocks.resolved.mockReset();
   mocks.persist.mockReset().mockResolvedValue(undefined);
   mocks.refresh.mockReset().mockResolvedValue(undefined);
   mocks.notify.mockReset();
@@ -120,14 +131,102 @@ it("preserves unrelated API errors when launching a run", async () => {
     "fetch",
     vi.fn(async () => json({ url: null, state: "disconnected" })),
   );
-  const error = new ApiError("Resolve the project conflict", 409, {
-    id: "conflict",
-  });
+  const error = new ApiError("Temporary save failure", 503);
   mocks.persist.mockRejectedValue(error);
   mount();
   await act(async () => {
     await expect(worktree.runConfirmed("dev")).rejects.toBe(error);
   });
+});
+
+it("asks to resolve the conflict that holds a draft before running, undoing or committing", async () => {
+  const paths: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      paths.push(path);
+      return json({ url: null, state: "disconnected" });
+    }),
+  );
+  mocks.persist.mockRejectedValue(
+    new ApiError("Concurrent edits conflict", 409, { id: "retained" }),
+  );
+  mount();
+  const pointed = { message: en.resolveConflictFirst, status: 409 };
+  await act(async () => {
+    await expect(worktree.runConfirmed("dev")).rejects.toMatchObject(pointed);
+    await expect(worktree.undo()).rejects.toMatchObject(pointed);
+    await expect(
+      worktree.commit(async (base) => ({ ...base, change: "group" })),
+    ).rejects.toMatchObject(pointed);
+  });
+  expect(paths).not.toContainEqual(
+    expect.stringMatching(/\/(runs|revert)$|\/branch$/),
+  );
+});
+
+it("releases the drafts held by a conflict that another session resolved", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => json({ url: null, state: "disconnected" })),
+  );
+  const poll = mount();
+  act(() =>
+    poll({ ...initial, revision: "rejected", conflicts: [{ id: "retained" }] }),
+  );
+  expect(mocks.resolved).not.toHaveBeenCalled();
+  act(() => poll({ ...initial, revision: "resolved", conflicts: [] }));
+  expect(mocks.resolved).toHaveBeenCalledExactlyOnceWith("retained");
+});
+
+it("applies each canvas change to the result of the previous one", async () => {
+  const answers = [deferred(), deferred()];
+  const puts: { revision: string; bundle: { order: string[] } }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_path: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return json(mocks.snapshot);
+      const body = JSON.parse(init.body as string);
+      const count = puts.push(body);
+      await answers[count - 1].promise;
+      return json({
+        ...mocks.snapshot,
+        revision: `saved ${count}`,
+        bundle: body.bundle,
+        change: `change ${count}`,
+      });
+    }),
+  );
+  mocks.snapshot = { ...initial, bundle: { order: [] } };
+  mount();
+  let first!: Promise<Snapshot>;
+  let second!: Promise<Snapshot>;
+  act(() => {
+    // The render still shows the old revision when the second change is made.
+    first = worktree.edit((bundle) => {
+      (bundle as unknown as { order: string[] }).order.push("move");
+    });
+    second = worktree.edit((bundle) => {
+      (bundle as unknown as { order: string[] }).order.push("delete");
+    });
+  });
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(worktree.saving).toBe(true);
+  await act(async () => {
+    answers[0].resolve();
+    await first;
+  });
+  await waitFor(() => expect(puts).toHaveLength(2));
+  expect(puts.map((put) => [put.revision, put.bundle.order])).toEqual([
+    ["old", ["move"]],
+    ["saved 1", ["move", "delete"]],
+  ]);
+  await act(async () => {
+    answers[1].resolve();
+    await second;
+    await worktree.flush();
+  });
+  expect(worktree.saving).toBe(false);
 });
 
 it("waits for drafts, reads the current grouping revision, tracks flush and undoes the command", async () => {
@@ -189,6 +288,7 @@ it("resolves a retained proposal without resubmitting the rejected editor draft"
     });
   });
   expect(mocks.persist).not.toHaveBeenCalled();
+  expect(mocks.resolved).toHaveBeenCalledExactlyOnceWith("retained");
   mocks.persist.mockResolvedValue(undefined);
   await act(async () => {
     expect(await worktree.undo()).toBe(true);

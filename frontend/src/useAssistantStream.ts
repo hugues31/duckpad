@@ -15,7 +15,6 @@ import type {
   AssistantTurn,
   Conversation,
 } from "./assistantTypes";
-import type { useShell } from "./shell";
 import type { useWorktree } from "./worktree";
 export function useAssistantStream({
   conversation,
@@ -23,7 +22,6 @@ export function useAssistantStream({
   setTitle,
   list,
   worktree,
-  drafts,
   context,
   selected,
   undoing,
@@ -38,7 +36,6 @@ export function useAssistantStream({
   setTitle: (title: string) => void;
   list: () => Promise<void>;
   worktree: ReturnType<typeof useWorktree>;
-  drafts: ReturnType<typeof useShell>["drafts"];
   context: AssistantContext;
   selected: AssistantOptions["models"][number] | undefined;
   undoing: boolean;
@@ -80,10 +77,8 @@ export function useAssistantStream({
       error: "",
     };
     try {
-      if (worktree.id) {
-        await drafts.persist();
-        await worktree.flush();
-      }
+      // A draft held by a retained conflict asks to resolve that conflict first.
+      if (worktree.id) await worktree.settle();
       abort.signal.throwIfAborted();
       if (!value) {
         value = await api<Conversation>("/assistant/conversations", {
@@ -147,10 +142,7 @@ export function useAssistantStream({
     identity.current = conversation.id;
     let current = { ...turn };
     try {
-      if (approved) {
-        await drafts.persist();
-        await worktree.flush();
-      }
+      if (approved) await worktree.settle();
       await streamAssistant(
         `/assistant/conversations/${conversation.id}/approvals`,
         { turn: turn.id, tool, approved },

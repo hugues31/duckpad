@@ -7,6 +7,7 @@ import {
   type Ref,
 } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
 import {
   AUTOSAVE_DELAY,
   DraftContext,
@@ -68,6 +69,10 @@ async function persist(draft: { current: Draft }) {
 }
 
 afterEach(cleanup);
+
+/** The answer of a save that the server retained as the given conflict. */
+const retained = (id: string) =>
+  new ApiError("Concurrent edits conflict", 409, { id });
 
 describe("useRevisionDraft", () => {
   it("starts with the value as a clean draft", () => {
@@ -468,29 +473,37 @@ describe("useDraftRegistry", () => {
       flushing = registry.current!.persist();
     });
     act(() => handle.current!.update(() => "typed during save"));
-    const conflict = new Error("Retained proposal");
     await act(async () => {
-      const assertion = expect(flushing).rejects.toThrow("Retained proposal");
-      calls[0].reject(conflict);
+      const assertion = expect(flushing).rejects.toThrow(
+        "Concurrent edits conflict",
+      );
+      calls[0].reject(retained("c1"));
       await assertion;
     });
-    act(() => registry.current!.discardRejected((error) => error === conflict));
+    act(() => registry.current!.resolved("c1"));
     expect(handle.current!.draft).toBe("typed during save");
     expect(handle.current!.dirty).toBe(true);
   });
 
-  it("discards only the resolved rejection, preserving newer and unrelated drafts", async () => {
+  it("discards only the drafts the resolved conflict holds, preserving newer and unrelated drafts", async () => {
     const resolved = createRef<Draft>();
     const edited = createRef<Draft>();
+    const other = createRef<Draft>();
     const unrelated = createRef<Draft>();
-    const conflict = new Error("Retained proposal");
     const save = vi.fn(async () => {
-      throw conflict;
+      throw retained("c1");
     });
     render(
       <Registry>
         <Editor handle={resolved} scope="page" save={save} />
         <Editor handle={edited} scope="page" save={save} />
+        <Editor
+          handle={other}
+          scope="page"
+          save={async () => {
+            throw retained("c2");
+          }}
+        />
         <Editor
           handle={unrelated}
           scope="page"
@@ -500,19 +513,140 @@ describe("useDraftRegistry", () => {
         />
       </Registry>,
     );
-    for (const editor of [resolved, edited, unrelated]) {
+    for (const editor of [resolved, edited, other, unrelated]) {
       act(() => editor.current!.update(() => "proposal"));
       await act(async () => {
         await expect(editor.current!.persist()).rejects.toThrow();
       });
     }
     act(() => edited.current!.update(() => "newer changes"));
-    act(() => registry.current!.discardRejected((error) => error === conflict));
+    act(() => registry.current!.resolved("c1"));
     expect(resolved.current!.dirty).toBe(false);
     expect(edited.current!.draft).toBe("newer changes");
-    expect(unrelated.current!.draft).toBe("proposal");
     expect(edited.current!.dirty).toBe(true);
+    // Another conflict still holds its proposal.
+    expect(other.current!.draft).toBe("proposal");
+    expect(unrelated.current!.draft).toBe("proposal");
     expect(unrelated.current!.dirty).toBe(true);
+  });
+
+  it("never resends a draft that a retained conflict holds until it is resolved", async () => {
+    const handle = createRef<Draft>();
+    const { save, calls } = server();
+    const { rerender, unmount } = render(
+      <Registry>
+        <Editor handle={handle} scope="page" save={save} autosave />
+      </Registry>,
+    );
+    act(() => handle.current!.update(() => "proposal"));
+    const conflict = retained("c1");
+    let saving!: Promise<void>;
+    await act(async () => {
+      saving = handle.current!.persist();
+    });
+    await act(async () => {
+      const assertion = expect(saving).rejects.toBe(conflict);
+      calls[0].reject(conflict);
+      await assertion;
+    });
+    // Runs, undo, copy, merge and navigation settle the drafts: none sends it.
+    await act(async () => {
+      await expect(registry.current!.persist()).rejects.toBe(conflict);
+      await expect(registry.current!.autosave()).rejects.toBe(conflict);
+      await expect(handle.current!.persist()).rejects.toBe(conflict);
+    });
+    // Nor do edits typed while the conflict holds it, as long as it does.
+    act(() => handle.current!.update(() => "proposal, then edited"));
+    await act(async () => {
+      await expect(handle.current!.persist()).rejects.toBe(conflict);
+      await expect(registry.current!.persist()).rejects.toBe(conflict);
+    });
+    act(() => registry.current!.resolved("another conflict"));
+    await act(async () => {
+      await expect(handle.current!.persist()).rejects.toBe(conflict);
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+
+    act(() => registry.current!.resolved("c1"));
+    expect(handle.current!.draft).toBe("proposal, then edited");
+    // Sent on its old base, the draft would only conflict again: it waits for
+    // the revision that resolved the conflict, then builds on it.
+    await act(async () => {
+      await expect(handle.current!.persist()).rejects.toBe(conflict);
+    });
+    rerender(
+      <Registry>
+        <Editor handle={handle} scope="page" save={save} autosave value="v2" />
+      </Registry>,
+    );
+    expect(handle.current!.draft).toBe("proposal, then edited");
+    expect(handle.current!.saved).toBe("v2");
+    await act(async () => {
+      saving = handle.current!.persist();
+    });
+    expect(calls[1]).toMatchObject({ draft: "proposal, then edited", base: 2 });
+    await act(async () => {
+      calls[1].resolve(3);
+      await saving;
+    });
+    expect(handle.current!.dirty).toBe(false);
+    unmount();
+  });
+
+  it("keeps, when the editor closes, edits typed after a conflict retained the proposal", async () => {
+    const handle = createRef<Draft>();
+    const { save, calls } = server();
+    const { rerender } = render(
+      <Registry>
+        <Editor handle={handle} scope="page" save={save} autosave />
+      </Registry>,
+    );
+    act(() => handle.current!.update(() => "proposal"));
+    let saving!: Promise<void>;
+    await act(async () => {
+      saving = handle.current!.persist();
+    });
+    await act(async () => {
+      const assertion = expect(saving).rejects.toThrow();
+      calls[0].reject(retained("c1"));
+      await assertion;
+    });
+    act(() => handle.current!.update(() => "typed after the conflict"));
+    rerender(<Registry />);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    // Nothing else could keep them: the server retains them with the conflict.
+    expect(save).toHaveBeenLastCalledWith("typed after the conflict", 1);
+  });
+
+  it("saves again, once signed in, the drafts that the expired session refused", async () => {
+    const expired = createRef<Draft>();
+    const failed = createRef<Draft>();
+    let session = false;
+    const save = vi.fn(async () => {
+      if (!session) throw new ApiError("Authentication required", 401);
+      return 2;
+    });
+    const offline = vi.fn(async (): Promise<number> => {
+      throw new Error("Offline");
+    });
+    render(
+      <Registry>
+        <Editor handle={expired} scope="page" save={save} autosave />
+        <Editor handle={failed} scope="worktree" save={offline} />
+      </Registry>,
+    );
+    for (const editor of [expired, failed]) {
+      act(() => editor.current!.update(() => "typed before it ended"));
+      await act(async () => {
+        await expect(editor.current!.persist()).rejects.toThrow();
+      });
+    }
+    session = true;
+    await act(() => registry.current!.resume());
+    expect(save).toHaveBeenLastCalledWith("typed before it ended", 1);
+    expect(expired.current!.dirty).toBe(false);
+    expect(offline).toHaveBeenCalledTimes(1);
+    expect(failed.current!.dirty).toBe(true);
   });
 
   it("autosaves only the automatic drafts that navigation will close", async () => {

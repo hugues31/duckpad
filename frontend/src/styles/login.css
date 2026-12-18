@@ -10,6 +10,15 @@
   padding: 24px 0;
   background: var(--bg);
 }
+/* Sign-in over a workspace whose session ended; the workspace stays mounted below. */
+.session-renewal {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+}
+.login-card > .notice {
+  margin-top: 18px;
+}
 .login-preferences {
   position: absolute;
   right: 35px;
