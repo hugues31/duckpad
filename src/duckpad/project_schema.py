@@ -26,11 +26,9 @@ def grammar(pattern, name, rule):
 
     def check(value):
         if not compiled.fullmatch(value):
-            raise PydanticCustomError(
-                "identifier",
-                "{value} is not a valid {name}: {rule}",
-                {"value": repr(value), "name": name, "rule": rule},
-            )
+            # One placeholder: braces in the refused value cannot name another one.
+            message = f"{value!r} is not a valid {name}: {rule}"
+            raise PydanticCustomError("identifier", "{message}", {"message": message})
         return value
 
     return AfterValidator(check)
