@@ -211,6 +211,8 @@ test("readers and read-only branches see no Add a chart, and a reader cannot sav
   await page.route(`**/api/worktrees/${worktree}`, async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();
+    // Unchanged since the rewritten copy the page holds.
+    if (response.status() === 304) return route.fulfill({ response });
     const snapshot: Snapshot = await response.json();
     snapshot.worktree.read_only = true;
     await route.fulfill({ response, json: snapshot });

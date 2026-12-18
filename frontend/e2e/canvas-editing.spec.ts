@@ -904,6 +904,8 @@ test("double-click opens Python code and read-only nodes cannot be changed", asy
   await page.route(`**${endpoint}`, async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();
+    // Unchanged since the rewritten copy the page holds.
+    if (response.status() === 304) return route.fulfill({ response });
     const value: Snapshot = await response.json();
     value.worktree.read_only = true;
     await route.fulfill({ response, json: value });
