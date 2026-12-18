@@ -9,5 +9,8 @@ paths join node IDs with `::` and output keys add `:port`, which an ID can there
 ID = r"[A-Za-z0-9_][A-Za-z0-9_-]{0,99}"
 # A Python template's ID ends with its file extension; an SQL template's omits the default `.sql`.
 TEMPLATE_ID = rf"{ID}(?:\.py)?"
+# Built-ins added after 1.0 take template IDs with this prefix, which project templates cannot
+# take (ignoring case), so a new built-in never meets a project template of the same ID.
+RESERVED_TEMPLATE_PREFIX = "duckpad_"
 # Ports and parameters, which SQL templates and Python nodes use as identifiers.
 PORT = r"[A-Za-z_]\w*"

@@ -15,6 +15,7 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from . import identifiers, project_files
+from .builtin_templates import BUILTINS
 from .util import Problem
 
 ID_RULE = "use 1 to 100 ASCII letters, digits, _ or -, not starting with -"
@@ -174,6 +175,17 @@ def key_problems(spec, value):
     """Problems of the IDs of a section keyed by ID: each one valid, and unique ignoring case."""
     noun, adapter = KEYS[spec.section]
     errors = [error for key in value for error in check(adapter, key, spec.filename(key), "file name")]
+    if spec.section == "templates":
+        errors += [
+            {
+                "file": spec.filename(key),
+                "code": "project_structure",
+                "message": f"file name: {key!r} is not a valid template ID: IDs starting with "
+                f"{identifiers.RESERVED_TEMPLATE_PREFIX} are kept for built-in templates",
+            }
+            for key in value
+            if key.lower().startswith(identifiers.RESERVED_TEMPLATE_PREFIX) and key not in BUILTINS
+        ]
     if not errors and (clashes := case_clashes(value, spec.filename)):
         message = f"{noun} IDs must be unique ignoring case: {clashes}"
         errors.append({"file": spec.path, "code": "project_structure", "message": message})

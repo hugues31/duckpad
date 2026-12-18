@@ -82,6 +82,20 @@ def test_template_and_component_ids_follow_the_grammar(bundle):
     ]
 
 
+def test_project_templates_cannot_take_the_prefix_kept_for_built_ins(bundle):
+    bundle["templates"] |= {"Duckpad_orders": "SELECT 1", "duckpad_clean.py": "import duckpad as dp\n"}
+    assert messages(bundle) == [
+        "templates/Duckpad_orders.sql: file name: 'Duckpad_orders' is not a valid template ID: "
+        "IDs starting with duckpad_ are kept for built-in templates",
+        "templates/duckpad_clean.py: file name: 'duckpad_clean.py' is not a valid template ID: "
+        "IDs starting with duckpad_ are kept for built-in templates",
+    ]
+    # A node may still name one, which a later built-in provides.
+    del bundle["templates"]["Duckpad_orders"], bundle["templates"]["duckpad_clean.py"]
+    bundle["flow"]["nodes"][1]["template"] = "duckpad_clean"
+    assert not [message for message in messages(bundle) if "kept for built-in" in message]
+
+
 def test_node_template_and_component_references_follow_the_grammar(bundle):
     bundle["flow"]["nodes"][1]["template"] = "filter.sql"
     assert messages(bundle) == [

@@ -87,7 +87,10 @@ built-in writes `templates/<id>.sql` with the release's SQL in the same save, so
 Duckpad update never changes the code of linked nodes. A project file named after
 a built-in replaces it in the palette, at the same place. The palette details say
 **Built-in, linked copy** while that file holds a released version of the
-built-in, unchanged, and **Customized** once it is edited.
+built-in, unchanged, and **Customized** once it is edited. Template IDs that
+start with `duckpad_`, in any case, are kept for built-ins added by later
+releases: a project template cannot take one, so a new built-in never meets a
+project template of the same ID.
 
 New projects declare the server's Python ABI, DuckDB version and SDK contract
 in `pyproject.toml`. Edit `project.dependencies` to add business packages; comments and
