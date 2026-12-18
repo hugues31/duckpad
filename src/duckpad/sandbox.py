@@ -9,6 +9,7 @@ import subprocess
 import sys
 import sysconfig
 import threading
+import time
 from collections import deque
 from contextlib import suppress
 from pathlib import Path
@@ -19,6 +20,14 @@ from filelock import FileLock
 
 from .types import Record
 from .util import Problem, clean, uid
+
+# How long a new worker may take to load extensions and set up its connections.
+START_TIMEOUT = 300.0
+# How often a call that can be canceled checks for it.
+CANCEL_POLL = 0.1
+# libpq waits forever for an unreachable PostgreSQL server unless a connection sets its own limit.
+# The postgres extension tries a first connection twice, so a silent server fails after 30 s.
+POSTGRES_CONNECT_TIMEOUT = "15"
 
 
 def python_timeout() -> float | None:
@@ -32,8 +41,17 @@ def python_timeout() -> float | None:
     raise Problem("DUCKPAD_PYTHON_TIMEOUT_SECONDS must be a positive number of seconds", 500)
 
 
+def remove_spill(directory: str | Path | None, pid: int) -> None:
+    """Delete the files a stopped DuckDB process spilled: a worker never shuts down cleanly,
+    and DuckDB deletes them only when another process of the same directory spills."""
+    if directory:
+        for path in Path(directory).glob(f"duckdb_temp_{pid}_*"):
+            path.unlink(missing_ok=True)
+
+
 class Database:
-    def __init__(self, policy: Record) -> None:
+    def __init__(self, policy: Record, canceled: threading.Event | None = None) -> None:
+        """Start a worker; setting `canceled`, as stopping a run does, stops it while it starts."""
         environment = {
             key: value
             for key, value in os.environ.items()
@@ -51,7 +69,9 @@ class Database:
             )
         }
         environment["PYTHONUNBUFFERED"] = "1"
+        environment["PGCONNECT_TIMEOUT"] = os.environ.get("PGCONNECT_TIMEOUT", POSTGRES_CONNECT_TIMEOUT)
         lease = policy.pop("lease", None)
+        self.temporary = policy.get("temporary")
         self.lease = FileLock(lease + "." + uid(), thread_local=False) if lease else None
         if self.lease:
             self.lease.acquire()
@@ -88,14 +108,16 @@ class Database:
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
         try:
-            self.call("initialize", policy=policy)
+            started = self.call("initialize", policy=policy, deadline=START_TIMEOUT, canceled=canceled)
         except Exception as error:
             self.close()
-            diagnostics = self.diagnostics
-            raise Problem(
-                "Cannot initialize execution worker: " + (diagnostics or str(error)),
-                503,
-            ) from None
+            if isinstance(error, Problem) and error.status == 409:
+                raise
+            # A missed deadline explains itself; the worker's output may only show where it waited.
+            detail = str(error) if isinstance(error, Problem) else self.diagnostics or str(error)
+            raise Problem("Cannot initialize execution worker: " + detail, 503) from None
+        # The connections whose setup failed, with their errors.
+        self.failed: dict[str, str] = started["failed"]
 
     def _drain(self) -> None:
         assert self.process.stderr is not None
@@ -143,9 +165,21 @@ class Database:
                     message += "\n" + diagnostics[-8000:]
                 target.put({"error": message, "type": "Error"})
 
-    def call(self, operation: str, **arguments: Any) -> Any:
-        # Validate before sending: a call the worker already started cannot be abandoned safely.
-        timeout = python_timeout() if operation == "python" else None
+    def call(
+        self,
+        operation: str,
+        *,
+        deadline: float | None = None,
+        canceled: threading.Event | None = None,
+        **arguments: Any,
+    ) -> Any:
+        """Send one operation and wait for its answer.
+
+        A call the worker already started cannot be abandoned safely: missing its `deadline`,
+        or `canceled` being set, stops the worker.
+        """
+        # Validate before sending.
+        timeout = python_timeout() if operation == "python" else deadline
         target: queue.Queue[Record] = queue.Queue()
         identity = None
         try:
@@ -159,9 +193,15 @@ class Database:
                     (json.dumps(clean({"id": identity, "operation": operation, **arguments})) + "\n").encode()
                 )
             try:
-                result = target.get(timeout=timeout)
+                result = self._answer(target, timeout, canceled)
             except queue.Empty:
                 self.stop_worker()
+                if operation != "python":
+                    raise Problem(
+                        f"The execution worker did not answer within {timeout:g} seconds. A connection "
+                        "or an extension download may not respond: check the project's connections.",
+                        503,
+                    ) from None
                 raise Problem(
                     "Python execution timed out; external writes may have completed. The next run will recompute this context.",
                     503,
@@ -180,6 +220,21 @@ class Database:
             if identity is not None:
                 with self.lock:
                     self.pending.pop(identity, None)
+
+    def _answer(
+        self, target: queue.Queue[Record], timeout: float | None, canceled: threading.Event | None
+    ) -> Record:
+        if canceled is None:
+            return target.get(timeout=timeout)
+        end = None if timeout is None else time.monotonic() + timeout
+        while not canceled.is_set():
+            remaining = CANCEL_POLL if end is None else min(CANCEL_POLL, end - time.monotonic())
+            if remaining <= 0:
+                raise queue.Empty
+            with suppress(queue.Empty):
+                return target.get(timeout=remaining)
+        self.stop_worker()
+        raise Problem("Execution canceled", 409)
 
     def execute(self, query, parameters=None):
         if self.closed:
@@ -216,6 +271,7 @@ class Database:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+        remove_spill(self.temporary, self.process.pid)
         assert self.process.stderr is not None
         self.drain.join(timeout=5)
         self.process.stderr.close()

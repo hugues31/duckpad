@@ -8,6 +8,7 @@ Public views expose exactly the original columns, including a user column named
 rowid. Hidden storage identities never become inputs to SELECT *.
 """
 
+import logging
 from contextvars import ContextVar
 
 import duckdb
@@ -40,7 +41,7 @@ from .sqlast import (
     nested_reads,
     sql,
 )
-from .util import qi, uid
+from .util import Problem, qi, uid
 from .volatile import capture_values, draw_sum, scalar_projection, volatile_cte
 
 MASK_TYPES = ((8, "UTINYINT"), (16, "USMALLINT"), (32, "UINTEGER"), (64, "UBIGINT"))
@@ -52,6 +53,20 @@ def plan_materialization(cursor, statement, dependencies, instrument=True, compo
     if not instrument:
         return _plan(storage, None, query)
     columns = [{"name": c[0], "type": c[1]} for c in cursor.execute("DESCRIBE " + query, bindings).fetchall()]
+    try:
+        return instrumented_plan(cursor, query, bindings, storage, columns, dependencies, compose)
+    except (duckdb.InterruptException, Problem):
+        raise
+    except Exception:
+        # Unsupported lineage never changes query results: the statement runs as written.
+        logging.getLogger(__name__).warning(
+            "Lineage capture failed; the statement runs without it", exc_info=True
+        )
+        return _plan(storage, columns, query)
+
+
+def instrumented_plan(cursor, query, bindings, storage, columns, dependencies, compose):
+    """Hidden witnesses and group keys, for the rewrites that prove they keep the query's results."""
     witnesses, groups = {}, {}
     tree = parse_query(query)
     try:

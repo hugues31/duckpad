@@ -2,6 +2,9 @@
 connection settings moves the results of its isolated worker to a new one."""
 
 import copy
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import duckdb
 import pytest
@@ -172,30 +175,31 @@ def isolated(tmp_path, request, monkeypatch):
         services.close()
 
 
-def test_a_failing_new_worker_keeps_the_results(isolated, tmp_path, request):
+def test_a_connection_that_fails_to_start_blocks_only_its_nodes(isolated, tmp_path):
     worktree, connection = keyed_project(isolated, tmp_path)
     before = results(isolated, worktree)
-    worker = isolated.engine.context(worktree, "dev").db
     broken = tmp_path / "broken" / "warehouse.duckdb"
     broken.parent.mkdir()
     broken.write_text("not a database")
     connection["environments"]["dev"]["database"] = str(broken)
     isolated.catalog.save("connection", copy.deepcopy(connection))
-    refused = wait_run(isolated.store, isolated.engine.launch(worktree, "dev", "other"), timeout=30)
-    assert refused["status"] == "failed"
-    assert "Cannot initialize execution worker" in refused["error"]
-    assert str(broken) not in refused["error"]
-    assert results(isolated, worktree) == before
-    assert not isolated.engine.active
-    context = isolated.engine.context(worktree, "dev")
-    assert context.db is worker and not worker.closed
-    # The old worker released its database file, so the next run tries again.
-    assert ("warehouse" in context.connections) == (request.node.callspec.params["isolated"] == "remote")
-    connection["environments"]["dev"]["database"] = database(tmp_path, "second", 20)
-    isolated.catalog.save("connection", copy.deepcopy(connection))
     run = wait_run(isolated.store, isolated.engine.launch(worktree, "dev", "other"), timeout=30)
     assert run["status"] == "success", run
+    # The results moved to the new worker, which runs everything but the broken connection.
     assert results(isolated, worktree)["double"] == before["double"]
+    refused = wait_run(isolated.store, isolated.engine.launch(worktree, "dev"), timeout=30)
+    assert refused["nodes"]["read"]["status"] == "blocked"
+    assert "Cannot initialize connection Warehouse" in refused["nodes"]["read"]["error"]
+    assert str(broken) not in str(refused)
+    assert refused["nodes"]["other"]["status"] == "success"
+    worker = isolated.engine.context(worktree, "dev").db
+    # A run that uses the failed connection tries it again in a new worker.
+    connection["environments"]["dev"]["database"] = database(tmp_path, "second", 20)
+    isolated.catalog.save("connection", copy.deepcopy(connection))
+    run = wait_run(isolated.store, isolated.engine.launch(worktree, "dev"), timeout=30)
+    assert run["status"] == "success", run
+    assert isolated.engine.context(worktree, "dev").db is not worker
+    assert isolated.engine.preview(worktree, "dev", "double")["rows"][0]["values"] == [0, 40]
     assert not handoff_files(isolated, worktree)
 
 
@@ -210,7 +214,7 @@ def test_results_that_cannot_be_saved_stay_in_the_old_worker(isolated, tmp_path,
         started.append(original(*arguments, **options))
         return started[-1]
 
-    def full_disk(database, path, *, save):
+    def full_disk(database, path, *, save, canceled=None):
         path.write_bytes(b"partial")
         raise duckdb.IOException("No space left on device")
 
@@ -259,10 +263,10 @@ def test_results_that_cannot_be_loaded_are_recalculated(isolated, tmp_path, monk
     worktree, connection = keyed_project(isolated, tmp_path)
     original = contexts.transfer
 
-    def failing_load(database, path, *, save):
+    def failing_load(database, path, *, save, canceled=None):
         if not save:
             raise duckdb.OutOfMemoryException("Out of memory")
-        original(database, path, save=save)
+        original(database, path, save=save, canceled=canceled)
 
     monkeypatch.setattr(contexts, "transfer", failing_load)
     connection["environments"]["dev"]["database"] = database(tmp_path, "second", 20)
@@ -271,3 +275,36 @@ def test_results_that_cannot_be_loaded_are_recalculated(isolated, tmp_path, monk
     assert run["status"] == "success", run
     assert set(isolated.engine.statuses(worktree, "dev")["nodes"]) == {"other"}
     assert not handoff_files(isolated, worktree)
+
+
+def test_moving_results_holds_no_lock_and_readers_wait_for_them(isolated, tmp_path, monkeypatch):
+    worktree, connection = keyed_project(isolated, tmp_path)
+    before = isolated.engine.preview(worktree, "dev", "double")
+    original = contexts.transfer
+    loading, release = threading.Event(), threading.Event()
+
+    def slow_load(database, path, *, save, canceled=None):
+        if not save:
+            loading.set()
+            assert release.wait(30)
+        original(database, path, save=save)
+
+    monkeypatch.setattr(contexts, "transfer", slow_load)
+    connection["environments"]["dev"]["database"] = database(tmp_path, "second", 20)
+    isolated.catalog.save("connection", copy.deepcopy(connection))
+    launched = isolated.engine.launch(worktree, "dev", "other")
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            assert loading.wait(30)
+            context = isolated.engine.context(worktree, "dev")
+            # Status polls and saves take the context lock, which the move leaves free.
+            assert context.lock.acquire(timeout=1)
+            context.lock.release()
+            assert isolated.engine.statuses(worktree, "dev")["nodes"]["double"]["outputs"]
+            reader = pool.submit(isolated.engine.preview, worktree, "dev", "double")
+            time.sleep(0.3)
+            assert not reader.done()
+        finally:
+            release.set()
+        assert reader.result(timeout=30)["rows"] == before["rows"]
+    assert wait_run(isolated.store, launched, timeout=30)["status"] == "success"

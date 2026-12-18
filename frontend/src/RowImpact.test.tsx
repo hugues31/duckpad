@@ -135,6 +135,37 @@ it("discards an in-flight result after recalculation starts", async () => {
   expect(document.querySelector(".row-impact")).toBeNull();
 });
 
+it("tells a Duckpad error apart from a SQL limitation", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.includes("/generations/")) return json({ valid: true });
+      const result: RowImpactResult = {
+        node: "source",
+        roots: ["join"],
+        stops: [],
+        reached: [],
+        complete: false,
+        verdict: "",
+        steps: [
+          {
+            id: "join",
+            node: "join",
+            name: "Joined rows",
+            state: "unknown",
+            children: [],
+            warning: "Duckpad could not follow the row through this step.",
+            coverage_category: "internal_error",
+          },
+        ],
+      };
+      return json(result);
+    }),
+  );
+  render(view());
+  await screen.findByText(/This is an error in Duckpad/);
+});
+
 it("round-trips a value Impact link without changing direction", () => {
   expect(
     readLineageTarget(writeLineageTarget(new URLSearchParams(), target)),

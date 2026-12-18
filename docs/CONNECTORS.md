@@ -185,6 +185,8 @@ connection does not exist). Masked secrets in an update retain their stored valu
 
 A database connection then lists the schemas and tables it attached; a storage connection reports that its setup succeeded. Masked secrets of a saved connection keep their stored values, and errors never show secret values. A test stops after 30 seconds; add `connect_timeout=5` to a PostgreSQL connection's Additional options to fail sooner on an unreachable host.
 
+When a run's SQL session cannot set up a connection, only the nodes that use it are blocked, with the driver's message; the other nodes of the project still run. A PostgreSQL server that does not answer fails after 30 seconds, unless the connection's options set another `connect_timeout`. The next run that uses the connection tries it again.
+
 ![Test a PostgreSQL connection in production before saving it](images/connection-test.png)
 
 Runs get the same protection: a connector extension that crashes fails the node, or the start of the isolated session, instead of stopping Duckpad.

@@ -79,9 +79,11 @@ environment, a line each time the run status or node counts change, then the run
   launch, exit code 7 means the run may still be running.
 - **SIGTERM and SIGINT** (a Control-M kill, an Airflow timeout, Ctrl+C) make the
   command request cancellation, wait up to two minutes for the run to stop, print
-  its log and exit with 3. An expired `--timeout` does the same and exits with 6. A
-  run that finished before the cancellation reached it keeps its own exit code. A
-  second signal stops the wait.
+  its log and exit with 3. A signal received before Duckpad confirmed the launch
+  waits for its answer, or between retries resends the idempotency key, so the run
+  Duckpad accepted is canceled too. An expired `--timeout` does the same and exits
+  with 6. A run that finished before the cancellation reached it keeps its own exit
+  code. A second signal stops the wait.
 - **Redirects are refused**, so the token is never sent to another address: use the
   final HTTPS address. `HTTPS_PROXY`, `NO_PROXY` and `SSL_CERT_FILE` are honored.
 
@@ -185,14 +187,16 @@ follow it with `GET /api/v1/runs/{run_id}` and read its `/log`.
 - **Duplicates.** A `Webhook-Id` that already started a run of the scenario
   returns that run, with `"duplicate": true` and its current status, and starts
   nothing. Concurrent duplicates also start a single run. Identifiers are kept
-  with the run, in the scenario's 500 most recent runs.
+  with the run, for seven days even after it leaves the scenario's 500 most
+  recent runs.
 - **Refusals.** While the scenario or one of its Jobs runs, a delivery returns
   **409** `scenario_busy` or `job_busy` with the active run's ID; a disabled
   scenario returns `scenario_disabled`, and one whose webhook trigger is off
   returns `webhook_disabled`. Duckpad records the delivery as **Rejected** in
-  the scenario's history and never queues or replays it. A refused delivery
-  starts no run, so a sender that retries later with the same `Webhook-Id` can
-  start one.
+  the scenario's history and never queues or replays it. Retries of a refused
+  `Webhook-Id` update that record, which counts the attempts, and notify only
+  once. A refused delivery starts no run, so a sender that retries later with
+  the same `Webhook-Id` can start one.
 
 ## Without installing Duckpad
 

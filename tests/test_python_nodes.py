@@ -100,6 +100,24 @@ def test_dynamic_contract_is_rejected(change):
         parse_python(change(SPLIT))
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda s: s + "\nx = " + "+".join(["1"] * 200_000) + "\n",
+        lambda s: s + "\nx = " + "-" * 200_000 + "1\n",
+        lambda s: s.replace("minimum: int", "minimum: " + "|".join(["int"] * 3000)),
+        lambda s: s + "\x00",
+    ],
+    ids=["long-expression", "deep-unary", "long-annotation", "null-byte"],
+)
+def test_code_too_complex_to_read_is_reported_in_the_node(change):
+    source = change(SPLIT)
+    with pytest.raises(Problem) as refused:
+        parse_python(source)
+    assert refused.value.status == 422
+    assert executable_python(source) == source
+
+
 def test_mixed_flow_and_parameter_instances(services):
     store, _, _, engine = services
     worktree = flow(services)

@@ -11,6 +11,7 @@ import json
 import math
 import threading
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import URL, and_, delete, event, func, literal_column, or_
@@ -59,6 +60,8 @@ SEALED_KINDS = ("connection", "settings", "ssh_key")
 RUN_RETENTION = 1000
 # Scenario runs kept per scenario, rejected and missed triggers included.
 SCENARIO_RUN_RETENTION = 500
+# How long a Job `Idempotency-Key` and the webhook delivery of an accepted scenario run are remembered.
+IDEMPOTENCY_RETENTION = timedelta(days=7)
 
 
 def reject_unknown_fields(kind, data, fields):
@@ -317,7 +320,9 @@ class Store:
         """Called in the transaction that first persists a run, before execution starts."""
         with self.session() as session:
             session.exec(delete(m.JobIdempotency).where(m.JobIdempotency.expires <= instant))
-            session.add(m.JobIdempotency(**data, run=run, expires=instant + 7 * 24 * 60 * 60))
+            session.add(
+                m.JobIdempotency(**data, run=run, expires=instant + IDEMPOTENCY_RETENTION.total_seconds())
+            )
             session.flush()
 
     def find_api_token(self, token_hash):
@@ -602,17 +607,20 @@ class Store:
             rows = session.exec(select(m.ScenarioRun).where(m.ScenarioRun.status.in_(statuses)))
             return [self._record("scenario_run", row, session) for row in rows]
 
-    def scenario_delivery(self, scenario, delivery):
-        """The accepted run of a webhook delivery, if any."""
+    def scenario_delivery(self, scenario, delivery, rejected=False):
+        """The accepted run of a webhook delivery, or with `rejected`, the record of its refusals."""
+        status = m.ScenarioRun.status == "rejected" if rejected else m.ScenarioRun.status != "rejected"
         with self.session() as session:
             row = session.exec(
                 select(m.ScenarioRun).where(
-                    m.ScenarioRun.scenario == scenario, m.ScenarioRun.delivery == delivery
+                    m.ScenarioRun.scenario == scenario, m.ScenarioRun.delivery == delivery, status
                 )
             ).first()
             return self._record("scenario_run", row, session) if row else None
 
     def prune_scenario_runs(self, scenario, keep=SCENARIO_RUN_RETENTION):
+        # A delivery retried after its run left the most recent ones must still find it.
+        remembered = (datetime.now(UTC) - IDEMPOTENCY_RETENTION).isoformat()
         with self.session() as session:
             old = (
                 select(m.ScenarioRun.id)
@@ -624,6 +632,11 @@ class Store:
                 delete(m.ScenarioRun).where(
                     col(m.ScenarioRun.id).in_(old),
                     m.ScenarioRun.status.not_in(("running", "canceling")),
+                    or_(
+                        col(m.ScenarioRun.delivery).is_(None),
+                        m.ScenarioRun.status == "rejected",
+                        m.ScenarioRun.started < remembered,
+                    ),
                 )
             )
 

@@ -52,6 +52,11 @@ class ConnectionConfig:
     def for_context(
         self, context: Context, references: list[str], secrets: list[str], *, require_attached: bool = False
     ) -> Connections:
+        if self.isolated:
+            for reference in references:
+                if error := context.connection_errors.get(reference):
+                    # A run that uses this connection starts a new worker, which tries again.
+                    raise Problem(error, 422)
         if self.isolated and all(r in context.connections for r in references):
             return {r: context.connections[r] for r in references}
         captured, hidden = self.capture(context.worktree, references, context.environment)

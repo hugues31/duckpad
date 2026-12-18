@@ -104,7 +104,7 @@ def test_uri_roots_open_their_prefix_in_the_isolated_worker(tmp_path, monkeypatc
 
             closed = False
 
-            def __init__(self, policy):
+            def __init__(self, policy, **_options):
                 policies.append(policy)
 
             def close(self):

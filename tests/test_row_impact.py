@@ -1,12 +1,17 @@
 """Forward lineage proves membership and rejection from immutable captured results."""
 
+import logging
+import threading
+
 import duckdb
 import pytest
-from helpers import join_run
+from helpers import join_run, pipeline
+from test_lineage import ENDLESS
 from test_trace import SOURCE, materialize
 
 from duckpad.datasets import Context
 from duckpad.example import create_example
+from duckpad.execution.contexts import cancel_lineage
 from duckpad.row_impact import trace
 from duckpad.row_impact_match import Matcher
 from duckpad.trace import Coverage
@@ -362,3 +367,78 @@ def test_page_rank_follows_a_declared_collation(context, query, ranks):
         query, params, _ = matcher.match()
         assert context.db.execute(query, params).fetchall() == []
         assert f"rank {rank}." in matcher.rejection()["evaluated"]
+
+
+def impact_pipeline(services, tmp_path):
+    """A traced source and the context holding its result."""
+    worktree, _, _ = pipeline(services, tmp_path, "SELECT id, value * 2 AS twice FROM {{ source }};")
+    context = services[3].context(worktree, "dev")
+    return worktree, context, context.outputs["source"]["result"]
+
+
+def test_a_long_impact_stops_after_the_lineage_timeout(services, tmp_path, monkeypatch):
+    monkeypatch.setattr("duckpad.execution.samples.LINEAGE_TIMEOUT", 0.5, raising=False)
+    worktree, context, source = impact_pipeline(services, tmp_path)
+    monkeypatch.setattr(Matcher, "match", lambda self: self.cursor.execute(ENDLESS).fetchall())
+    outcome = {}
+
+    def run():
+        try:
+            trace(services[3], worktree, "dev", source.id, 0)
+        except Problem as error:
+            outcome["status"] = error.status
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(30)
+    stopped = not thread.is_alive()
+    while thread.is_alive():
+        cancel_lineage(context)
+        thread.join(0.25)
+    assert stopped
+    assert outcome == {"status": 422}
+
+
+def test_a_recalculation_that_stops_an_impact_says_so(services, tmp_path, monkeypatch):
+    worktree, context, source = impact_pipeline(services, tmp_path)
+
+    def match(self):
+        # A recalculation of a node downstream of the traced one stops the trace.
+        cancel_lineage(context)
+        raise duckdb.InterruptException("Interrupted")
+
+    monkeypatch.setattr(Matcher, "match", match)
+    with pytest.raises(Problem) as raised:
+        trace(services[3], worktree, "dev", source.id, 0)
+    assert raised.value.status == 409
+    assert "Lineage interrupted by recalculation" in str(raised.value)
+
+
+@pytest.mark.parametrize("error", [TypeError("An internal error"), Problem("Row not found", 404)])
+def test_every_failure_of_a_replaced_impact_answers_409(services, tmp_path, monkeypatch, error):
+    worktree, context, source = impact_pipeline(services, tmp_path)
+
+    def match(self):
+        # A rerun replaced the traced result meanwhile.
+        context.datasets.pop(source.id)
+        raise error
+
+    monkeypatch.setattr(Matcher, "match", match)
+    with pytest.raises(Problem) as raised:
+        trace(services[3], worktree, "dev", source.id, 0)
+    assert raised.value.status == 409
+
+
+def test_an_internal_error_stops_only_its_impact_step(services, tmp_path, monkeypatch, caplog):
+    worktree, _, source = impact_pipeline(services, tmp_path)
+
+    def match(self):
+        raise TypeError("An internal error")
+
+    monkeypatch.setattr(Matcher, "match", match)
+    with caplog.at_level(logging.WARNING):
+        result = trace(services[3], worktree, "dev", source.id, 0)
+    assert [step["state"] for step in result["steps"]] == ["unknown"]
+    assert not result["complete"]
+    assert result["coverage_category"] == result["steps"][0]["coverage_category"] == "internal_error"
+    assert any(record.levelno == logging.WARNING and record.exc_info for record in caplog.records)

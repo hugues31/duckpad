@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from . import partitions
 from .components import expand
 from .datasets import Context, Dataset
+from .execution.contexts import MOVING
 from .graph import connection_references, output_ports, reachable
 from .partition_storage import PartitionStorage
 from .util import Problem, digest
@@ -253,6 +254,8 @@ class PartitionResults:
             if cached and cached in context.datasets:
                 dataset = context.datasets[cached]
             else:
+                if not context.moved.is_set():
+                    raise Problem(MOVING, 409)
                 assert context.db is not None
                 cursor = context.db.cursor()
                 try:

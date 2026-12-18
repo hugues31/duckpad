@@ -249,7 +249,9 @@ class Runner:
             # Disk-backed retention runs after releasing the engine-wide admission lock.
             try:
                 with context.lock:
+                    # Failed and blocked nodes keep no result, only the run that explains them.
                     protected = {dataset.run for dataset in context.datasets.values()}
+                    protected.update(context.result_runs.values())
                 self.store.prune_runs(
                     context.worktree, context.environment, slack=RETENTION_SLACK, protected=protected
                 )

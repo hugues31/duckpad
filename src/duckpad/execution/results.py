@@ -281,8 +281,17 @@ class Results:
                 for node, run in context.result_runs.items()
             }
         error_runs = {node: run for node, value in result.items() if (run := value.get("error_run"))}
+        # A run that retention already expired explains nothing.
         runs = {
-            run: self.store.get("run", run) for run in set(generations.values()) | set(error_runs.values())
+            run: record
+            for run in set(generations.values()) | set(error_runs.values())
+            if (record := self.store.get("run", run))
+        }
+        error_runs = {
+            node: run for node, run in error_runs.items() if node in runs.get(run, {}).get("nodes", {})
+        }
+        generations = {
+            node: run for node, run in generations.items() if node in runs.get(run, {}).get("nodes", {})
         }
         # Blocked nodes name the failures behind them in their own run, so that a later run
         # of an ancestor leaves the explanation intact. Many nodes share each failure.

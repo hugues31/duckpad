@@ -1,11 +1,13 @@
+import logging
 import threading
 import time
 
+import duckdb
 import pytest
 from helpers import pipeline, wait_run
 
-from duckpad.trace import TraceQuery
-from duckpad.util import Problem
+from duckpad.trace import Coverage, TraceQuery
+from duckpad.util import Problem, qi
 
 # A statement that would run for days.
 ENDLESS = "SELECT sum(a.range * b.range) FROM range(100000000) a, range(100000000) b"
@@ -354,3 +356,139 @@ def test_an_abandoned_explanation_starts_no_further_statement(services, tmp_path
     thread.join(30)
     assert not thread.is_alive()
     assert outcome == {"status": 409}
+
+
+def test_a_long_explanation_stops_after_the_lineage_timeout(services, tmp_path, monkeypatch):
+    monkeypatch.setattr("duckpad.execution.samples.LINEAGE_TIMEOUT", 0.5, raising=False)
+
+    def trace(self, *args, **kwargs):
+        self.cursor.execute(ENDLESS).fetchall()
+
+    thread, outcome, abandon = explain_in_background(services, tmp_path, monkeypatch, trace)
+    thread.join(30)
+    stopped = not thread.is_alive()
+    while thread.is_alive():
+        abandon()
+        thread.join(0.25)
+    assert stopped
+    assert outcome == {"status": 422}
+
+
+def test_an_explanation_registers_every_node_it_reads_at_once(services, tmp_path):
+    worktree, preview, lineage = pipeline(
+        services, tmp_path, "SELECT id, value * 2 AS twice FROM {{ source }};"
+    )
+    registered = []
+
+    class Requests(dict):
+        def __setitem__(self, key, request):
+            registered.append(set(request["nodes"]))
+            super().__setitem__(key, request)
+
+    services[3].context(worktree, "dev").lineage = Requests()
+    assert lineage.explain(worktree, "dev", preview["id"], 0, "twice")["complete"]
+    # A recalculation of a node it reads must find it as soon as it is registered.
+    assert registered == [{"source", "query"}]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        Coverage("Not covered"),
+        TypeError("An internal error"),
+        duckdb.CatalogException("The table was dropped"),
+        Problem("Row not found", 404),
+    ],
+)
+def test_every_failure_of_a_replaced_generation_answers_409(services, tmp_path, monkeypatch, error):
+    worktree, preview, lineage = pipeline(
+        services, tmp_path, "SELECT id, value * 2 AS twice FROM {{ source }};"
+    )
+    context = services[3].context(worktree, "dev")
+
+    def trace(self, *args, **kwargs):
+        # A rerun replaced the result while it was explained.
+        context.datasets.pop(preview["id"])
+        raise error
+
+    monkeypatch.setattr(TraceQuery, "trace", trace)
+    with pytest.raises(Problem) as raised:
+        lineage.explain(worktree, "dev", preview["id"], 0, "twice")
+    assert raised.value.status == 409
+
+
+def test_an_internal_error_is_reported_apart_from_unsupported_sql(services, tmp_path, monkeypatch, caplog):
+    worktree, preview, lineage = pipeline(
+        services, tmp_path, "SELECT id, value * 2 AS twice FROM {{ source }};"
+    )
+
+    def trace(self, *args, **kwargs):
+        raise TypeError("An internal error")
+
+    monkeypatch.setattr(TraceQuery, "trace", trace)
+    with caplog.at_level(logging.WARNING):
+        result = lineage.explain(worktree, "dev", preview["id"], 0, "twice")
+    assert not result["complete"]
+    assert result["coverage_category"] == "internal_error"
+    assert any(record.levelno == logging.WARNING and record.exc_info for record in caplog.records)
+
+
+def source_cells(lineage, worktree, dataset, row, column):
+    """The source cells a complete explanation reaches, followed through intermediate relations."""
+    result = lineage.explain(worktree, "dev", dataset, row, column, page_size=100)
+    if not result["complete"]:
+        return None
+    cells = set()
+    for c in result["contributions"]:
+        reached = (
+            {(c["row"], c["column"])}
+            if c["node"] == "source"
+            else source_cells(lineage, worktree, c["dataset"], c["row"], c["column"])
+        )
+        if reached is None:
+            return None
+        cells |= reached
+    return frozenset(cells)
+
+
+@pytest.mark.parametrize(
+    ("step", "query"),
+    [
+        (
+            "duckpad.materialize.qualify_query",
+            "SELECT a.id, b.value FROM {{ source }} a JOIN {{ source }} b ON a.grp=b.grp AND a.id<b.id;",
+        ),
+        (
+            "duckpad.set_stages.view_identity",
+            "WITH kept AS (SELECT category AS value FROM {{ source }} WHERE id>2) "
+            "SELECT value FROM kept INTERSECT SELECT category FROM {{ source }} WHERE value>20;",
+        ),
+    ],
+)
+def test_a_failing_capture_runs_the_statement_as_written(
+    services, tmp_path, monkeypatch, caplog, step, query
+):
+    worktree, preview, lineage = pipeline(services, tmp_path, query)
+    expected = {}
+    for row in preview["rows"]:
+        cells = source_cells(lineage, worktree, preview["id"], row["id"], "value")
+        assert cells is not None
+        expected.setdefault(tuple(row["values"]), set()).add(cells)
+
+    def broken(*args, **kwargs):
+        raise TypeError("A rewrite failed")
+
+    monkeypatch.setattr(step, broken)
+    with caplog.at_level(logging.WARNING):
+        worktree, preview, lineage = pipeline(services, tmp_path, query)
+    monkeypatch.undo()
+    assert any(record.levelno == logging.WARNING and record.exc_info for record in caplog.records)
+    context = services[3].context(worktree, "dev")
+    source = context.outputs["source"]["result"]
+    native = context.db.execute(query.replace("{{ source }}", qi(source.table))).fetchall()
+    assert sorted(tuple(row["values"]) for row in preview["rows"]) == sorted(native)
+    assert not [d for d in context.datasets.values() if d.id.startswith("set_stage_")]
+    # Without its capture, the step's lineage is either replayed exactly or reported as incomplete.
+    for row in preview["rows"]:
+        cells = source_cells(lineage, worktree, preview["id"], row["id"], "value")
+        assert cells is None or cells in expected[tuple(row["values"])]

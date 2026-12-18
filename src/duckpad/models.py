@@ -139,7 +139,7 @@ class ScenarioRun(SQLModel, table=True):
     status: str = Field(index=True)
     started: str
     finished: str | None = None
-    # The webhook delivery identifier of an accepted run, which a duplicate delivery returns.
+    # The webhook delivery identifier of a run, which a duplicate delivery returns once accepted.
     delivery: str | None = None
     snapshot: dict = Field(sa_type=JSON)
 

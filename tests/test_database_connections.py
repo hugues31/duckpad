@@ -2,15 +2,18 @@
 
 import copy
 import json
+import socket
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
 import pytest
 from fastapi.testclient import TestClient
-from helpers import wait_run
+from helpers import wait_run, wait_until
 
-from duckpad import connection_probe
+from duckpad import connection_probe, sandbox
 from duckpad.app import create_app
 from duckpad.builtin_templates import BUILTINS
 from duckpad.catalog import MASK
@@ -259,12 +262,13 @@ def test_inaccessible_database_names_the_connection_and_explains_permissions(iso
     # The parent is authorized, but the file is missing or its write access is denied.
     if missing:
         Path(connection["environments"]["dev"]["database"]).unlink()
-    worktree = isolated.projects.create("Missing file")
+    worktree = isolated.projects.create("Missing file", table_bundle())
     isolated.engine.access.grant_connections(worktree["project"], ["warehouse"])
-    with pytest.raises(Problem, match="Cannot initialize connection Warehouse") as failed:
-        isolated.engine.context(worktree["id"], "dev", create=True)
-    assert "filesystem permissions" in str(failed.value)
-    assert "Read-only connectors must attach the database read-only" in str(failed.value)
+    run = wait_run(isolated.store, isolated.engine.launch(worktree["id"], "dev"), timeout=30)
+    error = run["nodes"]["read"]["error"]
+    assert "Cannot initialize connection Warehouse" in error
+    assert "filesystem permissions" in error
+    assert "Read-only connectors must attach the database read-only" in error
 
 
 def test_a_database_in_project_resources_is_only_available_to_its_own_project(isolated):
@@ -553,3 +557,106 @@ def test_test_connection_and_object_listing_api(app, tmp_path):
         listed = client.get(url)
         assert listed.status_code == 200, listed.text
         assert {"schema": "sales", "name": "orders", "view": False} in listed.json()["tables"]
+
+
+@contextmanager
+def silent_server():
+    """A port that accepts connections and never answers, like a filtered database server."""
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(8)
+        yield server.getsockname()[1]
+
+
+def closed_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def postgres_project(isolated, port):
+    isolated.catalog.save(
+        "connection",
+        {
+            "id": "sales",
+            "name": "Sales",
+            "connector": "postgres",
+            "environments": {
+                environment: {
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "database": "sales",
+                    "user": "duckpad",
+                    "password": "hidden-password",
+                }
+                for environment in isolated.catalog.environment_names()
+            },
+        },
+        create=True,
+    )
+    project = table_bundle("sales")
+    project["flow"]["nodes"].append({"id": "files", "template": "files", "params": {}})
+    project["templates"]["files"] = "-- @output result\nSELECT 42 AS value;"
+    worktree = isolated.projects.create("Unreachable server", project)
+    isolated.engine.access.grant_connections(worktree["project"], ["sales"])
+    return worktree["id"]
+
+
+@pytest.mark.parametrize("server", ["refused", "silent"])
+def test_an_unreachable_database_blocks_only_the_nodes_using_it(isolated, monkeypatch, server):
+    monkeypatch.setenv("PGCONNECT_TIMEOUT", "1")
+    starts = []
+    start = sandbox.Database.__init__
+
+    def starting(self, *arguments, **options):
+        starts.append(self)
+        start(self, *arguments, **options)
+
+    monkeypatch.setattr(sandbox.Database, "__init__", starting)
+    with silent_server() as silent:
+        worktree = postgres_project(isolated, silent if server == "silent" else closed_port())
+        run = wait_run(isolated.store, isolated.engine.launch(worktree, "dev"), timeout=60)
+    # The worker started for the run already tried the connection: it is not retried at once.
+    assert len(starts) == 1
+    nodes = run["nodes"]
+    assert nodes["files"]["status"] == "success", run
+    assert nodes["read"]["status"] == "blocked"
+    assert "Cannot attach connection Sales" in nodes["read"]["error"]
+    assert "hidden-password" not in str(run)
+    assert isolated.engine.preview(worktree, "dev", "files")["rows"][0]["values"] == [42]
+
+
+def test_a_worker_that_does_not_start_in_time_is_stopped(isolated, monkeypatch):
+    monkeypatch.setenv("PGCONNECT_TIMEOUT", "60")
+    monkeypatch.setattr(sandbox, "START_TIMEOUT", 1.0)
+    with silent_server() as port:
+        worktree = postgres_project(isolated, port)
+        started = time.monotonic()
+        with pytest.raises(Problem, match="did not answer within 1 seconds") as refused:
+            isolated.engine.context(worktree, "dev", create=True)
+    assert refused.value.status == 503
+    assert time.monotonic() - started < 20
+
+
+def test_stopping_a_run_stops_its_starting_worker(isolated, monkeypatch):
+    monkeypatch.setenv("PGCONNECT_TIMEOUT", "60")
+    with silent_server() as port:
+        worktree = postgres_project(isolated, port)
+        workers = []
+        start = sandbox.Database.__init__
+
+        def starting(self, *arguments, **options):
+            workers.append(self)
+            start(self, *arguments, **options)
+
+        monkeypatch.setattr(sandbox.Database, "__init__", starting)
+        launched = isolated.engine.launch(worktree, "dev")
+        # The worker waits for the database server while it sets up its connections.
+        wait_until(lambda: workers and getattr(workers[0], "pending", None), 30, "The worker did not start")
+        started = time.monotonic()
+        isolated.engine.cancel(launched["id"])
+        run = wait_run(isolated.store, launched, timeout=30)
+    assert run["status"] == "canceled", run
+    assert time.monotonic() - started < 15
+    assert workers[0].process.poll() is not None
+    assert not isolated.engine.active

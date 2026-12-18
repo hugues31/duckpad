@@ -1,5 +1,7 @@
 """Capture the materialized operands of a composed set query in the same execution as its result."""
 
+import logging
+
 import duckdb
 import sqlglot
 from sqlglot import exp
@@ -19,7 +21,7 @@ from .reshape import identifier_key, only, plain_table, reshape_input, set_branc
 from .sql_subqueries import Unsupported, capture_subqueries, inline_lateral, recursive_member
 from .sql_windows import RANKING
 from .sqlast import is_volatile, sql
-from .util import qi, uid
+from .util import Problem, qi, uid
 from .volatile import volatile_cte
 
 
@@ -521,9 +523,15 @@ def capture(cursor, statement, tree, columns, dependencies, create_dataset, crea
             raise Unsupported
         plan.update(set_query=text, stage_bindings=params, stages=stages, stage_sql=commands)
         return plan
-    except duckdb.InterruptException:
+    except (duckdb.InterruptException, Problem):
         raise
-    except (Unsupported, KeyError, ValueError, sqlglot.errors.SqlglotError, duckdb.Error):
+    except Exception as error:
+        if not isinstance(
+            error, (Unsupported, KeyError, ValueError, sqlglot.errors.SqlglotError, duckdb.Error)
+        ):
+            logging.getLogger(__name__).warning(
+                "Composed capture failed; the statement runs without it", exc_info=True
+            )
         # Run the original statement when binding the split form changes its contract.
         for table, storage in reversed(created[start:]):
             drop_relations(cursor, table, storage)

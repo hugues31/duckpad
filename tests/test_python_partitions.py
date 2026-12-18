@@ -220,3 +220,39 @@ class Source(dp.Node):
         [10, "one"],
         [20, "two"],
     ]
+
+
+def test_key_retries_recompute_python_nodes_with_outputs(services, monkeypatch):
+    store, projects, _, engine = services
+    tree = single(services, "import duckpad as dp\nclass Seed(dp.Node):\n    def run(self) -> None: pass\n")
+    snapshot = projects.snapshot(tree["id"])
+    project = bundle()
+    project["flow"]["partitions"]["batch"]["execution"] = {"on_error": "continue"}
+    project["pyproject"] = snapshot["bundle"]["pyproject"]
+    source = project["flow"]["nodes"][1]
+    source.pop("template")
+    source["language"] = "python"
+    project["node_sql"] = {
+        "nodes/source.py": """import duckpad as dp
+class Source(dp.Node):
+    def run(self) -> dp.Relation:
+        return self.db.sql("SELECT * FROM (VALUES ('a', 1), ('a', 1), ('b', 2)) t(batch, amount)")
+"""
+    }
+    projects.write(tree["id"], snapshot["revision"], bundle_to_files(project))
+    compute = engine.runs.nodes.compute
+    fail = True
+
+    def flaky(execution, key, tables):
+        if fail and key == "transform" and execution.partition["key"]["value"] == "b":
+            raise Problem("Temporary failure")
+        return compute(execution, key, tables)
+
+    monkeypatch.setattr(engine.runs.nodes, "compute", flaky)
+    assert wait_run(store, engine.launch(tree["id"], "dev"), timeout=60)["status"] == "partial_failure"
+    fail = False
+    collected = [[10, "one"], [10, "one"], [20, "two"]]
+    for selection in ({"mode": "failed"}, {"mode": "selected", "keys": [{"type": "text", "value": "a"}]}):
+        run = wait_run(store, engine.launch(tree["id"], "dev", partition_selection=selection), timeout=60)
+        assert run["status"] == "success", run["nodes"]
+        assert [r["values"] for r in engine.preview(tree["id"], "dev", "collect")["rows"]] == collected

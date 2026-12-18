@@ -134,7 +134,8 @@ A scenario has at most one active run, and it starts only while none of its Jobs
 is running. Otherwise the launch is refused, without queuing, retrying or
 replaying it: a person sees the error, while a refused schedule occurrence or
 webhook delivery is recorded as **Rejected** in the history, with the run that
-blocked it. Different scenarios and Jobs still run in parallel. A step whose Job
+blocked it. Retries of a refused delivery share its entry, which shows the number
+of attempts. Different scenarios and Jobs still run in parallel. A step whose Job
 becomes busy or unavailable while earlier steps run is **Refused** and counts as
 a failure.
 

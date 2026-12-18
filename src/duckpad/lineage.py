@@ -11,14 +11,14 @@ import threading
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
-from .execution.contexts import ReaderCursor, abandon_reader
-from .execution.samples import column_types, search_condition
+from .execution.contexts import abandon_reader
+from .execution.samples import column_types, lineage_request, search_condition
 from .partition_lineage import PartitionLineage
 from .projection import lineage_source
 from .sql_groups import parse_query
 from .sqlast import explained, sql
 from .trace import Coverage, TraceQuery
-from .trace.coverage import OutsideCellLineage, limitation
+from .trace.coverage import INTERNAL_ERROR, OutsideCellLineage, limitation
 from .trace.describe import Display, aggregate_operation
 from .util import Problem, clean, qi, uid
 
@@ -186,13 +186,12 @@ class Lineage:
         elif partition_context:
             self.engine.partitions.selected(worktree, environment, partition_context)
         self.engine.partitions.authorize(worktree, dataset.node)
-        dependencies, visited = set(), set()
+        visited = {}
 
         def visit(data):
             if data.id in visited:
                 return
-            visited.add(data.id)
-            dependencies.add(data.node)
+            visited[data.id] = data
             if data.status != "valid" and not (data.historical or data.opaque_python):
                 raise Problem("A lineage dependency is stale", 409)
             if data.origins:
@@ -204,17 +203,22 @@ class Lineage:
                     raise Problem("A lineage dependency was replaced", 409)
                 visit(context.datasets[dependency])
 
-        database = context.db
+        def readable(cursor):
+            """Every result the explanation reads, once retained partition inputs are restored."""
+            self.partitions.restore_inputs(context, cursor, dataset)
+            visit(dataset)
+            return visited.values()
+
         canceled = canceled or threading.Event()
-        cursor = ReaderCursor(database.cursor(), canceled)
-        request_id = uid("lineage_")
-        with context.lock:
-            if (
-                dataset.status != "valid" and not (dataset.historical or dataset.opaque_python)
-            ) or context.db is not database:
-                cursor.close()
-                raise Problem("Lineage interrupted by recalculation", 409)
-            context.lineage[request_id] = {"cursor": cursor, "canceled": canceled, "nodes": dependencies}
+
+        def replaced():
+            """Whether a recalculation stopped the explanation or replaced the explained result."""
+            return (
+                canceled.is_set()
+                or (dataset.status != "valid" and not (dataset.historical or dataset.opaque_python))
+                or context.datasets.get(dataset_id) is not dataset
+            )
+
         evidence = self.engine.store.get("run", dataset.run) or {}
         state = evidence.get("nodes", {}).get(dataset.node, {})
         names = set(state.get("variables", {}).values())
@@ -223,7 +227,7 @@ class Lineage:
         response = {
             "variables": resolved,
             "environment": environment,
-            "request": request_id,
+            "request": uid("lineage_"),
             "dataset": dataset_id,
             "execution": dataset.run,
             "commit": evidence.get("commit"),
@@ -236,203 +240,192 @@ class Lineage:
             "offset": offset,
             "page_size": page_size,
         }
-        try:
-            with context.lock:
-                self.partitions.restore_inputs(context, cursor, dataset)
-                visit(dataset)
-            stored = qi(dataset.stored(column))
-            # Keep large aggregate values inside DuckDB. The panel displays a prefix;
-            # exact comparisons and replay still read the complete typed cell in SQL.
-            bound = aggregate_value_bound(dataset, columns.index(column))
-            projection = f"{stored}[1:{bound}], length({stored})" if bound else stored
-            record = cursor.execute(
-                f"SELECT {projection} FROM {qi(dataset.relation)} WHERE rowid=?", [row]
-            ).fetchone()
-            if record is None:
-                raise Problem("Row not found", 404)
-            response["value"] = clean(record[0])
-            if len(record) == 2 and record[1] and record[1] > bound:
-                response["value_length"] = record[1]
-            response["sql"] = dataset.query
-            response["partition_context"] = partition_context
-            origin = self.partitions.origin_response(context, cursor, dataset, row, column, response)
-            if origin is not None:
-                return origin
-            if dataset.opaque_python:
-                parents = []
-                for identity in dataset.dependencies.values():
-                    parent = context.datasets[identity]
-                    projection = ", ".join(qi(parent.stored(c["name"])) for c in parent.columns)
-                    rows = cursor.execute(
-                        f"SELECT rowid, {projection} FROM {qi(parent.relation)} ORDER BY rowid LIMIT ? OFFSET ?",
-                        [page_size, offset],
-                    ).fetchall()
-                    parents.append(
-                        {
-                            "dataset": parent.id,
-                            "node": parent.node,
-                            "port": parent.port,
-                            "run": parent.run,
-                            "count": parent.count,
-                            "columns": parent.columns,
-                            "rows": [{"row": record[0], "values": clean(record[1:])} for record in rows],
-                        }
+        with lineage_request(context, readable, canceled) as cursor:
+            try:
+                stored = qi(dataset.stored(column))
+                # Keep large aggregate values inside DuckDB. The panel displays a prefix;
+                # exact comparisons and replay still read the complete typed cell in SQL.
+                bound = aggregate_value_bound(dataset, columns.index(column))
+                projection = f"{stored}[1:{bound}], length({stored})" if bound else stored
+                record = cursor.execute(
+                    f"SELECT {projection} FROM {qi(dataset.relation)} WHERE rowid=?", [row]
+                ).fetchone()
+                if record is None:
+                    raise Problem("Row not found", 404)
+                response["value"] = clean(record[0])
+                if len(record) == 2 and record[1] and record[1] > bound:
+                    response["value_length"] = record[1]
+                response["sql"] = dataset.query
+                response["partition_context"] = partition_context
+                origin = self.partitions.origin_response(context, cursor, dataset, row, column, response)
+                if origin is not None:
+                    return origin
+                if dataset.opaque_python:
+                    parents = []
+                    for identity in dataset.dependencies.values():
+                        parent = context.datasets[identity]
+                        projection = ", ".join(qi(parent.stored(c["name"])) for c in parent.columns)
+                        rows = cursor.execute(
+                            f"SELECT rowid, {projection} FROM {qi(parent.relation)} ORDER BY rowid LIMIT ? OFFSET ?",
+                            [page_size, offset],
+                        ).fetchall()
+                        parents.append(
+                            {
+                                "dataset": parent.id,
+                                "node": parent.node,
+                                "port": parent.port,
+                                "run": parent.run,
+                                "count": parent.count,
+                                "columns": parent.columns,
+                                "rows": [{"row": record[0], "values": clean(record[1:])} for record in rows],
+                            }
+                        )
+                    response.update(
+                        **limitation(OutsideCellLineage.category),
+                        kind="python",
+                        expression="Opaque Python operation",
+                        complete=False,
+                        warnings=[
+                            "Python does not provide an input-cell mapping. Select a cell from the captured parent results to resume SQL lineage."
+                        ],
+                        parents=parents,
+                        total=0,
+                        contributions=[],
+                        context_total=0,
+                        context=[],
                     )
-                response.update(
-                    **limitation(OutsideCellLineage.category),
-                    kind="python",
-                    expression="Opaque Python operation",
-                    complete=False,
-                    warnings=[
-                        "Python does not provide an input-cell mapping. Select a cell from the captured parent results to resume SQL lineage."
-                    ],
-                    parents=parents,
-                    total=0,
-                    contributions=[],
-                    context_total=0,
-                    context=[],
-                )
-                return response
-            if lineage_source(dataset):
-                response.update(
-                    kind="source",
-                    expression=column,
-                    total=1,
-                    contributions=[
-                        {
-                            "dataset": dataset.id,
-                            "node": dataset.node,
-                            "port": dataset.port,
-                            "row": row,
-                            "column": column,
-                            "value": response["value"],
-                            "source": True,
-                        }
-                    ],
-                    context_total=0,
-                    context=[],
-                )
-            else:
-                tracer = TraceQuery(context, cursor, dataset, row)
-                tree = tracer.normalize(dataset)
-                # Operand pages and contributing rows only need their own contributions.
-                summary = not context_values and operand is None and rows_dataset is None
-                trace = tracer.trace(tree, columns.index(column), context_values, operand=operand)
-                if operand is not None:
-                    trace = selected_operand(tracer, operand)
-                contributions, selection, distinct = trace
-                response["expression"] = tracer.expression
-                response["kind"] = tracer.kind
-                # COUNT(DISTINCT ...) pages its distinct values, then the rows of a chosen one.
-                grouped = bool(distinct) and not context_values
-                chosen = contributions
-                if grouped and group is not None:
-                    trace = tracer.trace(tree, columns.index(column), False, group, operand)
+                    return response
+                if lineage_source(dataset):
+                    response.update(
+                        kind="source",
+                        expression=column,
+                        total=1,
+                        contributions=[
+                            {
+                                "dataset": dataset.id,
+                                "node": dataset.node,
+                                "port": dataset.port,
+                                "row": row,
+                                "column": column,
+                                "value": response["value"],
+                                "source": True,
+                            }
+                        ],
+                        context_total=0,
+                        context=[],
+                    )
+                else:
+                    tracer = TraceQuery(context, cursor, dataset, row)
+                    tree = tracer.normalize(dataset)
+                    # Operand pages and contributing rows only need their own contributions.
+                    summary = not context_values and operand is None and rows_dataset is None
+                    trace = tracer.trace(tree, columns.index(column), context_values, operand=operand)
                     if operand is not None:
                         trace = selected_operand(tracer, operand)
-                    chosen, selection, _ = trace
-                if rows_dataset is not None:
-                    data = next((d for d in tracer.sources.values() if d.id == rows_dataset), None)
-                    if data is None or not chosen:
-                        raise Problem("This dataset does not contribute to the selected value", 422)
-                    response = self.rows(cursor, data, chosen, offset, page_size, search)
-                else:
-                    if summary:
-                        response["input_order"] = [
-                            {
-                                "dataset": tracer.sources[c.table].id,
-                                "column": tracer.original_column(tracer.sources[c.table], c.name),
-                            }
-                            for c in tracer.referenced(tracer.step.columns if tracer.step else [])
-                        ]
-                    if not grouped:
-                        page = self.page(cursor, chosen, offset, page_size)
-                    elif group is None:
-                        page = self.distinct_groups(cursor, distinct, offset, page_size)
+                    contributions, selection, distinct = trace
+                    response["expression"] = tracer.expression
+                    response["kind"] = tracer.kind
+                    # COUNT(DISTINCT ...) pages its distinct values, then the rows of a chosen one.
+                    grouped = bool(distinct) and not context_values
+                    chosen = contributions
+                    if grouped and group is not None:
+                        trace = tracer.trace(tree, columns.index(column), False, group, operand)
+                        if operand is not None:
+                            trace = selected_operand(tracer, operand)
+                        chosen, selection, _ = trace
+                    if rows_dataset is not None:
+                        data = next((d for d in tracer.sources.values() if d.id == rows_dataset), None)
+                        if data is None or not chosen:
+                            raise Problem("This dataset does not contribute to the selected value", 422)
+                        response = self.rows(cursor, data, chosen, offset, page_size, search)
                     else:
-                        page = self.page(cursor, chosen, offset, page_size)
-                        page["group"] = json.loads(group, parse_constant=str)
-                    if contributions and summary:
-                        columns_read = max(1, sum(len(d.columns) for d in tracer.sources.values()))
-                        if (
-                            not grouped
-                            and not offset
-                            and (
-                                len(contributions.branches) == 1
-                                or page["total"] == len(page["contributions"])
-                            )
-                        ):
-                            response["first_inputs"] = first_of_each(page["contributions"], columns_read)
-                        else:
-                            response["first_inputs"] = self.first_inputs(cursor, contributions, columns_read)
-                    response.update(page)
-                    selected = self.page(cursor, selection, 0, page_size)
-                    response.update(
-                        context_total=selected["total"],
-                        context=selected["contributions"],
-                        tables=[
-                            {
-                                "dataset": data.id,
-                                "node": data.node,
-                                "port": data.port,
-                                "columns": data.columns,
-                            }
-                            for data in tracer.sources.values()
-                        ],
-                    )
-                    if summary:
-                        response["calculation"] = tracer.describe(response)
-                        if tracer.operands and tracer.step is not None:
-                            display = Display(tracer, tracer.step.tree)
-                            response["operands"] = [
+                        if summary:
+                            response["input_order"] = [
                                 {
-                                    "id": key,
-                                    "formula": explained(display(expression)),
-                                    "value": clean(tracer.operand_values[key]),
-                                    "aggregate": expression.find(exp.AggFunc, exp.Window) is not None,
-                                    "operation": aggregate_operation(expression) or "expression",
-                                    **(
-                                        self.distinct_groups(cursor, part.distinct, 0, PAGE_SIZE)
-                                        if part.distinct
-                                        else self.page(cursor, part.contributions, 0, PAGE_SIZE)
-                                    ),
+                                    "dataset": tracer.sources[c.table].id,
+                                    "column": tracer.original_column(tracer.sources[c.table], c.name),
                                 }
-                                for key, expression, part in tracer.operands
+                                for c in tracer.referenced(tracer.step.columns if tracer.step else [])
                             ]
-                    response["partition_groups"] = self.partitions.groups(
-                        context, cursor, chosen, tracer.sources
-                    )
-            self.partitions.annotate(context, response)
-            if (
-                canceled.is_set()
-                or (dataset.status != "valid" and not (dataset.historical or dataset.opaque_python))
-                or context.datasets.get(dataset_id) is not dataset
-            ):
-                raise Problem(INTERRUPTED, 409)
-            return response
-        except Coverage as error:
-            if canceled.is_set() or (
-                dataset.status != "valid" and not (dataset.historical or dataset.opaque_python)
-            ):
-                raise Problem(INTERRUPTED, 409) from error
-            if rows_dataset is not None:
-                raise Problem(str(error), 422) from error
-            return incomplete(response, str(error), error.category)
-        except Exception as error:
-            if canceled.is_set():
-                raise Problem(INTERRUPTED, 409) from error
-            if isinstance(error, Problem):
-                raise
-            logging.getLogger(__name__).debug("Cell lineage replay failed", exc_info=True)
-            warning = "Exact cell lineage is not yet supported for this SQL step."
-            if rows_dataset is not None:
-                raise Problem(warning, 422) from error
-            return incomplete(response, warning)
-        finally:
-            # Unregister first: a recalculation interrupts only registered, still open cursors.
-            with context.lock:
-                context.lineage.pop(request_id, None)
-            cursor.close()
+                        if not grouped:
+                            page = self.page(cursor, chosen, offset, page_size)
+                        elif group is None:
+                            page = self.distinct_groups(cursor, distinct, offset, page_size)
+                        else:
+                            page = self.page(cursor, chosen, offset, page_size)
+                            page["group"] = json.loads(group, parse_constant=str)
+                        if contributions and summary:
+                            columns_read = max(1, sum(len(d.columns) for d in tracer.sources.values()))
+                            if (
+                                not grouped
+                                and not offset
+                                and (
+                                    len(contributions.branches) == 1
+                                    or page["total"] == len(page["contributions"])
+                                )
+                            ):
+                                response["first_inputs"] = first_of_each(page["contributions"], columns_read)
+                            else:
+                                response["first_inputs"] = self.first_inputs(
+                                    cursor, contributions, columns_read
+                                )
+                        response.update(page)
+                        selected = self.page(cursor, selection, 0, page_size)
+                        response.update(
+                            context_total=selected["total"],
+                            context=selected["contributions"],
+                            tables=[
+                                {
+                                    "dataset": data.id,
+                                    "node": data.node,
+                                    "port": data.port,
+                                    "columns": data.columns,
+                                }
+                                for data in tracer.sources.values()
+                            ],
+                        )
+                        if summary:
+                            response["calculation"] = tracer.describe(response)
+                            if tracer.operands and tracer.step is not None:
+                                display = Display(tracer, tracer.step.tree)
+                                response["operands"] = [
+                                    {
+                                        "id": key,
+                                        "formula": explained(display(expression)),
+                                        "value": clean(tracer.operand_values[key]),
+                                        "aggregate": expression.find(exp.AggFunc, exp.Window) is not None,
+                                        "operation": aggregate_operation(expression) or "expression",
+                                        **(
+                                            self.distinct_groups(cursor, part.distinct, 0, PAGE_SIZE)
+                                            if part.distinct
+                                            else self.page(cursor, part.contributions, 0, PAGE_SIZE)
+                                        ),
+                                    }
+                                    for key, expression, part in tracer.operands
+                                ]
+                        response["partition_groups"] = self.partitions.groups(
+                            context, cursor, chosen, tracer.sources
+                        )
+                self.partitions.annotate(context, response)
+                if replaced():
+                    raise Problem(INTERRUPTED, 409)
+                return response
+            except Coverage as error:
+                if replaced():
+                    raise Problem(INTERRUPTED, 409) from error
+                if rows_dataset is not None:
+                    raise Problem(str(error), 422) from error
+                return incomplete(response, str(error), error.category)
+            except Exception as error:
+                if replaced():
+                    raise Problem(INTERRUPTED, 409) from error
+                if isinstance(error, Problem):
+                    raise
+                logging.getLogger(__name__).warning("Cell lineage replay failed", exc_info=True)
+                warning = "Duckpad could not explain this value. The server log has the details."
+                if rows_dataset is not None:
+                    raise Problem(warning, 422) from error
+                return incomplete(response, warning, INTERNAL_ERROR)
 
     def abandon(self, worktree, environment, canceled):
         """Stop the explanation started with this event: its statement, then every later one."""

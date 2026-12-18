@@ -1,19 +1,20 @@
 """Follow one captured row down each consumer path, with explicit coverage boundaries."""
 
+import logging
 import threading
 from pathlib import Path
 
 import duckdb
-import sqlglot
 from sqlglot import exp
 
 from .components import expand
+from .execution.samples import lineage_request
 from .node_names import node_name
 from .row_impact_match import Matcher
 from .sql_groups import parse_query
 from .trace import Coverage
-from .trace.coverage import OutsideCellLineage, limitation
-from .util import Problem, clean, digest, qi, uid
+from .trace.coverage import INTERNAL_ERROR, OutsideCellLineage, limitation
+from .util import Problem, clean, digest, qi
 
 
 def trace(engine, worktree, environment, dataset, row, *, choices=None, offsets=None, page_size=5):
@@ -28,85 +29,83 @@ def trace(engine, worktree, environment, dataset, row, *, choices=None, offsets=
     engine.partitions.authorize(worktree, source.node)
     if source.partition or source.partition_context or source.origins or source.disk:
         raise Problem("Downstream row tracing across partitions is not yet supported.", 422)
-    database = context.db
-    cursor = database.cursor()
-    request = uid("lineage_")
     canceled = threading.Event()
-    # Include all graph nodes from registration: a downstream edit invalidates this trace too.
-    with context.lock:
-        if context.db is not database or source.status != "valid":
-            cursor.close()
-            raise Problem("Lineage interrupted by recalculation", 409)
-        context.lineage[request] = {"cursor": cursor, "canceled": canceled, "nodes": set(nodes)}
     visited_data = {source.id: source}
-    try:
-        if cursor.execute(f"SELECT rowid FROM {qi(source.relation)} WHERE rowid=?", [row]).fetchone() is None:
-            raise Problem("Row not found", 404)
-        walker = Walk(
-            engine,
-            context,
-            cursor,
-            bundle,
-            nodes,
-            edges,
-            choices or {},
-            offsets or {},
-            min(100, max(1, page_size)),
-            visited_data,
+
+    def readable(cursor):
+        if source.status != "valid":
+            raise Problem("Lineage interrupted by recalculation", 409)
+        return [source]
+
+    def replaced():
+        """Whether a recalculation stopped the trace or replaced a result it read."""
+        return canceled.is_set() or any(
+            d.status != "valid" or context.datasets.get(key) is not d for key, d in visited_data.items()
         )
-        roots = walker.children(source, row)
-        entries = list(walker.steps.values())
-        stops = [e for e in entries if e["state"] == "discarded"]
-        reached = [
-            e
-            for e in entries
-            if not e["children"] and e["state"] in {"kept", "grouped", "duplicated", "written"}
-        ]
-        unknown = [e for e in entries if e["state"] == "unknown"]
-        for entry in unknown:
-            entry.update(limitation(entry.get("coverage_category", Coverage.category)))
-        verdicts = [f"Stops at {e['name']}: {reason_text(e['reason'])}." for e in stops]
-        if reached:
-            # A row written to an export leads with the outputs it reaches; side-branch filters follow.
-            written = any(e["state"] == "written" for e in reached)
-            verdicts.insert(
-                0 if written else len(verdicts),
-                "Reaches " + ", ".join(dict.fromkeys(e["name"] for e in reached)) + ".",
+
+    # Include all graph nodes from registration: a downstream edit invalidates this trace too.
+    with lineage_request(context, readable, canceled, nodes) as cursor:
+        try:
+            if (
+                cursor.execute(f"SELECT rowid FROM {qi(source.relation)} WHERE rowid=?", [row]).fetchone()
+                is None
+            ):
+                raise Problem("Row not found", 404)
+            walker = Walk(
+                engine,
+                context,
+                cursor,
+                bundle,
+                nodes,
+                edges,
+                choices or {},
+                offsets or {},
+                min(100, max(1, page_size)),
+                visited_data,
             )
-        if unknown:
-            verdicts.append("Cannot follow at " + ", ".join(e["name"] for e in unknown) + ".")
-        evidence = engine.store.get("run", source.run) or {}
-        if (
-            canceled.is_set()
-            or context.db is not database
-            or any(
-                d.status != "valid" or context.datasets.get(key) is not d for key, d in visited_data.items()
-            )
-        ):
-            raise Problem("Lineage interrupted by recalculation. Select a cell in the new result.", 409)
-        return {
-            "dataset": dataset,
-            "node": source.node,
-            "row": row,
-            "environment": environment,
-            "execution": source.run,
-            "commit": evidence.get("commit"),
-            "roots": roots,
-            "steps": entries,
-            **(limitation(unknown[0]["coverage_category"]) if unknown else {}),
-            "complete": not unknown,
-            "stops": [e["id"] for e in stops],
-            "reached": [e["id"] for e in reached],
-            "verdict": " ".join(verdicts) or "This output has no downstream consumers.",
-        }
-    except Exception as error:
-        if canceled.is_set():
-            raise Problem("Lineage interrupted by recalculation", 409) from error
-        raise
-    finally:
-        with context.lock:
-            context.lineage.pop(request, None)
-        cursor.close()
+            roots = walker.children(source, row)
+            entries = list(walker.steps.values())
+            stops = [e for e in entries if e["state"] == "discarded"]
+            reached = [
+                e
+                for e in entries
+                if not e["children"] and e["state"] in {"kept", "grouped", "duplicated", "written"}
+            ]
+            unknown = [e for e in entries if e["state"] == "unknown"]
+            for entry in unknown:
+                entry.update(limitation(entry.get("coverage_category", Coverage.category)))
+            verdicts = [f"Stops at {e['name']}: {reason_text(e['reason'])}." for e in stops]
+            if reached:
+                # A row written to an export leads with the outputs it reaches; side-branch filters follow.
+                written = any(e["state"] == "written" for e in reached)
+                verdicts.insert(
+                    0 if written else len(verdicts),
+                    "Reaches " + ", ".join(dict.fromkeys(e["name"] for e in reached)) + ".",
+                )
+            if unknown:
+                verdicts.append("Cannot follow at " + ", ".join(e["name"] for e in unknown) + ".")
+            evidence = engine.store.get("run", source.run) or {}
+            if replaced():
+                raise Problem("Lineage interrupted by recalculation. Select a cell in the new result.", 409)
+            return {
+                "dataset": dataset,
+                "node": source.node,
+                "row": row,
+                "environment": environment,
+                "execution": source.run,
+                "commit": evidence.get("commit"),
+                "roots": roots,
+                "steps": entries,
+                **(limitation(unknown[0]["coverage_category"]) if unknown else {}),
+                "complete": not unknown,
+                "stops": [e["id"] for e in stops],
+                "reached": [e["id"] for e in reached],
+                "verdict": " ".join(verdicts) or "This output has no downstream consumers.",
+            }
+        except Exception as error:
+            if replaced():
+                raise Problem("Lineage interrupted by recalculation", 409) from error
+            raise
 
 
 def reason_text(reason):
@@ -260,10 +259,14 @@ class Walk:
                     entry.update(state="discarded", reason=reason)
             except Coverage as error:
                 entry.update(state="unknown", warning=str(error), coverage_category=error.category)
-            except (duckdb.Error, sqlglot.errors.SqlglotError):
+            except (Problem, duckdb.InterruptException):
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning("Row impact failed at a step", exc_info=True)
                 entry.update(
                     state="unknown",
-                    warning="The stored result has no provable row mapping for this SQL step.",
+                    warning="Duckpad could not follow the row through this step. The server log has the details.",
+                    coverage_category=INTERNAL_ERROR,
                 )
         entry["children"] = self.children(
             data,

@@ -330,8 +330,14 @@ function LaunchModal({
       onClose={onClose}
       onSubmit={() =>
         onLaunch(
+          // An empty field shows the project value, so the project value applies.
           Object.fromEntries(
-            Object.entries(values).filter(([, value]) => value !== undefined),
+            Object.entries(values).filter(
+              ([, value]) =>
+                value !== undefined &&
+                value !== "" &&
+                !(Array.isArray(value) && !value.length),
+            ),
           ) as Values,
         )
       }
@@ -409,6 +415,7 @@ function ScenarioRunRow({
   const [open, setOpen] = useState(false);
   const values = Object.entries(run.parameters || {});
   const source = run.trigger.source;
+  const retried = run.status === "rejected" && (run.attempts ?? 1) > 1;
   return (
     <div className={`scenario-run ${open ? "open" : ""}`}>
       <button
@@ -435,6 +442,11 @@ function ScenarioRunRow({
         {run.status !== "rejected" && run.status !== "missed" && (
           <span className="muted">{shortDuration(runSeconds(run))}</span>
         )}
+        {retried && (
+          <span className="muted">
+            {t("deliveryAttempts").replace("{count}", String(run.attempts))}
+          </span>
+        )}
       </button>
       {open && (
         <div className="scenario-run-details">
@@ -455,6 +467,12 @@ function ScenarioRunRow({
           {run.trigger.delivery && (
             <p className="muted">
               {t("webhookDelivery")}: <code>{run.trigger.delivery}</code>
+            </p>
+          )}
+          {retried && run.last_attempt && (
+            <p className="muted">
+              {t("lastDeliveryAttempt")}:{" "}
+              {new Date(run.last_attempt).toLocaleString()}
             </p>
           )}
           {run.trigger.occurrence && run.status !== "missed" && (

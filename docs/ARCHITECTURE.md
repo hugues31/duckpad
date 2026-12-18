@@ -184,19 +184,27 @@ Saving connection settings or granting a connection preserves results. At the
 next run, the engine compares the worker's attached setup with current settings,
 including resolved secrets. A changed setup requires a replacement worker.
 Tables and views transfer through a temporary DuckDB file, preserving row IDs.
-Readers interrupted by the transfer must reload.
+Readers interrupted by the transfer must reload; readers that start while the new
+worker loads the tables wait for them, and status requests do not wait.
 
-If replacement setup fails, the launch is refused and the prior results remain.
-Attached database files require releasing their locks first; results then wait
-without connections until setup succeeds. A failure while loading transferred
-tables can reset the context without results. Deleting a connection or revoking a
+A worker sets up each granted connection separately. A connection that fails, such
+as an unreachable server or a wrong password, blocks only the nodes that use it,
+with its error; the next run that uses it tries it again in a new worker. A worker
+that has not started after 300 seconds is stopped, and PostgreSQL connections wait
+at most 30 seconds for their server unless their options set `connect_timeout`
+(or the server's environment sets `PGCONNECT_TIMEOUT`). If the replacement worker
+cannot start, the launch is refused and the prior results remain. Attached
+database files require releasing their locks first. A failure while loading
+transferred tables can reset the context without results. Deleting a connection or revoking a
 grant closes affected workers and requires idle projects. Extension imports and
 environment changes can also clear contexts.
 
 ### Cancellation and recovery
 
 Stop sets a cancellation token and interrupts the active cursor. No later node
-starts; admission remains locked until cleanup finishes. Completed external writes
+starts; admission remains locked until cleanup finishes. During preparation, Stop
+also stops a worker that is still starting and interrupts the copy of results
+from the replaced worker. Completed external writes
 remain completed, and interrupted writes can have partial or unknown outcomes.
 
 Run records persist at admission and node/status transitions with SQL, timings,
