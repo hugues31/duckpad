@@ -645,6 +645,37 @@ def test_lock_environment_reuse_runtime_constraints_and_archive(services):
         validate_manifest(archive["pyproject.toml"].replace("duckdb==", "duckdb>="))
 
 
+ENVIRONMENT_PROBE = """
+import importlib.util, json, pathlib
+import duckpad, duckpad._runtime.python_sdk as sdk
+print(json.dumps({
+    "public": sorted(name for name in vars(duckpad) if not name.startswith("_")),
+    "all": duckpad.__all__,
+    "version": duckpad.__version__,
+    "typed": (pathlib.Path(duckpad.__file__).parent / "py.typed").is_file(),
+    "same": duckpad.Node is sdk.Node,
+    "internal": [m for m in ("sql_worker", "python_execution", "util") if importlib.util.find_spec("duckpad." + m)],
+}))
+"""
+
+
+def test_project_environments_expose_the_installed_sdk_only(services):
+    import duckpad
+
+    store, projects, _, _ = services
+    worktree = flow(services)
+    prepared = prepare(projects.snapshot(worktree["id"])["files"], store.paths.home, worktree["project"])
+    probe = subprocess.run(
+        [prepared["interpreter"], "-I", "-c", ENVIRONMENT_PROBE], capture_output=True, text=True, check=True
+    )
+    found = json.loads(probe.stdout)
+    assert found["public"] == sorted(duckpad.__all__) and found["all"] == duckpad.__all__
+    assert found["version"] == duckpad.__version__
+    assert found["typed"] and found["same"]
+    # The worker's modules are private: node code cannot import them by their former names.
+    assert found["internal"] == []
+
+
 def test_adapters_and_native_type_fidelity(services):
     store, projects, _, engine = services
     code = """import duckpad as dp

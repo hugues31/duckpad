@@ -98,6 +98,11 @@ Python: `node = Split(minimum=10)`, followed by `node.run(orders=...)`, works wi
 the installed Duckpad package. `node.db` creates a connection lazily for a source.
 Managed artifacts and authorized connections need a Duckpad execution context.
 
+In a project environment, `import duckpad` gives the same SDK as the installed
+package: the names `dp.__all__` lists, the server's version as `dp.__version__`,
+and a `py.typed` marker, so type checkers read its annotations. Duckpad's own
+execution modules are private to the worker.
+
 ## Dependencies and helper modules
 
 `nodes/<id>.py`, reusable `templates/<id>.py` and
