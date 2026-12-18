@@ -268,6 +268,61 @@ def test_signals_cancel_wait_for_the_stop_and_exit_3(server, monkeypatch, signum
     assert only_run(app)["status"] == "canceled"
 
 
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_during_the_launch_request_cancels_the_accepted_run(server, monkeypatch, signum):
+    app, url, tokens = server
+    _, release = test_automation.hold_execution(app, monkeypatch)
+    jobs, launching, admit = app.state.jobs, threading.Event(), threading.Event()
+    launch = jobs.launch
+
+    def slow_launch(*args, **options):
+        launching.set()
+        assert admit.wait(20), "Test did not admit the launch"
+        return launch(*args, **options)
+
+    monkeypatch.setattr(jobs, "launch", slow_launch)
+    try:
+        process = start(url, "daily", token=tokens["operator"])
+        assert launching.wait(20), "The launch did not reach Duckpad"
+        process.send_signal(signum)
+        time.sleep(0.5)
+        admit.set()
+        wait_for(lambda: only_run_status(app) == "canceling", "Signal did not cancel the accepted run")
+        release.set()
+        stdout, stderr = process.communicate(timeout=30)
+    finally:
+        admit.set()
+        release.set()
+    assert process.returncode == client.CANCELED, stdout + stderr
+    assert "Outcome: canceled" in stdout and "Traceback" not in stderr
+    assert only_run(app)["status"] == "canceled"
+
+
+def test_a_second_signal_during_the_launch_request_stops_waiting(server, monkeypatch):
+    app, url, tokens = server
+    jobs, launching, admit = app.state.jobs, threading.Event(), threading.Event()
+    launch = jobs.launch
+
+    def slow_launch(*args, **options):
+        launching.set()
+        assert admit.wait(20), "Test did not admit the launch"
+        return launch(*args, **options)
+
+    monkeypatch.setattr(jobs, "launch", slow_launch)
+    try:
+        process = start(url, "daily", token=tokens["operator"])
+        assert launching.wait(20), "The launch did not reach Duckpad"
+        process.send_signal(signal.SIGTERM)
+        time.sleep(0.5)
+        process.send_signal(signal.SIGINT)
+        stdout, stderr = process.communicate(timeout=10)
+    finally:
+        admit.set()
+    assert process.returncode == client.CANCELED, stdout + stderr
+    assert "Received SIGINT before Duckpad confirmed the launch" in stderr
+    assert "Traceback" not in stderr
+
+
 class Proxy:
     """Forwards HTTP requests to the test server, losing the first launch response or everything after it."""
 
@@ -338,6 +393,26 @@ def test_lost_launch_response_is_retried_with_the_same_key(server):
     assert proxy.launches[0].startswith("duckpad-run-")
     assert "Duckpad is unreachable" in result.stderr and "retrying in 1 s" in result.stderr
     assert only_run(app)["status"] == "success"
+
+
+def test_a_signal_between_launch_attempts_cancels_the_run_a_lost_response_accepted(server, monkeypatch):
+    app, url, tokens = server
+    _, release = test_automation.hold_execution(app, monkeypatch)
+    proxy = Proxy(url, lose_launch=True)
+    try:
+        process = start(proxy.url, "daily", token=tokens["operator"])
+        assert process.stderr is not None
+        assert "retrying in 1 s" in process.stderr.readline()
+        process.send_signal(signal.SIGTERM)
+        wait_for(lambda: only_run_status(app) == "canceling", "Signal did not cancel the accepted run")
+        release.set()
+        stdout, stderr = process.communicate(timeout=30)
+    finally:
+        release.set()
+        proxy.close()
+    assert process.returncode == client.CANCELED, stdout + stderr
+    assert len(proxy.launches) == 2 and proxy.launches[0] == proxy.launches[1]
+    assert only_run(app)["status"] == "canceled"
 
 
 def test_unreachable_server_exits_7(monkeypatch, capsys):

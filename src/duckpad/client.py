@@ -54,6 +54,19 @@ class Stop(Exception):
         super().__init__(signal.Signals(signum).name)
 
 
+class Interrupts:
+    """SIGINT and SIGTERM handler: raise Stop, except for a first signal while `holding`, which is kept."""
+
+    def __init__(self):
+        self.holding, self.received = False, None
+
+    def __call__(self, signum, frame):
+        if self.holding and self.received is None:
+            self.received = Stop(signum)
+            return
+        raise Stop(signum)
+
+
 class Unreachable(Exception):
     pass
 
@@ -139,17 +152,23 @@ def parser():
 
 
 class Api:
-    def __init__(self, server, token, deadline):
+    def __init__(self, server, token, deadline, interrupts=None):
         self.server, self.deadline = server, deadline
+        self.interrupts = interrupts or Interrupts()
         self.headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",
             "User-Agent": f"duckpad-run/{__version__}",
         }
         self.opener = urllib.request.build_opener(NoRedirects)
+        # Whether a failed attempt sent its whole request, which Duckpad may then have accepted.
+        self.delivered = False
 
-    def call(self, method, path, body=None, headers=None, wait=0.0, text=False):
-        """Retry network errors and 5xx responses: every request this client sends is idempotent."""
+    def call(self, method, path, body=None, headers=None, wait=0.0, text=False, hold=False):
+        """Retry network errors and 5xx responses: every request this client sends is idempotent.
+
+        With `hold`, a first signal lets the attempt in flight end, then raises Stop instead of a retry.
+        """
         data = None if body is None else json.dumps(body).encode()
         headers = {**self.headers, **(headers or {})}
         if data is not None:
@@ -157,6 +176,7 @@ class Api:
         give_up, delay = None, 1
         while True:
             request = urllib.request.Request(self.server + "/api/v1" + path, data, headers, method=method)
+            self.interrupts.holding = hold
             try:
                 with self.opener.open(request, timeout=wait + REQUEST_SECONDS) as response:
                     payload = response.read().decode()
@@ -168,15 +188,20 @@ class Api:
             except urllib.error.HTTPError as error:
                 if error.code < 500:
                     raise self.refused(error) from None
-                problem = f"HTTP {error.code}"
+                problem, self.delivered = f"HTTP {error.code}", True
             except urllib.error.URLError as error:
+                # Connecting or sending failed, so Duckpad did not receive the request.
                 if isinstance(error.reason, ssl.SSLCertVerificationError):
                     raise Unreachable(str(error.reason)) from None
                 problem = str(error.reason)
             except (OSError, http.client.HTTPException) as error:
-                problem = str(error) or type(error).__name__
+                problem, self.delivered = str(error) or type(error).__name__, True
             except ValueError as error:
                 raise Unreachable(f"unexpected response from {self.server}: {error}") from None
+            finally:
+                self.interrupts.holding = False
+            if hold and self.interrupts.received:
+                raise self.interrupts.received
             now = time.monotonic()
             give_up = give_up or now + RETRY_SECONDS
             if now + delay > min(give_up, self.deadline):
@@ -243,10 +268,30 @@ def stop(api, run, code, reason):
     return code if run["status"] in ("canceled", "interrupted") else OUTCOMES[run["status"]]
 
 
-def launch(args, server, token):
+def accepted(api, path, body, key, signal_name):
+    """The run of a launch stopped before its answer: Duckpad returns it to the same idempotency key."""
+    if not api.delivered:
+        raise Exit(CANCELED, f"Received {signal_name} before Duckpad received the launch; no run started")
+    print(
+        f"Received {signal_name} before Duckpad confirmed the launch: asking for its run",
+        file=sys.stderr,
+        flush=True,
+    )
+    api.deadline = time.monotonic() + STOP_SECONDS
+    try:
+        return api.call("POST", path, body, {"Idempotency-Key": key})
+    except (Unreachable, Refused, Stop) as error:
+        raise Exit(
+            CANCELED,
+            f"Cannot tell whether Duckpad accepted the launch ({error}). If it was accepted, the run "
+            f"continues; its idempotency key is {key}",
+        ) from None
+
+
+def launch(args, server, token, interrupts=None):
     started = time.monotonic()
     deadline = started + args.timeout if args.timeout else float("inf")
-    api = Api(server, token, deadline)
+    api = Api(server, token, deadline, interrupts)
     key = args.idempotency_key or f"duckpad-run-{uuid.uuid4()}"
     trigger = {"source": args.source}
     if args.reference is not None:
@@ -269,19 +314,21 @@ def launch(args, server, token):
     }
     if policy:
         body["partition_execution"] = policy
+    path = f"/jobs/{urllib.parse.quote(args.job, safe='')}/runs"
     try:
-        run = api.call(
-            "POST",
-            f"/jobs/{urllib.parse.quote(args.job, safe='')}/runs",
-            body,
-            {"Idempotency-Key": key},
-        )
+        # A signal meanwhile waits for Duckpad's answer, so that an accepted run can be canceled.
+        run = api.call("POST", path, body, {"Idempotency-Key": key}, hold=True)
     except Stop as signal_name:
-        raise Exit(
-            CANCELED,
-            f"Received {signal_name} before Duckpad confirmed the launch. If it was accepted, the run "
-            f"continues; its idempotency key is {key}",
-        ) from None
+        if api.interrupts.received not in (None, signal_name):
+            # A second signal stops waiting for Duckpad's answer.
+            raise Exit(
+                CANCELED,
+                f"Received {signal_name} before Duckpad confirmed the launch. If it was accepted, the run "
+                f"continues; its idempotency key is {key}",
+            ) from None
+        return stop(api, accepted(api, path, body, key, signal_name), CANCELED, f"Received {signal_name}")
+    if api.interrupts.received:
+        return stop(api, run, CANCELED, f"Received {api.interrupts.received}")
     if args.detach:
         print(run["id"], flush=True)
         return SUCCESS
@@ -315,10 +362,6 @@ def launch(args, server, token):
     return OUTCOMES[run["status"]]
 
 
-def interrupt(signum, frame):
-    raise Stop(signum)
-
-
 def main(argv=None):
     args = parser().parse_args(argv)
     server = (args.server or os.environ.get("DUCKPAD_SERVER") or LOCAL_SERVER).rstrip("/")
@@ -343,9 +386,10 @@ def main(argv=None):
         return REFUSED
     if location.scheme == "http" and location.hostname not in ("127.0.0.1", "::1", "localhost"):
         print(f"Warning: the API token is sent unencrypted to {location.hostname}", file=sys.stderr)
-    handlers = {name: signal.signal(name, interrupt) for name in (signal.SIGINT, signal.SIGTERM)}
+    interrupts = Interrupts()
+    handlers = {name: signal.signal(name, interrupts) for name in (signal.SIGINT, signal.SIGTERM)}
     try:
-        return launch(args, server, token)
+        return launch(args, server, token, interrupts)
     except Exit as error:
         print(error, file=sys.stderr, flush=True)
         return error.code
