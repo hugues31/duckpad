@@ -742,6 +742,8 @@ The response sets `complete: false` and identifies the unsupported step. The UI 
 
 ## Recalculation and stale results
 
-A configuration edit or a manual recomputation invalidates the affected old generation. Pending lineage is interrupted, late responses are discarded, and further navigation is disabled. Recalculation does not automatically replay an explanation on the same row number. Select a cell explicitly after a valid replacement appears.
+A configuration edit or a manual recomputation invalidates the affected old generation. Pending lineage is interrupted and answers 409, late responses are discarded, and further navigation is disabled. Recalculation does not automatically replay an explanation on the same row number. Select a cell explicitly after a valid replacement appears.
 
 Failed recomputation retains the previous preview as stale, with its original SQL and execution metadata. It has no lineage.
+
+A Value Origin or Row Impact request stops after 120 seconds and answers 422.

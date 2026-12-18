@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
@@ -22,10 +22,13 @@ from ..types import Record, SQLCursor
 from ..util import Problem, qi, uid
 from ..value_types import INTEGER, base_type
 from ..views import DIRECTIONS, MAX_FILTER_LENGTH, MAX_SAMPLE_ROWS, METHODS
-from .contexts import interrupt, settle
+from .contexts import ReaderCursor, interrupt, settle
 
 # Samples, statistics and failing rows stop after this many seconds.
 READ_TIMEOUT = 30.0
+# Lineage requests stop after this many seconds. A trace runs statements for each step and can
+# materialize an intermediate relation, so it gets as long as an assistant turn.
+LINEAGE_TIMEOUT = 120.0
 # Scalar functions that read settings, the environment or other relations instead of the dataset.
 DENIED_FUNCTIONS = {
     "current_setting",
@@ -298,47 +301,58 @@ def sample_bindings(sample: Sample, condition_bindings: Record) -> Record:
 
 @contextmanager
 def reading(
-    context: Context, datasets: Iterable[Dataset], timeout: float | None = None
+    context: Context,
+    datasets: Iterable[Dataset],
+    timeout: float | None = None,
+    *,
+    canceled: threading.Event | None = None,
+    nodes: Iterable[str] = (),
+    resolve: Callable[[SQLCursor], Iterable[Dataset]] | None = None,
 ) -> Generator[SQLCursor, None, None]:
     """A cursor that reads retained results outside the context lock.
 
     It is registered like a lineage reader, so a run waits for it before dropping the results,
     interrupts it first, and it stops after `timeout` seconds.
+
+    A lineage request passes the event that stops it, the other nodes whose recalculation stops
+    it too, and may `resolve` the results it reads under the registering lock.
     """
     datasets = list(datasets)
+    display = canceled is None
     settle(context)
     database = context.db
     assert database is not None
     cursor = database.cursor()
-    if isinstance(cursor, duckdb.DuckDBPyConnection):
+    if canceled is not None:
+        cursor = ReaderCursor(cursor, canceled)
+    elif isinstance(cursor, duckdb.DuckDBPyConnection):
         cursor = NativeCursor(cursor)
     request = uid("read_")
-    canceled, expired = threading.Event(), threading.Event()
+    canceled, expired = canceled or threading.Event(), threading.Event()
 
     def expire() -> None:
         expired.set()
+        canceled.set()
         interrupt(cursor)
 
     timeout = READ_TIMEOUT if timeout is None else timeout
     timer = threading.Timer(timeout, expire)
     timer.daemon = True
-    with context.lock:
-        # A run that changed connection settings may have moved the results to a new worker.
-        if (
-            context.db is not database
-            or not context.moved.is_set()
-            or any(context.datasets.get(dataset.id) is not dataset for dataset in datasets)
-        ):
-            cursor.close()
-            raise Problem("This result was replaced. Reload it.", 409)
-        context.lineage[request] = {
-            "cursor": cursor,
-            "canceled": canceled,
-            "nodes": {dataset.node for dataset in datasets},
-            "display": True,
-        }
-    timer.start()
     try:
+        with context.lock:
+            # A run that changed connection settings may have moved the results to a new worker.
+            current = context.db is database and context.moved.is_set()
+            if current and resolve is not None:
+                datasets = [*datasets, *resolve(cursor)]
+            if not current or any(context.datasets.get(dataset.id) is not dataset for dataset in datasets):
+                raise Problem("This result was replaced. Reload it.", 409)
+            context.lineage[request] = {
+                "cursor": cursor,
+                "canceled": canceled,
+                "nodes": {dataset.node for dataset in datasets} | set(nodes),
+                "display": display,
+            }
+        timer.start()
         yield cursor
     except Exception as error:
         if expired.is_set():
@@ -354,3 +368,26 @@ def reading(
             context.lineage.pop(request, None)
         with suppress(duckdb.Error, Problem):
             cursor.close()
+
+
+@contextmanager
+def lineage_request(
+    context: Context,
+    resolve: Callable[[SQLCursor], Iterable[Dataset]],
+    canceled: threading.Event | None = None,
+    nodes: Iterable[str] = (),
+) -> Generator[SQLCursor, None, None]:
+    """A lineage request's cursor, stopped by `canceled` or by a recalculation of what it reads.
+
+    `resolve` lists those results under the lock that registers the request. Unlike a display
+    reader, it stops as soon as they turn stale, and its cursor starts no statement once stopped.
+    """
+    with reading(
+        context,
+        (),
+        LINEAGE_TIMEOUT,
+        canceled=canceled or threading.Event(),
+        nodes=nodes,
+        resolve=resolve,
+    ) as cursor:
+        yield cursor

@@ -2,10 +2,11 @@ import logging
 import threading
 import time
 
+import duckdb
 import pytest
 from helpers import pipeline, wait_run
 
-from duckpad.trace import TraceQuery
+from duckpad.trace import Coverage, TraceQuery
 from duckpad.util import Problem, qi
 
 # A statement that would run for days.
@@ -355,6 +356,65 @@ def test_an_abandoned_explanation_starts_no_further_statement(services, tmp_path
     thread.join(30)
     assert not thread.is_alive()
     assert outcome == {"status": 409}
+
+
+def test_a_long_explanation_stops_after_the_lineage_timeout(services, tmp_path, monkeypatch):
+    monkeypatch.setattr("duckpad.execution.samples.LINEAGE_TIMEOUT", 0.5, raising=False)
+
+    def trace(self, *args, **kwargs):
+        self.cursor.execute(ENDLESS).fetchall()
+
+    thread, outcome, abandon = explain_in_background(services, tmp_path, monkeypatch, trace)
+    thread.join(30)
+    stopped = not thread.is_alive()
+    while thread.is_alive():
+        abandon()
+        thread.join(0.25)
+    assert stopped
+    assert outcome == {"status": 422}
+
+
+def test_an_explanation_registers_every_node_it_reads_at_once(services, tmp_path):
+    worktree, preview, lineage = pipeline(
+        services, tmp_path, "SELECT id, value * 2 AS twice FROM {{ source }};"
+    )
+    registered = []
+
+    class Requests(dict):
+        def __setitem__(self, key, request):
+            registered.append(set(request["nodes"]))
+            super().__setitem__(key, request)
+
+    services[3].context(worktree, "dev").lineage = Requests()
+    assert lineage.explain(worktree, "dev", preview["id"], 0, "twice")["complete"]
+    # A recalculation of a node it reads must find it as soon as it is registered.
+    assert registered == [{"source", "query"}]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        Coverage("Not covered"),
+        TypeError("An internal error"),
+        duckdb.CatalogException("The table was dropped"),
+        Problem("Row not found", 404),
+    ],
+)
+def test_every_failure_of_a_replaced_generation_answers_409(services, tmp_path, monkeypatch, error):
+    worktree, preview, lineage = pipeline(
+        services, tmp_path, "SELECT id, value * 2 AS twice FROM {{ source }};"
+    )
+    context = services[3].context(worktree, "dev")
+
+    def trace(self, *args, **kwargs):
+        # A rerun replaced the result while it was explained.
+        context.datasets.pop(preview["id"])
+        raise error
+
+    monkeypatch.setattr(TraceQuery, "trace", trace)
+    with pytest.raises(Problem) as raised:
+        lineage.explain(worktree, "dev", preview["id"], 0, "twice")
+    assert raised.value.status == 409
 
 
 def source_cells(lineage, worktree, dataset, row, column):
