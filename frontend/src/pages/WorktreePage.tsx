@@ -32,7 +32,7 @@ export default function WorktreePage() {
     saving,
     starting,
   } = useWorktree();
-  const flowView = useFlowView(id, environment);
+  const flowView = useFlowView(id, environment, snapshot?.bundle ?? null);
   // Another session deleted the open branch: return to the project's main branch.
   const tree = workspace.worktrees.find((w) => w.id === id);
   const [opened, setOpened] = useState<Worktree | null>(null);
