@@ -39,7 +39,7 @@ export default function NodeInfo({
   worktree,
   entity,
   template,
-  revision,
+  version,
   node,
   definitionFile,
   onHistory,
@@ -49,8 +49,11 @@ export default function NodeInfo({
   entity: string;
   /** The template a linked node runs. */
   template?: string;
-  /** The project revision; the summary reloads when it changes. */
-  revision: string;
+  /**
+   * Changes with the node's definition or code, and reloads the summary. Saves
+   * that leave the node alone cannot change its summary.
+   */
+  version: string;
   node: string;
   /** The file holding the node's code, template or component definition. */
   definitionFile: string;
@@ -60,11 +63,11 @@ export default function NodeInfo({
   const translateValue = useTranslateValue();
   const summary = useApiResource<ElementSummary>(
     summaryPath(worktree, entity),
-    { refresh: revision },
+    { refresh: version },
   );
   const templateSummary = useApiResource<ElementSummary>(
     template ? summaryPath(worktree, `template/${template}`) : null,
-    { refresh: revision },
+    { refresh: version },
   );
   const data = summary.data;
   return (

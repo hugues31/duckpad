@@ -655,6 +655,7 @@
   "elementHistory": "Historique de cet élément",
   "historyEntity": "Élément à suivre",
   "allElements": "Tous les éléments",
+  "elementHistoryWindow": "Seules les modifications des 10 000 derniers commits sont listées.",
   "comparing": "Comparaison des définitions figées…",
   "onlyChanges": "Modifications uniquement",
   "changeCategory": "Catégorie",

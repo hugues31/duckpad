@@ -18,7 +18,11 @@ from . import command
 from .command import GitError
 
 MAX_REPORTS = 128
+# Element history and summaries read the latest MAX_HISTORY commits.
 MAX_HISTORY = 10000
+# Parsed node versions kept across requests, keyed by graph blob and node: a few elements'
+# histories, sharing one copy of each distinct version.
+MAX_PARSED_NODES = 65536
 # Commits that one history validation reads beyond those validated before; reading 200,000
 # takes about 3 seconds.
 MAX_VALIDATION = 1_000_000
@@ -125,6 +129,8 @@ class GitWorkspace:
         # each rejected head and offending commit.
         self.safe_heads = OrderedDict()
         self.rejected = OrderedDict()
+        # A node's version in each graph blob; a blob never changes, in any repository.
+        self.parsed_nodes = OrderedDict()
 
     def remember(self, cache, key, value):
         with self.reports_lock:
@@ -214,9 +220,14 @@ class GitWorkspace:
         head = self.resolve(path, ref)
         limit = min(max(limit, 1), 100)
         offset = max(offset, 0)
+        complete = True
         if entity:
             graph, code, node = entity_sources(entity)
-            rows = self.git(path, "rev-list", "--parents", head, "--").splitlines()
+            rows = self.git(
+                path, "rev-list", "--parents", f"--max-count={MAX_HISTORY + 1}", head, "--"
+            ).splitlines()
+            complete = len(rows) <= MAX_HISTORY
+            rows = rows[:MAX_HISTORY]
             # Read only the element's blobs, once each, rather than every project archive.
             versions = self.versions(path, {c for row in rows for c in row.split()}, graph, code, node)
             commits = []
@@ -235,7 +246,13 @@ class GitWorkspace:
         for tag in self.tags(worktree_id):
             tags.setdefault(tag["commit"], []).append(tag["name"])
         items = [{**self.metadata(path, commit), "tags": tags.get(commit, [])} for commit in commits[:limit]]
-        return {"items": items, "head": head, "next": offset + limit if len(commits) > limit else None}
+        return {
+            "items": items,
+            "head": head,
+            "next": offset + limit if len(commits) > limit else None,
+            # Element history lists the changes of the latest MAX_HISTORY commits only.
+            "complete": complete,
+        }
 
     def element_summary(self, worktree_id, entity, ref="HEAD"):
         """Who created a node or template, who changed it last, and how many commits changed it.
@@ -300,42 +317,74 @@ class GitWorkspace:
         }
 
     def versions(self, path, commits, graph, code, node):
-        """An element's version in each commit, parsing each distinct file content once."""
-        commits = sorted(commits)
-        python_code = code.removesuffix(".sql") + ".py" if node is not None and code else None
-        names = [name for name in (graph, code, python_code) if name]
+        """An element's version in each commit, reading only the files that define it there.
+
+        A node linked to a template or a component has no code of its own; another node reads
+        the code file of its language.
+        """
+        if node is None:
+            return self.texts(path, dict.fromkeys(commits, code))
+        graphs = self.locate(path, dict.fromkeys(commits, graph))
+        nodes = self.graph_nodes(path, {blob for blob in graphs.values() if blob}, node)
+        declared = {commit: nodes.get(blob) for commit, blob in graphs.items()}
+        files = {
+            commit: code.removesuffix(".sql") + ".py" if found.get("language") == "python" else code
+            for commit, found in declared.items()
+            if code and isinstance(found, dict) and not found.get("template") and not found.get("component")
+        }
+        sources = self.texts(path, files)
+        return {commit: entity_value(found, sources.get(commit)) for commit, found in declared.items()}
+
+    def locate(self, path, files):
+        """The blob of each commit's file, None where the commit has no such file."""
+        if not files:
+            return {}
         listing = self.git(
             path,
             "cat-file",
             "--batch-check=%(objecttype) %(objectname)",
-            input="".join(f"{commit}:{name}\n" for commit in commits for name in names),
+            input="".join(f"{commit}:{name}\n" for commit, name in files.items()),
         ).splitlines()
         # Missing paths print "<commit>:<path> missing"; anything but a blob is no file.
-        objects = iter(line.removeprefix("blob ") if line.startswith("blob ") else None for line in listing)
-        located = {commit: {name: next(objects) for name in names} for commit in commits}
-
-        def contents(name, parse):
-            return self.blobs(path, {files[name] for files in located.values() if files[name]}, parse)
-
-        sources = contents(code, text) if code else {}
-        if python_code:
-            sources.update(contents(python_code, text))
-        if node is None:
-            return {commit: sources.get(files[code]) for commit, files in located.items()}
-        nodes = contents(graph, lambda content: graph_node(content, node))
-
-        def source(files):
-            declaration = nodes.get(files[graph])
-            selected = (
-                python_code
-                if isinstance(declaration, dict) and declaration.get("language") == "python"
-                else code
-            )
-            return sources.get(files[selected]) if selected else None
-
         return {
-            commit: entity_value(nodes.get(files[graph]), source(files)) for commit, files in located.items()
+            commit: line.removeprefix("blob ") if line.startswith("blob ") else None
+            for commit, line in zip(files, listing, strict=True)
         }
+
+    def texts(self, path, files):
+        """The text of each commit's file, reading each distinct content once."""
+        located = self.locate(path, files)
+        contents = self.blobs(path, {blob for blob in located.values() if blob}, text)
+        return {commit: contents.get(blob) for commit, blob in located.items()}
+
+    def graph_nodes(self, path, blobs, node):
+        """A node's version in each graph blob, read and parsed once across requests.
+
+        Almost every save writes a new graph, so an element's history spans thousands of blobs.
+        """
+        with self.reports_lock:
+            found = {
+                blob: self.parsed_nodes[blob, node] for blob in blobs if (blob, node) in self.parsed_nodes
+            }
+            for blob in found:
+                self.parsed_nodes.move_to_end((blob, node))
+        if missing := blobs - found.keys():
+            # Most saves leave this node as it was: keep one copy of each of its versions. Graphs
+            # list keys in a stable order, so equal versions have the same representation.
+            shared = {}
+
+            def parse(content):
+                value = graph_node(content, node)
+                return shared.setdefault(repr(value), value) if isinstance(value, dict) else value
+
+            parsed = self.blobs(path, missing, parse)
+            with self.reports_lock:
+                for blob, value in parsed.items():
+                    self.parsed_nodes[blob, node] = value
+                while len(self.parsed_nodes) > MAX_PARSED_NODES:
+                    self.parsed_nodes.popitem(last=False)
+            found.update(parsed)
+        return found
 
     def blobs(self, path, objects, parse):
         """parse(content) of each blob, reading at most BLOB_BATCH contents per Git process."""

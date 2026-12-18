@@ -16,6 +16,7 @@ afterEach(() => {
 const page = (head: string, next: number | null = null): HistoryPage => ({
   head,
   next,
+  complete: true,
   items: [
     {
       commit: head,

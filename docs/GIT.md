@@ -82,7 +82,8 @@ reads source data, publishes outputs, switches branches or flushes external edit
 
 **Element history**, also opened by
 **View change history** in the node inspector's **Info** tab, filters by a node,
-template or component ID. **Compare with
+template or component ID. Like the **Info** tab's summary, it lists the changes
+made in the latest 10,000 commits. **Compare with
 parent** uses the actual first Git parent; merge commits also offer their other
 parents. A root commit compares with an empty tree.
 

@@ -655,6 +655,7 @@
   "elementHistory": "Element history",
   "historyEntity": "History element",
   "allElements": "All elements",
+  "elementHistoryWindow": "Only changes in the latest 10,000 commits are listed.",
   "comparing": "Comparing frozen definitions…",
   "onlyChanges": "Only changes",
   "changeCategory": "Category",

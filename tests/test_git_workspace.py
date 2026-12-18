@@ -355,6 +355,37 @@ def test_element_summary_credits_the_commits_that_changed_the_element(project):
             summary(main["id"], entity)
 
 
+def test_element_history_parses_each_graph_once_within_a_bounded_window(project, monkeypatch):
+    from duckpad.git import workspace as module
+
+    projects, main = project
+    workspace = projects.versioning
+    for x in range(1, 5):
+        edit(projects, main, lambda b, x=x: b["flow"]["nodes"][0]["position"].update(x=x))
+    parse, parsed = module.graph_node, []
+    monkeypatch.setattr(
+        module, "graph_node", lambda content, node: parsed.append(node) or parse(content, node)
+    )
+    summary = workspace.element_summary(main["id"], "node/orders")
+    assert summary["changes"] == 5 and summary["complete"]
+    graphs = len(parsed)
+    assert graphs == 5
+    # Graph blobs never change: later requests, from any viewer, parse only new ones.
+    assert len(workspace.history(main["id"], entity="node/orders")["items"]) == 5
+    assert workspace.element_summary(main["id"], "node/orders") == summary
+    assert len(parsed) == graphs
+    edit(projects, main, lambda b: b["flow"]["nodes"][1].update(label="Paid"))
+    assert workspace.element_summary(main["id"], "node/orders")["changes"] == 5
+    assert len(parsed) == graphs + 1
+    # Like the summary, element history reads only the latest commits; the cache stays bounded.
+    monkeypatch.setattr(module, "MAX_HISTORY", 3)
+    monkeypatch.setattr(module, "MAX_PARSED_NODES", 4)
+    edit(projects, main, lambda b: b["flow"]["nodes"][0]["position"].update(x=9))
+    history = workspace.history(main["id"], entity="node/orders")
+    assert len(history["items"]) == 2 and history["next"] is None and not history["complete"]
+    assert len(workspace.parsed_nodes) == 4
+
+
 def integrated_feature(projects, main):
     feature = projects.branch(main["id"], "feature")
     edit(projects, feature, lambda b: b["documentation"].update(project="Ready"))

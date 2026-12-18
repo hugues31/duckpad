@@ -474,7 +474,10 @@ export default function Inspector({
             worktree={worktree}
             entity={nodeEntity(node.id, parent)}
             template={node.template}
-            revision={snapshot.revision}
+            version={JSON.stringify([
+              node,
+              snapshot.bundle && nodeCode(snapshot.bundle, node, parent),
+            ])}
             node={node.id}
             definitionFile={
               node.component
