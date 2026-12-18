@@ -462,7 +462,7 @@ test("component inputs populate column fields across the boundary", async ({
 }) => {
   const { id, endpoint } = await createFilterProject(page, (bundle) => {
     bundle.templates.column =
-      "-- @input source\n-- @param selected: column(source) = amount\n-- @output result\nSELECT {{ selected }} FROM {{ source }};";
+      '-- @input source\n-- @param selected: column(source) = "amount"\n-- @output result\nSELECT {{ selected }} FROM {{ source }};';
     bundle.components.wrapper = {
       name: "Wrapper",
       inputs: { source: { node: "inner", port: "source" } },
