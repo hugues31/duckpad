@@ -56,10 +56,11 @@ export interface Parameter {
 }
 /** A template's interface, or only the error that prevents parsing it. */
 /**
- * Where a palette template comes from, as for connectors: the Duckpad release,
- * the project's file replacing a built-in, or the project alone.
+ * Where a palette template comes from: the Duckpad release, the project's
+ * unmodified copy of a released version (written when a node linked it), the
+ * project's edited copy of a built-in, or the project alone.
  */
-export type TemplateOrigin = "built-in" | "customized" | "custom";
+export type TemplateOrigin = "built-in" | "linked" | "customized" | "custom";
 export interface ParsedTemplate {
   language?: "sql" | "python";
   /** Set on the templates of the palette, not on the code of nodes. */

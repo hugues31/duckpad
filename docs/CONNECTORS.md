@@ -106,7 +106,7 @@ for native format behavior and limits.
 
 **Load Delta** reads the current version of a Delta Lake table with DuckDB's
 `delta` extension. A Delta table is a folder that holds Parquet files and a
-`_delta_log` directory: enter that folder's path in the `table` field, relative
+`_delta_log` directory: enter that folder's path in the **Table folder** field (the `file` parameter), relative
 to the Location, for example `lake/orders`. An upload is a single file, so the
 field selects no project file: choose a granted Server folder or S3 connection
 as the Location, as for Parquet; S3 tables reuse the connection's credentials.
@@ -232,7 +232,7 @@ OraDuck is available signed from the community repository. Leave **Allow unsigne
 extensions** disabled for its signed binary. On an offline server, use the
 [standard extension import](OFFLINE_EXTENSIONS.md), as for any other extension.
 
-The preset creates a temporary secret with `TYPE oraduck`, `USER`, `PASSWORD` and `DSN`, then uses `ATTACH` for read-only access. Load table selects a connection, schema and table. Export Oracle nodes emit `COPY (SELECT ...) TO ... (FORMAT oraduck, CONNECTION ...)` targeting an existing Oracle table; the columns expression supports explicit mapping. The destination table must already exist and be compatible with the selected columns.
+The preset creates a temporary secret with `TYPE oraduck`, `USER`, `PASSWORD` and `DSN`, then uses `ATTACH` for read-only access. Load table selects a connection, schema and table. Export Oracle nodes emit `COPY (SELECT ...) TO ... (FORMAT oraduck, CONNECTION ...)` targeting the existing Oracle table its `table` parameter names, as `SCHEMA.TABLE`; the columns expression supports explicit mapping. The destination table must already exist and be compatible with the selected columns.
 
 Before each manual run, relevant attachments are recreated to refresh schema metadata. Materialized Duckpad results remain independent of those attachments. Export behavior is native OraDuck behavior: there is no hidden truncate, table recreation or extra write.
 

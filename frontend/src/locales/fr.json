@@ -387,6 +387,7 @@
   "noConnectionInFamily": "Aucune connexion pour l’instant.",
   "builtIn": "Intégré",
   "customized": "Personnalisé",
+  "linkedBuiltIn": "Intégré, copie liée",
   "duplicate": "Dupliquer",
   "duplicateConnector": "Dupliquer la définition de connecteur",
   "copyName": "{name} (copie)",

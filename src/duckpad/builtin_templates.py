@@ -17,7 +17,7 @@ from .json_read import loads
 from .node_code import template_path
 from .types import Files, Record
 
-Origin = Literal["built-in", "customized", "custom"]
+Origin = Literal["built-in", "linked", "customized", "custom"]
 
 BUILTINS = {
     "load_csv": """-- @label Load CSV
@@ -62,9 +62,9 @@ SELECT * FROM read_json_auto({{ file }});
 -- @icon history
 -- @description Read the current version of a Delta Lake table folder with DuckDB's delta extension.
 -- @param connection: connection = ""
--- @param table: file(connection) = ""
+-- @param file: file(connection) = "" label="Table folder"
 -- @output result
-SELECT * FROM delta_scan({{ table }});
+SELECT * FROM delta_scan({{ file }});
 """,
     "load_table": """-- @label Load table
 -- @icon database
@@ -152,11 +152,11 @@ INSERT INTO {{ connection }}.{{ schema }}.{{ table }} BY NAME SELECT * FROM {{ s
 -- @icon server
 -- @description Insert the selected columns into an existing Oracle table. Nothing is truncated or created.
 -- @input source
--- @param connection: connection = "oracle"
+-- @param connection: connection = ""
 -- @param secret: secret(connection) = ""
--- @param destination: text = "DEMO.ORDER_TOTALS"
+-- @param table: text description="The existing Oracle table, as SCHEMA.TABLE"
 -- @param columns: expressions = "*"
-COPY (SELECT {{ columns }} FROM {{ source }}) TO {{ destination }} (FORMAT oraduck, CONNECTION {{ secret }});
+COPY (SELECT {{ columns }} FROM {{ source }}) TO {{ table }} (FORMAT oraduck, CONNECTION {{ secret }});
 """,
     "sql": """-- @label SQL transform
 -- @icon sql
@@ -227,7 +227,7 @@ SELECT * FROM {{ source }} UNPIVOT INCLUDE NULLS ({{ value }} FOR {{ name }} IN 
 -- @input source
 -- @param key: column(source) = ""
 -- @param percent: number = 10
--- @param seed: text = "42"
+-- @param seed: number = 42
 -- @output result
 SELECT * FROM {{ source }} WHERE CASE WHEN {{ percent }} BETWEEN 0 AND 100 THEN md5_number_lower(to_json(struct_pack(seed := {{ seed }}, key := {{ key }}))) % 10000 < {{ percent }} * 100 ELSE error('Sample percent must be between 0 and 100') END;
 """,
@@ -264,8 +264,8 @@ COPY {{ source }} TO {{ destination }} (FORMAT PARQUET, COMPRESSION {{ compressi
 }
 
 
-# The SHA-256 digests of every version of each built-in in the history of Duckpad's main branch,
-# up to the release that stopped copying them into new projects.
+# The SHA-256 digests of every published version of each built-in, the current one included
+# (a test enforces it): a project file matching one is an unmodified copy of that built-in.
 PUBLISHED: dict[str, list[str]] = json.loads(
     Path(__file__).with_name("builtin_template_versions.json").read_text()
 )
@@ -279,11 +279,23 @@ def palette(templates: Mapping[str, str]) -> dict[str, str]:
 
 
 def origin(identity: str, templates: Mapping[str, str]) -> Origin:
-    """Where a palette template comes from, as for connectors: the release, the project's file
-    replacing a built-in, or the project alone."""
+    """Where a palette template comes from: the release, the project's unmodified copy of a released
+    version (written when a node linked it), the project's edited copy, or the project alone.
+
+    The provenance of a copy is its ID and digest, checked against the release's registry.
+    """
     if identity not in BUILTINS:
         return "custom"
-    return "customized" if identity in templates else "built-in"
+    if identity not in templates:
+        return "built-in"
+    return "linked" if released(identity, templates[identity]) else "customized"
+
+
+def released(identity: str, text: str) -> bool:
+    """Whether a file holds a published version of the built-in with this ID, unchanged."""
+    return text == BUILTINS[identity] or hashlib.sha256(text.encode()).hexdigest() in PUBLISHED.get(
+        identity, ()
+    )
 
 
 def linked(graphs: Iterable[Record]) -> set[str]:
@@ -337,10 +349,5 @@ def unchanged_copies(bundle: Record) -> list[str]:
     return [
         identity
         for identity, text in bundle["templates"].items()
-        if identity in BUILTINS
-        and identity not in used
-        and (
-            text == BUILTINS[identity]
-            or hashlib.sha256(text.encode()).hexdigest() in PUBLISHED.get(identity, ())
-        )
+        if identity in BUILTINS and identity not in used and released(identity, text)
     ]

@@ -95,7 +95,7 @@ def test_load_delta_reads_each_environments_table_under_a_folder_connection(delt
                 {
                     "id": "orders",
                     "template": "load_delta",
-                    "params": {"connection": "lake", "table": "orders"},
+                    "params": {"connection": "lake", "file": "orders"},
                 }
             ],
             "edges": [],

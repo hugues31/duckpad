@@ -173,7 +173,7 @@ def test_builtin_file_templates_default_to_project_files(name):
         ("load_parquet", {"file": "inbox/customers.parquet"}, "/resources/inbox/customers.parquet"),
         ("load_xlsx", {"file": "/resources/abc_budget.xlsx"}, "/resources/abc_budget.xlsx"),
         ("load_csv", {"connection": "local", "file": "orders.csv"}, "/data/orders.csv"),
-        ("load_delta", {"connection": "local", "table": "lake/orders"}, "/data/lake/orders"),
+        ("load_delta", {"connection": "local", "file": "lake/orders"}, "/data/lake/orders"),
         ("load_csv", {"file": "s3://bucket/orders.csv"}, "s3://bucket/orders.csv"),
         ("export_csv", {}, "/exports/export.csv"),
         ("export_xlsx", {"destination": "reports/budget.xlsx"}, "/exports/reports/budget.xlsx"),

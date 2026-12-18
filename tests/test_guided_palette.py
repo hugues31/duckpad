@@ -182,7 +182,7 @@ def test_sampling_is_reproducible_across_input_order_and_checks_bounds(db):
     assert 400 < len(selected) < 600
     db.execute("CREATE OR REPLACE TABLE input AS SELECT * FROM input ORDER BY order_id DESC")
     assert {r[0] for r in sample(percent=50)} == selected
-    assert {r[0] for r in sample(percent=50, seed="43")} != selected
+    assert {r[0] for r in sample(percent=50, seed=43)} != selected
     assert len(sample(percent=100)) == 1000
     assert sample(percent=0) == []
     with pytest.raises(duckdb.Error, match="between 0 and 100"):

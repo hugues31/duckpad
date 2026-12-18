@@ -9,7 +9,7 @@ from helpers import wait_run
 
 from duckpad import builtin_templates
 from duckpad.app import create_app
-from duckpad.builtin_templates import BUILTINS, link_builtins
+from duckpad.builtin_templates import BUILTINS, PUBLISHED, link_builtins
 from duckpad.projects import BUILTIN_COPIES
 
 # The SQL transform as Duckpad 0.1.0 copied it into new projects.
@@ -95,8 +95,14 @@ def test_linking_a_built_in_writes_its_release_code_in_the_same_save_and_runs(ap
     assert [row["values"] for row in preview["rows"]] == [[1, 10], [2, -5]]
 
     # The linked node keeps the project's file: a later release cannot change what it runs.
+    # An unmodified copy of a released version is linked, not customized.
     view = client.get(path).json()
-    assert view["parsed_templates"]["sql"]["origin"] == "customized"
+    assert view["parsed_templates"]["sql"]["origin"] == "linked"
+    edited = client.get(path).json()
+    edited["bundle"]["templates"]["sql"] = BUILTINS["sql"].replace("SELECT *", "SELECT DISTINCT *")
+    saved = client.put(path, json={"revision": edited["revision"], "bundle": edited["bundle"]})
+    assert saved.status_code == 200, saved.text
+    assert client.get(path).json()["parsed_templates"]["sql"]["origin"] == "customized"
 
 
 def test_link_builtins_writes_only_what_new_links_miss():
@@ -192,3 +198,14 @@ def test_published_versions_cover_the_copies_of_every_release():
     assert hashlib.sha256(FIRST_SQL.encode()).hexdigest() in builtin_templates.PUBLISHED["sql"]
     bundle = copies_bundle()
     assert set(builtin_templates.unchanged_copies(bundle)) == BUILTINS.keys() - {"filter", "join", "sort"}
+
+
+def test_every_built_in_version_is_registered_for_provenance():
+    """A changed built-in needs its new digest in builtin_template_versions.json: copies of it would
+    otherwise show as customized, and stop counting as unmodified."""
+    missing = [
+        identity
+        for identity, text in BUILTINS.items()
+        if hashlib.sha256(text.encode()).hexdigest() not in PUBLISHED[identity]
+    ]
+    assert missing == []

@@ -68,7 +68,9 @@ project files: a new project has no `templates/` folder. That folder holds the
 project's own templates and the built-ins it depends on. Linking a node to a
 built-in writes `templates/<id>.sql` with the release's SQL in the same save, so a
 Duckpad update never changes the code of linked nodes. A project file named after
-a built-in replaces it in the palette, at the same place.
+a built-in replaces it in the palette, at the same place. The palette details say
+**Built-in, linked copy** while that file holds a released version of the
+built-in, unchanged, and **Customized** once it is edited.
 
 New projects declare the server's Python ABI, DuckDB version and SDK contract
 in `pyproject.toml`. Edit `project.dependencies` to add business packages; comments and

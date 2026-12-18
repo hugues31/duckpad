@@ -21,7 +21,8 @@ Markdown, JSON, Python, SQL and TOML files have distinct icons.
 
 Click a palette item to inspect its description, inputs, outputs, and parameter
 types and defaults in the right-hand panel. Its subtitle tells whether a template
-is built into Duckpad, customized by the project or the project's own. These
+is built into Duckpad, a linked copy of a built-in, customized by the project or
+the project's own. These
 details come from its definition; browsing does not change the project. Drag the
 item onto the canvas to add it, or choose **Add to canvas** in that panel. While dragging,
 the preview uses the node's shape and the canvas zoom, and is crossed out where
