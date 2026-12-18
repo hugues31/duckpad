@@ -175,6 +175,8 @@ export function useRevisionDraft<T, Revision>(
     if (rejected.current?.resolved && !saving.current) rebase();
     if (unsaved() || saving.current) return;
     base.current = revision;
+    // Nothing is left of a rejected proposal once the draft follows a newer revision.
+    rejected.current = null;
     show(value, value);
   });
   useEffect(() => {

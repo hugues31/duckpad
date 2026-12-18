@@ -444,16 +444,21 @@ function Editor({
   scope,
   save,
   autosave = false,
+  value = "v1",
 }: {
   handle: Ref<Draft>;
   scope: DraftScope;
   save: Save;
   autosave?: boolean;
+  /** The saved value, at revision 1 for "v1" and 2 otherwise. */
+  value?: string;
 }) {
-  const draft = useRevisionDraft<string, number>("v1", 1, save, {
-    scope,
-    autosave,
-  });
+  const draft = useRevisionDraft<string, number>(
+    value,
+    value === "v1" ? 1 : 2,
+    save,
+    { scope, autosave },
+  );
   useImperativeHandle(handle, () => draft);
   return null;
 }
@@ -591,6 +596,38 @@ describe("useDraftRegistry", () => {
     });
     expect(handle.current!.dirty).toBe(false);
     unmount();
+  });
+
+  it("lets a draft edited back to its saved value follow the next revision without a hold", async () => {
+    const handle = createRef<Draft>();
+    const { save, calls } = server();
+    const { rerender } = render(
+      <Registry>
+        <Editor handle={handle} scope="page" save={save} value="v1" />
+      </Registry>,
+    );
+    act(() => handle.current!.update(() => "proposal"));
+    let saving!: Promise<void>;
+    await act(async () => {
+      saving = handle.current!.persist();
+    });
+    await act(async () => {
+      const assertion = expect(saving).rejects.toThrow();
+      calls[0].reject(retained("c1"));
+      await assertion;
+    });
+    act(() => handle.current!.update(() => "v1"));
+    // The conflict was resolved elsewhere while this draft was clean.
+    rerender(
+      <Registry>
+        <Editor handle={handle} scope="page" save={save} value="v2" />
+      </Registry>,
+    );
+    act(() => handle.current!.update(() => "after the resolution"));
+    await act(async () => {
+      saving = handle.current!.persist();
+    });
+    expect(calls[1]).toMatchObject({ draft: "after the resolution", base: 2 });
   });
 
   it("keeps, when the editor closes, edits typed after a conflict retained the proposal", async () => {
