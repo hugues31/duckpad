@@ -885,17 +885,24 @@ class Store:
         current = self.get("run", run_id)
         if not current:
             return None
+        return self.latest_outputs(worktree, environment, node, before=current["started"])
+
+    def latest_outputs(self, worktree, environment, node, *, before=None, limit: int | None = 100):
+        """The node's outputs in its latest successful run, started before `before` when given.
+
+        Only the latest `limit` runs are read: an older comparison is not worth scanning every
+        run record. None reads every run that retention kept.
+        """
         with self.session() as session:
             statement = (
                 select(m.Run)
                 .where(
                     m.Run.worktree == worktree,
                     m.Run.environment == environment,
-                    m.Run.started < current["started"],
+                    *([m.Run.started < before] if before is not None else []),
                 )
                 .order_by(m.Run.started.desc(), m.Run.id.desc())
-                # Bounded: an older comparison is not worth scanning every run record.
-                .limit(100)
+                .limit(limit)
             )
             for run in session.exec(statement):
                 state = run.snapshot.get("nodes", {}).get(node, {})

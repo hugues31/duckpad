@@ -865,13 +865,21 @@ class Projects:
         }
 
     def prune_column_documentation(
-        self, worktree_id: str, node: str, columns: dict[str, list[str]], current: Callable[[Record], bool]
+        self,
+        worktree_id: str,
+        node: str,
+        columns: dict[str, list[str]],
+        current: Callable[[Record], bool],
+        elsewhere: Callable[[], dict[str, list[str]]] = dict,
     ) -> None:
         """Remove the documentation of columns that a node's published outputs no longer have.
 
         `columns` lists the column names of each output port. `current(bundle)` tells whether
         those outputs still match the files; the documentation of an outdated result is kept.
-        Component outputs that expose a port of the node are pruned with it.
+        Documentation belongs to the branch, not to an environment: `elsewhere()` lists the
+        columns of each port in the other environments' results, whose descriptions stay too.
+        Both are called only when a description would be removed. Component outputs that
+        expose a port of the node are pruned with it.
         """
         with self.locked(worktree_id) as worktree:
             if worktree.get("read_only"):
@@ -881,23 +889,12 @@ class Projects:
             if not bundle:
                 return
             documentation = bundle["documentation"].get("columns", {})
-            schemas = {f"{node}:{port}": set(names) for port, names in columns.items()}
-            # Only an instance that contains the node can expose its ports.
-            if any(node.startswith(key.rpartition(":")[0] + "::") for key in documentation):
-                try:
-                    _, _, boundaries = expand(bundle, tolerant=True)
-                    for parent, boundary in boundaries.items():
-                        for port, target in boundary["outputs"].items():
-                            if target[0] == node and target[1] in columns:
-                                schemas[f"{parent}:{port}"] = schemas[f"{node}:{target[1]}"]
-                except Problem:
-                    pass
-            pruned = {}
-            for key, names in schemas.items():
-                if key in documentation:
-                    kept = {name: text for name, text in documentation[key].items() if name in names}
-                    if kept != documentation[key]:
-                        pruned[key] = kept
+            pruned = self._pruned_documentation(bundle, node, columns)
+            if pruned:
+                kept = elsewhere()
+                pruned = self._pruned_documentation(
+                    bundle, node, {port: [*names, *kept.get(port, [])] for port, names in columns.items()}
+                )
             # Most results remove nothing: only a removal has the files fingerprinted.
             if not pruned or not current(bundle):
                 return
@@ -909,6 +906,30 @@ class Projects:
                 message="docs(schema): remove documentation for removed columns",
                 relock=False,
             )
+
+    @staticmethod
+    def _pruned_documentation(bundle: Record, node: str, columns: dict[str, list[str]]) -> Record:
+        """The column documentation of a node's outputs, and of component outputs exposing them,
+        reduced to `columns`, for each output whose documentation that reduces."""
+        documentation = bundle["documentation"].get("columns", {})
+        schemas = {f"{node}:{port}": set(names) for port, names in columns.items()}
+        # Only an instance that contains the node can expose its ports.
+        if any(node.startswith(key.rpartition(":")[0] + "::") for key in documentation):
+            try:
+                _, _, boundaries = expand(bundle, tolerant=True)
+                for parent, boundary in boundaries.items():
+                    for port, target in boundary["outputs"].items():
+                        if target[0] == node and target[1] in columns:
+                            schemas[f"{parent}:{port}"] = schemas[f"{node}:{target[1]}"]
+            except Problem:
+                pass
+        pruned = {}
+        for key, names in schemas.items():
+            if key in documentation:
+                kept = {name: text for name, text in documentation[key].items() if name in names}
+                if kept != documentation[key]:
+                    pruned[key] = kept
+        return pruned
 
     def _write_files(self, worktree: Record, files: Files, previous: Files) -> None:
         """Write merged files over `previous`, the files on disk, leaving unchanged ones untouched.

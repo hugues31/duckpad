@@ -129,4 +129,16 @@ class Publication:
             ).get(key)
             return fingerprint == execution.fingerprints[key]
 
-        self.projects.prune_column_documentation(context.worktree, key, columns, current)
+        def elsewhere() -> dict[str, list[str]]:
+            """The node's output columns in the latest result of every other environment."""
+            found: dict[str, list[str]] = {}
+            for environment in self.pool.catalog.environment_names():
+                if environment == context.environment:
+                    continue
+                # Read only when a description would go, as far back as retention keeps runs.
+                latest = self.projects.store.latest_outputs(context.worktree, environment, key, limit=None)
+                for port, output in (latest or {}).get("outputs", {}).items():
+                    found.setdefault(port, []).extend(c["name"] for c in output.get("columns", []))
+            return found
+
+        self.projects.prune_column_documentation(context.worktree, key, columns, current, elsewhere)
