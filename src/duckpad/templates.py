@@ -3,6 +3,7 @@
 import json
 import math
 import re
+import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -13,6 +14,7 @@ from sqlglot.tokens import TokenType
 
 from .data_preparation import PREPARATION_TYPES, identifier, render_preparation
 from .guided_parameters import GUIDED_TYPES, PAIRED_TYPES, column, empty_form, input_ports, render_guided
+from .identifiers import PORT
 from .python_contract import APPEARANCE, parse_python
 from .sql_errors import SqlSourceError, source_context
 from .sql_groups import LineageDuckDB
@@ -22,7 +24,7 @@ from .value_types import base_type, is_date, type_argument
 REFERENCE = re.compile(r"{{\s*(\w+)\s*}}")
 # A project variable referenced inside an expression parameter value.
 VARIABLE_REFERENCE = re.compile(r"{{\s*var\.(\w+)\s*}}")
-IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
+IDENTIFIER = re.compile(PORT)
 DIRECTIVE = re.compile(r"^\s*--\s*@([\w]+)\s*(.*?)\s*$")
 # `name: type`, then an optional `= default` and options; see parse_parameter.
 DECLARATION = re.compile(r"(\w+)\s*:\s*")
@@ -348,7 +350,12 @@ def list_item(kind, value):
     if kind == "boolean":
         return isinstance(value, bool)
     if kind == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        # As the editor reads JSON: a finite double, so an integer past its range is refused too.
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and abs(value) <= sys.float_info.max
+        )
     return isinstance(value, str)
 
 
