@@ -129,7 +129,11 @@ def router(ctx: Context) -> APIRouter:
     )
     @body_limit(MAX_PROJECT_BYTES)
     def save_project(worktree: str, data: schemas.Save) -> Record:
-        proposal = data.files if data.files is not None else bundle_to_files(data.bundle)
+        if data.files is not None:
+            proposal = data.files
+        else:
+            assert data.bundle is not None
+            proposal = bundle_to_files(projects.exact(worktree, data.revision, data.bundle))
         return projects.write(worktree, data.revision, proposal)
 
     @api.post(

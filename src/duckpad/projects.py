@@ -19,7 +19,7 @@ from typing import Literal, TypeVar, Unpack, cast, overload
 
 from . import builtin_templates, project_extensions, python_environment
 from .artifacts import Artifacts
-from .bundle import bundle_to_files, file_node_names, files_to_bundle
+from .bundle import bundle_to_files, file_node_names, files_to_bundle, keep_exact_integers
 from .comparison import CommitContext, commit_message
 from .components import expand, reconcile_documentation
 from .git import command
@@ -586,6 +586,22 @@ class Projects:
             if digest(files) == revision:
                 return files
         return None
+
+    def exact(self, worktree_id: str, revision: str, bundle: Record) -> Record:
+        """A bundle that a browser parsed and edited, with the exact integers of its revision.
+
+        The browser parses the snapshot's JSON numbers as doubles: without this, saving any
+        edit would round every integer beyond 2^53 of the project, such as an account ID.
+        """
+        base = self.base(self.get(worktree_id), revision, {})
+        if base is None:
+            # The save reports the unknown revision.
+            return bundle
+        try:
+            edited = files_to_bundle(base)
+        except Problem:
+            return bundle
+        return cast(Record, keep_exact_integers(edited, bundle))
 
     def transform(
         self,

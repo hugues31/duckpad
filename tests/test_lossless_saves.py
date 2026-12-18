@@ -4,11 +4,15 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from duckpad import projects as project_module
+from duckpad.app import create_app
 from duckpad.comparison import CommitContext
 from duckpad.projects import QUIET_PERIOD
 from duckpad.util import Problem, dumps
+
+ACCOUNT = 9007199254740993
 
 
 def observe_after_quiet_period(projects, worktree):
@@ -148,3 +152,59 @@ def test_resending_a_refused_proposal_keeps_one_conflict(services):
     with pytest.raises(Problem):
         projects.write(worktree["id"], stale["revision"], described(stale["files"], "Saved by Carol"))
     assert len(store.conflicts(worktree["id"])) == 2
+
+
+def browser_json(response):
+    """Parse a response as a browser does: numbers are doubles."""
+    return json.loads(response.text, parse_int=lambda text: int(float(text)))
+
+
+@pytest.fixture
+def client(tmp_path):
+    app = create_app(tmp_path / "instance", watch=False)
+    with TestClient(app) as client:
+        client.post("/api/login", json={"username": "admin", "password": app.state.auth.initial_password})
+        yield client
+
+
+def test_a_browser_save_keeps_integers_beyond_two_to_the_53(client):
+    worktree = client.post("/api/projects", json={"name": "Accounts"}).json()["id"]
+    created = client.get(f"/api/worktrees/{worktree}").json()
+    variables = {
+        "account_id": {"type": "number", "default": ACCOUNT},
+        "region": {"type": "text", "default": "north"},
+    }
+    files = {**created["files"], "variables.json": json.dumps(variables)}
+    saved = client.put(f"/api/worktrees/{worktree}", json={"revision": created["revision"], "files": files})
+    assert saved.status_code == 200, saved.text
+
+    snapshot = browser_json(client.get(f"/api/worktrees/{worktree}"))
+    assert snapshot["bundle"]["variables"]["account_id"]["default"] == ACCOUNT - 1
+    # The browser edits another variable and sends the whole bundle back.
+    bundle = snapshot["bundle"]
+    bundle["variables"]["region"]["default"] = "south"
+    edited = client.put(
+        f"/api/worktrees/{worktree}", json={"revision": snapshot["revision"], "bundle": bundle}
+    )
+    assert edited.status_code == 200, edited.text
+
+    saved = json.loads(edited.json()["files"]["variables.json"])
+    assert saved["account_id"]["default"] == ACCOUNT
+    assert saved["region"]["default"] == "south"
+
+
+def test_a_browser_save_can_still_change_a_large_integer(client):
+    worktree = client.post("/api/projects", json={"name": "Accounts"}).json()["id"]
+    created = client.get(f"/api/worktrees/{worktree}").json()
+    variables = {"account_id": {"type": "number", "default": ACCOUNT}}
+    files = {**created["files"], "variables.json": json.dumps(variables)}
+    client.put(f"/api/worktrees/{worktree}", json={"revision": created["revision"], "files": files})
+
+    snapshot = browser_json(client.get(f"/api/worktrees/{worktree}"))
+    bundle = snapshot["bundle"]
+    bundle["variables"]["account_id"]["default"] = 42
+    edited = client.put(
+        f"/api/worktrees/{worktree}", json={"revision": snapshot["revision"], "bundle": bundle}
+    )
+
+    assert json.loads(edited.json()["files"]["variables.json"])["account_id"]["default"] == 42
