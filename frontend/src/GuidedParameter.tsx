@@ -3,8 +3,8 @@ import { api, send } from "./api";
 import ColumnChecklist from "./ColumnChecklist";
 import ColumnSelect from "./ColumnSelect";
 import { useT } from "./i18n";
-import { baseType, typeArgument } from "./parameterType";
-import Select from "./Select";
+import { typeParts } from "./parameterType";
+import Select, { StoredValueOptions } from "./Select";
 import type { Column, Json } from "./types";
 import {
   ExpressionInput,
@@ -17,16 +17,19 @@ import {
   usableInExpressions,
 } from "./variables";
 
-export const GUIDED_TYPES = [
-  "conditions",
-  "join_keys",
-  "joined_columns",
-  "group_columns",
-  "measures",
-  "ordering",
-  "columns",
-];
 type Row = Record<string, Json>;
+const OPERATORS = [
+  "=",
+  "!=",
+  ">",
+  ">=",
+  "<",
+  "<=",
+  "LIKE",
+  "IS NULL",
+  "IS NOT NULL",
+];
+const FUNCTIONS = ["COUNT", "COUNT DISTINCT", "SUM", "AVG", "MIN", "MAX"];
 const numeric =
   /^(U?(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|BIGNUM|FLOAT|DOUBLE|DECIMAL\b)/i;
 const initial = (kind: string): Json =>
@@ -40,11 +43,46 @@ const referenced = (value: Json | undefined) =>
   /^\{\{\s*var\.(\w+)\s*\}\}$/.exec(String(value ?? "").trim())?.[1] || "";
 const record = (value: Json): value is Row =>
   !!value && typeof value === "object" && !Array.isArray(value);
+/** A setting as its select shows it: the server's default when missing. */
+const setting = (value: Json | undefined, missing: string) =>
+  value === undefined ? missing : String(value);
+/** A select of settings, which shows only a stored value; see StoredValueOptions. */
+function SettingSelect({
+  value,
+  options,
+  onChange,
+  ...props
+}: {
+  value: string | undefined;
+  /** Each option's value and label. */
+  options: [string, string][];
+  onChange: (value: string) => void;
+  "aria-label"?: string;
+}) {
+  return (
+    <Select
+      {...props}
+      value={value ?? ""}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <StoredValueOptions
+        value={value}
+        options={options.map(([option]) => option)}
+      />
+      {options.map(([option, label]) => (
+        <option key={option} value={option}>
+          {label}
+        </option>
+      ))}
+    </Select>
+  );
+}
 
 /** Forms belong to public parameter types, including on user-authored templates. */
 export default function GuidedParameter({
   type,
-  name,
+  label,
+  description,
   value,
   schemas,
   worktree,
@@ -53,7 +91,9 @@ export default function GuidedParameter({
   onBlur,
 }: {
   type: string;
-  name: string;
+  /** The parameter's label, or its name. */
+  label: string;
+  description?: string;
   value: Json | undefined;
   schemas: Record<string, Column[]>;
   worktree?: string;
@@ -63,8 +103,7 @@ export default function GuidedParameter({
 }) {
   const t = useT();
   const sqlId = useId();
-  const kind = baseType(type);
-  const ports = (typeArgument(type) || "").split(",").map((p) => p.trim());
+  const { base: kind, ports = [] } = typeParts(type);
   const columns = schemas[ports[0]] || [];
   const current = value ?? initial(kind);
   const advanced =
@@ -110,14 +149,15 @@ export default function GuidedParameter({
       return (
         <fieldset className="preparation-row">
           <legend>{t("conditionGroup")}</legend>
-          <Select
+          <SettingSelect
             aria-label={t("matchConditions")}
-            value={String(data.mode || "and")}
-            onChange={(e) => change({ ...data, mode: e.target.value })}
-          >
-            <option value="and">{t("allConditions")}</option>
-            <option value="or">{t("anyCondition")}</option>
-          </Select>
+            value={setting(data.mode, "and")}
+            options={[
+              ["and", t("allConditions")],
+              ["or", t("anyCondition")],
+            ]}
+            onChange={(mode) => change({ ...data, mode })}
+          />
           {children.map((c, i) => (
             <div key={i}>
               {condition(c, (v) => update(i, v), depth + 1)}
@@ -184,20 +224,14 @@ export default function GuidedParameter({
           <span>{t("operator")}</span>
           <Select
             aria-label={t("operator")}
-            value={String(data.operator || "=")}
+            value={setting(data.operator, "=")}
             onChange={(e) => change({ ...data, operator: e.target.value })}
           >
-            {[
-              "=",
-              "!=",
-              ">",
-              ">=",
-              "<",
-              "<=",
-              "LIKE",
-              "IS NULL",
-              "IS NOT NULL",
-            ].map((op) => (
+            <StoredValueOptions
+              value={setting(data.operator, "=")}
+              options={OPERATORS}
+            />
+            {OPERATORS.map((op) => (
               <option
                 key={op}
                 disabled={op === "LIKE" && !!type && type !== "VARCHAR"}
@@ -282,12 +316,13 @@ export default function GuidedParameter({
   return (
     <section
       className="query-builder column-preparation"
-      aria-label={name.replaceAll("_", " ")}
+      aria-label={label}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) onBlur?.();
       }}
     >
-      <h4>{name.replaceAll("_", " ")}</h4>
+      <h4>{label}</h4>
+      {description && <p className="muted small">{description}</p>}
       {!columns.length && <p className="muted small">{t("schemaHint")}</p>}
       {kind === "joined_columns" && (
         <p className="muted small">{t("joinColumnsHint")}</p>
@@ -301,7 +336,7 @@ export default function GuidedParameter({
       {advanced ? (
         <div className="field">
           <label htmlFor={sqlId}>
-            {name.replaceAll("_", " ")} · {t("advancedSql")}
+            {label} · {t("advancedSql")}
           </label>
           {expressionVariables ? (
             <>
@@ -329,14 +364,15 @@ export default function GuidedParameter({
       ) : kind === "conditions" ? (
         condition(current, onChange)
       ) : kind === "joined_columns" ? (
-        <Select
+        <SettingSelect
           aria-label={t("joinOutputColumns")}
           value={String(current)}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          <option value="all">{t("bothInputs")}</option>
-          <option value="left">{t("leftInputOnly")}</option>
-        </Select>
+          options={[
+            ["all", t("bothInputs")],
+            ["left", t("leftInputOnly")],
+          ]}
+          onChange={onChange}
+        />
       ) : kind === "columns" || kind === "group_columns" ? (
         <>
           <ColumnChecklist
@@ -378,51 +414,41 @@ export default function GuidedParameter({
                     )}
                     <label className="field">
                       <span>{t("sortDirection")}</span>
-                      <Select
-                        value={String(row.direction || "asc")}
-                        onChange={(e) =>
-                          update(i, { direction: e.target.value })
-                        }
-                      >
-                        <option value="asc">ASC</option>
-                        <option value="desc">DESC</option>
-                      </Select>
+                      <SettingSelect
+                        value={setting(row.direction, "asc")}
+                        options={[
+                          ["asc", "ASC"],
+                          ["desc", "DESC"],
+                        ]}
+                        onChange={(direction) => update(i, { direction })}
+                      />
                     </label>
                     <label className="field">
                       <span>{t("nullPlacement")}</span>
-                      <Select
-                        value={String(row.nulls || "last")}
-                        onChange={(e) => update(i, { nulls: e.target.value })}
-                      >
-                        <option value="first">{t("nullsFirst")}</option>
-                        <option value="last">{t("nullsLast")}</option>
-                      </Select>
+                      <SettingSelect
+                        value={setting(row.nulls, "last")}
+                        options={[
+                          ["first", t("nullsFirst")],
+                          ["last", t("nullsLast")],
+                        ]}
+                        onChange={(nulls) => update(i, { nulls })}
+                      />
                     </label>
                   </>
                 ) : (
                   <>
                     <label className="field">
                       <span>{t("function")}</span>
-                      <Select
-                        value={String(row.function || "COUNT")}
-                        onChange={(e) =>
+                      <SettingSelect
+                        value={setting(row.function, "COUNT")}
+                        options={FUNCTIONS.map((fn) => [fn, fn])}
+                        onChange={(fn) =>
                           update(i, {
-                            function: e.target.value,
-                            column: e.target.value === "COUNT" ? "*" : "",
+                            function: fn,
+                            column: fn === "COUNT" ? "*" : "",
                           })
                         }
-                      >
-                        {[
-                          "COUNT",
-                          "COUNT DISTINCT",
-                          "SUM",
-                          "AVG",
-                          "MIN",
-                          "MAX",
-                        ].map((fn) => (
-                          <option key={fn}>{fn}</option>
-                        ))}
-                      </Select>
+                      />
                     </label>
                     {choose(
                       t("column"),

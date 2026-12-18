@@ -106,7 +106,7 @@ for native format behavior and limits.
 
 **Load Delta** reads the current version of a Delta Lake table with DuckDB's
 `delta` extension. A Delta table is a folder that holds Parquet files and a
-`_delta_log` directory: enter that folder's path in the `table` field, relative
+`_delta_log` directory: enter that folder's path in the **Table folder** field (the `file` parameter), relative
 to the Location, for example `lake/orders`. An upload is a single file, so the
 field selects no project file: choose a granted Server folder or S3 connection
 as the Location, as for Parquet; S3 tables reuse the connection's credentials.
@@ -232,7 +232,7 @@ OraDuck is available signed from the community repository. Leave **Allow unsigne
 extensions** disabled for its signed binary. On an offline server, use the
 [standard extension import](OFFLINE_EXTENSIONS.md), as for any other extension.
 
-The preset creates a temporary secret with `TYPE oraduck`, `USER`, `PASSWORD` and `DSN`, then uses `ATTACH` for read-only access. Load table selects a connection, schema and table. Export Oracle nodes emit `COPY (SELECT ...) TO ... (FORMAT oraduck, CONNECTION ...)` targeting an existing Oracle table; the columns expression supports explicit mapping. The destination table must already exist and be compatible with the selected columns.
+The preset creates a temporary secret with `TYPE oraduck`, `USER`, `PASSWORD` and `DSN`, then uses `ATTACH` for read-only access. Load table selects a connection, schema and table. Export Oracle nodes emit `COPY (SELECT ...) TO ... (FORMAT oraduck, CONNECTION ...)` targeting the existing Oracle table its `table` parameter names, as `SCHEMA.TABLE`; the columns expression supports explicit mapping. The destination table must already exist and be compatible with the selected columns.
 
 Before each manual run, relevant attachments are recreated to refresh schema metadata. Materialized Duckpad results remain independent of those attachments. Export behavior is native OraDuck behavior: there is no hidden truncate, table recreation or extra write.
 
@@ -360,7 +360,7 @@ A storage connector declares a `root` parameter, a folder or a URI prefix, and a
 
 A connection with the root `gs://landing/raw/` in dev appears under **File storage** and as a Location of every file node in the projects it is granted to. In isolated execution, the worker may read the URI prefixes of the secret types it creates (`s3://`, `gcs://`, `gs://`, `r2://`) and below the URI roots of granted storage connections. A storage type whose root is `https://data.example.com/landing/` therefore needs no secret, only the `httpfs` extension, and cannot read `https://data.example.com/landing-archive/`.
 
-Connection parameter types are text, file, number, boolean and choice. Secret parameters add `"secret": true`. A secret only authenticates: changing it never makes results stale, so keep what selects data, such as a host, a database or a root, in non-secret parameters. Saving a connection keeps the results of every project; a running project keeps its settings until its next run, which then attaches the new ones without losing results. An optional `label` replaces the name in the connection form and an optional `description` explains the field there, as PostgreSQL's `options` parameter shows **Additional options**; neither changes what setup does or makes results stale. Setup placeholders use type-aware SQL escaping; `alias` and `secret_name` are reserved runtime identifiers. Setup permits declared extension loading, `CREATE OR REPLACE TEMPORARY SECRET {{ secret_name }}` and `ATTACH ... AS {{ alias }}`. Data queries and writes belong in source/export nodes and are rejected in initialization. Extensions are installed and loaded from the declared repository when needed.
+Connection parameter types are text, file, number, boolean and choice. A choice lists its values, as S3's `{"name": "url_style", "type": "choice", "choices": ["vhost", "path"], "default": "vhost"}`; a default must be one of them, and the connection form offers them in a list. Secret parameters add `"secret": true`. A secret only authenticates: changing it never makes results stale, so keep what selects data, such as a host, a database or a root, in non-secret parameters. Saving a connection keeps the results of every project; a running project keeps its settings until its next run, which then attaches the new ones without losing results. An optional `label` replaces the name in the connection form and an optional `description` explains the field there, as PostgreSQL's `options` parameter shows **Additional options**; neither changes what setup does or makes results stale. Setup placeholders use type-aware SQL escaping; `alias` and `secret_name` are reserved runtime identifiers. Setup permits declared extension loading, `CREATE OR REPLACE TEMPORARY SECRET {{ secret_name }}` and `ATTACH ... AS {{ alias }}`. Data queries and writes belong in source/export nodes and are rejected in initialization. Extensions are installed and loaded from the declared repository when needed.
 
 ## Published examples: MySQL and SQLite
 

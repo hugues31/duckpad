@@ -382,7 +382,7 @@ def test_text_log_messages_failure_and_terminal_control_escaping(api):
     internal["nodes"]["source"].update(
         status="failed",
         error="Invalid source",
-        external_outcome="partial or unknown",
+        external_outcome="partial_or_unknown",
         results=[
             {
                 "level": "warning",

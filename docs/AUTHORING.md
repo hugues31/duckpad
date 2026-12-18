@@ -63,12 +63,34 @@ modules/**/*.py        Shared Python helper modules
 Project prose belongs in `README.md`; `documentation.json` rejects a `project`
 entry. A missing or empty README means no project overview.
 
+### IDs, ports and parameters
+
+Node, edge, component and template IDs use 1 to 100 ASCII letters, digits, `_`
+and `-`, and do not start with `-`. Node, template and component IDs name files,
+so they must also be unique ignoring case within their folder: the nodes of one
+graph, the project's templates, the project's components. `nodes/Orders.sql`
+and `nodes/orders.sql` are one file on macOS and Windows. A template's ID is its
+file name under `templates/` without the default `.sql`: `templates/join.sql` is
+the template `join`, while a Python template keeps its extension
+(`templates/clean.py` is `clean.py`).
+
+Ports and parameter names, including the ports and parameters a component
+exposes, start with a letter or `_`, followed by letters, digits or `_`, as SQL
+and Python identifiers do. An edge names the ports it joins in `source_handle`
+and `target_handle`. Saving or opening a project reports any other name as a
+project structure problem, with its location in the file.
+
 The palette's built-in templates come from the running Duckpad release, not from
 project files: a new project has no `templates/` folder. That folder holds the
 project's own templates and the built-ins it depends on. Linking a node to a
 built-in writes `templates/<id>.sql` with the release's SQL in the same save, so a
 Duckpad update never changes the code of linked nodes. A project file named after
-a built-in replaces it in the palette, at the same place.
+a built-in replaces it in the palette, at the same place. The palette details say
+**Built-in, linked copy** while that file holds a released version of the
+built-in, unchanged, and **Customized** once it is edited. Template IDs that
+start with `duckpad_`, in any case, are kept for built-ins added by later
+releases: a project template cannot take one, so a new built-in never meets a
+project template of the same ID.
 
 New projects declare the server's Python ABI, DuckDB version and SDK contract
 in `pyproject.toml`. Edit `project.dependencies` to add business packages; comments and

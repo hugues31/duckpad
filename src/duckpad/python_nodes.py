@@ -3,7 +3,7 @@
 import math
 
 from .json_read import loads
-from .python_contract import APPEARANCE
+from .python_contract import header_contract
 from .templates import check_scalar, connection_for, render_parameter
 from .util import Problem, dumps
 from .value_types import base_type, type_argument
@@ -13,7 +13,7 @@ def port_error(node, contract, edges):
     missing = []
     for edge in edges:
         for end, direction in (("source", "outputs"), ("target", "inputs")):
-            port = edge[end + "Handle"]
+            port = edge[end + "_handle"]
             if edge[end] == node["id"] and port not in contract.get(direction, []):
                 missing.append(f"{direction[:-1]} {port}")
     if not missing:
@@ -24,23 +24,33 @@ def port_error(node, contract, edges):
     )
 
 
-def retained_contract(node, parsed, edges):
-    """Keep wired ports visible alongside newly declared ports until the user reconnects them."""
+def retained_contract(node, parsed, edges, code):
+    """Keep wired ports visible alongside newly declared ports until the user reconnects them.
+
+    Code that does not parse shows the last valid ports and parameters, which flow.json keeps,
+    with what its node class header still declares.
+    """
     error = parsed.get("error") or port_error(node, parsed, edges)
     if not error or not node.get("python_contract"):
         return parsed
     previous = node["python_contract"]
-    if "error" not in parsed:
-        # Code that parses says how the node looks: an icon or a color it no longer declares is gone.
-        previous = {key: value for key, value in previous.items() if key not in APPEARANCE}
+    current = {**header_contract(code), "parameters": previous["parameters"]} if "error" in parsed else parsed
     return {
-        **previous,
-        **parsed,
+        **current,
         **{
-            key: list(dict.fromkeys([*previous.get(key, []), *parsed.get(key, [])]))
+            key: list(dict.fromkeys([*previous.get(key, []), *current.get(key, [])]))
             for key in ("inputs", "outputs")
         },
         "error": error,
+    }
+
+
+def signature(contract):
+    """What flow.json keeps of a contract: the ports edges connect and the parameters values set."""
+    return {
+        "inputs": contract["inputs"],
+        "outputs": contract["outputs"],
+        "parameters": [{"name": p["name"], "type": p["type"]} for p in contract["parameters"]],
     }
 
 
@@ -70,7 +80,7 @@ def remember_contracts(files):
                 except Problem:
                     continue
                 if not port_error(node, contract, graph.get("edges", [])):
-                    node["python_contract"] = contract
+                    node["python_contract"] = signature(contract)
             if loads(source) != graph:
                 result[name] = dumps(graph)
         except (ValueError, TypeError, KeyError):

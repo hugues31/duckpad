@@ -29,8 +29,8 @@ def inherited_columns(engine: Engine, worktree: str, environment: str, snapshot:
         graphs.update((prefix, bundle["components"][component]) for prefix in prefixes)
     for prefix, graph in graphs.items():
         for edge in graph.get("edges", []):
-            source = (prefix + edge["source"], edge["sourceHandle"])
-            target = (prefix + edge["target"], edge["targetHandle"])
+            source = (prefix + edge["source"], edge["source_handle"])
+            target = (prefix + edge["target"], edge["target_handle"])
             leaf = boundaries.get(source[0], {}).get("outputs", {}).get(source[1], source)
             consumer = boundaries.get(target[0], {}).get("inputs", {}).get(target[1], target)
             connected[consumer[0], *leaf].add(source)

@@ -315,7 +315,7 @@ export function layoutNodes<T extends Node>(
     // Links inside a cycle do not constrain the layout.
     if (to <= from) return;
     let previous = source;
-    let previousOffset = offset(source, edge.sourceHandle, "source");
+    let previousOffset = offset(source, edge.source_handle, "source");
     for (let rank = from + 1; rank < to; rank++) {
       const waypoint: Vertex = {
         id: `\0${number}:${rank}`,
@@ -335,7 +335,7 @@ export function layoutNodes<T extends Node>(
       previous,
       target,
       previousOffset,
-      offset(target, edge.targetHandle, "target"),
+      offset(target, edge.target_handle, "target"),
     );
   });
 

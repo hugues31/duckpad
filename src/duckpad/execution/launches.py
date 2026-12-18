@@ -578,7 +578,8 @@ class LaunchPlanner:
             "environment": environment,
             "commit": "",
             "revision": "",
-            "scope": target or "project",
+            # The node whose subtree runs; None for the whole project, outside node identifiers.
+            "scope": target or None,
             "scope_name": node_name_parts(admission.bundle, target) if target else [],
             "trigger": "manual",
             "entry_point": entry_point,

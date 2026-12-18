@@ -50,7 +50,7 @@ def kept_results(
                 and not data.incomplete
                 for data in outputs.values()
             ) and all(
-                kept[edge["source"]][edge["sourceHandle"]].id in read
+                kept[edge["source"]][edge["source_handle"]].id in read
                 for edge in inputs[key]
                 # The keys a node collects are compared by its fingerprint and by their run.
                 if not nodes[edge["source"]].get("partitioned")

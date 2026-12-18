@@ -1,5 +1,5 @@
 import { withQuery } from "./api";
-import { baseType, typeArgument } from "./parameterType";
+import { typeParts } from "./parameterType";
 import type { DatabaseObjects, FlowNode, Parameter, Snapshot } from "./types";
 import { useApiResource } from "./useApiResource";
 export function useDatabaseObjects(
@@ -17,11 +17,14 @@ export function useDatabaseObjects(
     const value = draft.params?.[name ?? ""] ?? parameter?.default;
     return typeof value === "string" ? value : "";
   };
-  const argumentOf = (name?: string) =>
-    typeArgument(parameters.find((p) => p.name === name)?.type || "");
-  const listedSchema = parameters.find((p) =>
-    p.type.startsWith("schema_name("),
-  )?.name;
+  const argumentOf = (name?: string) => {
+    const parameter = parameters.find((p) => p.name === name);
+    return parameter && typeParts(parameter).argument;
+  };
+  const listedSchema = parameters.find((p) => {
+    const { base, argument } = typeParts(p);
+    return base === "schema_name" && argument !== undefined;
+  })?.name;
   const listedConnection = argumentOf(listedSchema);
   const database = valueOf(listedConnection);
   const objects = useApiResource<DatabaseObjects>(
@@ -35,7 +38,7 @@ export function useDatabaseObjects(
   );
   const objectNames = (parameter: { name: string; type: string }) => {
     if (!listedConnection) return undefined;
-    const base = baseType(parameter.type);
+    const { base } = typeParts(parameter);
     const argument = argumentOf(parameter.name);
     // The listing's progress and error show once, under the first schema field.
     const status = {

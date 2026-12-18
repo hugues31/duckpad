@@ -243,8 +243,20 @@ def test_same_named_join_columns_wait_for_a_run(services):
             "flow": {
                 "nodes": [{"id": "a"}, {"id": "b"}, {"id": "j"}],
                 "edges": [
-                    {"id": "aj", "source": "a", "sourceHandle": "result", "target": "j", "targetHandle": "a"},
-                    {"id": "bj", "source": "b", "sourceHandle": "result", "target": "j", "targetHandle": "b"},
+                    {
+                        "id": "aj",
+                        "source": "a",
+                        "source_handle": "result",
+                        "target": "j",
+                        "target_handle": "a",
+                    },
+                    {
+                        "id": "bj",
+                        "source": "b",
+                        "source_handle": "result",
+                        "target": "j",
+                        "target_handle": "b",
+                    },
                 ],
             },
             "templates": {},

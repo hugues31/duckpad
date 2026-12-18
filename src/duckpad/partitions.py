@@ -222,7 +222,7 @@ def plan(bundle, nodes, edges, boundaries):
         inherited = [
             e["source"]
             for e in incoming
-            if nodes[e["source"]].get("partitioned") and (key, e["targetHandle"]) not in collected
+            if nodes[e["source"]].get("partitioned") and (key, e["target_handle"]) not in collected
         ]
         node = nodes[key]
         if node.get("language") != "python" and REFERENCE.search(node.get("template_sql", "")):
@@ -237,9 +237,9 @@ def plan(bundle, nodes, edges, boundaries):
         node["partition_filters"] = filters.get(key, {})
         node["partition_definition"] = specification
         node["partition_collect_inputs"] = [
-            e["targetHandle"]
+            e["target_handle"]
             for e in incoming
-            if (key, e["targetHandle"]) in collected and nodes[e["source"]].get("partitioned")
+            if (key, e["target_handle"]) in collected and nodes[e["source"]].get("partitioned")
         ]
         if node["partitioned"]:
             node["partition_dimension"] = dimension["name"] if dimension else None
@@ -266,7 +266,9 @@ def plan(bundle, nodes, edges, boundaries):
                 errors.append(problem("partition_reference", str(error), key, parameter=param))
     for root, inputs in collectors.items():
         if not any(
-            nodes[e["source"]].get("partitioned") for e in edges if (e["target"], e["targetHandle"]) in inputs
+            nodes[e["source"]].get("partitioned")
+            for e in edges
+            if (e["target"], e["target_handle"]) in inputs
         ):
             errors.append(
                 problem("partition_collect", "Collect all partitions needs a partitioned input", root)
@@ -276,7 +278,7 @@ def plan(bundle, nodes, edges, boundaries):
     zones = {k: {k} for k, n in nodes.items() if n.get("partitioned")}
     for edge in edges:
         left, right = edge["source"], edge["target"]
-        if left in zones and right in zones and (right, edge["targetHandle"]) not in collected:
+        if left in zones and right in zones and (right, edge["target_handle"]) not in collected:
             merged = zones[left] | zones[right]
             for key in merged:
                 zones[key] = merged

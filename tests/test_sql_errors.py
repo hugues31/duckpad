@@ -19,9 +19,9 @@ def project(services, sql):
                     {
                         "id": "edge",
                         "source": "source",
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": "query",
-                        "targetHandle": "source",
+                        "target_handle": "source",
                     }
                 ],
             },
@@ -123,9 +123,9 @@ def test_blocked_nodes_expose_original_failures_from_the_same_run(services, reta
                 {
                     "id": source + node,
                     "source": source,
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": node,
-                    "targetHandle": source,
+                    "target_handle": source,
                 }
             )
         bundle["node_sql"][f"nodes/{node}.sql"] = (

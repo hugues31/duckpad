@@ -31,9 +31,9 @@ def benchmark(instance, rows):
                     {
                         "id": n,
                         "source": "sales",
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": n,
-                        "targetHandle": "sales",
+                        "target_handle": "sales",
                     }
                     for n in queries
                 ],

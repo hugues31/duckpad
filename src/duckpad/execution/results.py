@@ -764,7 +764,7 @@ class Results:
                 worktree, connection_references(node), environment
             )
             inputs = {
-                e["targetHandle"]: qi("input_" + e["source"].replace("::", "_") + "_" + e["sourceHandle"])
+                e["target_handle"]: qi("input_" + e["source"].replace("::", "_") + "_" + e["source_handle"])
                 for e in edges
                 if e["target"] == key
             }
@@ -777,9 +777,9 @@ class Results:
                 with context.lock:
                     for edge in edges:
                         if edge["target"] == key:
-                            dataset = context.outputs.get(edge["source"], {}).get(edge["sourceHandle"])
+                            dataset = context.outputs.get(edge["source"], {}).get(edge["source_handle"])
                             if dataset:
-                                input_schemas[edge["targetHandle"]] = dataset.columns
+                                input_schemas[edge["target_handle"]] = dataset.columns
             statements = compile_node(
                 node,
                 inputs,

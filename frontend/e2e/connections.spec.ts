@@ -424,7 +424,7 @@ test("file nodes offer granted storage connections as locations, custom types in
     await dragPaletteNode(page, "Load Delta");
     const inspector = page.locator(".inspector");
     await expect(
-      inspector.getByRole("textbox", { name: /^table/ }),
+      inspector.getByRole("textbox", { name: /^Table folder/ }),
     ).toBeVisible();
     await expect(inspector.getByText(/path of the table folder/)).toBeVisible();
     await expect(location.locator("option")).toHaveCount(3);

@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .identifiers import ID
 from .json_document import Document
 from .node_code import template_path
 
@@ -57,12 +58,10 @@ FILES = (
     FileType(EXTENSIONS.file, "extensions", "file", "declarations", document=EXTENSIONS),
     FileType(VIEWS.file, "views", "view", "named", document=VIEWS),
     FileType(CHARTS.file, "charts", "chart", "named", document=CHARTS, whole_entries=True),
-    FileType("templates/*", "templates", "template", pattern=r"templates/[A-Za-z0-9_-]+\.(?:sql|py)"),
-    FileType("nodes/*", "node_sql", "node", pattern=r"nodes/[A-Za-z0-9_-]+\.(?:sql|py)"),
-    FileType("components/*.json", "components", "graph", "json", r"components/[A-Za-z0-9_-]+\.json"),
-    FileType(
-        "components/*/*", "node_sql", "node", pattern=r"components/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\.(?:sql|py)"
-    ),
+    FileType("templates/*", "templates", "template", pattern=rf"templates/{ID}\.(?:sql|py)"),
+    FileType("nodes/*", "node_sql", "node", pattern=rf"nodes/{ID}\.(?:sql|py)"),
+    FileType("components/*.json", "components", "graph", "json", rf"components/{ID}\.json"),
+    FileType("components/*/*", "node_sql", "node", pattern=rf"components/{ID}/{ID}\.(?:sql|py)"),
     FileType(
         "modules/**/*.py", "python_helpers", "file", pattern=r"modules/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py"
     ),

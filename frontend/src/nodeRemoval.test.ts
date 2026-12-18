@@ -7,8 +7,8 @@ const edge = (source: string, target: string): FlowEdge => ({
   id: `${source}_${target}`,
   source,
   target,
-  sourceHandle: "result",
-  targetHandle: "source",
+  source_handle: "result",
+  target_handle: "source",
 });
 function snapshot(): Snapshot {
   return {
@@ -49,7 +49,7 @@ it.each(["sql", "python"])(
       delete base.parsed_nodes!["nodes/b.sql"];
     }
     value.templates.shared = "SELECT 1;";
-    value.flow.edges.push({ ...edge("c", "d"), targetHandle: "other" });
+    value.flow.edges.push({ ...edge("c", "d"), target_handle: "other" });
     base.parsed_nodes!["nodes/d.sql"].inputs!.push("other");
     const before = structuredClone(value);
     const plan = planNodeReconnection(base, "b");
@@ -72,16 +72,16 @@ it.each(["sql", "python"])(
 it("preserves the upstream output and each consumer's input, without requiring matching names", () => {
   const base = snapshot();
   base.parsed_nodes!["nodes/a.sql"].outputs = ["orders", "customers"];
-  base.bundle!.flow.edges[0].sourceHandle = "orders";
+  base.bundle!.flow.edges[0].source_handle = "orders";
   base.parsed_nodes!["nodes/d.sql"].inputs = ["rows"];
-  base.bundle!.flow.edges[2].targetHandle = "rows";
+  base.bundle!.flow.edges[2].target_handle = "rows";
   expect(planNodeReconnection(base, "b")).toEqual([
-    { ...edge("b", "c"), source: "a", sourceHandle: "orders" },
+    { ...edge("b", "c"), source: "a", source_handle: "orders" },
     {
       ...edge("b", "d"),
       source: "a",
-      sourceHandle: "orders",
-      targetHandle: "rows",
+      source_handle: "orders",
+      target_handle: "rows",
     },
   ]);
 });
@@ -150,16 +150,16 @@ it.each([
       graph.nodes.pop();
       break;
     case "wrong source port":
-      graph.edges[0].sourceHandle = "absent";
+      graph.edges[0].source_handle = "absent";
       break;
     case "wrong input port":
-      graph.edges[0].targetHandle = "absent";
+      graph.edges[0].target_handle = "absent";
       break;
     case "wrong output port":
-      graph.edges[1].sourceHandle = "absent";
+      graph.edges[1].source_handle = "absent";
       break;
     case "wrong consumer port":
-      graph.edges[1].targetHandle = "absent";
+      graph.edges[1].target_handle = "absent";
       break;
     case "occupied input":
       graph.edges.push(edge("a", "c"));

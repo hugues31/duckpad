@@ -27,9 +27,9 @@ export default function InputSelectors({
           <h4>{t("inputs")}</h4>
           {inputs.map((port: string) => {
             const edge = graphEdges.find(
-              (e) => e.target === node.id && e.targetHandle === port,
+              (e) => e.target === node.id && e.target_handle === port,
             );
-            const current = edge ? `${edge.source}:${edge.sourceHandle}` : "";
+            const current = edge ? `${edge.source}:${edge.source_handle}` : "";
             const cyclic = downstream(
               { nodes: graphNodes, edges: graphEdges },
               snapshot.bundle?.components ?? {},

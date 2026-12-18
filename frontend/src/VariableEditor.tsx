@@ -5,7 +5,7 @@ import { useT } from "./i18n";
 import { ConfirmModal, FormModal } from "./modals";
 import { localDefinitions } from "./nodeCode";
 import { displayNodeName } from "./nodeNames";
-import { baseType, typeOptions } from "./parameterType";
+import { typeParts } from "./parameterType";
 import Select from "./Select";
 import type { Environment, Json, Snapshot } from "./types";
 import { useRevisionDraft } from "./useRevisionDraft";
@@ -130,10 +130,10 @@ export function VariableEditor({
   );
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
   const [options, setOptions] = useState(() =>
-    typeOptions(draft.type).join(", "),
+    (typeParts(draft.type).options ?? []).join(", "),
   );
   const values = draft.environments || {};
-  const kind = baseType(draft.type);
+  const kind = typeParts(draft.type).base;
   const problems = variableProblems(draft, name, taken, t, saved);
   const set = (change: Partial<Draft>) =>
     update((current) => ({ ...current, ...change }));

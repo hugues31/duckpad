@@ -19,7 +19,7 @@ from .worker_connections import database_files, setup_connections
 MASK = "••••"
 KINDS = ("connector", "connection")
 RESERVED_PARAMETERS = {"alias", "secret_name"}
-PARAMETER_TYPES = ("text", "number", "boolean", "file")
+PARAMETER_TYPES = ("text", "number", "boolean", "file", "choice")
 # Optional parameter fields the connection form displays instead of the name.
 DESCRIPTIVE_FIELDS = ("label", "description")
 # Databases are attached and read as tables; file storage is a location for file nodes, below its root.
@@ -62,9 +62,11 @@ def check_shape(kind, data):
         for index, parameter in enumerate(data.get("parameters", [])):
             check_fields(
                 parameter,
-                {"name": str, "type": str, "secret": bool, "label": str, "description": str},
+                {"name": str, "type": str, "secret": bool, "label": str, "description": str, "choices": list},
                 f"connector.parameters[{index}]",
             )
+            for position, choice in enumerate(parameter.get("choices", [])):
+                require_type(choice, str, f"connector.parameters[{index}].choices[{position}]")
         for index, extension in enumerate(data.get("extensions", [])):
             check_fields(extension, {"name": str, "repository": str}, f"connector.extensions[{index}]")
         for index, capability in enumerate(data.get("capabilities", [])):
@@ -330,8 +332,15 @@ class Catalog:
             name, kind = parameter.get("name", ""), parameter.get("type", "text")
             if name in RESERVED_PARAMETERS or not IDENTIFIER.fullmatch(name):
                 raise Problem("Connector parameters must be identifiers other than alias and secret_name")
-            if kind not in PARAMETER_TYPES and not re.fullmatch(r"choice\([^()]+\)", kind):
+            if kind not in PARAMETER_TYPES:
                 raise Problem(f"Unsupported connector parameter type: {kind}")
+            choices = parameter.get("choices")
+            if (kind == "choice") != (choices is not None):
+                raise Problem(f"Parameter {name}: choices go with the choice type, and only with it")
+            if choices is not None and (not choices or not all(choices) or len(set(choices)) != len(choices)):
+                raise Problem(f"Parameter {name}: list distinct, nonempty choices")
+            if choices is not None and "default" in parameter and parameter["default"] not in choices:
+                raise Problem(f"Parameter {name}: the default must be one of its choices")
         if not set(definition.get("capabilities", [])) <= {"read", "write"}:
             raise Problem("Connector capabilities must be read and/or write")
         for extension in definition.get("extensions", []):
@@ -438,9 +447,7 @@ class Catalog:
                 raise Problem(f"Connection {reference}: {name} requires a number")
             if kind == "boolean" and not isinstance(values[name], bool):
                 raise Problem(f"Connection {reference}: {name} requires a boolean")
-            if kind.startswith("choice(") and values[name] not in kind.removeprefix("choice(")[:-1].split(
-                "|"
-            ):
+            if kind == "choice" and values[name] not in p["choices"]:
                 raise Problem(f"Connection {reference}: invalid choice for {name}")
         # Retained fields stay private even after a connector edit or reset removes their parameter.
         secrets.extend(value for name, value in values.items() if name in hidden and not is_reference(value))

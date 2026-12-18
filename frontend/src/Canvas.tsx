@@ -60,6 +60,13 @@ const NO_ENDPOINTS: EdgeEndpoints[] = [];
 // Keep listening through saves and undo so keyup events cannot leave modifiers stuck.
 const DELETE_KEYS = ["Backspace", "Delete"];
 const ENDS = ["source", "sourceHandle", "target", "targetHandle"] as const;
+/** A React Flow connection as a saved link: the handles it joins are the ports. */
+const savedLink = (connection: Connection): Omit<FlowEdge, "id"> => ({
+  source: connection.source,
+  source_handle: connection.sourceHandle ?? "",
+  target: connection.target,
+  target_handle: connection.targetHandle ?? "",
+});
 function CanvasInner({ ref, ...props }: CanvasProps) {
   const t = useT();
   const [context, setContext] = useState<{
@@ -370,7 +377,11 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
       const rowImpact =
         traced && Object.values(props.lineage || {}).some((item) => item.state);
       return {
-        ...e,
+        id: e.id,
+        source: e.source,
+        sourceHandle: e.source_handle,
+        target: e.target,
+        targetHandle: e.target_handle,
         selected: edgeSelected,
         type: "pipeline",
         data: { style: edgeStyle, lane: lanes.get(e.id) },
@@ -574,8 +585,7 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
         onConnect={
           props.readOnly
             ? undefined
-            : (connection: Connection) =>
-                props.onConnect(connection as Omit<FlowEdge, "id">)
+            : (connection: Connection) => props.onConnect(savedLink(connection))
         }
         onConnectStart={closeConnectionPalette}
         onReconnectStart={() => {
@@ -585,7 +595,7 @@ function CanvasInner({ ref, ...props }: CanvasProps) {
           // An end dropped back on its own port changes nothing.
           const moved = ENDS.some((end) => edge[end] !== connection[end]);
           if (!props.readOnly && moved)
-            props.onReconnect(edge.id, connection as Omit<FlowEdge, "id">);
+            props.onReconnect(edge.id, savedLink(connection));
         }}
         onReconnectEnd={(event, edge, _, connection) => {
           reconnecting.current = false;

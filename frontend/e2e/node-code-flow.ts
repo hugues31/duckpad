@@ -228,6 +228,7 @@ export async function verifyNodeCode(page: Page) {
   expect(snapshot.files["templates/filter.sql"]).toBe(
     snapshot.builtin_templates.filter,
   );
-  expect(snapshot.parsed_templates.filter.origin).toBe("customized");
+  // An unchanged copy of a released built-in stays recognized as one.
+  expect(snapshot.parsed_templates.filter.origin).toBe("linked");
   return { worktree: worktree.id, normal: first.id, linked: shared };
 }

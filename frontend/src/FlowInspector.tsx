@@ -216,16 +216,16 @@ export default function FlowInspector({
               updateGraph((g) => {
                 if (!source) {
                   g.edges = g.edges.filter(
-                    (e) => !(e.target === node.id && e.targetHandle === port),
+                    (e) => !(e.target === node.id && e.target_handle === port),
                   );
                   return;
                 }
                 const [id, handle] = source.split(":");
                 connectInput(g, {
                   source: id,
-                  sourceHandle: handle,
+                  source_handle: handle,
                   target: node.id,
-                  targetHandle: port,
+                  target_handle: port,
                 });
               }),
             )

@@ -513,9 +513,9 @@ def test_wide_outputs_page_columns_and_bound_each_result(instance):
         {
             "id": "edge",
             "source": "wide",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "doubled",
-            "targetHandle": "rows",
+            "target_handle": "rows",
         }
     ]
     measures = ", ".join(f"range * {i} AS m{i:03d}" for i in range(1, 121))
@@ -923,8 +923,8 @@ def test_unlisted_models_and_concurrent_turns_are_rejected(instance):
                                 "id": "dangling",
                                 "source": "source",
                                 "target": "missing",
-                                "sourceHandle": "result",
-                                "targetHandle": "input",
+                                "source_handle": "result",
+                                "target_handle": "input",
                             }
                         ],
                     }
@@ -1000,8 +1000,8 @@ def test_follow_up_messages_still_recheck_connection_grants(instance):
         "id": "dangling",
         "source": "orders",
         "target": "missing",
-        "sourceHandle": "result",
-        "targetHandle": "input",
+        "source_handle": "result",
+        "target_handle": "input",
     }
     files = dict(snapshot["files"])
     files["flow.json"] = json.dumps({"nodes": [orders], "edges": [dangling]})

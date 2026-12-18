@@ -38,8 +38,8 @@ export function planEdgeInsertion(
     (ports.kind !== "component" && ports.definition?.error) ||
     ports.inputs.length !== 1 ||
     ports.outputs.length !== 1 ||
-    !signature(source).outputs.includes(edge.sourceHandle) ||
-    !signature(target).inputs.includes(edge.targetHandle) ||
+    !signature(source).outputs.includes(edge.source_handle) ||
+    !signature(target).inputs.includes(edge.target_handle) ||
     Object.values(context.exposedInputs || {}).some(
       (port) => port.node === node.id && port.port === ports.inputs[0],
     )
@@ -54,20 +54,25 @@ function canInsert(graph: Graph, id: string, plan: EdgeInsertion) {
   if (
     !edge ||
     edge.source !== plan.edge.source ||
-    edge.sourceHandle !== plan.edge.sourceHandle ||
+    edge.source_handle !== plan.edge.source_handle ||
     edge.target !== plan.edge.target ||
-    edge.targetHandle !== plan.edge.targetHandle ||
+    edge.target_handle !== plan.edge.target_handle ||
     graph.edges.some(
       (item) =>
         item.target === id ||
         (item.id !== edge.id &&
           item.target === edge.target &&
-          item.targetHandle === edge.targetHandle),
+          item.target_handle === edge.target_handle),
     )
   )
     return false;
   // Nothing feeds the node yet, so only its own consumers can close a cycle.
-  return !downstream(graph, {}, id, plan.input)(edge.source, edge.sourceHandle);
+  return !downstream(
+    graph,
+    {},
+    id,
+    plan.input,
+  )(edge.source, edge.source_handle);
 }
 
 /** Replace one link with two, preserving both original endpoint ports. */
@@ -79,15 +84,15 @@ export function insertOnEdge(graph: Graph, id: string, plan: EdgeInsertion) {
     return;
   graph.edges = graph.edges.map((edge) =>
     edge.id === plan.edge.id
-      ? { ...edge, source: id, sourceHandle: plan.output }
+      ? { ...edge, source: id, source_handle: plan.output }
       : edge,
   );
   graph.edges.push({
     id: identifier("edge"),
     source: plan.edge.source,
-    sourceHandle: plan.edge.sourceHandle,
+    source_handle: plan.edge.source_handle,
     target: id,
-    targetHandle: plan.input,
+    target_handle: plan.input,
   });
 }
 

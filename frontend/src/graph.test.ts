@@ -28,16 +28,12 @@ const node = (id: string, fields: Partial<FlowNode> = {}): FlowNode => ({
   ...fields,
 });
 
-const edge = (
-  source: string,
-  target: string,
-  targetHandle = "input",
-): FlowEdge => ({
-  id: `${source}-${target}-${targetHandle}`,
+const edge = (source: string, target: string, input = "input"): FlowEdge => ({
+  id: `${source}-${target}-${input}`,
   source,
-  sourceHandle: "output",
+  source_handle: "output",
   target,
-  targetHandle,
+  target_handle: input,
 });
 
 /** A component definition whose nodes instantiate the given components. */
@@ -398,7 +394,7 @@ describe("downstream", () => {
   });
   const around = (definition: string): Graph => ({
     nodes: [node("instance", { component: definition }), node("filter")],
-    edges: [{ ...edge("instance", "filter"), sourceHandle: "rows" }],
+    edges: [{ ...edge("instance", "filter"), source_handle: "rows" }],
   });
 
   it.each(["halves", "nested"])(
@@ -444,17 +440,17 @@ describe("connectInput", () => {
     const graph: Graph = { nodes: [], edges: [] };
     connectInput(graph, {
       source: "a",
-      sourceHandle: "output",
+      source_handle: "output",
       target: "b",
-      targetHandle: "input",
+      target_handle: "input",
     });
     expect(graph.edges).toEqual([
       {
         id: expect.stringMatching(/^edge_[0-9a-f]{12}$/),
         source: "a",
-        sourceHandle: "output",
+        source_handle: "output",
         target: "b",
-        targetHandle: "input",
+        target_handle: "input",
       },
     ]);
   });
@@ -471,16 +467,16 @@ describe("connectInput", () => {
     };
     connectInput(graph, {
       source: "c",
-      sourceHandle: "output",
+      source_handle: "output",
       target: "join",
-      targetHandle: "right",
+      target_handle: "right",
     });
     expect(graph.edges).toHaveLength(4);
     expect(graph.edges.slice(0, 3)).toEqual(kept);
     expect(graph.edges[3]).toMatchObject({
       source: "c",
       target: "join",
-      targetHandle: "right",
+      target_handle: "right",
     });
   });
 });

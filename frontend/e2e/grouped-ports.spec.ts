@@ -194,9 +194,9 @@ test("dragging to a collapsed group chooses the exact port and survives folding,
   expect(after.edges).toHaveLength(3);
   expect(after.edges.at(-1)).toMatchObject({
     source: "rows",
-    sourceHandle: "out5",
+    source_handle: "out5",
     target: "filtered",
-    targetHandle: "input8",
+    target_handle: "input8",
   });
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(async () => (await read()).bundle!.flow).toEqual(before);
@@ -233,9 +233,9 @@ test("keyboard focus reveals ports, Escape dismisses them, and keyboard connecti
   await autosaved(page, () => page.keyboard.press("Space"), true);
   expect((await read()).bundle!.flow.edges.at(-1)).toMatchObject({
     source: "rows",
-    sourceHandle: "out5",
+    source_handle: "out5",
     target: "output",
-    targetHandle: "input5",
+    target_handle: "input5",
   });
   expect((await read()).bundle!.flow.nodes).toEqual(before.bundle!.flow.nodes);
   // Undo still applies while a socket has the focus.
@@ -256,9 +256,9 @@ test.describe("touch", () => {
     await autosaved(page, () => handle(page, "output", "input5").tap());
     expect((await read()).bundle!.flow.edges.at(-1)).toMatchObject({
       source: "rows",
-      sourceHandle: "out5",
+      source_handle: "out5",
       target: "output",
-      targetHandle: "input5",
+      target_handle: "input5",
     });
   });
   test("a tap opens the oval and tapping outside closes it", async ({
@@ -308,7 +308,7 @@ test("a link end beside an expanded socket can be dragged to another port", asyn
     await page.mouse.up();
   });
   expect((await read()).bundle!.flow.edges).toEqual([
-    { ...before.edges[0], target: "output", targetHandle: "input5" },
+    { ...before.edges[0], target: "output", target_handle: "input5" },
     before.edges[1],
   ]);
 });

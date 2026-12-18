@@ -32,7 +32,7 @@ const run = (id: string, worktree: string): Run => ({
   branch: worktree,
   environment: "dev",
   commit: "0123abc",
-  scope: "project",
+  scope: null,
   scope_name: [],
   trigger: "manual",
   entry_point: "ui",

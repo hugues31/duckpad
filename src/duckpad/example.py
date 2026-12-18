@@ -236,8 +236,8 @@ SELECT 'The report has no rows' AS problem FROM {{ source }} HAVING COUNT(*) = 0
             "id": f"{source}_{output}_{target}_{input_name}",
             "source": source,
             "target": target,
-            "sourceHandle": output,
-            "targetHandle": input_name,
+            "source_handle": output,
+            "target_handle": input_name,
         }
 
     metrics = {

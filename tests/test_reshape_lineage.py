@@ -41,9 +41,9 @@ def reshape_project(projects, query, source=SALES):
                     {
                         "id": "sales",
                         "source": "sales",
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": "result",
-                        "targetHandle": "sales",
+                        "target_handle": "sales",
                     }
                 ],
             },

@@ -36,6 +36,12 @@ import {
   stringPurpose,
   type NodeKeyword,
 } from "./pythonNode";
+import {
+  LIST_ITEM_TYPES,
+  PARAMETER_TYPES,
+  typeParts,
+  type ParameterType,
+} from "./parameterType";
 import { quoteIdentifier, RESERVED_KEYWORDS } from "./samples";
 import { showSuggestionDetails } from "./suggestionDetails";
 import {
@@ -43,16 +49,13 @@ import {
   DIRECTIVES,
   enclosingCall,
   inputAliases,
-  LIST_ITEM_TYPES,
   lintTemplate,
   outlineTemplate,
-  PARAMETER_TYPES,
   readDirective,
   referencesAt,
   sqlCursor,
   type Declaration,
   type DirectiveName,
-  type ParameterType,
   type TemplateOutline,
   type TemplateProblem,
 } from "./sqlTemplate";
@@ -158,6 +161,7 @@ const PROBLEM_MESSAGES: Record<TemplateProblem["code"], TranslationKey> = {
   invalidTestSeverity: "codeProblemInvalidTestSeverity",
   messageArguments: "codeProblemMessageArguments",
   emptyCheck: "codeProblemEmptyCheck",
+  invalidDefault: "codeProblemInvalidDefault",
   quotedReference: "codeProblemQuotedReference",
   unknownIcon: "codeProblemUnknownIcon",
   unknownColor: "codeProblemUnknownColor",
@@ -179,6 +183,7 @@ const SDK_DOCS: Record<string, TranslationKey> = {
   SchemaName: "pythonSdkSchemaName",
   TableName: "pythonSdkTableName",
   Date: "pythonSdkDate",
+  Partition: "pythonSdkPartition",
 };
 const SELF_MEMBERS: Record<string, [string, TranslationKey]> = {
   message: [
@@ -191,7 +196,7 @@ const SELF_MEMBERS: Record<string, [string, TranslationKey]> = {
   ],
   artifact: ["artifact(name) -> Path", "pythonSelfArtifact"],
   db: ["db: duckdb.DuckDBPyConnection", "pythonSelfDb"],
-  partition: ["partition: dict | None", "pythonSelfPartition"],
+  partition: ["partition: dp.Partition | None", "pythonSelfPartition"],
   connection: ["connection(reference) -> dict", "pythonSelfConnection"],
   Outputs: ["Outputs(**outputs)", "pythonSelfOutputs"],
 };
@@ -217,6 +222,9 @@ const own = <T>(table: Record<string, T>, key: string): T | undefined =>
 const code = (text: string) =>
   text.includes("`") ? "`` " + text + " ``" : "`" + text + "`";
 const markdown = (value: string): Markdown => ({ value });
+/** Text shown as written, its Markdown characters escaped. */
+const plain = (text: string) =>
+  text.replace(/[\\`*_{}[\]()<>#+\-.!|~]/g, "\\$&");
 const json = (value: unknown) =>
   value === undefined ? "" : JSON.stringify(value);
 
@@ -487,9 +495,14 @@ function declarationHover(d: Declaration, context: Context): Markdown {
   const { t } = context;
   let text = `**${t(DECLARATION_LABELS[d.kind])}** ${code(d.name)}`;
   if (d.kind === "parameter") {
-    text += `: ${code(d.type!)}`;
-    if (d.default !== undefined)
-      text += `\n\n${t("codeDefault")} ${code(d.default)}`;
+    // A declaration that the server refuses is underlined instead.
+    const { type, base = "", label, description } = d.parameter ?? {};
+    if (type) text += `: ${code(type)}`;
+    // The label and description that the node's form shows.
+    if (label) text += `\n\n**${plain(label)}**`;
+    if (description) text += `\n\n${plain(description)}`;
+    if (d.parameter && "default" in d.parameter)
+      text += `\n\n${t("codeDefault")} ${code(json(d.parameter.default))}`;
     const value = context.parameters?.[d.name];
     if (value?.variable)
       text += `\n\n${t("codeBoundVariable")
@@ -499,7 +512,7 @@ function declarationHover(d: Declaration, context: Context): Markdown {
       }`;
     else if (value && value.value !== undefined)
       text += `\n\n${t("codeNodeValue")} ${code(json(value.value))}`;
-    const doc = own(TYPE_DOCS, baseOf(d.type!));
+    const doc = own(TYPE_DOCS, base);
     if (doc) text += `\n\n${t(doc)}`;
   } else if (d.kind === "input")
     text += inputSummary(
@@ -512,8 +525,6 @@ function declarationHover(d: Declaration, context: Context): Markdown {
       columnTable(tableOf(context, d.name)?.columns ?? null, t);
   return markdown(text);
 }
-
-const baseOf = (type: string) => type.trim().split(/[<(]/)[0].trim();
 
 function signatureLabel(name: string, s: SqlFunction["signatures"][number]) {
   const parameters = s.parameters.map((p) =>
@@ -748,12 +759,12 @@ async function sqlCompletions(
             const choices = (names: string[], fallback: string) =>
               names.length ? `\${1|${names.join(",")}|}` : `\${1:${fallback}}`;
             const insertText =
-              type === "join_keys" || type === "joined_columns"
+              argument === "inputs"
                 ? `${type}(\${1:${inputs[0]?.name || "left"}},\${2:${inputs[1]?.name || "right"}})`
                 : argument === "connection"
                   ? `${type}(${choices(
                       parameters
-                        .filter((p) => p.type === "connection")
+                        .filter((p) => p.parameter?.type === "connection")
                         .map((p) => p.name),
                       "connection",
                     )})`
@@ -765,7 +776,7 @@ async function sqlCompletions(
                     : argument === "schema"
                       ? `${type}(${choices(
                           parameters
-                            .filter((p) => baseOf(p.type!) === "schema_name")
+                            .filter((p) => p.parameter?.base === "schema_name")
                             .map((p) => p.name),
                           "schema",
                         )})`
@@ -792,16 +803,16 @@ async function sqlCompletions(
           argument === "connection"
             ? named(
                 parameters
-                  .filter((p) => p.type === "connection")
+                  .filter((p) => p.parameter?.type === "connection")
                   .map((p) => p.name),
                 Kind.Property,
               )
-            : argument === "input"
+            : argument === "input" || argument === "inputs"
               ? named(inputs.map((i) => i.name))
               : argument === "schema"
                 ? named(
                     parameters
-                      .filter((p) => baseOf(p.type!) === "schema_name")
+                      .filter((p) => p.parameter?.base === "schema_name")
                       .map((p) => p.name),
                     Kind.Property,
                   )
@@ -814,9 +825,10 @@ async function sqlCompletions(
       // Values are strings, not words: a connection ID or choice can include
       // spaces, hyphens and escaped quotes. Replace the whole value, including
       // its suffix when completing in the middle of an existing default.
+      // An unquoted value ends at a space, before options such as label="...".
       const suffix = cursor.quoted
         ? /^(?:\\.|[^"\\])*/.exec(after)![0]
-        : after.trimEnd();
+        : /^\S*/.exec(after)![0];
       const valueRange = lineRange(
         position,
         position.column - cursor.prefix.length,
@@ -827,7 +839,7 @@ async function sqlCompletions(
           ? JSON.stringify(value).slice(1, -1) +
             (after[suffix.length] === '"' ? "" : '"')
           : JSON.stringify(value);
-      const base = baseOf(cursor.type);
+      const { base, options: choices = [] } = typeParts(cursor.type);
       const options =
         base === "connection"
           ? (context.connections || []).map((c) => ({
@@ -837,16 +849,13 @@ async function sqlCompletions(
               insertText: quote(c.id),
               range: valueRange,
             }))
-          : base === "choice" || base === "keyword"
-            ? (/\((.*)\)/.exec(cursor.type)?.[1] || "")
-                .split("|")
-                .filter(Boolean)
-                .map((option) => ({
-                  label: option.trim(),
-                  kind: Kind.EnumMember,
-                  insertText: quote(option.trim()),
-                  range: valueRange,
-                }))
+          : choices.length
+            ? choices.map((option) => ({
+                label: option,
+                kind: Kind.EnumMember,
+                insertText: quote(option),
+                range: valueRange,
+              }))
             : base === "boolean" && !cursor.quoted
               ? named(["true", "false"], Kind.Value)
               : [];
@@ -1216,13 +1225,12 @@ function codeActions(
           text,
         );
       }
-    } else if (problem.code === "quotedReference")
-      fix(
-        t("codeFixRemoveQuotes"),
-        span,
-        model.getValueInRange(span).slice(1, -1),
-      );
-    else if (problem.code === "invalidTestSeverity")
+    } else if (problem.code === "quotedReference") {
+      // Only a reference that is the whole quoted text is marked with its quotes.
+      const quoted = model.getValueInRange(span);
+      if (/^(["']).*\1$/s.test(quoted))
+        fix(t("codeFixRemoveQuotes"), span, quoted.slice(1, -1));
+    } else if (problem.code === "invalidTestSeverity")
       for (const severity of ["error", "warning"])
         fix(t("codeFixChangeTo").replace("{text}", severity), span, severity);
     else if (problem.code === "unknownDirective") {

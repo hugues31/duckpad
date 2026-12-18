@@ -18,6 +18,7 @@ import { PartitionHistory } from "./PartitionHistory";
 import { partitionMessage } from "./partitions";
 import { RunPreparation } from "./PythonEnvironmentStatus";
 import RunRequester from "./RunRequester";
+import { EXTERNAL_OUTCOME_LABELS } from "./runSummary";
 import TagBadges from "./TagBadges";
 import type { Run } from "./types";
 import { useApiResource } from "./useApiResource";
@@ -135,7 +136,7 @@ export default function HistoryPanel({
                 )}
               </span>
               <span className="grow">
-                {run.scope === "project" ? (
+                {run.scope === null ? (
                   <strong>{t("fullRun")}</strong>
                 ) : (
                   <strong title={run.scope}>
@@ -453,7 +454,8 @@ function RunDetailsContent({
           <ExecutionMessages results={state.results} />
           {state.external_outcome && (
             <p className="notice">
-              {t("externalOutcome")}: {t(state.external_outcome)}
+              {t("externalOutcome")}:{" "}
+              {t(EXTERNAL_OUTCOME_LABELS[state.external_outcome])}
             </p>
           )}
           <pre className="expression">{JSON.stringify(state, null, 2)}</pre>

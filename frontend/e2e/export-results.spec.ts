@@ -144,9 +144,9 @@ test("export preview switches inputs and follows reconnections and environments"
       bundle.flow.edges.push({
         id: "extra",
         source: "rows",
-        sourceHandle: "result",
+        source_handle: "result",
         target: "output",
-        targetHandle: "extra",
+        target_handle: "extra",
       });
     },
   );

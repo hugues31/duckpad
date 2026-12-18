@@ -52,8 +52,8 @@ The following proposed flow fragment uses existing source templates. Referenced 
     {"id": "orders", "operation": "union_active_branches", "params": {"mode": "all"}}
   ],
   "edges": [
-    {"id": "legacy", "source": "legacy_orders", "sourceHandle": "result", "target": "orders", "targetHandle": "left"},
-    {"id": "warehouse", "source": "warehouse_orders", "sourceHandle": "result", "target": "orders", "targetHandle": "right"}
+    {"id": "legacy", "source": "legacy_orders", "source_handle": "result", "target": "orders", "target_handle": "left"},
+    {"id": "warehouse", "source": "warehouse_orders", "source_handle": "result", "target": "orders", "target_handle": "right"}
   ]
 }
 ```

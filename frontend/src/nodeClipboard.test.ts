@@ -33,16 +33,16 @@ function bundle(): Bundle {
         {
           id: "a",
           source: "source",
-          sourceHandle: "result",
+          source_handle: "result",
           target: "filter",
-          targetHandle: "source",
+          target_handle: "source",
         },
         {
           id: "b",
           source: "filter",
-          sourceHandle: "result",
+          source_handle: "result",
           target: "other",
-          targetHandle: "source",
+          target_handle: "source",
         },
       ],
     },
@@ -82,8 +82,8 @@ it("pastes copies with new IDs, their code and the edges between them", () => {
   expect(value.flow.edges.at(-1)).toMatchObject({
     source: source.id,
     target: filter.id,
-    sourceHandle: "result",
-    targetHandle: "source",
+    source_handle: "result",
+    target_handle: "source",
   });
   expect(value.flow.edges.at(-1)!.id).not.toBe("a");
   // The copy is independent of later edits of the original.

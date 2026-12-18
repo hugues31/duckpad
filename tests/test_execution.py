@@ -23,6 +23,14 @@ def test_rerun_refreshes_sources_and_preserves_external_snapshot(services, tmp_p
     assert first["id"] != second["id"]
 
 
+def test_whole_project_runs_record_no_scope(services, tmp_path):
+    """A whole-project run stays apart from node identifiers, even a node called `project`."""
+    store, projects, _, engine = services
+    wt = projects.create("Test", example_bundle(tmp_path / "input.csv"))["id"]
+    assert wait_run(store, engine.launch(wt, "dev"))["scope"] is None
+    assert wait_run(store, engine.launch(wt, "dev", "total"))["scope"] == "total"
+
+
 def test_failed_output_set_retains_all_previous_outputs(services, tmp_path):
     store, projects, _, engine = services
     bundle = example_bundle(tmp_path / "input.csv")
@@ -190,9 +198,9 @@ def test_run_progress_waits_for_the_disk_only_around_external_writes(services, t
         {
             "id": "c",
             "source": "filter",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     worktree = projects.create("Durability", bundle)["id"]

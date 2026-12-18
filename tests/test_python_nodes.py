@@ -36,6 +36,12 @@ class Split(dp.Node):
         return self.Outputs(valid=orders.filter(col(self.column) >= self.minimum),
                             rejected=orders.filter(col(self.column) < self.minimum))
 """
+# What flow.json keeps of SPLIT's contract.
+SIGNATURE = {
+    "inputs": ["orders"],
+    "outputs": ["valid", "rejected"],
+    "parameters": [{"name": "minimum", "type": "number"}, {"name": "column", "type": "column(orders)"}],
+}
 
 
 def flow(services, code=SPLIT):
@@ -54,16 +60,16 @@ def flow(services, code=SPLIT):
             {
                 "id": "a",
                 "source": "source",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "python",
-                "targetHandle": "orders",
+                "target_handle": "orders",
             },
             {
                 "id": "b",
                 "source": "python",
-                "sourceHandle": "valid",
+                "source_handle": "valid",
                 "target": "total",
-                "targetHandle": "source",
+                "target_handle": "source",
             },
         ],
     )
@@ -314,6 +320,61 @@ def test_invalid_edits_keep_contract_edges_and_parameters(services):
         assert nodes["python"].get("error")
 
 
+def python_node(files):
+    return next(n for n in json.loads(files["flow.json"])["nodes"] if n["id"] == "python")
+
+
+def test_flow_json_keeps_only_the_python_signature(services):
+    from duckpad.project_view import definitions
+    from duckpad.util import dumps
+
+    _, projects, _, _ = services
+    worktree = flow(services)
+    snapshot = projects.snapshot(worktree["id"])
+    assert python_node(snapshot["files"])["python_contract"] == SIGNATURE
+    # Earlier versions kept the whole contract: such a project loads, and its next save slims it.
+    graph = json.loads(snapshot["files"]["flow.json"])
+    graph["nodes"][1]["python_contract"] = {**parse_python(SPLIT), "label": "Earlier label"}
+    (Path(worktree["path"]) / "flow.json").write_text(dumps(graph))
+    loaded = projects.snapshot(worktree["id"])
+    assert python_node(loaded["files"])["python_contract"]["label"] == "Earlier label"
+    assert not [d for d in loaded["diagnostics"] if d["file"] == "flow.json"]
+    assert definitions(loaded)["parsed_nodes"]["nodes/python.py"]["label"] == "Split"
+    saved = projects.write(worktree["id"], loaded["revision"], loaded["files"])
+    assert python_node(saved["files"])["python_contract"] == SIGNATURE
+
+
+def test_code_that_does_not_parse_shows_its_last_signature_and_its_header(services):
+    from duckpad.node_names import node_name
+    from duckpad.project_view import definitions
+
+    _, projects, _, _ = services
+    worktree = flow(services)
+    snapshot = projects.snapshot(worktree["id"])
+    # The editor saves as you type: a half-written line keeps the node's name and look.
+    broken = presented(keywords='label="Splitter", icon="split"').replace('processing orders")', "")
+    snapshot = projects.write(
+        worktree["id"], snapshot["revision"], {**snapshot["files"], "nodes/python.py": broken}
+    )
+    assert python_node(snapshot["files"])["python_contract"] == SIGNATURE
+    shown = definitions(snapshot)["parsed_nodes"]["nodes/python.py"]
+    assert shown["error"].startswith("Python line")
+    assert (shown["label"], shown["icon"], shown["inputs"], shown["outputs"]) == (
+        "Splitter",
+        "split",
+        ["orders"],
+        ["valid", "rejected"],
+    )
+    assert [p["name"] for p in shown["parameters"]] == ["minimum", "column"]
+    assert node_name(snapshot["bundle"], "python") == "Splitter"
+    # Without a readable header, the node is a Python node.
+    snapshot = projects.write(
+        worktree["id"], snapshot["revision"], {**snapshot["files"], "nodes/python.py": "class Split(:"}
+    )
+    assert definitions(snapshot)["parsed_nodes"]["nodes/python.py"]["label"] == "Python"
+    assert node_name(snapshot["bundle"], "python") == "Python"
+
+
 def test_python_traceback_starts_at_user_code(services):
     store, _, _, engine = services
     code = SPLIT.replace('print("processing orders")', "1 / 0")
@@ -346,14 +407,8 @@ def test_relabeling_python_code_keeps_fingerprints(services):
     snapshot = projects.write(worktree["id"], snapshot["revision"], proposal)
     styled, _ = engine.fingerprints.batch(snapshot["bundle"], "dev")
     assert styled == before
-    # The flow retains the signature the interface draws the node from.
-    contract = next(n for n in snapshot["bundle"]["flow"]["nodes"] if n["id"] == "python")["python_contract"]
-    assert (contract["label"], contract["icon"], contract["color"], contract["description"]) == (
-        "Reusable splitter",
-        "split",
-        "purple",
-        "Split orders into valid and rejected rows.",
-    )
+    # The flow keeps the signature edges and values rely on, whatever the node is named or looks like.
+    assert python_node(snapshot["files"])["python_contract"] == SIGNATURE
     snapshot = projects.write(
         worktree["id"], snapshot["revision"], {**proposal, "nodes/python.py": SPLIT + "\n# note\n"}
     )
@@ -469,34 +524,36 @@ def test_restyling_python_code_compares_as_documentation(services):
             ),
         },
     )
-    # The signature retained in the flow follows the code: a name and a look are not processing.
+    # Only the code changed, as the flow keeps no name or look: neither is processing.
     report = compare_files(before["files"], after["files"])
     changed = next(e for e in report["entities"] if e["id"] == "node/python")
     assert changed["categories"] == ["documentation"]
-    assert {"python_contract/icon", "python_contract/color", "python_contract/description"} <= set(
-        changed["fields"]
-    )
+    assert after["files"]["flow.json"] == before["files"]["flow.json"]
     assert report["impact"]["direct"] == []
     assert commit_message(before["files"], after["files"]).startswith("docs(node): ")
 
 
-def test_an_icon_removed_from_python_code_leaves_a_node_whose_ports_changed(services):
-    from duckpad.python_nodes import retained_contract
+def test_an_icon_removed_from_python_code_leaves_a_node_whose_ports_changed():
+    from duckpad.python_nodes import retained_contract, signature
 
-    styled = parse_python(presented(keywords='icon="split", color="teal"'))
-    node = {"id": "python", "language": "python", "python_contract": styled}
+    node = {"id": "python", "language": "python", "python_contract": signature(parse_python(SPLIT))}
     edges = [
-        {"id": "e", "source": "python", "sourceHandle": "valid", "target": "x", "targetHandle": "source"}
+        {"id": "e", "source": "python", "source_handle": "valid", "target": "x", "target_handle": "source"}
     ]
     # The code no longer declares the connected output, nor the icon and the color.
-    renamed = parse_python(SPLIT.replace("valid", "accepted"))
-    retained = retained_contract(node, renamed, edges)
+    code = SPLIT.replace("valid", "accepted")
+    retained = retained_contract(node, parse_python(code), edges, code)
     assert "no longer declared" in retained["error"]
     assert "valid" in retained["outputs"] and "accepted" in retained["outputs"]
     assert "icon" not in retained and "color" not in retained
-    # Code that cannot be read says nothing: the node keeps the look it had.
-    unreadable = retained_contract(node, {"error": "Python line 1: invalid syntax"}, edges)
-    assert (unreadable["icon"], unreadable["color"]) == ("split", "teal")
+    # Code that cannot be read keeps the look its header declares, however the header is written.
+    header = (
+        'class Split(\n    dp.Node,\n    label="Split (EU)",  # )\n    icon="split",\n    color="teal",\n):\n'
+    )
+    broken = SPLIT.replace("class Split(dp.Node):\n", header).replace("print(", "print((")
+    unreadable = retained_contract(node, {"error": "Python line 1: invalid syntax"}, edges, broken)
+    assert (unreadable["label"], unreadable["icon"], unreadable["color"]) == ("Split (EU)", "split", "teal")
+    assert unreadable["outputs"] == ["valid", "rejected"]
 
 
 def test_python_syntax_error_is_reported_once_with_other_flow_problems(services):
@@ -645,6 +702,37 @@ def test_lock_environment_reuse_runtime_constraints_and_archive(services):
         validate_manifest(archive["pyproject.toml"].replace("duckdb==", "duckdb>="))
 
 
+ENVIRONMENT_PROBE = """
+import importlib.util, json, pathlib
+import duckpad, duckpad._runtime.python_sdk as sdk
+print(json.dumps({
+    "public": sorted(name for name in vars(duckpad) if not name.startswith("_")),
+    "all": duckpad.__all__,
+    "version": duckpad.__version__,
+    "typed": (pathlib.Path(duckpad.__file__).parent / "py.typed").is_file(),
+    "same": duckpad.Node is sdk.Node,
+    "internal": [m for m in ("sql_worker", "python_execution", "util") if importlib.util.find_spec("duckpad." + m)],
+}))
+"""
+
+
+def test_project_environments_expose_the_installed_sdk_only(services):
+    import duckpad
+
+    store, projects, _, _ = services
+    worktree = flow(services)
+    prepared = prepare(projects.snapshot(worktree["id"])["files"], store.paths.home, worktree["project"])
+    probe = subprocess.run(
+        [prepared["interpreter"], "-I", "-c", ENVIRONMENT_PROBE], capture_output=True, text=True, check=True
+    )
+    found = json.loads(probe.stdout)
+    assert found["public"] == sorted(duckpad.__all__) and found["all"] == duckpad.__all__
+    assert found["version"] == duckpad.__version__
+    assert found["typed"] and found["same"]
+    # The worker's modules are private: node code cannot import them by their former names.
+    assert found["internal"] == []
+
+
 def test_adapters_and_native_type_fidelity(services):
     store, projects, _, engine = services
     code = """import duckpad as dp
@@ -717,7 +805,7 @@ def test_cancel_or_timeout_stops_python_and_preserves_other_contexts(services, m
         engine.cancel(run["id"])
     result = wait_run(store, run, timeout=10)
     assert result["status"] == ("failed" if timeout else "canceled")
-    assert result["nodes"]["python"]["external_outcome"] == "partial or unknown"
+    assert result["nodes"]["python"]["external_outcome"] == "partial_or_unknown"
     if timeout:
         assert "Python execution timed out" in result["nodes"]["python"]["error"]
     assert engine.context(other["id"], "dev") is other_context
@@ -774,7 +862,8 @@ def test_python_partition_context_and_empty_manifest_rejection(services):
         "nodes/transform.py": """import duckpad as dp
 class Transform(dp.Node):
     def run(self, data: dp.Relation, lookup: dp.Relation) -> dp.Relation:
-        assert self.partition is not None
+        assert type(self.partition) is dp.Partition and isinstance(self.partition.key, str)
+        assert self.partition.attributes.keys() == {"task"}
         self.message("info", "partition received")
         return data.project("amount * 10 AS amount")
 """
@@ -927,9 +1016,9 @@ def test_shared_python_template_contracts_are_retained_per_node(tmp_path, revers
             {
                 "id": "edge",
                 "source": "first",
-                "sourceHandle": "old",
+                "source_handle": "old",
                 "target": "sink",
-                "targetHandle": "source",
+                "target_handle": "source",
             }
         ]
         code = "import duckpad as dp\nclass Shared(dp.Node):\n    class Outputs(dp.Outputs):\n        old: dp.Relation\n    def run(self) -> Outputs: pass\n"

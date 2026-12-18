@@ -9,9 +9,9 @@ async function prepare(page: Page, outputY = 120) {
       {
         id: "direct",
         source: "rows",
-        sourceHandle: "result",
+        source_handle: "result",
         target: "output",
-        targetHandle: "source",
+        target_handle: "source",
       },
     ];
   });
@@ -80,15 +80,15 @@ for (const style of ["curved", "orthogonal"]) {
       expect.arrayContaining([
         expect.objectContaining({
           source: "rows",
-          sourceHandle: "result",
+          source_handle: "result",
           target: "filtered",
-          targetHandle: "source",
+          target_handle: "source",
         }),
         expect.objectContaining({
           source: "filtered",
-          sourceHandle: "result",
+          source_handle: "result",
           target: "output",
-          targetHandle: "source",
+          target_handle: "source",
         }),
       ]),
     );
@@ -189,11 +189,11 @@ test("palette insertion saves the new node and both links together", async ({
       expect.objectContaining({
         source: "rows",
         target: created.id,
-        targetHandle: "source",
+        target_handle: "source",
       }),
       expect.objectContaining({
         source: created.id,
-        sourceHandle: "result",
+        source_handle: "result",
         target: "output",
       }),
     ]),

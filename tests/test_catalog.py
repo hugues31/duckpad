@@ -76,9 +76,9 @@ def test_declarative_attached_connector_native_insert_and_environment_capture(se
                 {
                     "id": "input",
                     "source": "source",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "export",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 }
             ],
         },
@@ -355,3 +355,39 @@ def test_definitions_declare_their_family_without_inference(services, changes, m
     definition = {key: value for key, value in definition.items() if value is not None}
     with pytest.raises(Problem, match=message):
         catalog.save("connector", definition)
+
+
+@pytest.mark.parametrize(
+    ("parameter", "message"),
+    [
+        ({"name": "mode", "type": "choice(a|b)"}, "Unsupported connector parameter type"),
+        ({"name": "mode", "type": "choice"}, "choices go with the choice type"),
+        ({"name": "mode", "type": "text", "choices": ["a"]}, "choices go with the choice type"),
+        ({"name": "mode", "type": "choice", "choices": ["a", "a"]}, "distinct, nonempty choices"),
+        ({"name": "mode", "type": "choice", "choices": ["a"], "default": "b"}, "one of its choices"),
+    ],
+)
+def test_connector_choices_are_a_typed_list(services, parameter, message):
+    _, _, catalog, _ = services
+    definition = {"id": "modes", "family": "database", "parameters": [parameter], "init_sql": ""}
+    with pytest.raises(Problem, match=message):
+        catalog.save("connector", definition)
+
+
+def test_connection_values_of_a_choice_must_be_one_of_its_choices(services):
+    _, _, catalog, _ = services
+    choice = {"name": "mode", "type": "choice", "choices": ["fast", "safe"], "default": "safe"}
+    catalog.save("connector", {"id": "modes", "family": "database", "parameters": [choice], "init_sql": ""})
+    connection = {
+        "id": "modes",
+        "name": "Modes",
+        "connector": "modes",
+        "environments": {"dev": {}, "prod": {}},
+    }
+    catalog.save("connection", connection, create=True)
+    assert catalog.capture(["modes"], "dev")[0]["modes"]["values"]["mode"] == "safe"
+    catalog.save("connection", {**connection, "environments": {"dev": {"mode": "fast|safe"}, "prod": {}}})
+    with pytest.raises(Problem, match="invalid choice for mode"):
+        catalog.capture(["modes"], "dev")
+    url_style = next(p for p in catalog.connector("s3")["parameters"] if p["name"] == "url_style")
+    assert (url_style["type"], url_style["choices"]) == ("choice", ["vhost", "path"])

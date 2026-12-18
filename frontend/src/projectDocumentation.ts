@@ -351,19 +351,19 @@ export function projectDocumentation(
         parameters,
         reads: signature.inputs.flatMap((port) => {
           const edge = graph.edges.find(
-            (edge) => edge.target === node.id && edge.targetHandle === port,
+            (edge) => edge.target === node.id && edge.target_handle === port,
           );
           return edge
             ? link(
                 edge.source,
-                edge.sourceHandle,
+                edge.source_handle,
                 signatures.get(edge.source)?.outputs || [],
               )
             : [];
         }),
         feeds: graph.edges
           .filter((edge) => edge.source === node.id)
-          .flatMap((edge) => link(edge.target, edge.sourceHandle, []))
+          .flatMap((edge) => link(edge.target, edge.source_handle, []))
           .filter(
             (target, index, all) =>
               all.findIndex((other) => other.id === target.id) === index,
@@ -495,9 +495,9 @@ export function projectDocumentation(
         .map((edge) => ({
           id: edge.id,
           source: edge.source,
-          sourcePort: edge.sourceHandle,
+          sourcePort: edge.source_handle,
           target: edge.target,
-          targetPort: edge.targetHandle,
+          targetPort: edge.target_handle,
         })),
     },
     coverage: {

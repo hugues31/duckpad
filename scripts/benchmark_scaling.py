@@ -126,7 +126,13 @@ def bundle(folder, rows, source, schema):
         "flow": {
             "nodes": nodes,
             "edges": [
-                {"id": str(i), "source": start, "sourceHandle": "result", "target": end, "targetHandle": port}
+                {
+                    "id": str(i),
+                    "source": start,
+                    "source_handle": "result",
+                    "target": end,
+                    "target_handle": port,
+                }
                 for i, (start, end, port) in enumerate(links)
             ],
         },

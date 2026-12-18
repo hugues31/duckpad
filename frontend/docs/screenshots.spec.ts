@@ -1418,16 +1418,16 @@ test.describe("README", () => {
       {
         id: "orders_split",
         source: "orders",
-        sourceHandle: "result",
+        source_handle: "result",
         target: "split",
-        targetHandle: "orders",
+        target_handle: "orders",
       },
       {
         id: "split_revenue",
         source: "split",
-        sourceHandle: "accepted",
+        source_handle: "accepted",
         target: "revenue",
-        targetHandle: "orders",
+        target_handle: "orders",
       },
     ];
     const saved = await page.request.put(url, {

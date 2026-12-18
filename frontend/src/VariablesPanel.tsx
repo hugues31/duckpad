@@ -10,7 +10,7 @@ import { useSearchParams } from "react-router";
 import { useT } from "./i18n";
 import { ConfirmModal } from "./modals";
 import { displayNodeName } from "./nodeNames";
-import { baseType } from "./parameterType";
+import { typeParts } from "./parameterType";
 import type { Environment, Snapshot, VariableSummary } from "./types";
 import { Declarations, VariableEditor } from "./VariableEditor";
 import { VariableExport, VariableImport } from "./VariableFileActions";
@@ -375,7 +375,7 @@ function VariableRow({
       </td>
       <td>
         <span className="badge neutral" title={variable.type}>
-          {baseType(variable.type)}
+          {typeParts(variable.type).base}
         </span>
       </td>
       <td className="variable-value">

@@ -6,7 +6,7 @@ import type { Run } from "./types";
 
 const t = (key: TranslationKey) => en[key];
 const run = (nodes: Record<string, object>, values: object = {}) =>
-  ({ status: "success", scope: "project", nodes, ...values }) as Run;
+  ({ status: "success", scope: null, nodes, ...values }) as Run;
 const kept = { status: "success", kept: { run: "first", created: "" } };
 const computed = { status: "success" };
 

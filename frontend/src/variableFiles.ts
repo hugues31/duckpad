@@ -6,13 +6,14 @@
  */
 import { decodeText, formatCsv, parseCsv, unescapeFormula } from "./csv";
 import type { Translate } from "./i18n";
-import { baseType, typeOptions } from "./parameterType";
+import { parseType, typeParts } from "./parameterType";
 import type { Environment, Json } from "./types";
 import {
   fill,
   addsUnsafeInteger,
   looksSecret,
   validValue,
+  VARIABLE_TYPES,
   variableNameError,
   type Declaration,
 } from "./variables";
@@ -125,9 +126,9 @@ function listText(type: string, items: Json[]) {
 /** A declared value as a cell: typed when spreadsheets have the type, else text. */
 export function valueCell(type: string, value: Json | undefined) {
   if (value === undefined) return undefined;
-  if (baseType(type) === "list" && Array.isArray(value))
-    return listText(type, value);
-  if (baseType(type) === "date" && validValue("date", value))
+  const { base } = typeParts(type);
+  if (base === "list" && Array.isArray(value)) return listText(type, value);
+  if (base === "date" && validValue("date", value))
     return { date: value as string };
   if (typeof value === "number" || typeof value === "boolean") return value;
   if (typeof value === "string") return value === "" ? EMPTY_TEXT : value;
@@ -330,14 +331,10 @@ export function variablesWorkbook({
   const valueRange = (row: number) =>
     valueIndexes.map((i) => `${columnName(i)}${row}`).join(" ");
   entries.forEach(([, declaration], i) => {
-    const kind = baseType(declaration.type);
+    const { base: kind, options: choices = [] } = typeParts(declaration.type);
     if (declaration.from) return;
     const options =
-      kind === "choice"
-        ? typeOptions(declaration.type)
-        : kind === "boolean"
-          ? ["TRUE", "FALSE"]
-          : [];
+      kind === "choice" ? choices : kind === "boolean" ? ["TRUE", "FALSE"] : [];
     if (
       options.length &&
       !options.some((option) => /[",]/.test(option)) &&
@@ -463,20 +460,19 @@ export interface ImportFile {
 
 /** A variable type in canonical form, or null when it is not one. */
 export function normalizedType(text: string) {
-  const type = text.trim();
-  const lower = type.toLowerCase();
-  if (["text", "number", "boolean", "date", "identifier"].includes(lower))
-    return lower;
-  const list = /^list\s*<\s*(text|number)\s*>$/i.exec(type);
-  if (list) return `list<${list[1].toLowerCase()}>`;
-  const choice = /^choice\s*\(([\s\S]*)\)$/i.exec(type);
-  if (!choice || /[()]/.test(choice[1])) return null;
-  // `choice(a, b)` is accepted as `choice(a|b)`, the form variables.json stores.
-  const options = choice[1]
-    .split(choice[1].includes("|") ? "|" : ",")
-    .map((option) => option.trim());
-  return options.every(Boolean) && new Set(options).size === options.length
-    ? `choice(${options.join("|")})`
+  // Spreadsheets may capitalize a type and separate choice options with
+  // commas: `Choice(a, b)` is `choice(a|b)`, the form variables.json stores.
+  const [, base, rest] = /^\s*(\w*)(.*?)\s*$/s.exec(text)!;
+  const kind = base.toLowerCase();
+  const parsed = parseType(
+    kind === "choice"
+      ? kind + (rest.includes("|") ? rest : rest.replaceAll(",", "|"))
+      : (base + rest).toLowerCase(),
+  );
+  if ("error" in parsed) return null;
+  return kind === "choice" ||
+    (VARIABLE_TYPES as readonly string[]).includes(parsed.type)
+    ? parsed.type
     : null;
 }
 
@@ -497,7 +493,7 @@ export function cellValue(
   if (!cell) return {};
   if (cell.type === "error") return { error: "error" };
   if (cell.type === "formula") return { error: "formula" };
-  const kind = baseType(type);
+  const kind = typeParts(type).base;
   let value: Json | undefined;
   if (kind === "number")
     value =

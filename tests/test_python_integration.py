@@ -72,7 +72,7 @@ def test_multiple_inputs_and_exposed_variable_parameter(services):
     tree = flow(services, code)
     snapshot = projects.snapshot(tree["id"])
     bundle = snapshot["bundle"]
-    bundle["flow"]["edges"].append({**bundle["flow"]["edges"][0], "id": "second", "targetHandle": "other"})
+    bundle["flow"]["edges"].append({**bundle["flow"]["edges"][0], "id": "second", "target_handle": "other"})
     bundle["variables"] = {"threshold": {"type": "number", "default": 3}}
     bundle["flow"]["nodes"][1]["params"] = {"minimum": {"$var": "threshold"}}
     grouped, instance = group(bundle, ["python"], "Parameterized Python")

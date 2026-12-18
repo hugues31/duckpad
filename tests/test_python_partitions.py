@@ -24,7 +24,7 @@ class Source(dp.Node):
         "inputs": {},
         "outputs": {"result": "staged"},
         "workspace": str(tmp_path / "execution"),
-        "partition": {"key": key},
+        "partition": {"key": key, "attributes": {}},
         "partition_filters": {"result": {"column": "batch"}},
     }
 
@@ -150,6 +150,49 @@ class Source(dp.Node):
         assert "partition_column" in result["error"]
         assert "write must not run" not in result["error"]
         assert db.execute("SHOW TABLES").fetchall() == []
+
+
+def test_node_code_reads_the_partition_as_typed_values(tmp_path):
+    """The key and attributes have the types of parameters, without the manifest's evidence."""
+
+    def evidence(kind, value):
+        return {"type": kind, "value": value, "state": "ready", "source": "node", "producer_run": "run_1"}
+
+    request = payload(tmp_path, "", {})
+    request["outputs"] = {}
+    request["partition"] = {
+        "partition_id": "part_1",
+        "ordinal": 0,
+        "key_hash": "hash",
+        "key": evidence("date", "2026-01-02"),
+        "attributes": {
+            "region": evidence("text", "EU"),
+            "rank": evidence("number", 3),
+            "rate": evidence("number", 0.5),
+            "active": evidence("boolean", True),
+            "since": evidence("date", "2025-12-31"),
+        },
+    }
+    request["code"] = """import datetime
+import duckpad as dp
+class Probe(dp.Node):
+    def run(self) -> None:
+        expected = dp.Partition(
+            key=datetime.date(2026, 1, 2),
+            attributes={
+                "region": "EU",
+                "rank": 3,
+                "rate": 0.5,
+                "active": True,
+                "since": datetime.date(2025, 12, 31),
+            },
+        )
+        assert self.partition == expected, self.partition
+        assert [type(v) for v in self.partition.attributes.values()] == [str, int, float, bool, datetime.date]
+"""
+    with duckdb.connect() as db:
+        result = execute(Cursor(db), request)
+    assert "error" not in result, result.get("error")
 
 
 def test_partitioned_python_outputs_are_published_without_server_copies(services, monkeypatch):

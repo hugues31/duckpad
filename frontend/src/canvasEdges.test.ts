@@ -100,15 +100,15 @@ describe("edgeEndpoints", () => {
         id: "a-b",
         source: "a",
         target: "b",
-        sourceHandle: "result",
-        targetHandle: "source",
+        source_handle: "result",
+        target_handle: "source",
       },
       {
         id: "pending",
         source: "a",
         target: "b",
-        sourceHandle: "result",
-        targetHandle: "missing",
+        source_handle: "result",
+        target_handle: "missing",
       },
     ];
     expect(edgeEndpoints(nodes, edges)).toEqual([

@@ -269,9 +269,9 @@ def test_isolated_export_messages_precede_writes(tmp_path):
                     {
                         "id": "edge",
                         "source": "source",
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": "export",
-                        "targetHandle": "source",
+                        "target_handle": "source",
                     }
                 ],
             },

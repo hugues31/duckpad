@@ -57,7 +57,7 @@ def proposal(deps, environment="", node="", snapshot=None):
         {
             "environment": environment,
             "node": node,
-            "scope": node or "project",
+            "scope": node or None,
             "node_count": len(scope),
             "confirm_before_run": settings["confirm_before_run"],
             "variables": variables.used(snapshot["bundle"], nodes, scope, environment),

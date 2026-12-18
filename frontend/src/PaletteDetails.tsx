@@ -9,6 +9,7 @@ import { isWideLayout } from "./WorkspacePanels";
 
 const ORIGIN_LABELS = {
   "built-in": "builtIn",
+  linked: "linkedBuiltIn",
   customized: "customized",
   custom: "projectTemplate",
 } as const satisfies Record<TemplateOrigin, string>;

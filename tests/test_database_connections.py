@@ -86,9 +86,9 @@ def table_bundle(connection="warehouse"):
                 {
                     "id": f"{a}_{b}",
                     "source": a,
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": b,
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 }
                 for a, b in (("read", "totals"), ("totals", "write"))
             ],

@@ -6,10 +6,11 @@ component instance. Entries merge, compare and move with their nodes by name.
 
 import re
 
+from .identifiers import ID, PORT
 from .types import Record
 from .util import Problem
 
-KEY = re.compile(r"[^:\s]+(?:::[^:\s]+)*:[^:\s]+")
+KEY = re.compile(rf"{ID}(?:::{ID})*:{PORT}")
 MAX_NAME_LENGTH = 100
 
 

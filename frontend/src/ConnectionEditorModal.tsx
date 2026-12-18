@@ -6,7 +6,7 @@ import { useT } from "./i18n";
 import { ModalForm } from "./modals";
 import ParameterInput from "./ParameterInput";
 import SecretInput from "./SecretInput";
-import Select from "./Select";
+import Select, { StoredValueOptions } from "./Select";
 import type { Connection, ConnectionTest, Json, Workspace } from "./types";
 
 export default function ConnectionEditorModal({
@@ -250,9 +250,13 @@ export default function ConnectionEditorModal({
               : undefined;
             // A secret has two controls, a source and a value, each with its own label.
             const Field =
-              p.secret && p.type !== "boolean" && p.type !== "number"
+              p.secret && !["boolean", "number", "choice"].includes(p.type!)
                 ? "div"
                 : "label";
+            // Saving stores the default of a parameter left unset, as a select shows it.
+            const stored = selected.environments?.[env]?.[p.name] ?? p.default;
+            const options =
+              p.type === "boolean" ? ["true", "false"] : p.choices || [];
             return (
               <Field
                 className="field"
@@ -261,22 +265,30 @@ export default function ConnectionEditorModal({
                 <span>
                   {p.secret && <KeyRound size={12} />} {name}
                 </span>
-                {p.type === "boolean" ? (
+                {p.type === "boolean" || p.type === "choice" ? (
                   <Select
                     aria-label={name}
                     aria-describedby={hint}
                     disabled={saving}
-                    value={String(
-                      selected.environments?.[env]?.[p.name] ??
-                        p.default ??
-                        false,
-                    )}
+                    value={stored === undefined ? "" : String(stored)}
                     onChange={(e) =>
-                      changeValue(p.name, e.target.value === "true")
+                      changeValue(
+                        p.name,
+                        p.type === "boolean"
+                          ? e.target.value === "true"
+                          : e.target.value,
+                      )
                     }
                   >
-                    <option value="true">true</option>
-                    <option value="false">false</option>
+                    <StoredValueOptions
+                      value={stored === undefined ? undefined : String(stored)}
+                      options={options}
+                    />
+                    {options.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
                   </Select>
                 ) : p.type === "number" ? (
                   <ParameterInput

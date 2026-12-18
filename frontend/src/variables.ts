@@ -1,6 +1,6 @@
 import type { Translate } from "./i18n";
 import { displayNodeName } from "./nodeNames";
-import { baseType, typeOptions } from "./parameterType";
+import { isDate, typeParts } from "./parameterType";
 import type {
   Bundle,
   Json,
@@ -71,16 +71,16 @@ export const bindTo = (name: string) => ({ $var: name });
 
 /** Whether a variable type can be bound to a parameter type. */
 export function compatible(variableType: string, parameterType: string) {
-  const kind = baseType(variableType);
-  const target = baseType(parameterType);
-  if (kind === "list")
-    return parameterType.replace(/\s+/g, "") === variableType;
+  const variable = typeParts(variableType);
+  const parameter = typeParts(parameterType);
+  const [kind, target] = [variable.base, parameter.base];
+  if (kind === "list") return parameter.type === variable.type;
   if (BINDABLE[kind]?.includes(target)) return true;
   if (kind === "choice" && (target === "choice" || target === "keyword")) {
-    const offered = typeOptions(parameterType);
+    const offered = parameter.options ?? [];
     return (
       (target === "choice" && !offered.length) ||
-      typeOptions(variableType).every((option) => offered.includes(option))
+      (variable.options ?? []).every((option) => offered.includes(option))
     );
   }
   return false;
@@ -88,27 +88,19 @@ export function compatible(variableType: string, parameterType: string) {
 
 /** The variable type that holds a parameter's value, or null when the parameter cannot be bound. */
 export function variableTypeFor(parameterType: string): string | null {
-  const type = parameterType.trim();
-  const target = baseType(type);
+  const { type, base: target, options } = typeParts(parameterType);
   if (["text", "file", "destination"].includes(target)) return "text";
   if (["number", "boolean", "date"].includes(target)) return target;
   if (["identifier", "column"].includes(target)) return "identifier";
-  const list = type.replace(/\s+/g, "");
-  if (list === "list<text>" || list === "list<number>") return list;
-  if ((target === "choice" || target === "keyword") && typeOptions(type).length)
-    return `choice(${typeOptions(type).join("|")})`;
+  if (type === "list<text>" || type === "list<number>") return type;
+  if ((target === "choice" || target === "keyword") && options)
+    return `choice(${options.join("|")})`;
   return null;
 }
 
-const isDate = (value: unknown) =>
-  typeof value === "string" &&
-  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-  !Number.isNaN(Date.parse(value)) &&
-  new Date(value).toISOString().startsWith(value);
-
 /** Whether a value matches a variable type. */
 export function validValue(type: string, value: unknown): boolean {
-  const kind = baseType(type);
+  const { base: kind, options = [], item } = typeParts(type);
   if (kind === "text") return typeof value === "string";
   if (kind === "identifier")
     return typeof value === "string" && value.trim() !== "";
@@ -117,18 +109,20 @@ export function validValue(type: string, value: unknown): boolean {
   if (kind === "boolean") return typeof value === "boolean";
   if (kind === "date") return isDate(value);
   if (kind === "choice")
-    return typeof value === "string" && typeOptions(type).includes(value);
-  const item = type === "list<text>" ? "text" : "number";
-  return Array.isArray(value) && value.every((x) => validValue(item, x));
+    return typeof value === "string" && options.includes(value);
+  return (
+    Array.isArray(value) &&
+    value.every((x) => validValue(item === "text" ? "text" : "number", x))
+  );
 }
 
 /** A starting value of a type, for an environment that stops using the default. */
 export function initialValue(type: string): Json | undefined {
-  const kind = baseType(type);
+  const { base: kind, options } = typeParts(type);
   if (kind === "number") return 0;
   if (kind === "boolean") return false;
   if (kind === "date") return new Date().toISOString().slice(0, 10);
-  if (kind === "choice") return typeOptions(type)[0];
+  if (kind === "choice") return options?.[0];
   if (kind === "list") return [];
   return "";
 }
@@ -274,7 +268,7 @@ export function conflictLabel(path: string, t: Translate) {
 /** Variable types an expression can reference, each bound as a typed DuckDB parameter. */
 const EXPRESSION_TYPES = ["text", "number", "boolean", "date", "choice"];
 export const usableInExpressions = (type: string) =>
-  EXPRESSION_TYPES.includes(baseType(type));
+  EXPRESSION_TYPES.includes(typeParts(type).base);
 
 /** How an expression references a variable. */
 export const expressionReference = (name: string) => `{{ var.${name} }}`;
@@ -409,19 +403,15 @@ export function variableProblems(
   t: Translate,
   saved?: Declaration,
 ) {
-  const kind = baseType(draft.type);
-  const choices = typeOptions(draft.type);
+  const { base: kind, options } = typeParts(draft.type);
   const values = draft.environments || {};
   return [
     draft.from &&
       (!draft.from.node || !draft.from.column) &&
       t("valueSourceRequired"),
     !name && draft.name && variableNameError(draft.name, taken, t),
-    kind === "choice" &&
-      (!choices.length ||
-        choices.some((option) => !option || /[()]/.test(option)) ||
-        new Set(choices).size !== choices.length) &&
-      t("choiceOptionsRequired"),
+    // Empty, repeated or parenthesized options make the type invalid.
+    kind === "choice" && !options && t("choiceOptionsRequired"),
     !draft.from &&
       variableDefaultError(draft.type, draft.default, t, saved?.default),
     ...Object.entries(draft.from ? {} : values).map(([key, item]) => {

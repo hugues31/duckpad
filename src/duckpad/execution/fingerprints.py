@@ -135,11 +135,11 @@ class Fingerprints:
                                     e["key_hash"],
                                     [
                                         (
-                                            edge["targetHandle"],
+                                            edge["target_handle"],
                                             values[partitions.identity(e["key"])].get(edge["source"]),
                                         )
                                         for edge in incoming[key]
-                                        if edge["targetHandle"] in collected
+                                        if edge["target_handle"] in collected
                                     ],
                                 )
                                 for e in manifest
@@ -150,11 +150,11 @@ class Fingerprints:
                     ),
                     "inputs": [
                         (
-                            e["targetHandle"],
+                            e["target_handle"],
                             e["source"],
-                            e["sourceHandle"],
+                            e["source_handle"],
                             "collected"
-                            if manifest is not None and e["targetHandle"] in collected
+                            if manifest is not None and e["target_handle"] in collected
                             else inputs.get(e["source"], "invalid"),
                         )
                         for e in incoming[key]

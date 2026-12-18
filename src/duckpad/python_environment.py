@@ -33,6 +33,8 @@ from .util import Problem, atomic_write, digest
 
 logger = logging.getLogger(__name__)
 
+# The worker's modules, copied as one set under duckpad/_runtime in each project environment,
+# so their relative imports keep working and node code finds them outside the public SDK.
 MODULES = (
     "python_sdk.py",
     "python_contract.py",
@@ -46,6 +48,7 @@ MODULES = (
     "extensions.py",
     "project_extensions.py",
     "project_files.py",
+    "identifiers.py",
     "json_document.py",
     "json_read.py",
     "node_code.py",
@@ -109,6 +112,23 @@ def manifest_settings():
     )
 
 
+def sdk_package():
+    """The `duckpad/__init__.py` of project environments: the installed package's names and version.
+
+    It re-exports the worker's copy of the SDK, so the classes node code subclasses are the ones
+    the worker checks.
+    """
+    from . import __all__ as names
+    from . import __version__
+
+    return (
+        '"""Duckpad\'s Python SDK. The execution worker\'s own modules are private, under _runtime."""\n\n'
+        f"from ._runtime.python_sdk import {', '.join(names)}\n\n"
+        f"__version__ = {__version__!r}\n"
+        f"__all__ = {names!r}\n"
+    )
+
+
 @cache
 def runtime_signature():
     root = Path(__file__).parent
@@ -118,6 +138,7 @@ def runtime_signature():
             sys.version,
             duckdb.__version__,
             hashlib.sha256(Path(_duckdb.__file__).read_bytes()).hexdigest(),
+            sdk_package(),
             [(name, (root / name).read_text()) for name in MODULES],
         ]
     )
@@ -640,10 +661,14 @@ def prepare_environment(files, home, project, *, allow_builds=False, progress=No
                 if progress:
                     progress.step("sdk")
                 package = directory / "sdk" / "duckpad"
-                package.mkdir(parents=True)
+                (package / "_runtime").mkdir(parents=True)
                 for name in MODULES:
-                    shutil.copyfile(Path(__file__).with_name(name), package / name)
-                (package / "__init__.py").write_text("from .python_sdk import *\n")
+                    shutil.copyfile(Path(__file__).with_name(name), package / "_runtime" / name)
+                (package / "_runtime" / "__init__.py").write_text(
+                    '"""Duckpad\'s execution worker, not part of the SDK."""\n'
+                )
+                (package / "__init__.py").write_text(sdk_package())
+                shutil.copyfile(Path(__file__).with_name("py.typed"), package / "py.typed")
                 site = (
                     directory
                     / ".venv"
@@ -676,5 +701,5 @@ def prepare_environment(files, home, project, *, allow_builds=False, progress=No
         "lease": str(directory) + ".lease",
         "interpreter": str(interpreter),
         "site_packages": str(site),
-        "worker": str(directory / "sdk/duckpad/worker_bootstrap.py"),
+        "worker": str(directory / "sdk/duckpad/_runtime/worker_bootstrap.py"),
     }

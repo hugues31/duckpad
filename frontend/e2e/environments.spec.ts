@@ -53,9 +53,9 @@ test("selects a surviving environment before requesting results when dev is abse
     {
       id: "edge",
       source: "constant",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "export",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   expect(

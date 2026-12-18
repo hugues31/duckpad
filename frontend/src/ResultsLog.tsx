@@ -42,7 +42,7 @@ const FILTER_LABELS = {
 const OUTCOMES = {
   completed: "outcome_completed",
   failed: "outcome_failed",
-  "partial or unknown": "outcome_partial_or_unknown",
+  partial_or_unknown: "outcome_partial_or_unknown",
   unknown: "outcome_unknown",
 } as const;
 
@@ -352,7 +352,7 @@ export default function ResultsLog({
                       : "triggerManual",
                 )}
                 {" · "}
-                {run.scope === "project"
+                {run.scope === null
                   ? t("wholeProject")
                   : t(run.ancestors ? "ancestorsScope" : "nodeScope")}
               </span>

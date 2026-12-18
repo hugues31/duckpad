@@ -31,7 +31,12 @@ Run upstream nodes to populate the column choices and types.
 
 Settings are stored in `flow.json` and restored on reload. **Advanced SQL**
 converts a valid setting to editable SQL. **Reset to an empty form** explicitly
-clears that parameter; other parameters keep their settings.
+clears that parameter; other parameters keep their settings. A form shows the
+parameter's `label` and `description` when its declaration has them. Its
+selects show what a run uses: an empty form runs as shown, with **Both inputs**
+for **Output columns**, and a setting the form does not offer, such as a
+function written by hand in `flow.json`, shows as unavailable until you choose
+another.
 
 New nodes start without column choices: pick them once the upstream node has
 run. Column lists use checkboxes and keep the order in which you check them.
@@ -68,7 +73,7 @@ and download the complete file from **Log**. No SQL entry is required.
 | Calculated columns | SQL expressions with unique aliases; empty passes the input through. `amount * 1.2 AS gross_amount` appends 12 for amount 10. Existing columns remain; nulls follow SQL expression semantics. |
 | Pivot | Group columns, category, value, explicit category values and aggregate function. Without group columns, one row aggregates the whole input. Region/channel/SUM(amount) turns Web and Retail into columns. Repeated pairs aggregate; absent SUM cells are null. Unlisted categories do not contribute. Explicit values keep the schema stable. |
 | Unpivot | Selected columns, name and value output names. Web=10, Retail=NULL becomes (Web,10) and (Retail,NULL), retaining other columns. Selected columns need compatible types. Null values are retained. |
-| Sample | Key, percentage (0–100), seed. MD5 of the typed key and seed selects an approximate percentage independent of input order. Same keys and seed reproduce the selection. Duplicate and null keys are selected together; use a unique nonnull key for independent rows. Zero keeps none; 100 keeps all. |
+| Sample | Key, percentage (0–100), seed number. MD5 of the typed key and seed selects an approximate percentage independent of input order. Same keys and seed reproduce the selection. Duplicate and null keys are selected together; use a unique nonnull key for independent rows. Zero keeps none; 100 keeps all. |
 | Rank | Partition columns, order, output name. Amount DESC ranks the largest value first in each group. Ties share ranks and leave gaps; null keys share a group. Without partition columns, the whole input is ranked. |
 | Running total | Partition columns, order, numeric value, output name. Amounts 10,20 produce 10,30 in a group. The frame ends at the current row; null values are ignored. Use a unique final order key for reproducible ties. Without partition columns, the total runs over the whole input. |
 | Export Parquet | Destination and ZSTD/SNAPPY/UNCOMPRESSED compression. Writes column types and nulls to export.parquet, replacing the destination on each run. The completed file is downloadable like CSV/XLSX. |

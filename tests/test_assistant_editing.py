@@ -33,7 +33,7 @@ BAR = {"mark": "bar", "encoding": {"x": {"field": "value", "type": "quantitative
 CONSUMER = "-- @input input\n-- @output result\nSELECT * FROM {{ input }};"
 LINE = {"mark": "line", "encoding": {"y": {"field": "value", "type": "quantitative"}}}
 # IDs a project accepts for linked nodes and edges, beyond what the assistant may create.
-EXISTING_IDS = ["keep.rows", "kept rows / 日本語", "n" * 101]
+EXISTING_IDS = ["keep_rows", "Kept-2", "n" * 100]
 
 
 def seed(app, client):
@@ -571,8 +571,8 @@ def test_null_flow_arguments_count_as_omitted(instance):
                     "id": "link",
                     "source": "first",
                     "target": "consumer",
-                    "source_port": None,
-                    "target_port": None,
+                    "source_handle": None,
+                    "target_handle": None,
                 },
             ],
         ),
@@ -587,7 +587,7 @@ def test_null_flow_arguments_count_as_omitted(instance):
     ]
     assert bundle["node_sql"]["nodes/added.sql"] == SQL
     assert [
-        (e["source"], e["sourceHandle"], e["target"], e["targetHandle"]) for e in bundle["flow"]["edges"]
+        (e["source"], e["source_handle"], e["target"], e["target_handle"]) for e in bundle["flow"]["edges"]
     ] == [("first", "result", "consumer", "input")]
 
 
@@ -633,16 +633,23 @@ def test_null_documentation_arguments_count_as_omitted(instance):
     )
 
 
-@pytest.mark.parametrize("identity", EXISTING_IDS)
-def test_only_created_nodes_and_edges_restrict_their_ids(identity):
-    UpdateNode(operation="update", id=identity, label="Renamed")
-    RemoveNode(operation="remove", id=identity)
-    ConnectEdge(operation="connect", id="link", source=identity, target=identity)
-    DisconnectEdge(operation="disconnect", id=identity)
-    with pytest.raises(ValidationError, match="id"):
-        AddNode(operation="add", id=identity)
-    with pytest.raises(ValidationError, match="at most 100"):
-        ConnectEdge(operation="connect", id="e" * 101, source="first", target="second")
+@pytest.mark.parametrize("identity", ["keep.rows", "kept rows / 日本語", "n" * 101, "-x", "a::b"])
+def test_node_and_edge_ids_follow_the_project_grammar(identity):
+    for model, fields in (
+        (AddNode, {"operation": "add", "id": identity}),
+        (UpdateNode, {"operation": "update", "id": identity, "label": "Renamed"}),
+        (RemoveNode, {"operation": "remove", "id": identity}),
+        (ConnectEdge, {"operation": "connect", "id": identity, "source": "first", "target": "second"}),
+        (ConnectEdge, {"operation": "connect", "id": "link", "source": identity, "target": "second"}),
+        (DisconnectEdge, {"operation": "disconnect", "id": identity}),
+    ):
+        with pytest.raises(ValidationError, match="is not a valid ID"):
+            model(**fields)
+
+
+def test_connected_ports_are_port_names():
+    with pytest.raises(ValidationError, match="is not a valid port or parameter name"):
+        ConnectEdge(operation="connect", id="link", source="first", target="second", target_handle="in-put")
 
 
 def test_empty_ids_are_refused():
@@ -654,22 +661,6 @@ def test_empty_ids_are_refused():
     ):
         with pytest.raises(ValidationError, match="id"):
             model(id="", **fields)
-
-
-def test_edges_connect_existing_nodes_whatever_their_id(instance):
-    app, client = instance
-    worktree, context = seed(app, client)
-
-    def add_template_node(bundle):
-        bundle["templates"]["filter"] = CONSUMER
-        bundle["flow"]["nodes"].append({"id": "keep.rows", "params": {}, "template": "filter"})
-
-    change(app, worktree, add_template_node)
-    link = {"operation": "connect", "id": "link", "source": "first", "target": "keep.rows"}
-    _, result = write_turn(app, client, context, [flow(edges=[link])])
-    assert result["tools"][0]["status"] == "complete", result
-    edges = app.state.services.projects.snapshot(worktree["id"])["bundle"]["flow"]["edges"]
-    assert [(e["source"], e["target"]) for e in edges] == [("first", "keep.rows")]
 
 
 def seed_existing_nodes(app, client, component):
@@ -700,8 +691,8 @@ def seed_existing_nodes(app, client, component):
                 "id": f"link_{index}",
                 "source": source,
                 "target": target,
-                "sourceHandle": "result",
-                "targetHandle": "input",
+                "source_handle": "result",
+                "target_handle": "input",
             }
             for index, (source, target) in enumerate(pairwise(["first", *EXISTING_IDS, "last"]))
         ]
@@ -777,13 +768,13 @@ def test_rejected_existing_node_edits_save_nothing(instance, component):
     projects = app.state.services.projects
     before = projects.snapshot(worktree["id"])
     for edit, message in (
-        ({"operation": "update", "id": "missing.node", "label": "Missing"}, "Node not found"),
-        ({"operation": "remove", "id": "missing.node"}, "Node not found"),
+        ({"operation": "update", "id": "missing_node", "label": "Missing"}, "Node not found"),
+        ({"operation": "remove", "id": "missing_node"}, "Node not found"),
         (
-            {"operation": "update", "id": "keep.rows", "params": {"minimum": {"$var": "missing"}}},
+            {"operation": "update", "id": "keep_rows", "params": {"minimum": {"$var": "missing"}}},
             "diagnostics",
         ),
-        ({"operation": "remove", "id": "keep.rows"}, "missing_input"),
+        ({"operation": "remove", "id": "keep_rows"}, "missing_input"),
     ):
         _, result = write_turn(
             app, client, context, [("edit_flow", {"component": component, "nodes": [edit]})]
@@ -837,7 +828,7 @@ NODE = {"operation", "id", "label", "position", "params"}
             "edit_flow",
             "edges",
             {
-                "connect": {"operation", "id", "source", "target", "source_port", "target_port"},
+                "connect": {"operation", "id", "source", "target", "source_handle", "target_handle"},
                 "disconnect": {"operation", "id"},
             },
         ),
@@ -1171,8 +1162,8 @@ def test_reader_has_no_write_tools_and_forced_write_or_undo_is_denied(instance):
         assert {t.name for t in available}.isdisjoint(WRITING)
         for edit in (
             AddNode(operation="add", id="forbidden"),
-            UpdateNode(operation="update", id="keep.rows", label="Forbidden"),
-            RemoveNode(operation="remove", id="keep.rows"),
+            UpdateNode(operation="update", id="keep_rows", label="Forbidden"),
+            RemoveNode(operation="remove", id="keep_rows"),
         ):
             with pytest.raises(Problem, match="role does not allow"):
                 edit_flow(dependencies(app, reader, context), [edit])

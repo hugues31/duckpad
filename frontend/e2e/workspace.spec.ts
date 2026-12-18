@@ -640,7 +640,7 @@ test("selected and pointed nodes show their flow, with filled connected sockets 
     await page.request.get("/api/worktrees/" + worktree)
   ).json();
   const incoming = updated.bundle.flow.edges.filter(
-    (edge: any) => edge.target === join.id && edge.targetHandle === "left",
+    (edge: any) => edge.target === join.id && edge.target_handle === "left",
   );
   expect(incoming).toHaveLength(1);
   expect(incoming[0].source).toBe(await customers.getAttribute("data-id"));
@@ -670,7 +670,7 @@ test("a component is a hexagon: its sockets sit on the outline and the corners o
       params: {},
       position: rows.position,
     };
-    bundle.flow.edges[0].sourceHandle = "out_a";
+    bundle.flow.edges[0].source_handle = "out_a";
   });
   const measured = await page
     .locator('.react-flow__node[data-id="rows"]')

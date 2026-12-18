@@ -175,7 +175,13 @@ def test_nodes_that_write_outside_duckpad_always_run(services, tmp_path):
     )
     bundle["flow"]["nodes"].append({"id": "export", "template": "export", "params": {}})
     bundle["flow"]["edges"].append(
-        {"id": "c", "source": "total", "sourceHandle": "result", "target": "export", "targetHandle": "source"}
+        {
+            "id": "c",
+            "source": "total",
+            "source_handle": "result",
+            "target": "export",
+            "target_handle": "source",
+        }
     )
     worktree = projects.create("Test", bundle)["id"]
     assert launch(services, worktree)["status"] == "success"

@@ -36,24 +36,24 @@ export function planNodeReconnection(
   const input = incoming[0];
   if (
     input.source === node.id ||
-    input.targetHandle !== definition.inputs[0] ||
-    !signature(input.source)?.outputs.includes(input.sourceHandle)
+    input.target_handle !== definition.inputs[0] ||
+    !signature(input.source)?.outputs.includes(input.source_handle)
   )
     return null;
   const destinations = new Set<string>();
   for (const edge of outgoing) {
-    const destination = JSON.stringify([edge.target, edge.targetHandle]);
+    const destination = JSON.stringify([edge.target, edge.target_handle]);
     if (
       // Bypassing a loop back to the source would link it to itself.
       edge.target === input.source ||
-      edge.sourceHandle !== definition.outputs[0] ||
-      !signature(edge.target)?.inputs.includes(edge.targetHandle) ||
+      edge.source_handle !== definition.outputs[0] ||
+      !signature(edge.target)?.inputs.includes(edge.target_handle) ||
       destinations.has(destination) ||
       bundle.flow.edges.some(
         (other) =>
           other.source !== node.id &&
           other.target === edge.target &&
-          other.targetHandle === edge.targetHandle,
+          other.target_handle === edge.target_handle,
       )
     )
       return null;
@@ -63,6 +63,6 @@ export function planNodeReconnection(
   return outgoing.map((edge) => ({
     ...edge,
     source: input.source,
-    sourceHandle: input.sourceHandle,
+    source_handle: input.source_handle,
   }));
 }

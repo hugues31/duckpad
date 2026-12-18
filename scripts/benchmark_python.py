@@ -32,9 +32,9 @@ def benchmark(rows):
                     {
                         "id": key,
                         "source": source,
-                        "sourceHandle": "result",
+                        "source_handle": "result",
                         "target": target,
-                        "targetHandle": "source",
+                        "target_handle": "source",
                     }
                     for key, source, target in [("a", "source", "python"), ("b", "python", "total")]
                 ],

@@ -126,16 +126,16 @@ def example_bundle(path):
                 {
                     "id": "a",
                     "source": "source",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "filter",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 },
                 {
                     "id": "b",
                     "source": "filter",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "total",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 },
             ],
         },
@@ -166,9 +166,9 @@ def pipeline(services, tmp_path, query, data=PIPELINE_DATA):
                 {
                     "id": "edge",
                     "source": "source",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "query",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 }
             ],
         },

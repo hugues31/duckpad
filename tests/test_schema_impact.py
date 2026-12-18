@@ -26,7 +26,7 @@ def flow(services):
         "flow": {
             "nodes": [{"id": key} for key in codes],
             "edges": [
-                {"id": f"e{i}", "source": a, "sourceHandle": "result", "target": b, "targetHandle": "input"}
+                {"id": f"e{i}", "source": a, "source_handle": "result", "target": b, "target_handle": "input"}
                 for i, (a, b) in enumerate([("source", "carry"), ("carry", "sum"), ("sum", "export")])
             ],
         },

@@ -73,7 +73,7 @@ test("moving a source keeps the link identity and persists through undo, redo an
   expect(after.nodes).toEqual(before.nodes);
   expect(after.edges).toEqual([
     before.edges[0],
-    { ...before.edges[1], source: "rows", sourceHandle: "alternate" },
+    { ...before.edges[1], source: "rows", source_handle: "alternate" },
   ]);
   await expect(palette(page)).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
@@ -175,7 +175,7 @@ test("links that would create a cycle are refused with a notice, except between 
       params: {},
       position: rows.position,
     };
-    bundle.flow.edges[0].sourceHandle = "rows";
+    bundle.flow.edges[0].source_handle = "rows";
   });
   const before = await read();
   const saves: string[] = [];
@@ -242,9 +242,9 @@ test("the selected link moves from an output shared by several links and is rest
       {
         id: "third",
         source: "rows",
-        sourceHandle: "result",
+        source_handle: "result",
         target: "output",
-        targetHandle: "source",
+        target_handle: "source",
       },
       bundle.flow.edges[0],
     ];

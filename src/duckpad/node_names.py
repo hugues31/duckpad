@@ -1,7 +1,7 @@
 """Display names shared by diagnostics, history and the interface, independent of valid SQL."""
 
 from .node_code import code_path
-from .python_contract import parse_python
+from .python_contract import header_contract, parse_python
 from .templates import directives
 from .types import Record
 from .util import Problem
@@ -26,7 +26,7 @@ def node_caption(bundle: Record, node: Record, parent: str | None = None) -> dic
         try:
             return {"label": parse_python(sql)["label"]}
         except Problem:
-            return {"label": node.get("python_contract", {}).get("label", "Python")}
+            return {"label": header_contract(sql)["label"]}
     labels = [text for kind, text in directives(sql) if kind == "label"]
     preset = node.get("preset") or template or node.get("origin") or "sql"
     return {"label": labels[-1] if labels and labels[-1] else "SQL template", "template": preset}

@@ -29,7 +29,7 @@ BUILTIN_CONNECTORS = {
             {"name": "region", "type": "text", "default": "us-east-1"},
             {"name": "endpoint", "type": "text", "default": "s3.amazonaws.com"},
             {"name": "use_ssl", "type": "boolean", "default": True},
-            {"name": "url_style", "type": "text", "default": "vhost"},
+            {"name": "url_style", "type": "choice", "choices": ["vhost", "path"], "default": "vhost"},
         ],
         "extensions": [{"name": "httpfs"}],
         "init_sql": "CREATE OR REPLACE TEMPORARY SECRET {{ secret_name }} (TYPE S3, KEY_ID {{ key_id }}, SECRET {{ secret }}, REGION {{ region }}, ENDPOINT {{ endpoint }}, USE_SSL {{ use_ssl }}, URL_STYLE {{ url_style }});",

@@ -153,8 +153,8 @@ export default function ResultsPanel({
       const source = graphNodes.find((n) => n.id === edge.source);
       return {
         node: prefix + edge.source,
-        port: edge.sourceHandle,
-        input: edge.targetHandle,
+        port: edge.source_handle,
+        input: edge.target_handle,
         // The name shown on the canvas, as in the Inspector's input choices.
         label: source
           ? nodeLabel(

@@ -144,30 +144,127 @@ it("adds with Enter, edits values in place and takes the last one back", () => {
   expect(input.style.order).toBe("1");
   expect(chips()).toEqual(["1", "3", "4"]);
   expect(input).toBe(document.activeElement);
-  fireEvent.change(input, { target: { value: "20, 21" } });
+  fireEvent.change(input, { target: { value: "20" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(onChange).toHaveBeenLastCalledWith([1, 20, 21, 3, 4]);
-  expect(chips()).toEqual(["1", "20", "21", "3", "4"]);
+  expect(onChange).toHaveBeenLastCalledWith([1, 20, 3, 4]);
+  expect(chips()).toEqual(["1", "20", "3", "4"]);
+  fireEvent.change(input, { target: { value: "21" } });
+  fireEvent.keyDown(input, { key: "Enter" });
 
   // Backspace in the empty field brings the previous value back as text.
   fireEvent.keyDown(input, { key: "Backspace" });
-  expect(input.value).toBe("4");
-  expect(chips()).toEqual(["1", "20", "21", "3"]);
-  expect(onChange).toHaveBeenLastCalledWith([1, 20, 21, 3, 4]);
+  expect(input.value).toBe("21");
+  expect(chips()).toEqual(["1", "20", "3", "4"]);
+  expect(onChange).toHaveBeenLastCalledWith([1, 20, 3, 4, 21]);
   fireEvent.change(input, { target: { value: "" } });
-  expect(onChange).toHaveBeenLastCalledWith([1, 20, 21, 3]);
+  expect(onChange).toHaveBeenLastCalledWith([1, 20, 3, 4]);
 
   // Arrows move between values; Delete removes the next one.
   fireEvent.keyDown(input, { key: "ArrowLeft" });
   fireEvent.keyDown(input, { key: "ArrowLeft" });
   expect(input.style.order).toBe("2");
   fireEvent.keyDown(input, { key: "Delete" });
-  expect(onChange).toHaveBeenLastCalledWith([1, 20, 3]);
+  expect(onChange).toHaveBeenLastCalledWith([1, 20, 4]);
   fireEvent.change(input, { target: { value: "5" } });
-  expect(onChange).toHaveBeenLastCalledWith([1, 20, 5, 3]);
+  expect(onChange).toHaveBeenLastCalledWith([1, 20, 5, 4]);
   fireEvent.keyDown(input, { key: "ArrowRight" });
-  expect(chips()).toEqual(["1", "20", "5", "3"]);
+  expect(chips()).toEqual(["1", "20", "5", "4"]);
   expect(input.style.order).toBe("4");
+});
+
+it("edits a value holding a comma as one value", () => {
+  const { input, chips, onChange } = renderList("list<text>", [
+    "Lyon",
+    "Paris, France",
+  ]);
+  fireEvent.click(screen.getByText("Paris, France"));
+  expect(input.value).toBe("Paris, France");
+  expect(onChange).toHaveBeenLastCalledWith(["Lyon", "Paris, France"]);
+  fireEvent.change(input, { target: { value: "Paris, Texas" } });
+  expect(onChange).toHaveBeenLastCalledWith(["Lyon", "Paris, Texas"]);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(chips()).toEqual(["Lyon", "Paris, Texas"]);
+
+  // Escape cancels an edit; leaving the field keeps the value whole.
+  fireEvent.click(screen.getByText("Paris, Texas"));
+  fireEvent.change(input, { target: { value: "Austin, Texas" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(chips()).toEqual(["Lyon", "Paris, Texas"]);
+  expect(onChange).toHaveBeenLastCalledWith(["Lyon", "Paris, Texas"]);
+  fireEvent.click(screen.getByText("Paris, Texas"));
+  fireEvent.blur(input);
+  expect(chips()).toEqual(["Lyon", "Paris, Texas"]);
+  expect(onChange).toHaveBeenLastCalledWith(["Lyon", "Paris, Texas"]);
+
+  // Backspace brings a value back whole too.
+  fireEvent.keyDown(input, { key: "Backspace" });
+  expect(input.value).toBe("Paris, Texas");
+  fireEvent.blur(input);
+  expect(onChange).toHaveBeenLastCalledWith(["Lyon", "Paris, Texas"]);
+
+  // Lines pasted after it become values after it.
+  fireEvent.click(screen.getByText("Paris, Texas"));
+  input.setSelectionRange(input.value.length, input.value.length);
+  fireEvent.paste(input, {
+    clipboardData: { getData: () => "Rome\nOslo" },
+  });
+  expect(onChange).toHaveBeenLastCalledWith([
+    "Lyon",
+    "Paris, Texas",
+    "Rome",
+    "Oslo",
+  ]);
+});
+
+it("adds a value with a comma typed after one taken back without commas", () => {
+  const { input, chips, onChange } = renderList("list<number>", [1, 2]);
+  fireEvent.keyDown(input, { key: "Backspace" });
+  expect(input.value).toBe("2");
+  fireEvent.change(input, { target: { value: "2," } });
+  expect(chips()).toEqual(["1", "2"]);
+  fireEvent.change(input, { target: { value: "3" } });
+  expect(onChange).toHaveBeenLastCalledWith([1, 2, 3]);
+  expect(chips()).toEqual(["1", "2"]);
+
+  // Escape restores a value taken back while no comma completed another.
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.click(screen.getByText("3"));
+  fireEvent.change(input, { target: { value: "30" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(onChange).toHaveBeenLastCalledWith([1, 2, 3]);
+});
+
+it("keeps commas typed inside double quotes", () => {
+  const { input, chips, onChange } = renderList("list<text>", []);
+  fireEvent.change(input, { target: { value: '"Paris, France", Lyon' } });
+  expect(onChange).toHaveBeenLastCalledWith(["Paris, France", "Lyon"]);
+  expect(chips()).toEqual(["Paris, France"]);
+  expect(input.value).toBe("Lyon");
+  fireEvent.keyDown(input, { key: "Enter" });
+  // An open quote keeps the comma typed so far; "" is a quote.
+  fireEvent.change(input, { target: { value: '"say ""hi"", ' } });
+  expect(chips()).toEqual(["Paris, France", "Lyon"]);
+  fireEvent.change(input, {
+    target: { value: '"say ""hi"", then", 12" screen' },
+  });
+  expect(onChange).toHaveBeenLastCalledWith([
+    "Paris, France",
+    "Lyon",
+    'say "hi", then',
+    '12" screen',
+  ]);
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.paste(input, {
+    clipboardData: { getData: () => "Rome, Italy\tOslo\n" },
+  });
+  expect(onChange).toHaveBeenLastCalledWith([
+    "Paris, France",
+    "Lyon",
+    'say "hi", then',
+    '12" screen',
+    "Rome, Italy",
+    "Oslo",
+  ]);
 });
 
 it("keeps Enter for the form when no value is typed", () => {
@@ -471,6 +568,115 @@ it("suggests the listed names while typing when the listing is truncated", () =>
     "order_totals",
     "orders",
   ]);
+});
+
+it.each<[string, string[]]>([
+  ["choice(paid|refunded)", ["paid", "refunded"]],
+  ["keyword(inner|left outer)", ["inner", "left outer"]],
+  ["boolean", ["true", "false"]],
+])("asks to choose a %s value until one is stored", (type, options) => {
+  const onChange = vi.fn();
+  const { rerender } = render(
+    <ParameterField
+      parameter={{ name: "mode", type }}
+      value={undefined}
+      onChange={onChange}
+      connections={[]}
+    />,
+  );
+  const select = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "mode",
+  });
+  expect(select.value).toBe("");
+  expect(Array.from(select.options, (o) => o.text)).toEqual([
+    "Choose…",
+    ...options,
+  ]);
+  // Choosing the first option stores it.
+  fireEvent.change(select, { target: { value: options[0] } });
+  expect(onChange).toHaveBeenLastCalledWith(
+    type === "boolean" ? true : options[0],
+  );
+  rerender(
+    <ParameterField
+      parameter={{ name: "mode", type }}
+      value="archived"
+      onChange={onChange}
+      connections={[]}
+    />,
+  );
+  expect(select.value).toBe("archived");
+  expect(Array.from(select.options, (o) => [o.text, o.disabled])).toEqual([
+    ["archived · Unavailable", true],
+    ...options.map((option) => [option, false]),
+  ]);
+});
+
+it("shows the label and description of a SQL parameter", () => {
+  render(
+    <ParameterField
+      parameter={{
+        name: "minimum",
+        type: "number",
+        base: "number",
+        label: "Minimum amount",
+        description: "Orders below it are dropped.",
+      }}
+      value={100}
+      onChange={() => {}}
+      connections={[]}
+    />,
+  );
+  expect(screen.getByRole("textbox", { name: "Minimum amount" })).toBeTruthy();
+  expect(screen.getByText("Orders below it are dropped.")).toBeTruthy();
+});
+
+it("edits a list of expressions one per line", () => {
+  const onChange = vi.fn();
+  render(
+    <ParameterField
+      parameter={{ name: "columns", type: "expressions" }}
+      value={["amount", "upper(region)"]}
+      onChange={onChange}
+      connections={[]}
+    />,
+  );
+  const lines = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "columns",
+  });
+  expect(lines.value).toBe("amount\nupper(region)");
+  fireEvent.change(lines, { target: { value: "amount\nupper(region)\n" } });
+  expect(onChange).toHaveBeenLastCalledWith(["amount", "upper(region)"]);
+  // The new empty line stays while the next expression is typed.
+  expect(lines.value).toBe("amount\nupper(region)\n");
+  fireEvent.change(lines, {
+    target: { value: "amount\nupper(region)\n\n coalesce(a, b) " },
+  });
+  expect(onChange).toHaveBeenLastCalledWith([
+    "amount",
+    "upper(region)",
+    "coalesce(a, b)",
+  ]);
+});
+
+it("keeps an expression written over several lines whole", () => {
+  const onChange = vi.fn();
+  const value = ["CASE\n  WHEN a THEN 1\nEND", "b"];
+  render(
+    <ParameterField
+      parameter={{ name: "columns", type: "expressions" }}
+      value={value}
+      onChange={onChange}
+      connections={[]}
+    />,
+  );
+  const lines = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "columns",
+  });
+  // Blank lines separate the expressions.
+  expect(lines.value).toBe("CASE\n  WHEN a THEN 1\nEND\n\nb");
+  fireEvent.change(lines, { target: { value: `${lines.value}\n\nc` } });
+  expect(onChange).toHaveBeenLastCalledWith([...value, "c"]);
 });
 
 it("explains integer and bound errors on numeric Python fields", () => {

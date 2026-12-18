@@ -27,6 +27,8 @@ def main():
                 "Cannot prioritize the execution worker for out-of-memory termination"
             ) from error
     runtime = Path(__file__).parent
+    # Project environments keep the worker's modules in duckpad/_runtime, out of the public SDK.
+    package = runtime.parent if runtime.name == "_runtime" else runtime
     site = Path(sys.argv[1])
     if policy.get("isolated", True):
         restrict = runpy.run_path(str(runtime / "worker_policy.py"))["restrict_files"]
@@ -34,7 +36,7 @@ def main():
             [
                 *policy["read_paths"],
                 policy["extensions"],
-                str(runtime),
+                str(package),
                 str(site),
                 sys.base_prefix,
                 "/usr",
@@ -55,19 +57,18 @@ def main():
             ],
             policy["write_paths"],
         )
-    sys.path[:0] = [str(runtime.parent), str(site)]
-    spec = importlib.util.spec_from_file_location("duckpad", runtime / "__init__.py")
+    sys.path[:0] = [str(package.parent), str(site)]
+    spec = importlib.util.spec_from_file_location("duckpad", package / "__init__.py")
     assert spec is not None and spec.loader is not None
-    package = importlib.util.module_from_spec(spec)
-    sys.modules["duckpad"] = package
-    spec.loader.exec_module(package)
+    sdk = importlib.util.module_from_spec(spec)
+    sys.modules["duckpad"] = sdk
+    spec.loader.exec_module(sdk)
     # Process package path hooks only after confinement, with our SDK already selected.
     import site as site_module
 
     site_module.addsitedir(str(site))
-    from duckpad.sql_worker import serve
-
-    serve(stream, channel, message)
+    internals = "duckpad._runtime" if package != runtime else "duckpad"
+    importlib.import_module(internals + ".sql_worker").serve(stream, channel, message)
 
 
 if __name__ == "__main__":

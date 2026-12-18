@@ -247,9 +247,9 @@ def test_export_warning_and_variables_match_the_requested_scope(instance):
         {
             "id": "edge",
             "source": "source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "rows",
+            "target_handle": "rows",
         }
     ]
     bundle["variables"] = {"threshold": {"type": "number", "default": 5}}
@@ -316,7 +316,7 @@ def test_debug_respects_data_policy_and_historical_connection_grants(instance):
         "worktree": context["worktree"],
         "branch": "main",
         "environment": "dev",
-        "scope": "project",
+        "scope": None,
         "started": "2026-01-01",
         "status": "success",
         "commit": "before",
@@ -548,7 +548,7 @@ def test_follow_up_after_an_inspected_run_expired(instance):
             "worktree": context["worktree"],
             "branch": "main",
             "environment": "dev",
-            "scope": "project",
+            "scope": None,
             "started": "2026-01-01",
             "status": "success",
             "commit": "before",

@@ -344,7 +344,7 @@ test("input choices use the names shown on the canvas", async ({ page }) => {
       ).json();
       return snapshot.bundle!.flow.edges.find((e) => e.target === filter);
     })
-    .toMatchObject({ source: parquet, sourceHandle: "result" });
+    .toMatchObject({ source: parquet, source_handle: "result" });
   // The results panel offers the same name among the inputs to compare.
   const compared = page.locator('.dataset-select option[value="input:source"]');
   await expect(compared).toContainText("source ← Load Parquet · result");
@@ -462,7 +462,7 @@ test("component inputs populate column fields across the boundary", async ({
 }) => {
   const { id, endpoint } = await createFilterProject(page, (bundle) => {
     bundle.templates.column =
-      "-- @input source\n-- @param selected: column(source) = amount\n-- @output result\nSELECT {{ selected }} FROM {{ source }};";
+      '-- @input source\n-- @param selected: column(source) = "amount"\n-- @output result\nSELECT {{ selected }} FROM {{ source }};';
     bundle.components.wrapper = {
       name: "Wrapper",
       inputs: { source: { node: "inner", port: "source" } },

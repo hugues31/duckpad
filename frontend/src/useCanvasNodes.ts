@@ -18,7 +18,7 @@ export function useCanvasNodes(props: CanvasProps) {
   const connectedInputs = useMemo(
     () =>
       new Set([
-        ...props.edges.map((edge) => `${edge.target}\0${edge.targetHandle}`),
+        ...props.edges.map((edge) => `${edge.target}\0${edge.target_handle}`),
         ...Object.values(props.exposedInputs || {}).map(
           (input) => `${input.node}\0${input.port}`,
         ),
@@ -28,7 +28,7 @@ export function useCanvasNodes(props: CanvasProps) {
   const connectedOutputs = useMemo(
     () =>
       new Set([
-        ...props.edges.map((edge) => `${edge.source}\0${edge.sourceHandle}`),
+        ...props.edges.map((edge) => `${edge.source}\0${edge.source_handle}`),
         ...Object.values(props.exposedOutputs || {}).map(
           (output) => `${output.node}\0${output.port}`,
         ),

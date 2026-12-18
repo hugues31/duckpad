@@ -59,9 +59,9 @@ def test_failed_retry_refreshes_manifest_and_skips_successful_exports(services, 
         {
             "id": "export",
             "source": "source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     worktree = projects.create("Retry keys", project)["id"]
@@ -267,16 +267,16 @@ def test_successive_zones_share_ordered_collector_fingerprints(services):
             {
                 "id": "d",
                 "source": "collect",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "second",
-                "targetHandle": "data",
+                "target_handle": "data",
             },
             {
                 "id": "e",
                 "source": "second",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "final",
-                "targetHandle": "data",
+                "target_handle": "data",
             },
         ]
     )

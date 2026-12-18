@@ -11,7 +11,7 @@ and edges by stable IDs. A normal node owns `nodes/<node-id>.sql`; a linked node
 names a local `template` and a component instance a local `component`. An
 optional `origin` records where normal code came from without linking it; an
 optional `preset` keeps the palette label but never selects executable code.
-Edges use `source`, `sourceHandle`, `target` and `targetHandle`.
+Edges use `source`, `source_handle`, `target` and `target_handle`.
 
 Drag a port onto empty canvas space to **Add a connected node**. Choose a
 compatible template/component and port to create and connect it in one save.

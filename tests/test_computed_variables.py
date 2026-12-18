@@ -296,9 +296,9 @@ def test_shared_data_ancestor_executes_once_and_consumer_failure_keeps_published
         {
             "id": key,
             "source": "independent",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": key,
-            "targetHandle": "source",
+            "target_handle": "source",
         }
         for key in ("control", "consumer")
     ]
@@ -618,9 +618,9 @@ def test_computed_export_path_is_captured_and_traversal_is_rejected(services):
         {
             "id": "export-edge",
             "source": "consumer",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     tree = projects.create("Export values", project)

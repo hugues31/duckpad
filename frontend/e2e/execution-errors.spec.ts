@@ -217,9 +217,9 @@ test("execution errors open from the canvas, point into saved code and clear aft
     {
       id: "edge",
       source: "source",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "query",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   bundle.node_sql = {

@@ -70,9 +70,9 @@ def keyed_project(services, tmp_path):
                 {
                     "id": "edge",
                     "source": "read",
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "double",
-                    "targetHandle": "source",
+                    "target_handle": "source",
                 }
             ],
         },

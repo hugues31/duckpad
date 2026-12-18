@@ -138,7 +138,7 @@ function ComparisonGraph({
               source: `${scope ? scope + "/" : ""}node/${value.source}`,
               target: `${scope ? scope + "/" : ""}node/${value.target}`,
               data: { entity: e.id },
-              label: `${SYMBOL[e.status]} ${value.sourceHandle} → ${value.targetHandle} (${t(side)})`,
+              label: `${SYMBOL[e.status]} ${value.source_handle} → ${value.target_handle} (${t(side)})`,
               selected: selected === e.id,
               style: {
                 stroke:
@@ -537,8 +537,8 @@ export default function ComparisonView({
                 {report.impact[`${side}_wiring`].map((edge) => (
                   <p key={edge.id}>
                     <code>
-                      {edge.source}.{edge.sourceHandle} → {edge.target}.
-                      {edge.targetHandle}
+                      {edge.source}.{edge.source_handle} → {edge.target}.
+                      {edge.target_handle}
                     </code>
                   </p>
                 ))}

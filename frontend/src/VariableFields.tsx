@@ -4,8 +4,8 @@ import { useT } from "./i18n";
 import ListInput from "./ListInput";
 import { worktreeUrl } from "./navigation";
 import ParameterInput from "./ParameterInput";
-import { baseType, typeOptions } from "./parameterType";
-import Select from "./Select";
+import { typeParts } from "./parameterType";
+import Select, { StoredValueOptions } from "./Select";
 import type {
   Json,
   PreviewPage,
@@ -43,10 +43,10 @@ export function VariableValueInput({
   placeholder?: string;
   disabled?: boolean;
 }) {
-  const kind = baseType(type);
+  const { base: kind, options: choices = [] } = typeParts(type);
   const common = { id, disabled, "aria-label": label };
   if (kind === "boolean" || kind === "choice") {
-    const options = kind === "boolean" ? ["true", "false"] : typeOptions(type);
+    const options = kind === "boolean" ? ["true", "false"] : choices;
     const current = value === undefined ? "" : String(value);
     return (
       <Select
@@ -62,8 +62,13 @@ export function VariableValueInput({
           )
         }
       >
-        {(value === undefined || !options.includes(current)) && (
-          <option value={current}>{placeholder || current}</option>
+        {value === undefined && placeholder ? (
+          <option value="">{placeholder}</option>
+        ) : (
+          <StoredValueOptions
+            value={value === undefined ? undefined : current}
+            options={options}
+          />
         )}
         {options.map((option) => (
           <option key={option} value={option}>

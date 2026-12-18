@@ -64,16 +64,16 @@ SELECT 1 AS amount;`;
     {
       id: "rows_filtered",
       source: "rows",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "filtered",
-      targetHandle: "source",
+      target_handle: "source",
     },
     {
       id: "filtered_doubled",
       source: "filtered",
-      sourceHandle: "result",
+      source_handle: "result",
       target: "doubled",
-      targetHandle: "source",
+      target_handle: "source",
     },
   ];
   expect(
@@ -441,9 +441,9 @@ SELECT * FROM {{ source }} WHERE {{ condition }};`;
   bundle.flow.edges.push({
     id: "filtered_extra",
     source: "filtered",
-    sourceHandle: "result",
+    source_handle: "result",
     target: "extra",
-    targetHandle: "source",
+    target_handle: "source",
   });
   expect(
     (
@@ -793,9 +793,9 @@ test("copied connected nodes paste as new connected nodes, here and in a compone
   ).toEqual([
     expect.objectContaining({
       source: filter.id,
-      sourceHandle: "result",
+      source_handle: "result",
       target: doubled.id,
-      targetHandle: "source",
+      target_handle: "source",
     }),
   ]);
 

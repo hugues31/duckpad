@@ -1,5 +1,6 @@
 import type { AssistantOptions } from "./assistantTypes";
 import type { NodeName, NodeNames } from "./nodeNames";
+import type { TypeParts } from "./parameterType";
 import type {
   PartitionContext,
   PartitionDefinition,
@@ -32,8 +33,8 @@ export interface FlowEdge {
   id: string;
   source: string;
   target: string;
-  sourceHandle: string;
-  targetHandle: string;
+  source_handle: string;
+  target_handle: string;
 }
 export interface Graph {
   nodes: FlowNode[];
@@ -41,8 +42,11 @@ export interface Graph {
 }
 /** How a template node is shown, from its ports and writes. */
 export type TemplateKind = "source" | "transform" | "export";
-/** A parameter declared by a template or exposed by a component. */
-export interface Parameter {
+/**
+ * A parameter declared by a template or exposed by a component. Parsed
+ * templates also send the parts of its type; read them with `typeParts`.
+ */
+export interface Parameter extends Partial<TypeParts> {
   label?: string;
   description?: string;
   python_type?: string;
@@ -56,10 +60,11 @@ export interface Parameter {
 }
 /** A template's interface, or only the error that prevents parsing it. */
 /**
- * Where a palette template comes from, as for connectors: the Duckpad release,
- * the project's file replacing a built-in, or the project alone.
+ * Where a palette template comes from: the Duckpad release, the project's
+ * unmodified copy of a released version (written when a node linked it), the
+ * project's edited copy of a built-in, or the project alone.
  */
-export type TemplateOrigin = "built-in" | "customized" | "custom";
+export type TemplateOrigin = "built-in" | "linked" | "customized" | "custom";
 export interface ParsedTemplate {
   language?: "sql" | "python";
   /** Set on the templates of the palette, not on the code of nodes. */
@@ -253,6 +258,8 @@ interface ConnectorParameter {
   type?: string;
   default?: Json;
   secret?: boolean;
+  /** The values a `choice` parameter accepts. */
+  choices?: string[];
   /** Shown in the connection form instead of the name. */
   label?: string;
   description?: string;
@@ -478,6 +485,10 @@ export interface SqlDiagnostic {
   executed_sql: string;
 }
 
+/** What became of a node's write outside Duckpad, such as an export. */
+export type ExternalOutcome =
+  "completed" | "failed" | "partial_or_unknown" | "unknown";
+
 /** What a run did with one node. */
 export interface NodeRun {
   diagnostic?: SqlDiagnostic | null;
@@ -506,7 +517,7 @@ export interface NodeRun {
   duration?: number;
   /** Previous successful duration in this worktree and environment, in seconds. */
   estimated_duration?: number;
-  external_outcome?: "completed" | "failed" | "partial or unknown" | "unknown";
+  external_outcome?: ExternalOutcome;
   started?: string;
   finished?: string;
   statements?: (Statement & {
@@ -582,8 +593,8 @@ export interface Run {
   branch: string;
   environment: string;
   commit: string;
-  /** The node whose subtree ran, or "project". */
-  scope: string;
+  /** The node whose subtree ran, or null for the whole project. */
+  scope: string | null;
   /** Only the upstream nodes of `scope` ran, for its preview. */
   ancestors?: boolean;
   /** The run kept the valid results in its scope and computed the other nodes. */

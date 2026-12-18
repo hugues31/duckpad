@@ -148,7 +148,7 @@ class Walk:
             covered.add(data.node)
             result.append(self.visit(data, parent, row, stopped))
         for edge in self.edges:
-            if edge["source"] != parent.node or edge["sourceHandle"] != parent.port:
+            if edge["source"] != parent.node or edge["source_handle"] != parent.port:
                 continue
             node = edge["target"]
             if node in covered:

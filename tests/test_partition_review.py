@@ -21,7 +21,13 @@ def test_dimension_without_consumers_runs_ordinary_nodes(services, target):
     project = bundle()
     project["flow"]["nodes"] = [project["flow"]["nodes"][0], {"id": "ordinary", "template": "collect"}]
     project["flow"]["edges"] = [
-        {"id": "x", "source": "keys", "sourceHandle": "result", "target": "ordinary", "targetHandle": "data"}
+        {
+            "id": "x",
+            "source": "keys",
+            "source_handle": "result",
+            "target": "ordinary",
+            "target_handle": "data",
+        }
     ]
     worktree = projects.create("Unused dimension", project)["id"]
     run = join_run(store, engine.launch(worktree, "dev", target)["id"])
@@ -42,9 +48,9 @@ def test_retry_does_not_skip_an_export_whose_latest_attempt_failed(services, mon
         {
             "id": "export",
             "source": "source",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     worktree = projects.create("Latest export evidence", project)["id"]
@@ -101,16 +107,16 @@ def test_collector_feedback_blocks_only_its_partition_zone(services):
             {
                 "id": "d",
                 "source": "source",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "feedback",
-                "targetHandle": "data",
+                "target_handle": "data",
             },
             {
                 "id": "e",
                 "source": "collect",
-                "sourceHandle": "result",
+                "source_handle": "result",
                 "target": "feedback",
-                "targetHandle": "lookup",
+                "target_handle": "lookup",
             },
         ]
     )
@@ -305,9 +311,9 @@ def export_project():
         {
             "id": "export",
             "source": "transform",
-            "sourceHandle": "result",
+            "source_handle": "result",
             "target": "export",
-            "targetHandle": "source",
+            "target_handle": "source",
         }
     )
     return project

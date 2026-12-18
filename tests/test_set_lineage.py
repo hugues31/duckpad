@@ -39,7 +39,7 @@ def test_sql_set_operation_matrix(services, mode):
         "flow": {
             "nodes": [{"id": n} for n in ("lhs", "rhs", "result")],
             "edges": [
-                {"id": n, "source": n, "sourceHandle": "result", "target": "result", "targetHandle": n}
+                {"id": n, "source": n, "source_handle": "result", "target": "result", "target_handle": n}
                 for n in ("lhs", "rhs")
             ],
         },
@@ -169,7 +169,13 @@ def test_static_by_name_keeps_distinct_duckdb_identifiers_before_execution(servi
             "flow": {
                 "nodes": [{"id": node} for node in ("lhs", "rhs", "combined")],
                 "edges": [
-                    {"id": n, "source": n, "sourceHandle": "result", "target": "combined", "targetHandle": n}
+                    {
+                        "id": n,
+                        "source": n,
+                        "source_handle": "result",
+                        "target": "combined",
+                        "target_handle": n,
+                    }
                     for n in ("lhs", "rhs")
                 ],
             },
@@ -199,9 +205,9 @@ def run_set(services, inputs, query):
                 {
                     "id": name,
                     "source": name,
-                    "sourceHandle": "result",
+                    "source_handle": "result",
                     "target": "result",
-                    "targetHandle": name,
+                    "target_handle": name,
                 }
                 for name in inputs
             ],

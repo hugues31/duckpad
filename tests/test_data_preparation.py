@@ -188,7 +188,7 @@ def test_save_reload_replacement_schema_change_failure_and_downstream_export(pre
                 },
             ],
             "edges": [
-                {"id": str(i), "source": a, "sourceHandle": "result", "target": b, "targetHandle": "source"}
+                {"id": str(i), "source": a, "source_handle": "result", "target": b, "target_handle": "source"}
                 for i, (a, b) in enumerate(
                     zip(["source", "clean", "select"], ["clean", "select", "export"], strict=True)
                 )

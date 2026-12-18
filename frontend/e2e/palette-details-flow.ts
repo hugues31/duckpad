@@ -19,7 +19,7 @@ export async function verifyPaletteDetails(page: Page) {
 -- @param threshold: number = 0
 -- @param note: text = ""
 -- @param fields: list<text> = ["amount", "region"]
--- @param optional: text = null
+-- @param mode: choice(fast|safe) = "fast" label="Comparison mode" description="Safe compares every column."
 -- @param required: text
 -- @output result
 SELECT * FROM {{ left }};
@@ -79,10 +79,14 @@ SELECT * FROM {{ right }};`;
     "0",
     '""',
     '["amount","region"]',
-    "null",
+    '"fast"',
   ].entries()) {
     await expect(parameters.nth(index).locator("dd code")).toHaveText(value);
   }
+  // A SQL parameter's label and description show as a Python parameter's.
+  await expect(parameters.nth(4).locator("dd")).toContainText(
+    "Comparison modeSafe compares every column.",
+  );
   await expect(parameters.last()).toContainText("No default value");
   await expect(details.locator("input, textarea, select")).toHaveCount(0);
   await expect(page.locator(".react-flow__node")).toHaveCount(
@@ -102,8 +106,8 @@ SELECT * FROM {{ right }};`;
   await expect(details).toContainText(
     before.parsed_templates.load_csv.description!,
   );
-  // The example links Load CSV, so it holds a copy that replaces the built-in.
-  await expect(subtitle).toHaveText("Source · Customized");
+  // The example links Load CSV: its unchanged copy replaces the built-in.
+  await expect(subtitle).toHaveText("Source · Built-in, linked copy");
   await palette
     .getByRole("button", { name: "Export CSV", exact: true })
     .click();
