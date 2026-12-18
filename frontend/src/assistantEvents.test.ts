@@ -15,7 +15,11 @@ it("applies assistant deltas without changing prior turns and replaces tool upda
   expect(updated.tools).toEqual([tool]);
   expect(turn.tools[0].status).toBe("running");
   expect(
-    applyAssistantEvent(updated, { type: "start", conversation: "id" }),
-  ).toBe(updated);
+    applyAssistantEvent(updated, {
+      type: "start",
+      conversation: "id",
+      turn: "turn_1",
+    }),
+  ).toEqual({ ...updated, id: "turn_1" });
   expect(applyAssistantEvent(updated, { type: "done", turn })).toBe(turn);
 });

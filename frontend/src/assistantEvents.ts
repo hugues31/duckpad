@@ -13,5 +13,6 @@ export function applyAssistantEvent(
         event.tool,
       ],
     };
+  if (event.type === "start") return { ...turn, id: event.turn };
   return event.type === "done" ? event.turn : turn;
 }

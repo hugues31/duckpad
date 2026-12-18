@@ -105,6 +105,7 @@ def test_stream_and_resume_full_model_history(instance):
     identity = conversation(client)
     events = turn(client, identity, context)
     assert events[-1]["turn"]["status"] == "complete", events
+    assert events[0] == {"type": "start", "conversation": identity, "turn": events[-1]["turn"]["id"]}
     assert any(e["type"] == "tool" and e["tool"]["status"] == "complete" for e in events)
     assert len([e for e in events if e["type"] == "text"]) >= 1
     record = app.state.services.store.get("assistant_conversation", identity)

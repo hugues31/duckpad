@@ -439,7 +439,8 @@ class Assistant:
 
         try:
             await blocking(self.save_turn, identity, turn)
-            yield events.event("start", conversation=identity)
+            # The saved turn's ID lets a client that loses the stream find it in the conversation.
+            yield events.event("start", conversation=identity, turn=turn["id"])
             tools = await blocking(self.tools, config, deps)
             history = ModelMessagesTypeAdapter.validate_python(record["messages"])
             if resume is None:

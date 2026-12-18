@@ -192,11 +192,16 @@ export function useAssistantStream({
       setError((e as Error).message);
     }
   }
+  // A stream that fails mid-answer leaves the saved turn in the refetched conversation.
+  const shown =
+    pending?.id && conversation?.turns.some((turn) => turn.id === pending.id)
+      ? null
+      : pending;
   return {
     busy,
     error,
     setError,
-    pending,
+    pending: shown,
     setPending,
     continuing,
     answers,
