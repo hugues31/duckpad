@@ -240,3 +240,32 @@ def test_retention_waits_for_its_slack_and_keeps_idempotent_job_launches(service
     assert store.prune_runs(tree["id"], "dev", keep=1, slack=3) == 0
     assert store.prune_runs(tree["id"], "dev", keep=1, slack=2) == 2
     assert store.job_launch("nightly", "retry", time.time())["run"] == "run_0"
+
+
+def test_retention_keeps_the_run_that_explains_a_failed_node(services, monkeypatch):
+    store, projects, _, engine = services
+    project = {
+        "flow": {
+            "nodes": [{"id": "good", "template": "good"}, {"id": "bad", "template": "bad"}],
+            "edges": [],
+        },
+        "templates": {
+            "good": "-- @output result\nSELECT 1 AS value;",
+            "bad": "-- @output result\nSELECT * FROM missing_table;",
+        },
+        "components": {},
+        "documentation": {},
+    }
+    tree = projects.create("Failed node retention", project)["id"]
+    prune = store.prune_runs
+    monkeypatch.setattr(store, "prune_runs", lambda *a, **k: prune(*a, **{**k, "keep": 1, "slack": 0}))
+    failed = join_run(store, engine.launch(tree, "dev")["id"])
+    assert failed["nodes"]["bad"]["status"] == "failed"
+    for _ in range(2):
+        assert join_run(store, engine.launch(tree, "dev", "good")["id"])["status"] == "success"
+    status = engine.statuses(tree, "dev")["nodes"]["bad"]
+    assert status["error_run"] == failed["id"]
+    assert "missing_table" in status["error"]
+    # A run that expired anyway leaves the error without its diagnostic.
+    store.delete("run", failed["id"])
+    assert "missing_table" in engine.statuses(tree, "dev")["nodes"]["bad"]["error"]
