@@ -179,6 +179,7 @@ const SDK_DOCS: Record<string, TranslationKey> = {
   SchemaName: "pythonSdkSchemaName",
   TableName: "pythonSdkTableName",
   Date: "pythonSdkDate",
+  Partition: "pythonSdkPartition",
 };
 const SELF_MEMBERS: Record<string, [string, TranslationKey]> = {
   message: [
@@ -191,7 +192,7 @@ const SELF_MEMBERS: Record<string, [string, TranslationKey]> = {
   ],
   artifact: ["artifact(name) -> Path", "pythonSelfArtifact"],
   db: ["db: duckdb.DuckDBPyConnection", "pythonSelfDb"],
-  partition: ["partition: dict | None", "pythonSelfPartition"],
+  partition: ["partition: dp.Partition | None", "pythonSelfPartition"],
   connection: ["connection(reference) -> dict", "pythonSelfConnection"],
   Outputs: ["Outputs(**outputs)", "pythonSelfOutputs"],
 };

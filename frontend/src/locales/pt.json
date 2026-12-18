@@ -1789,6 +1789,7 @@
   "pythonSdkSchemaName": "Um esquema de um parâmetro de conexão de banco de dados.",
   "pythonSdkTableName": "Uma tabela de um parâmetro de esquema, escolhida com `schema=\"…\"`.",
   "pythonSdkDate": "Um parâmetro de data.",
+  "pythonSdkPartition": "A chave e os atributos de uma partição, tipados como os parâmetros; o código do nó a lê em `self.partition`.",
   "pythonSelfMessage": "Informa uma mensagem info, warning ou error com os resultados do nó.",
   "pythonSelfCheck": "Declara uma relação de linhas com falha, verificada antes de `write()` e da publicação.",
   "pythonSelfArtifact": "Um arquivo preparado, oferecido para download quando o nó tiver sucesso.",

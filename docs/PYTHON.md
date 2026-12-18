@@ -57,8 +57,23 @@ Annotated
 attributes are instance parameters; `typing.ClassVar` constants are excluded.
 Use `str`, `int`, `float`, `bool`, `dp.Date`, `typing.Literal["one", "two"]`,
 `dp.Column`, `dp.Connection`, `dp.File`, `dp.Destination`, `dp.SchemaName` or
-`dp.TableName`. `dp.param` accepts literal defaults, labels, descriptions,
-numeric `ge/gt/le/lt` constraints, choices and input/connection/schema bindings.
+`dp.TableName`. Assign a default directly, or describe the parameter with
+`dp.param`, which takes only keywords:
+
+| Keyword | Meaning |
+| --- | --- |
+| `default` | The value of an instance that sets none |
+| `label`, `description` | The field's name and help in the inspector |
+| `ge`, `gt`, `le`, `lt` | Bounds of an `int` or `float` |
+| `choices` | The texts a `str` accepts, as a list |
+| `input` | The `run` input whose columns a `dp.Column` lists |
+| `connection` | The `dp.Connection` parameter a `dp.File`, `dp.Destination` or `dp.SchemaName` uses |
+| `schema` | The `dp.SchemaName` parameter whose tables a `dp.TableName` lists |
+
+Each keyword is a literal; `None` is the same as leaving it out. `dp.param`
+returns `Any`, like a dataclass field, so the annotation types the attribute:
+Pyright, mypy and ty accept `minimum: int = dp.param(default=100)` and check
+how the code uses `self.minimum`.
 Defaults are overridden by each instance's saved values. Integer values reject
 fractions and booleans; numbers must be finite. Column selections are validated
 against the actual input schema before any project code executes.
@@ -275,8 +290,33 @@ HTTP, database or filesystem writes from user code cannot be rolled back; their
 outcome may be partial or unknown after an error, timeout or crash. They are
 never retried automatically. Prefer writes in `write` after checks.
 
-`self.partition` contains the current execution key and attributes when running
-a partition. Python uses the same partition scheduling and output filtering as
+When running a [partition](PARTITIONS.md), `self.partition` is a `dp.Partition`:
+its `key` and its `attributes` by name, read-only, each with the Python type a
+parameter of the same type receives. A date is a `datetime.date`, a number an
+`int` or a `float`, text a `str`. Outside a partitioned run it is `None`. A test
+sets it without Duckpad:
+
+```python
+from datetime import date
+
+import duckpad as dp
+from duckdb import ConstantExpression, StarExpression
+
+
+class Stamp(dp.Node, label="Stamp the partition"):
+    def run(self, orders: dp.Relation) -> dp.Relation:
+        if self.partition is None:
+            return orders
+        region = self.partition.attributes["region"]
+        return orders.select(StarExpression(), ConstantExpression(region).alias("region"))
+
+
+node = Stamp()
+node.partition = dp.Partition(key=date(2026, 1, 2), attributes={"region": "EU"})
+assert node.run(orders=node.db.sql("SELECT 1 AS id")).fetchall() == [(1, "EU")]
+```
+
+Python uses the same partition scheduling and output filtering as
 SQL. Schema-only / empty-manifest execution explicitly fails before running
 project code; Duckpad cannot safely infer arbitrary Python output schemas.
 Python calls within one context worker are serialized; different worktrees and

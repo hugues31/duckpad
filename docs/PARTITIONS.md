@@ -16,9 +16,10 @@ Use text for numeric identifiers that cannot round-trip exactly through a browse
 In the node inspector, set **Partition key column** for each filtered output.
 Use `{{ partition }}` or `{{ partition.attribute }}` in expression parameters;
 use `{"$partition": true}` or `{"$partition": "attribute"}` for a whole typed
-parameter. SQL values are bound parameters, including quoted keys. A filter
-applies to the declared output's query, so place it at the source to benefit from
-scan pushdown. The SQL tab shows the bound predicate for a selected key and a
+parameter. Python node code reads both as `self.partition`, a typed
+[`dp.Partition`](PYTHON.md#checks-writes-and-artifacts). SQL values are bound
+parameters, including quoted keys. A filter applies to the declared output's
+query, so place it at the source to benefit from scan pushdown. The SQL tab shows the bound predicate for a selected key and a
 parameterized plan for **All**.
 
 ### Example `flow.json`

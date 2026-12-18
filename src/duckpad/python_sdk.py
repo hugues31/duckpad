@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import ClassVar, Literal, get_args, get_origin, get_type_hints
+from types import MappingProxyType
+from typing import Any, ClassVar, Literal, get_args, get_origin, get_type_hints
 
+from duckdb import DuckDBPyConnection
 from duckdb import DuckDBPyRelation as Relation
 
+# The SDK version a project manifest pins as `tool.duckpad.sdk-contract`; only the server reads it.
 SDK_CONTRACT = 1
 
 __all__ = [
-    "SDK_CONTRACT",
     "Color",
     "Column",
     "Connection",
@@ -23,6 +26,7 @@ __all__ = [
     "Icon",
     "Node",
     "Outputs",
+    "Partition",
     "Relation",
     "SchemaName",
     "TableName",
@@ -177,17 +181,54 @@ Color = Literal["red", "orange", "yellow", "green", "teal", "blue", "purple", "p
 
 
 @dataclass
-class Parameter:
+class _Parameter:
+    """What `dp.param` leaves on the class until each instance receives its value."""
+
     default: object = _MISSING
-    metadata: dict = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
-def param(*, default=_MISSING, **metadata):
-    """Describe a UI parameter without executing application code during discovery."""
-    return Parameter(default, metadata)
+def param(
+    *,
+    default: Any = _MISSING,
+    label: str | None = None,
+    description: str | None = None,
+    ge: float | None = None,
+    gt: float | None = None,
+    le: float | None = None,
+    lt: float | None = None,
+    input: str | None = None,
+    connection: str | None = None,
+    schema: str | None = None,
+    choices: list[str] | None = None,
+) -> Any:
+    """Describe a node parameter: `minimum: int = dp.param(default=100, ge=0)`.
+
+    Duckpad reads these keywords from the code without running it, so each one is a literal;
+    None leaves one out. `default` is the value of an instance that sets none; `label` and
+    `description` present the field; `ge`, `gt`, `le` and `lt` bound a number; `choices` lists
+    the texts a `str` accepts; `input` names the `run` input whose columns a `dp.Column` lists;
+    `connection` names the `dp.Connection` parameter a `dp.File`, `dp.Destination` or
+    `dp.SchemaName` uses; `schema` names the `dp.SchemaName` whose tables a `dp.TableName` lists.
+
+    The result is typed `Any`, like a dataclass field, so the annotation types the attribute.
+    """
+    metadata = {
+        "label": label,
+        "description": description,
+        "ge": ge,
+        "gt": gt,
+        "le": le,
+        "lt": lt,
+        "input": input,
+        "connection": connection,
+        "schema": schema,
+        "choices": choices,
+    }
+    return _Parameter(default, {key: value for key, value in metadata.items() if value is not None})
 
 
-def validate_value(name, annotation, value, metadata):
+def validate_value(name: str, annotation: Any, value: Any, metadata: Mapping[str, Any]) -> Any:
     choices = get_args(annotation) if get_origin(annotation) is Literal else metadata.get("choices")
     if choices is not None:
         valid = value in choices and all(type(value) is type(x) for x in choices)
@@ -218,10 +259,27 @@ def validate_value(name, annotation, value, metadata):
     return float(value) if annotation is float else value
 
 
+@dataclass(frozen=True)
+class Partition:
+    """The partition an execution computes, which node code reads as `self.partition`.
+
+    The key and the attribute values have the Python type a parameter of their type receives:
+    `str` for text, `int` or `float` for a number, `bool`, and `datetime.date` for a date. A test
+    sets one without Duckpad: `dp.Partition(key=date(2026, 1, 2), attributes={"region": "EU"})`.
+    """
+
+    key: str | int | float | bool | date
+    # Read-only; the key alone identifies a partition, so it alone is hashed.
+    attributes: Mapping[str, str | int | float | bool | date] = field(default_factory=dict, hash=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "attributes", MappingProxyType(dict(self.attributes)))
+
+
 class Outputs:
     """Fixed named tables, declared as annotated attributes."""
 
-    def __init__(self, **values):
+    def __init__(self, **values: object) -> None:
         names = get_type_hints(type(self))
         if set(values) != set(names):
             raise ValueError(f"Expected output names {sorted(names)}, received {sorted(values)}")
@@ -243,7 +301,7 @@ class Node:
         super().__init_subclass__()
         cls.__doc__ = None
 
-    def __init__(self, **values):
+    def __init__(self, **values: Any) -> None:
         annotations = get_type_hints(type(self))
         parameters = {k: v for k, v in annotations.items() if get_origin(v) is not ClassVar}
         unknown = values.keys() - parameters.keys()
@@ -251,22 +309,24 @@ class Node:
             raise ValueError(f"Unknown parameters: {', '.join(sorted(unknown))}")
         for name, annotation in parameters.items():
             declaration = getattr(type(self), name, _MISSING)
-            metadata = declaration.metadata if isinstance(declaration, Parameter) else {}
-            default = declaration.default if isinstance(declaration, Parameter) else declaration
+            metadata = declaration.metadata if isinstance(declaration, _Parameter) else {}
+            default = declaration.default if isinstance(declaration, _Parameter) else declaration
             value = values.get(name, default)
             if value is _MISSING:
                 raise ValueError(f"Missing parameter: {name}")
             setattr(self, name, validate_value(name, annotation, value, metadata))
-        self.partition = None
-        self._messages = []
-        self._checks = []
-        self._artifacts = {}
-        self._workspace = None
-        self._connections = {}
-        self._db = None
+        # Annotated here rather than on the class, where an annotation would declare a parameter.
+        self.partition: Partition | None = None
+        """The partition this execution computes, or None outside a partitioned run."""
+        self._messages: list[dict[str, str]] = []
+        self._checks: list[tuple[str, Relation, str]] = []
+        self._artifacts: dict[str, str] = {}
+        self._workspace: Path | None = None
+        self._connections: dict[str, dict[str, Any]] = {}
+        self._db: DuckDBPyConnection | None = None
 
     @property
-    def db(self):
+    def db(self) -> DuckDBPyConnection:
         """The execution connection, also used by all tabular inputs and outputs."""
         if self._db is None:
             import duckdb
@@ -274,18 +334,29 @@ class Node:
             self._db = duckdb.connect()
         return self._db
 
-    def message(self, level, text):
+    def run(self, *args: Any, **kwargs: Any) -> Relation | Outputs | None:
+        """Compute the outputs: declare one named `dp.Relation` argument per input.
+
+        Return one `dp.Relation` for the `result` output, an instance of a nested `dp.Outputs`
+        class for named outputs, or None for a node without outputs.
+        """
+        raise NotImplementedError("Declare run(self, ...) with one dp.Relation argument per input")
+
+    def message(self, level: Literal["info", "warning", "error"], text: str) -> None:
+        """Show a message in the node's results; an error fails the node."""
         if level not in ("info", "warning", "error"):
             raise ValueError("Message level must be info, warning or error")
         self._messages.append({"level": level, "message": str(text)})
 
-    def check(self, name, failing_rows, *, severity="error"):
+    def check(
+        self, name: str, failing_rows: Relation, *, severity: Literal["warning", "error"] = "error"
+    ) -> None:
         """Declare a relation of failing rows, evaluated before write and publication."""
         if not isinstance(failing_rows, Relation) or severity not in ("warning", "error"):
             raise ValueError("A check requires a DuckDB relation and warning or error severity")
         self._checks.append((name, failing_rows, severity))
 
-    def artifact(self, name):
+    def artifact(self, name: str) -> Path:
         """A staged downloadable file; it becomes visible only after successful execution."""
         if self._workspace is None:
             raise RuntimeError("Managed artifacts require a Duckpad execution")
@@ -295,11 +366,11 @@ class Node:
         self._artifacts[name] = str(path)
         return path
 
-    def connection(self, reference):
+    def connection(self, reference: str) -> dict[str, Any]:
         """Authorized connection settings, including secrets when Python is enabled."""
         if reference not in self._connections:
             raise PermissionError("Choose an authorized connection parameter before accessing its settings")
         return dict(self._connections[reference])
 
-    def write(self):
+    def write(self) -> None:
         """Optional side effects after run and checks; arbitrary remote writes are not transactional."""

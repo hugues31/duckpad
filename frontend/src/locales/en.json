@@ -1789,6 +1789,7 @@
   "pythonSdkSchemaName": "A schema of a database connection parameter.",
   "pythonSdkTableName": "A table of a schema parameter, chosen with `schema=\"…\"`.",
   "pythonSdkDate": "A date parameter.",
+  "pythonSdkPartition": "The key and attributes of a partition, typed like parameters; node code reads it as `self.partition`.",
   "pythonSelfMessage": "Reports an info, warning or error message with the node's results.",
   "pythonSelfCheck": "Declares a relation of failing rows, checked before `write()` and publication.",
   "pythonSelfArtifact": "A staged file, offered for download once the node succeeds.",

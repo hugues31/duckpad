@@ -774,7 +774,8 @@ def test_python_partition_context_and_empty_manifest_rejection(services):
         "nodes/transform.py": """import duckpad as dp
 class Transform(dp.Node):
     def run(self, data: dp.Relation, lookup: dp.Relation) -> dp.Relation:
-        assert self.partition is not None
+        assert type(self.partition) is dp.Partition and isinstance(self.partition.key, str)
+        assert self.partition.attributes.keys() == {"task"}
         self.message("info", "partition received")
         return data.project("amount * 10 AS amount")
 """

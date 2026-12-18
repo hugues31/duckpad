@@ -1789,6 +1789,7 @@
   "pythonSdkSchemaName": "Ein Schema eines Datenbank-Verbindungsparameters.",
   "pythonSdkTableName": "Eine Tabelle eines Schema-Parameters, gewählt mit `schema=\"…\"`.",
   "pythonSdkDate": "Ein Datumsparameter.",
+  "pythonSdkPartition": "Schlüssel und Attribute einer Partition, typisiert wie Parameter; der Code des Knotens liest sie als `self.partition`.",
   "pythonSelfMessage": "Meldet eine Info-, Warn- oder Fehlermeldung mit den Ergebnissen des Knotens.",
   "pythonSelfCheck": "Deklariert eine Relation fehlerhafter Zeilen, die vor `write()` und der Veröffentlichung geprüft wird.",
   "pythonSelfArtifact": "Eine bereitgestellte Datei, die nach erfolgreichem Abschluss des Knotens zum Download angeboten wird.",

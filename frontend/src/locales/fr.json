@@ -1789,6 +1789,7 @@
   "pythonSdkSchemaName": "Un schéma d'un paramètre de connexion de base de données.",
   "pythonSdkTableName": "Une table d'un paramètre de schéma, choisie avec `schema=\"…\"`.",
   "pythonSdkDate": "Un paramètre de date.",
+  "pythonSdkPartition": "La clé et les attributs d’une partition, typés comme les paramètres ; le code du nœud la lit dans `self.partition`.",
   "pythonSelfMessage": "Signale un message info, warning ou error avec les résultats du nœud.",
   "pythonSelfCheck": "Déclare une relation de lignes en échec, vérifiée avant `write()` et la publication.",
   "pythonSelfArtifact": "Un fichier préparé, proposé au téléchargement une fois le nœud réussi.",

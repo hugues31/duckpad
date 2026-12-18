@@ -310,7 +310,10 @@ def read_contract(source):
             for kw in field.value.keywords:
                 if kw.arg not in METADATA or kw.arg in metadata:
                     fail(field, f"Unsupported or repeated parameter metadata: {kw.arg}")
-                metadata[kw.arg] = constant(kw.value)
+                value = constant(kw.value)
+                # None is the SDK default of every keyword but default: the same as leaving it out.
+                if value is not None or kw.arg == "default":
+                    metadata[kw.arg] = value
         elif field.value is not None:
             metadata["default"] = constant(field.value)
         if any(not isinstance(metadata[key], str) for key in ("label", "description") if key in metadata):

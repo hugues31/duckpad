@@ -7,6 +7,7 @@ import sys
 import traceback
 import types
 from collections import deque
+from datetime import date
 from pathlib import Path
 
 try:
@@ -16,7 +17,7 @@ except ImportError:  # pragma: no cover - Windows has no POSIX resource limits
 
 from .partition_filters import filter_statements
 from .python_contract import parse_python
-from .python_sdk import Node, Outputs, Relation
+from .python_sdk import Node, Outputs, Partition, Relation
 from .util import qi
 
 
@@ -66,6 +67,23 @@ def relation(connection, value):
         if isinstance(value, pl.DataFrame):
             return connection.from_arrow(value.to_arrow())
     raise TypeError("Outputs must be DuckDB relations, Arrow tables/readers, or pandas/Polars DataFrames")
+
+
+def node_partition(entry):
+    """The `dp.Partition` of a manifest entry: its values typed like parameters, without evidence.
+
+    A date travels as ISO text, like the value of a `dp.Date` parameter.
+    """
+    if entry is None:
+        return None
+
+    def value(evidence):
+        return date.fromisoformat(evidence["value"]) if evidence["type"] == "date" else evidence["value"]
+
+    return Partition(
+        key=value(entry["key"]),
+        attributes={name: value(evidence) for name, evidence in entry["attributes"].items()},
+    )
 
 
 LIMITS = ("RLIMIT_AS", "RLIMIT_DATA", "RLIMIT_NOFILE", "RLIMIT_NPROC", "RLIMIT_STACK")
@@ -142,7 +160,7 @@ def execute(cursor, payload):
                 raise ValueError("Runtime Node class differs from the declared contract")
             instance = cls(**payload["parameters"])
             instance._db = db
-            instance.partition = payload.get("partition")
+            instance.partition = node_partition(payload.get("partition"))
             instance._workspace = artifacts
             instance._connections = payload.get("connections", {})
             values = instance.run(**{name: db.table(table) for name, table in payload["inputs"].items()})
