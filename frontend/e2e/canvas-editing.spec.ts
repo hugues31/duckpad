@@ -1026,3 +1026,67 @@ test("the code editor saves after a pause, with Ctrl+S and when it closes", asyn
     .poll(code)
     .toMatch(/\n-- paused\n-- shortcut\n-- switched\n-- closed$/);
 });
+
+test("quick successive moves and a deletion build on each other instead of conflicting", async ({
+  page,
+}) => {
+  const { endpoint, read } = await prepare(page);
+  const position = async (id: string) =>
+    (await read()).bundle!.flow.nodes.find((item) => item.id === id)?.position;
+  /** Answer the next save only once `release` is called, after it was applied. */
+  async function holdNextSave() {
+    const applied = deferred();
+    const release = deferred();
+    let held = false;
+    await page.route(`**${endpoint}`, async (route) => {
+      if (route.request().method() !== "PUT" || held) return route.fallback();
+      held = true;
+      const response = await route.fetch();
+      applied.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    return { applied: applied.promise, release: release.resolve };
+  }
+  async function drag(id: string, dy: number) {
+    const box = (await node(page, id).locator(".node-shape").boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 10, y + dy / 2, { steps: 5 });
+    await page.mouse.move(x + 20, y + dy, { steps: 5 });
+    await page.mouse.up();
+  }
+
+  // Move a node, then move it again before the first save is answered.
+  const before = await position("doubled");
+  let save = await holdNextSave();
+  await drag("doubled", 60);
+  await save.applied;
+  const first = await position("doubled");
+  expect(first).not.toEqual(before);
+  await drag("doubled", 60);
+  save.release();
+  await expect(page.locator(".save-status")).toHaveText("All changes saved");
+  await expect
+    .poll(async () => (await position("doubled"))!.y)
+    .toBeGreaterThan(first!.y);
+  expect((await read()).conflicts).toEqual([]);
+  await page.unrouteAll({ behavior: "wait" });
+
+  // Move a node, then delete it before the save of the move is answered.
+  save = await holdNextSave();
+  await drag("boxed", 60);
+  await save.applied;
+  await page.keyboard.press("Delete");
+  save.release();
+  await expect(node(page, "boxed")).toHaveCount(0);
+  await expect(page.locator(".save-status")).toHaveText("All changes saved");
+  await expect
+    .poll(async () => (await read()).bundle!.flow.nodes.map((item) => item.id))
+    .not.toContain("boxed");
+  expect((await read()).conflicts).toEqual([]);
+  await expect(page.locator(".banner.warning")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+});
