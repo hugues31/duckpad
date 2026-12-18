@@ -19,6 +19,10 @@ from .command import GitError
 
 MAX_REPORTS = 128
 MAX_HISTORY = 10000
+# Commits that one history validation reads beyond those validated before; reading 200,000
+# takes about 3 seconds.
+MAX_VALIDATION = 1_000_000
+VALIDATION_TIMEOUT = 120
 MAX_SAFE_HEADS = 128
 # Blobs read by one cat-file process while summarizing an element's history.
 BLOB_BATCH = 256
@@ -634,55 +638,57 @@ class GitWorkspace:
             raise Problem(message, 422)
         # Raw diffs include every parent of merges and the root tree. Disabling renames makes each
         # record have exactly one NUL-delimited path, including unusual or malicious file names.
-        records = iter(
-            self.git(
-                path,
-                "log",
-                "--raw",
-                "-r",
-                "-m",
-                "--root",
-                "--no-abbrev",
-                "--no-renames",
-                "--no-ext-diff",
-                "--format=%H",
-                "-z",
-                f"--max-count={MAX_HISTORY + 1}",
-                "--ignore-missing",
-                head,
-                "--not",
-                *tips,
-                "--",
-            ).split("\0")
-        )
-        commits = set()
-        commit = head
-        for record in records:
-            record = record.lstrip("\n")
-            if not record:
-                continue
-            if not record.startswith(":"):
-                commit = record
-                commits.add(commit)
-                if message := self.rejected.get(commit):
-                    self.reject(message, head)
-                continue
-            old_mode, new_mode, *_ = record[1:].split()
-            name = next(records)
-            if (
-                old_mode not in ("000000", "100644")
-                or new_mode not in ("000000", "100644")
-                or not (is_declarative(name) or name == ".gitignore")
-            ):
-                self.reject(
-                    "Git history contains unsupported files or file modes. Synchronize only declarative Duckpad project history.",
-                    head,
-                    commit,
-                )
-        if len(commits) > MAX_HISTORY:
+        # Records are read as Git prints them, so a long history never sits in memory.
+        commits, commit = 0, None
+        with command.records(
+            path,
+            "log",
+            "--raw",
+            "-r",
+            "-m",
+            "--root",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-ext-diff",
+            "--format=%H",
+            "-z",
+            f"--max-count={MAX_VALIDATION + 1}",
+            "--ignore-missing",
+            head,
+            "--not",
+            *tips,
+            "--",
+            timeout=VALIDATION_TIMEOUT,
+        ) as records:
+            for record in records:
+                record = record.lstrip("\n")
+                if not record:
+                    continue
+                if not record.startswith(":"):
+                    # A merge is printed again for each parent.
+                    if record != commit:
+                        commit = record
+                        commits += 1
+                    if message := self.rejected.get(commit):
+                        self.reject(message, head)
+                    continue
+                old_mode, new_mode, *_ = record[1:].split()
+                name = next(records)
+                if (
+                    old_mode not in ("000000", "100644")
+                    or new_mode not in ("000000", "100644")
+                    or not (is_declarative(name) or name == ".gitignore")
+                ):
+                    self.reject(
+                        "Git history contains unsupported files or file modes. Synchronize only declarative Duckpad project history.",
+                        head,
+                        commit,
+                    )
+        if commits > MAX_VALIDATION:
             # A later validated ancestor can make this request small enough; do not cache the limit.
             raise Problem(
-                "Unvalidated history exceeds the validation limit; validate an earlier revision first.", 422
+                f"Git history is too long to check: more than {MAX_VALIDATION:,} commits were never validated.",
+                422,
             )
         with self.reports_lock:
             self.safe_heads[repository, head] = None

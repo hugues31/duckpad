@@ -222,8 +222,11 @@ and synchronization explanations are under **Details**.
 Publication and adoption validate the complete reachable history for allowed
 declarative files, regular file modes and the project `.gitignore`. A deleted
 non-project file still exists in history and therefore blocks synchronization.
-Repositories with more than 10,000 reachable commits require a smaller project
-repository. These checks do not inspect data sources or run project SQL.
+Later checks read only the commits made since a validated one, so the first push
+of a project with a long autosave history reads it once, at about 200,000 commits
+in 3 seconds. A history with more than 1,000,000 commits that were never
+validated requires a smaller project repository. These checks do not inspect data
+sources or run project SQL.
 
 Readers can inspect authorized comparisons, history and synchronization state.
 Project editors can create/open branches, fetch, review/apply integration, publish
