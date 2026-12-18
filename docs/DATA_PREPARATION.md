@@ -31,7 +31,11 @@ Run upstream nodes to populate the column choices and types.
 
 Settings are stored in `flow.json` and restored on reload. **Advanced SQL**
 converts a valid setting to editable SQL. **Reset to an empty form** explicitly
-clears that parameter; other parameters keep their settings.
+clears that parameter; other parameters keep their settings. A form shows the
+parameter's `label` and `description` when its declaration has them. Its
+selects show only stored settings: **Output columns** shows **Choose…** until a
+choice is stored, and a setting the form does not offer, such as a function
+written by hand in `flow.json`, shows as unavailable until you choose another.
 
 New nodes start without column choices: pick them once the upstream node has
 run. Column lists use checkboxes and keep the order in which you check them.

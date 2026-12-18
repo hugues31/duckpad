@@ -25,7 +25,8 @@ The editor suggests what fits where you type, or on **Ctrl+Space**. Press
 
 - after `-- @`, the directives; after `-- @param name:`, the parameter types,
   with the declared connection parameters or inputs that a type needs; in a
-  `connection` default, the connections granted to the project;
+  `connection` default, the connections granted to the project, and in a
+  `choice` or `keyword` default, its options;
 - inside `{{ }}`, the inputs, the parameters and the outputs that the block can
   read: outputs declared earlier, or every output in a check;
 - the columns of the inputs, with their types, and after an alias such as
@@ -35,12 +36,15 @@ The editor suggests what fits where you type, or on **Ctrl+Space**. Press
 
 Typing a function's parenthesis shows its parameters. Hover a reference to see
 what it holds on this node: an input's upstream node and columns, or a
-parameter's type, default and value, including the variable it is bound to.
+parameter's type, label, description, default and value, including the variable
+it is bound to.
 Hover a function for its description and an example.
 
 Problems that the server would refuse are underlined as you type: unknown
-directives, invalid declarations, references to undeclared names or to outputs
-computed later, and quoted references, which bind no value. A saved problem the
+directives, invalid declarations (a default that is not a JSON value of its
+type, a type argument that names nothing declared), references to undeclared
+names or to outputs computed later, and references inside quotes, which SQL
+would read as text. A saved problem the
 editor cannot locate is shown on the first line. Hover it, press **F8** for the
 next one, or **Ctrl+.** for quick fixes such as declaring a missing input or
 parameter. The usual editing commands are available: **Ctrl+F** to find,
@@ -229,15 +233,25 @@ connector default applies. Without a default, the parameter remains required.
 
 List fields show each value separately. Type a comma or press Enter to add the
 typed value: spaces around it are trimmed and spaces within it are kept, so
-typing `New York, Paris` gives `["New York", "Paris"]`. Pasted lines or
-spreadsheet cells become separate values. Click a value to edit it, or its ×
-button to remove it; Backspace in the empty text field brings the previous
-value back for editing. Removing every value stores an empty list (`[]`).
+typing `New York, Paris` gives `["New York", "Paris"]`. Write a value that
+contains a comma in double quotes: `"Paris, France", Lyon` gives
+`["Paris, France", "Lyon"]`, and `""` inside the quotes is a quote. Pasted
+lines or spreadsheet cells become separate values, commas included. Click a
+value to edit it, or its × button to remove it; Backspace in the empty text
+field brings the previous value back for editing. A value being edited stays
+one value, commas included: Enter or leaving the field keeps it, and Escape
+restores it. Removing every value stores an empty list (`[]`).
 Number lists store numbers. Boolean lists accept `true` or `false` regardless
 of letter case, and clicking a value switches it. Column lists suggest the
 input columns. An invalid value is highlighted and named below the field, and
 the node is not saved until it is corrected. The variable editor uses the same
 field for its `list<text>` and `list<number>` types.
+
+`choice`, `keyword` and `boolean` fields show only a stored value: without a
+value or a default, they show **Choose…**, and the node needs a choice before it
+runs. A stored value that is not one of the options shows as unavailable until
+you choose another. An `expressions` value stored as a list is edited one
+expression per line; empty lines are dropped.
 
 | Parameter declaration | Value contract |
 | --- | --- |
