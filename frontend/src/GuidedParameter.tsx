@@ -366,7 +366,7 @@ export default function GuidedParameter({
       ) : kind === "joined_columns" ? (
         <SettingSelect
           aria-label={t("joinOutputColumns")}
-          value={value === undefined ? undefined : String(current)}
+          value={String(current)}
           options={[
             ["all", t("bothInputs")],
             ["left", t("leftInputOnly")],

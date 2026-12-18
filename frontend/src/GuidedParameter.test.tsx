@@ -93,19 +93,18 @@ it("restores nested conditions from saved parameters and edits them without a te
   expect(screen.getAllByRole("combobox", { name: "Column" })).toHaveLength(2);
 });
 
-it("shows no join output columns before a choice is stored", () => {
+it("shows the join output columns a run uses before a choice is stored", () => {
   render(<Form type="joined_columns(orders,customers)" />);
   const select = screen.getByRole<HTMLSelectElement>("combobox", {
     name: "Output columns",
   });
-  expect(select.value).toBe("");
+  expect(select.value).toBe("all");
   expect(Array.from(select.options, (option) => option.text)).toEqual([
-    "Choose…",
     "Both inputs",
     "Left input only",
   ]);
-  fireEvent.change(select, { target: { value: "all" } });
-  expect(screen.getByRole("status").textContent).toBe('"all"');
+  fireEvent.change(select, { target: { value: "left" } });
+  expect(screen.getByRole("status").textContent).toBe('"left"');
 });
 
 it("marks a stored setting the form does not offer instead of showing another", () => {
