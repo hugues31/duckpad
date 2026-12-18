@@ -336,9 +336,17 @@ def read_contract(source):
             if (
                 not isinstance(choices, list)
                 or not choices
-                or any(not isinstance(x, str) or "|" in x or ")" in x for x in choices)
+                or any(
+                    not isinstance(x, str) or not x or x != x.strip() or any(c in x for c in "|()")
+                    for x in choices
+                )
+                or len(set(choices)) != len(choices)
             ):
-                fail(field, "Choices must be a nonempty list of literal strings without | or )")
+                fail(
+                    field,
+                    "Choices must be a nonempty list of distinct, nonempty literal strings "
+                    "without |, parentheses, or spaces around them",
+                )
             kind = "choice(" + "|".join(choices) + ")"
         binding = metadata.get("input") or metadata.get("connection") or metadata.get("schema")
         if kind == "column" and binding not in inputs:

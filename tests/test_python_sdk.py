@@ -1,6 +1,8 @@
 """The Python SDK as node authors, their tests and their type checkers use it."""
 
+import copy
 import inspect
+import pickle
 import re
 import subprocess
 import sys
@@ -87,6 +89,9 @@ def test_a_partition_is_a_frozen_value_a_test_can_build():
         partition.attributes["region"] = "US"
     with pytest.raises(FrozenInstanceError):
         partition.key = date(2026, 1, 3)
+    copied = pickle.loads(pickle.dumps(partition))
+    assert copied == copy.deepcopy(partition) == partition
+    assert copied.attributes == {"region": "EU"}
 
     class Export(dp.Node):
         def run(self) -> None:

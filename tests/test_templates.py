@@ -507,6 +507,29 @@ def test_inserted_predicates_keep_their_meaning_next_to_other_conditions(declara
     assert sql.endswith("WHERE (status = 'paid' OR status = 'refunded') AND amount > 0")
 
 
+@pytest.mark.parametrize(
+    ("value", "rendered"),
+    [
+        ("(1, 2)", "id IN (1, 2)"),
+        ("amount AS total", "SELECT amount AS total FROM"),
+        ("COALESCE(a, b)", "SELECT COALESCE(a, b) FROM"),
+        ("NOT paid", "SELECT (NOT paid) FROM"),
+        ("amount BETWEEN 1 AND 2", "(amount BETWEEN 1 AND 2)"),
+    ],
+    ids=["tuple", "alias", "function", "not", "between"],
+)
+def test_only_operators_are_inserted_in_parentheses(value, rendered):
+    """A tuple, a function or an aliased column keep their place, as they did before parentheses."""
+    sql = (
+        "SELECT * FROM {{ source }} WHERE id IN {{ e }}"
+        if value.startswith("(")
+        else "SELECT {{ e }} FROM {{ source }}"
+    )
+    template = parse_template(f"-- @input source\n-- @param e: expression\n-- @output result\n{sql};")
+    [statement] = compile_template(template, {"e": value}, {"source": '"orders"'}, {"result": "out"}, {}, {})
+    assert rendered in statement["sql"]
+
+
 @pytest.mark.parametrize("declaration", ["identifier", "column", "column(source)", "list<column>"])
 def test_names_with_dots_are_one_quoted_identifier_for_every_type(declaration):
     template = parse_template(
@@ -528,6 +551,28 @@ def test_python_parameters_carry_the_parts_of_their_type():
     )
     [mode] = template["parameters"]
     assert (mode["type"], mode["base"], mode["options"]) == ("choice(a|b)", "choice", ["a", "b"])
+
+
+@pytest.mark.parametrize("choices", ["'paid ', 'refunded'", "'', 'a'", "'a', 'a'", "'a(b', 'c'"])
+def test_python_choices_are_values_a_form_can_send(choices):
+    code = (
+        "import typing\n\nimport duckpad as dp\n\n\nclass Pick(dp.Node):\n"
+        f"    mode: typing.Literal[{choices}]\n\n    def run(self) -> None:\n        return None\n"
+    )
+    with pytest.raises(Problem, match="Choices must be a nonempty list of distinct"):
+        parse_template(code, "python")
+
+
+def test_sql_parameter_names_are_unique_ignoring_case():
+    """DuckDB binds `$a` and `$A` as one parameter."""
+    with pytest.raises(Problem, match="unique names, ignoring case"):
+        parse_template("-- @param a: text\n-- @param A: text\n-- @output result\nSELECT {{ a }}, {{ A }};")
+
+
+@pytest.mark.parametrize("default", ["1e400", '{"$var": -1e400}'])
+def test_defaults_beyond_the_double_range_are_refused(default):
+    with pytest.raises(Problem, match="write values as JSON"):
+        parse_parameter(f"rule: conditions(source) = {default}")
 
 
 def test_guided_forms_without_a_stored_value_run_what_they_show():

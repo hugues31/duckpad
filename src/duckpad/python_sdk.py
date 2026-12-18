@@ -275,6 +275,10 @@ class Partition:
     def __post_init__(self) -> None:
         object.__setattr__(self, "attributes", MappingProxyType(dict(self.attributes)))
 
+    def __reduce__(self) -> tuple[type[Partition], tuple[object, dict[str, object]]]:
+        # A mapping proxy cannot be pickled: copy.deepcopy and multiprocessing rebuild from a dict.
+        return (type(self), (self.key, dict(self.attributes)))
+
 
 class Outputs:
     """Fixed named tables, declared as annotated attributes."""

@@ -96,6 +96,15 @@ def test_project_templates_cannot_take_the_prefix_kept_for_built_ins(bundle):
     assert not [message for message in messages(bundle) if "kept for built-in" in message]
 
 
+def test_project_templates_cannot_differ_from_a_built_in_only_by_case(bundle):
+    # Adding a Load CSV node would link templates/load_csv.sql beside it.
+    bundle["templates"]["Load_CSV"] = "SELECT 1"
+    assert messages(bundle) == [
+        "templates/Load_CSV.sql: file name: 'Load_CSV' is not a valid template ID: "
+        "it differs from the built-in template 'load_csv' only by case"
+    ]
+
+
 def test_node_template_and_component_references_follow_the_grammar(bundle):
     bundle["flow"]["nodes"][1]["template"] = "filter.sql"
     assert messages(bundle) == [

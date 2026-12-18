@@ -305,8 +305,14 @@ def json_value(text, index, name):
     def refuse(constant):
         raise ValueError(constant)
 
+    def finite(number):
+        # 1e400 reads as infinity, which no JSON response can carry.
+        if not math.isfinite(value := float(number)):
+            refuse(number)
+        return value
+
     try:
-        value, end = json.JSONDecoder(parse_constant=refuse).raw_decode(text, index)
+        value, end = json.JSONDecoder(parse_constant=refuse, parse_float=finite).raw_decode(text, index)
     except ValueError as error:
         raise Problem(
             f"Parameter {name}: write values as JSON: text in double quotes, a number, true, false, "
@@ -362,8 +368,9 @@ def list_item(kind, value):
 def validate_interface(template):
     parameters = {p["name"]: p for p in template["parameters"]}
     names = template["inputs"] + template["outputs"] + list(parameters)
-    if len(set(names)) != len(names) or len(parameters) != len(template["parameters"]):
-        raise Problem("Inputs, outputs and parameters must have unique names")
+    # DuckDB reads `$a` and `$A` as one parameter, and table names ignore case too.
+    if len({n.lower() for n in names}) != len(names) or len(parameters) != len(template["parameters"]):
+        raise Problem("Inputs, outputs and parameters must have unique names, ignoring case")
     if any(not IDENTIFIER.fullmatch(n) for n in names):
         raise Problem("Port and parameter identifiers must contain letters, numbers or underscores")
     for parameter in template["parameters"]:
@@ -469,7 +476,12 @@ def downloadable_export(template):
     return {"parameter": export["path"], "format": export["format"]} if export else None
 
 
-def expression(value):
+def expression(value, whole=False):
+    """An expression's SQL; `whole` puts an operator in parentheses, as `a OR b` in `{{ rule }} AND c`.
+
+    Only operators need them: a tuple, a function or an aliased column keep their place, as in
+    `id IN {{ ids }}` or `SELECT {{ column }}`.
+    """
     try:
         parsed = sqlglot.parse(str(value), read="duckdb")
         if len(parsed) != 1 or parsed[0] is None:
@@ -477,9 +489,11 @@ def expression(value):
         node = parsed[0]
         if any(node.find_all(exp.Query, exp.DDL, exp.DML, exp.Command)):
             raise ValueError()
-        return node.sql(dialect="duckdb")
+        sql = node.sql(dialect="duckdb")
     except Exception as error:
         raise Problem(f"Invalid SQL expression: {value}") from error
+    operator = isinstance(node, (exp.Binary, exp.Unary, exp.Predicate)) and not isinstance(node, exp.Paren)
+    return f"({sql})" if whole and operator else sql
 
 
 def expression_list(value):
@@ -672,9 +686,8 @@ def render_parameter(
         return literal("<partition parameter: " + name + ">") if kind in RESOURCE_TYPES else None
     if kind in ("expression", "expressions"):
         value = bind_variables(name, value, variables or {}, placeholders or {})
-        # Parentheses keep an inserted expression whole, as `a OR b` in `{{ rule }} AND c`.
         return (
-            f"({expression(value)})"
+            expression(value, whole=True)
             if kind == "expression"
             else ", ".join(expression(x) for x in expression_list(value))
         )

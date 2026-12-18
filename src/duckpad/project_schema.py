@@ -145,6 +145,7 @@ class Graph(Definition):
 
 
 GRAPH = TypeAdapter(Graph)
+BUILTIN_IDS = {key.lower(): key for key in BUILTINS}
 OBJECT = TypeAdapter(dict[str, Any])
 DOCUMENTATION = TypeAdapter(Documentation)
 TEXTS = TypeAdapter(dict[str, str])
@@ -185,6 +186,17 @@ def key_problems(spec, value):
             }
             for key in value
             if key.lower().startswith(identifiers.RESERVED_TEMPLATE_PREFIX) and key not in BUILTINS
+        ]
+        # Linking that built-in would add its own ID beside this one, which then clashes.
+        errors += [
+            {
+                "file": spec.filename(key),
+                "code": "project_structure",
+                "message": f"file name: {key!r} is not a valid template ID: it differs from the "
+                f"built-in template {BUILTIN_IDS[key.lower()]!r} only by case",
+            }
+            for key in value
+            if key.lower() in BUILTIN_IDS and key not in BUILTINS
         ]
     if not errors and (clashes := case_clashes(value, spec.filename)):
         message = f"{noun} IDs must be unique ignoring case: {clashes}"
