@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -537,19 +538,82 @@ def test_schedules_survive_restarts_and_record_missed_occurrences(tmp_path):
         assert len(store.scenario_runs("nightly")) == 2
 
 
-def test_a_long_downtime_still_runs_the_current_occurrence(instance):
+def test_a_long_downtime_still_runs_the_current_occurrence(instance, monkeypatch):
     app, _, _, _ = instance
     create(instance, schedules=[{"cron": "* * * * *", "timezone": "UTC"}])
     scenarios, store = app.state.scenarios, app.state.services.store
     scenario = store.get("scenario", "nightly")
     scenario["schedules"][0]["next"] = "2026-01-01T00:00:00+00:00"
     store.put("scenario", "nightly", scenario)
-    # Two days of minutes are more than the occurrences counted at once.
-    scenarios.tick(at("2026-01-03T00:00:30+00:00"))
+    count = Schedule.count
+    free = []
+
+    def counted(*args):
+        # Another thread can take the scenarios lock while missed occurrences are counted.
+        thread = threading.Thread(
+            target=lambda: free.append(scenarios.lock.acquire(timeout=5) and scenarios.lock.release() is None)
+        )
+        thread.start()
+        thread.join()
+        return count(*args)
+
+    monkeypatch.setattr(Schedule, "count", counted)
+    started = time.perf_counter()
+    scenarios.tick(at("2026-01-04T00:00:30+00:00"))
+    assert time.perf_counter() - started < 1
+    assert free == [True]
     launched, missed = store.scenario_runs("nightly")
-    assert missed["status"] == "missed" and missed["trigger"]["missed"] > 1000
-    assert launched["trigger"]["occurrence"] == "2026-01-03T00:00:00+00:00"
+    # Three days of minutes, but the last one, which runs.
+    assert missed["status"] == "missed" and missed["trigger"]["missed"] == 3 * 24 * 60
+    assert missed["trigger"]["occurrence"] == "2026-01-01T00:00:00+00:00"
+    assert launched["trigger"]["occurrence"] == "2026-01-04T00:00:00+00:00"
     assert finished(app, launched["id"])["status"] == "success"
+
+
+def occurrences(schedule, start, end):
+    """Every distinct instant of the matching wall-clock times, by brute force."""
+    found, day = set(), start.astimezone(ZoneInfo(schedule.timezone)).date() - timedelta(days=1)
+    while day <= end.astimezone(ZoneInfo(schedule.timezone)).date() + timedelta(days=1):
+        if schedule.matches(day):
+            for hour in schedule.hours:
+                for minute in schedule.minutes:
+                    instant = schedule.instant(datetime(day.year, day.month, day.day, hour, minute))
+                    if start <= instant < end:
+                        found.add(instant)
+        day += timedelta(days=1)
+    return sorted(found)
+
+
+@pytest.mark.parametrize(
+    ("cron", "timezone", "start", "end"),
+    [
+        ("* * * * *", "Europe/Paris", "2026-03-28T22:17:30+00:00", "2026-03-29T03:31:00+00:00"),
+        ("* * * * *", "Europe/Paris", "2026-10-24T23:59:00+00:00", "2026-10-25T03:00:00+00:00"),
+        ("*/30 1-3 * * *", "Europe/Paris", "2026-03-01T00:00:00+00:00", "2026-04-15T00:00:00+00:00"),
+        ("*/30 1-3 * * *", "Europe/Paris", "2026-10-20T01:45:00+00:00", "2026-11-02T00:00:00+00:00"),
+        ("30 2 * * *", "Europe/Paris", "2026-03-27T00:00:00+00:00", "2026-10-30T00:00:00+00:00"),
+        # Starting when the skipped 02:30 runs, and during the repeated hour.
+        ("30 2 * * *", "Europe/Paris", "2026-03-29T01:00:00+00:00", "2026-03-31T00:00:00+00:00"),
+        ("*/30 1-3 * * *", "Europe/Paris", "2026-10-25T01:10:00+00:00", "2026-10-26T03:00:00+00:00"),
+        (
+            "*/7 9-17 * * mon-fri",
+            "America/New_York",
+            "2026-03-05T14:03:00+00:00",
+            "2026-11-10T20:00:00+00:00",
+        ),
+        ("0 9 13 * fri", "UTC", "2026-01-13T09:00:00+00:00", "2027-01-01T00:00:00+00:00"),
+        ("0 0 29 2 *", "UTC", "2026-01-01T00:00:00+00:00", "2029-01-01T00:00:00+00:00"),
+    ],
+)
+def test_occurrence_counts_match_every_wall_clock_time(cron, timezone, start, end):
+    schedule = Schedule.parse(cron, timezone)
+    start, end = at(start), at(end)
+    expected = occurrences(schedule, start, end)
+    assert schedule.count(start, end) == len(expected)
+    assert schedule.between(start, end, limit=len(expected) + 1) == expected
+    if expected:
+        assert schedule.next_after(start - timedelta(microseconds=1)) == expected[0]
+        assert [schedule.next_after(item) for item in expected[:-1]] == expected[1:]
 
 
 def test_restart_interrupts_active_scenario_runs(tmp_path):

@@ -12,8 +12,10 @@ first occurrence.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from itertools import islice, takewhile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .util import Problem
@@ -147,28 +149,68 @@ class Schedule:
             moment += timedelta(minutes=1)
         return moment
 
+    def instants(self, day: date, earliest: tuple[int, int] = (0, 0)) -> Iterator[datetime]:
+        """The instants of a matching day's times from `earliest` on, in wall-clock order."""
+        for hour in self.hours:
+            if hour < earliest[0]:
+                continue
+            for minute in self.minutes:
+                if (hour, minute) >= earliest:
+                    yield self.instant(datetime(day.year, day.month, day.day, hour, minute))
+
+    def occurrences(self, after: datetime) -> Iterator[datetime]:
+        """The occurrences strictly after an aware instant, until SEARCH_DAYS days pass without one."""
+        local = after.astimezone(zone(self.timezone))
+        # Earlier times of the first day happened before `after`.
+        day, earliest = local.date(), (local.hour, local.minute)
+        last, idle = after, 0
+        while idle < SEARCH_DAYS:
+            idle += 1
+            if self.matches(day):
+                for occurrence in self.instants(day, earliest):
+                    # Instants never decrease in wall-clock order; times that share one occur once.
+                    if occurrence > last:
+                        last, idle = occurrence, 0
+                        yield occurrence
+            day, earliest = day + timedelta(days=1), (0, 0)
+
     def next_after(self, after: datetime) -> datetime | None:
         """The first occurrence strictly after an aware instant, or None if there is none."""
-        day = after.astimezone(zone(self.timezone)).date()
-        for _ in range(SEARCH_DAYS):
-            if self.matches(day):
-                for hour in self.hours:
-                    for minute in self.minutes:
-                        occurrence = self.instant(datetime(day.year, day.month, day.day, hour, minute))
-                        # Instants never decrease in wall-clock order, so the first later one is next.
-                        if occurrence > after:
-                            return occurrence
-            day += timedelta(days=1)
-        return None
+        return next(self.occurrences(after), None)
 
     def between(self, start: datetime, end: datetime, limit: int = 1000) -> list[datetime]:
         """Occurrences in [start, end), at most `limit`."""
-        result: list[datetime] = []
-        current = self.next_after(start - timedelta(microseconds=1))
-        while current is not None and current < end and len(result) < limit:
-            result.append(current)
-            current = self.next_after(current)
-        return result
+        following = self.occurrences(start - timedelta(microseconds=1))
+        return list(islice(takewhile(lambda occurrence: occurrence < end, following), limit))
+
+    def count(self, start: datetime, end: datetime) -> int:
+        """The number of occurrences in [start, end), at a cost that grows with days, not occurrences."""
+        tz = zone(self.timezone)
+        first_time, last_time = (self.hours[0], self.minutes[0]), (self.hours[-1], self.minutes[-1])
+        span = timedelta(hours=last_time[0] - first_time[0], minutes=last_time[1] - first_time[1])
+        daily = len(self.hours) * len(self.minutes)
+        total, last = 0, start - timedelta(microseconds=1)
+        # A day around each end, as clocks going back can move times across midnight.
+        day, final = start.astimezone(tz).date() - timedelta(days=1), end.astimezone(tz).date()
+        while day <= final + timedelta(days=1):
+            if self.matches(day):
+                first = self.instant(datetime(day.year, day.month, day.day, *first_time))
+                closing = self.instant(datetime(day.year, day.month, day.day, *last_time))
+                if first >= end:
+                    break
+                # Without a clock change between its first and last times, a day's times are distinct.
+                if last < first and closing < end and closing - first == span:
+                    total, last = total + daily, closing
+                elif last < closing:
+                    local = last.astimezone(tz)
+                    earliest = (local.hour, local.minute) if local.date() == day else (0, 0)
+                    for occurrence in self.instants(day, earliest):
+                        if occurrence >= end:
+                            return total
+                        if occurrence > last:
+                            total, last = total + 1, occurrence
+            day += timedelta(days=1)
+        return total
 
 
 def iso(instant: datetime) -> str:

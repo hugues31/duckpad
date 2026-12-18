@@ -505,13 +505,13 @@ class Scenarios:
 
     # Schedules
 
-    def missed(self, scenario, entry, occurrences):
+    def missed(self, scenario, entry, first, count):
         trigger = {
             "source": "schedule",
             "cron": entry["cron"],
             "timezone": entry["timezone"],
-            "occurrence": iso(occurrences[0]),
-            "missed": len(occurrences),
+            "occurrence": iso(first),
+            "missed": count,
         }
         run = self.record(scenario, trigger, SCHEDULER, {}, status="missed")
         run.update(
@@ -534,31 +534,40 @@ class Scenarios:
 
     def tick_scenario(self, slug, instant):
         """Launch the due occurrences of one scenario and record the missed ones."""
+        scenario = self.store.get("scenario", slug)
+        if not scenario or not scenario["enabled"]:
+            return
+        # Occurrences are counted without the lock: a long downtime can leave many of them.
+        planned = []
+        for index, entry in enumerate(scenario["schedules"]):
+            if not entry.get("next") or parse_instant(entry["next"]) > instant:
+                continue
+            schedule = Schedule.parse(entry["cron"], entry["timezone"])
+            start, cutoff = parse_instant(entry["next"]), instant - MISSED_AFTER
+            current = schedule.between(max(start, cutoff), instant + timedelta(seconds=1))
+            # Occurrences before the cutoff are late; several due at once can only run once.
+            late = (schedule.count(start, cutoff) if start < cutoff else 0) + max(len(current) - 1, 0)
+            first = schedule.next_after(start - timedelta(microseconds=1)) if late else None
+            planned.append((index, entry, first, late, current, schedule.next_after(instant)))
+        if not planned:
+            return
         due = []
         with self.lock:
             scenario = self.store.get("scenario", slug)
             if not scenario or not scenario["enabled"]:
                 return
-            for entry in scenario["schedules"]:
-                if not entry.get("next") or parse_instant(entry["next"]) > instant:
-                    continue
-                schedule = Schedule.parse(entry["cron"], entry["timezone"])
-                start, cutoff = parse_instant(entry["next"]), instant - MISSED_AFTER
-                # Occurrences before the cutoff are late; counting them stops at `between`'s limit.
-                late = schedule.between(start, cutoff) if start < cutoff else []
-                current = schedule.between(max(start, cutoff), instant + timedelta(seconds=1))
-                following = schedule.next_after(instant)
-                due.append((dict(entry), late, current))
-                entry["next"] = iso(following) if following else None
+            schedules = scenario["schedules"]
+            for index, entry, first, late, current, following in planned:
+                # A definition saved meanwhile planned its occurrences again.
+                if index < len(schedules) and schedules[index] == entry:
+                    due.append((dict(entry), first, late, current))
+                    schedules[index]["next"] = iso(following) if following else None
             if not due:
                 return
             self.store.put("scenario", scenario["id"], scenario)
-        for entry, late, current in due:
-            if current:
-                # Several occurrences due at once can only run once.
-                late.extend(current[:-1])
+        for entry, first, late, current in due:
             if late:
-                self.missed(scenario, entry, late)
+                self.missed(scenario, entry, first, late)
             if current:
                 trigger = {
                     "source": "schedule",
