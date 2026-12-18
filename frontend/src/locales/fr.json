@@ -2051,6 +2051,8 @@
   "scenarioWebhookCall": "Appeler le webhook",
   "scenarioWebhookHint": "Utilisez un jeton d’un compte ayant l’accès Opérateur. Un Webhook-Id déjà reçu renvoie l’exécution de sa première livraison au lieu d’en lancer une autre ; parameters n’accepte que les valeurs de lancement.",
   "webhookDelivery": "Livraison du webhook",
+  "deliveryAttempts": "{count} tentatives",
+  "lastDeliveryAttempt": "Dernière tentative",
   "scheduledFor": "Prévu pour",
   "scenarioRuns": "Exécutions du scénario",
   "triggerRejected": "Refusé",

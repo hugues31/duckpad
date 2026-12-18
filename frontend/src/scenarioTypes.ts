@@ -81,6 +81,9 @@ export interface ScenarioRun {
   }[];
   error?: string;
   detail?: { code?: string; run?: string };
+  /** The deliveries of a refused webhook `Webhook-Id`, retries included. */
+  attempts?: number;
+  last_attempt?: string;
 }
 
 export interface Destination {

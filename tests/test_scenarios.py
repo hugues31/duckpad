@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
@@ -352,6 +352,73 @@ def test_busy_and_disabled_triggers_are_refused_visibly_without_queuing(instance
     assert len(history(call, "nightly")) == count
     # A disabled scenario still runs when someone asks for it.
     assert call("POST", "/scenarios/nightly/runs", {}, actor="operator").status_code == 202
+
+
+def test_retries_of_a_refused_delivery_share_one_record_and_one_notification(instance, held, receiver):
+    app, _, call, _ = instance
+    store, scenarios = app.state.services.store, app.state.scenarios
+    base, received = receiver
+    settings = {"destinations": [{"name": "Ops", "kind": "webhook", "url": base + "/hook"}]}
+    [ops] = call("PUT", "/notification-settings", settings, actor="admin").json()["destinations"]
+    create(instance, webhook=True, notifications=[{"destination": ops["id"], "on": "failure"}])
+    job_run = call("POST", "/jobs/load/runs", {}, actor="operator").json()
+    for _ in range(3):
+        response = webhook(call, "nightly", "delivery-1")
+        assert response.status_code == 409 and response.json()["detail"]["code"] == "job_busy"
+    [rejected] = history(call, "nightly")
+    assert rejected["status"] == "rejected" and rejected["attempts"] == 3
+    assert rejected["last_attempt"] > rejected["started"]
+    assert rejected["detail"] == {"code": "job_busy", "run": job_run["id"]}
+    for thread in list(scenarios.threads):
+        thread.join()
+    assert [payload["run"]["status"] for _, payload in received] == ["rejected"]
+    assert [item["status"] for item in store.get("scenario_run", rejected["id"])["notifications"]] == ["sent"]
+    held.set()
+    assert join_run(store, job_run["id"])["status"] == "success"
+    accepted = webhook(call, "nightly", "delivery-1")
+    assert accepted.status_code == 202 and not accepted.json()["duplicate"]
+    assert finished(app, accepted.json()["id"])["status"] == "success"
+    again = webhook(call, "nightly", "delivery-1")
+    assert again.status_code == 202 and again.json()["duplicate"]
+    assert again.json()["id"] == accepted.json()["id"]
+    assert [(item["id"], item["status"]) for item in history(call, "nightly")] == [
+        (accepted.json()["id"], "success"),
+        (rejected["id"], "rejected"),
+    ]
+    assert len(received) == 1
+
+
+def test_pruning_remembers_recent_deliveries_beyond_the_kept_runs(instance):
+    app = instance[0]
+    store = app.state.services.store
+    create(instance)
+    instant = datetime.now(UTC)
+
+    def put(run_id, status, days, delivery=None):
+        store.put(
+            "scenario_run",
+            run_id,
+            {
+                "scenario": "nightly",
+                "status": status,
+                "started": (instant - timedelta(days=days)).isoformat(),
+                "finished": None,
+                "delivery": delivery,
+                "trigger": {"source": "webhook" if delivery else "manual"},
+                "steps": [],
+            },
+        )
+
+    put("scn_old_delivery", "success", 8, "d-old")
+    put("scn_delivery", "failed", 6, "d-recent")
+    put("scn_refused", "rejected", 5, "d-refused")
+    put("scn_running", "running", 4)
+    put("scn_manual", "success", 3)
+    put("scn_new", "success", 0)
+    store.prune_scenario_runs("nightly", keep=1)
+    assert [run["id"] for run in store.scenario_runs("nightly")] == ["scn_new", "scn_running", "scn_delivery"]
+    assert store.scenario_delivery("nightly", "d-recent")["id"] == "scn_delivery"
+    assert store.scenario_delivery("nightly", "d-old") is None
 
 
 def test_webhooks_need_operator_tokens_and_ignore_duplicate_deliveries(instance):

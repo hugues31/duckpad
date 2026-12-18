@@ -2051,6 +2051,8 @@
   "scenarioWebhookCall": "Webhook aufrufen",
   "scenarioWebhookHint": "Verwenden Sie ein Token eines Kontos mit Operator-Zugriff. Eine wiederholte Webhook-Id gibt die Ausführung ihrer ersten Zustellung zurück, statt eine weitere zu starten; parameters akzeptiert nur die Startwerte.",
   "webhookDelivery": "Webhook-Zustellung",
+  "deliveryAttempts": "{count} Versuche",
+  "lastDeliveryAttempt": "Letzter Versuch",
   "scheduledFor": "Geplant für",
   "scenarioRuns": "Szenario-Ausführungen",
   "triggerRejected": "Abgelehnt",

@@ -2051,6 +2051,8 @@
   "scenarioWebhookCall": "Call the webhook",
   "scenarioWebhookHint": "Use a token of an account with Operator access. A repeated Webhook-Id returns the run of its first delivery instead of starting another; parameters accepts only the launch values.",
   "webhookDelivery": "Webhook delivery",
+  "deliveryAttempts": "{count} attempts",
+  "lastDeliveryAttempt": "Last attempt",
   "scheduledFor": "Scheduled for",
   "scenarioRuns": "Scenario runs",
   "triggerRejected": "Rejected",

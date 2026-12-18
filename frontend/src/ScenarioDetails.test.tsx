@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { ScenarioDetails } from "./ScenarioDetails";
-import type { Scenario } from "./scenarioTypes";
+import type { Scenario, ScenarioRun } from "./scenarioTypes";
 import type { Project } from "./types";
 
 afterEach(() => {
@@ -44,8 +44,8 @@ const scenario = {
   active_run: null,
 } satisfies Scenario;
 
-/** Answer API calls and keep the bodies of scenario launches. */
-function serve() {
+/** Answer API calls with the scenario's `runs` and keep the bodies of its launches. */
+function serve(runs: ScenarioRun[] = []) {
   const launched: Record<string, unknown>[] = [];
   vi.stubGlobal(
     "fetch",
@@ -55,15 +55,14 @@ function serve() {
         return Promise.resolve(json({ id: "sr1" }));
       }
       if (url.includes("/scenarios/nightly/runs"))
-        return Promise.resolve(json([]));
+        return Promise.resolve(json(runs));
       return Promise.resolve(json({}));
     }),
   );
   return launched;
 }
 
-it("leaves cleared launch values to the project", async () => {
-  const launched = serve();
+const renderDetails = () =>
   render(
     <MemoryRouter>
       <ScenarioDetails
@@ -76,6 +75,10 @@ it("leaves cleared launch values to the project", async () => {
       />
     </MemoryRouter>,
   );
+
+it("leaves cleared launch values to the project", async () => {
+  const launched = serve();
+  renderDetails();
   fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
   const dialog = screen.getByRole("dialog");
   const region = within(dialog).getByRole<HTMLInputElement>("textbox", {
@@ -96,4 +99,32 @@ it("leaves cleared launch values to the project", async () => {
     );
   });
   expect(launched).toEqual([{ parameters: {}, confirmed: false }]);
+});
+
+it("shows how many times a refused delivery was attempted", async () => {
+  const last = "2026-12-01T10:05:00+00:00";
+  serve([
+    {
+      id: "scn_1",
+      scenario: "nightly",
+      status: "rejected",
+      started: "2026-12-01T10:00:00+00:00",
+      finished: "2026-12-01T10:00:00+00:00",
+      trigger: { source: "webhook", delivery: "d1" },
+      requester: null,
+      parameters: {},
+      steps: [],
+      notifications: [],
+      error: "The Job Load is already running",
+      attempts: 3,
+      last_attempt: last,
+    },
+  ]);
+  renderDetails();
+  const row = await screen.findByRole("button", { name: /Rejected/ });
+  expect(row.textContent).toContain("3 attempts");
+  fireEvent.click(row);
+  expect(
+    screen.getByText(`Last attempt: ${new Date(last).toLocaleString()}`),
+  ).toBeTruthy();
 });

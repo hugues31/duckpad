@@ -185,14 +185,16 @@ follow it with `GET /api/v1/runs/{run_id}` and read its `/log`.
 - **Duplicates.** A `Webhook-Id` that already started a run of the scenario
   returns that run, with `"duplicate": true` and its current status, and starts
   nothing. Concurrent duplicates also start a single run. Identifiers are kept
-  with the run, in the scenario's 500 most recent runs.
+  with the run, for seven days even after it leaves the scenario's 500 most
+  recent runs.
 - **Refusals.** While the scenario or one of its Jobs runs, a delivery returns
   **409** `scenario_busy` or `job_busy` with the active run's ID; a disabled
   scenario returns `scenario_disabled`, and one whose webhook trigger is off
   returns `webhook_disabled`. Duckpad records the delivery as **Rejected** in
-  the scenario's history and never queues or replays it. A refused delivery
-  starts no run, so a sender that retries later with the same `Webhook-Id` can
-  start one.
+  the scenario's history and never queues or replays it. Retries of a refused
+  `Webhook-Id` update that record, which counts the attempts, and notify only
+  once. A refused delivery starts no run, so a sender that retries later with
+  the same `Webhook-Id` can start one.
 
 ## Without installing Duckpad
 

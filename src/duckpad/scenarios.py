@@ -243,7 +243,7 @@ class Scenarios:
                 refusal = self.busy(scenario)
             if refusal:
                 if automatic:
-                    self.reject(scenario, trigger, requester, values or {}, refusal)
+                    self.reject(scenario, trigger, requester, values or {}, refusal, delivery)
                 raise refusal
             if not automatic and not confirmed:
                 self.confirm(scenario)
@@ -290,15 +290,36 @@ class Scenarios:
             "notifications": [],
         }
 
-    def reject(self, scenario, trigger, requester, values, error):
-        """Record a refused automatic trigger; its sender is not around to read the response."""
-        run = self.record(scenario, trigger, requester, values, status="rejected")
-        run.update(finished=run["started"], error=str(error), detail=error.detail, steps=[])
+    def reject(self, scenario, trigger, requester, values, error, delivery=None):
+        """Record a refused automatic trigger; its sender is not around to read the response.
+
+        Retries of a refused webhook delivery update its record and notify nobody again.
+        """
         logger.info(
             "Scenario trigger refused: scenario=%s source=%s code=%s",
             scenario["id"],
             trigger["source"],
             (error.detail or {}).get("code"),
+        )
+        if delivery is not None and (
+            run := self.store.scenario_delivery(scenario["id"], delivery, rejected=True)
+        ):
+            run.update(
+                attempts=run["attempts"] + 1,
+                last_attempt=now(),
+                error=str(error),
+                detail=error.detail,
+            )
+            self.store.put("scenario_run", run["id"], run)
+            return run
+        run = self.record(scenario, trigger, requester, values, delivery, status="rejected")
+        run.update(
+            finished=run["started"],
+            error=str(error),
+            detail=error.detail,
+            steps=[],
+            attempts=1,
+            last_attempt=run["started"],
         )
         self.store.put("scenario_run", run["id"], run)
         self.store.prune_scenario_runs(scenario["id"])
