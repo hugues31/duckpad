@@ -354,3 +354,25 @@ def test_starting_an_empty_context_records_the_settings_it_opens_with(isolated):
     engine.configure_sql_resources({"threads": 3, "memory_limit": "2GiB"})
     assert engine.pool.ensure_started(tree["id"], "dev") is started
     assert started.resources == {"threads": 2, "memory_limit": "1GiB"}
+
+
+def test_stopped_workers_leave_no_spilled_files(isolated):
+    isolated.store.put("settings", "sql_resources", {"threads": 1, "memory_limit": "64MiB"})
+    large = "-- @output result\nSELECT range AS i, md5(range::VARCHAR) AS s FROM range(3000000);"
+    worktree = project(isolated, "Spilling", nodes=[{"id": "large", "template": "large", "params": {}}])
+    worktree = worktree["id"]
+    snapshot = isolated.projects.snapshot(worktree)
+    snapshot["bundle"]["templates"]["large"] = large
+    isolated.projects.write(worktree, snapshot["revision"], bundle_to_files(snapshot["bundle"]))
+    temporary = isolated.store.paths.exports(worktree, "dev") / ".temporary"
+    assert (
+        wait_run(isolated.store, isolated.engine.launch(worktree, "dev"), timeout=60)["status"] == "success"
+    )
+    assert list(temporary.glob("duckdb_temp_*"))
+    isolated.engine.pool.discard(worktree)
+    assert not list(temporary.glob("duckdb_temp_*"))
+    # Files of a worker that stopped without cleanup, such as with the server, go at the next start.
+    orphan = temporary / "duckdb_temp_999999999_0_storage_DEFAULT-0.tmp"
+    orphan.write_bytes(b"spilled")
+    isolated.engine.context(worktree, "dev", create=True)
+    assert not orphan.exists()

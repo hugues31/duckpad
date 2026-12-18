@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import psutil
 
 from .. import project_extensions, value_sources
 from ..access import Access
@@ -551,6 +552,11 @@ class ContextPool:
             # Results that a stopped server was moving between workers are gone with their context.
             for leftover in temporary.glob("handoff-*"):
                 leftover.unlink(missing_ok=True)
+            # So are the files its workers spilled.
+            for leftover in temporary.glob("duckdb_temp_*"):
+                pid = leftover.name.split("_")[2]
+                if pid.isdigit() and not psutil.pid_exists(int(pid)):
+                    leftover.unlink(missing_ok=True)
         if partition_artifacts:
             partition_data = self.store.paths.partition_artifacts(worktree, environment)
             partition_data.mkdir(parents=True, exist_ok=True, mode=0o700)

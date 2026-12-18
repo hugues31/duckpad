@@ -40,6 +40,14 @@ def python_timeout() -> float | None:
     raise Problem("DUCKPAD_PYTHON_TIMEOUT_SECONDS must be a positive number of seconds", 500)
 
 
+def remove_spill(directory: str | Path | None, pid: int) -> None:
+    """Delete the files a stopped DuckDB process spilled: a worker never shuts down cleanly,
+    and DuckDB deletes them only when another process of the same directory spills."""
+    if directory:
+        for path in Path(directory).glob(f"duckdb_temp_{pid}_*"):
+            path.unlink(missing_ok=True)
+
+
 class Database:
     def __init__(self, policy: Record, canceled: threading.Event | None = None) -> None:
         """Start a worker; setting `canceled`, as stopping a run does, stops it while it starts."""
@@ -62,6 +70,7 @@ class Database:
         environment["PYTHONUNBUFFERED"] = "1"
         environment["PGCONNECT_TIMEOUT"] = os.environ.get("PGCONNECT_TIMEOUT", POSTGRES_CONNECT_TIMEOUT)
         lease = policy.pop("lease", None)
+        self.temporary = policy.get("temporary")
         self.lease = FileLock(lease + "." + uid(), thread_local=False) if lease else None
         if self.lease:
             self.lease.acquire()
@@ -263,6 +272,7 @@ class Database:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+        remove_spill(self.temporary, self.process.pid)
         assert self.process.stderr is not None
         self.drain.join(timeout=5)
         self.process.stderr.close()
