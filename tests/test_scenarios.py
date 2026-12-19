@@ -389,37 +389,62 @@ def test_retries_of_a_refused_delivery_share_one_record_and_one_notification(ins
     assert len(received) == 1
 
 
-def test_pruning_remembers_recent_deliveries_beyond_the_kept_runs(instance):
+def test_keys_outlive_the_kept_runs_for_seven_days_then_expire(instance):
     app = instance[0]
     store = app.state.services.store
     create(instance)
     instant = datetime.now(UTC)
 
-    def put(run_id, status, days, delivery=None):
+    def put(run_id, status, days, source="manual"):
         store.put(
             "scenario_run",
             run_id,
             {
                 "scenario": "nightly",
                 "status": status,
-                "started": (instant - timedelta(days=days)).isoformat(),
+                "started": (instant - timedelta(days=days)).isoformat(timespec="microseconds"),
                 "finished": None,
-                "delivery": delivery,
-                "trigger": {"source": "webhook" if delivery else "manual"},
+                "trigger": {"source": source},
                 "steps": [],
             },
         )
 
-    put("scn_old_delivery", "success", 8, "d-old")
-    put("scn_delivery", "failed", 6, "d-recent")
-    put("scn_refused", "rejected", 5, "d-refused")
+    put("scn_old_delivery", "success", 8, "webhook")
+    put("scn_delivery", "failed", 6, "webhook")
+    put("scn_launch", "success", 5, "api")
     put("scn_running", "running", 4)
     put("scn_manual", "success", 3)
     put("scn_new", "success", 0)
+    with store.transaction():
+        for run_id, source, key in (
+            ("scn_delivery", "webhook", "d-recent"),
+            ("scn_launch", "api", "k-recent"),
+            ("scn_old_delivery", "webhook", "d-old"),
+        ):
+            store.remember_scenario_launch(
+                {"scenario": "nightly", "source": source, "key": key, "request_hash": "h"}, run_id
+            )
+    # The old delivery was remembered eight days ago.
+    expired = (instant - timedelta(days=1)).isoformat(timespec="microseconds")
+    with closing(sqlite3.connect(store.paths.database)) as connection, connection:
+        connection.execute("UPDATE scenario_idempotency SET expires = ? WHERE key = 'd-old'", (expired,))
     store.prune_scenario_runs("nightly", keep=1)
-    assert [run["id"] for run in store.scenario_runs("nightly")] == ["scn_new", "scn_running", "scn_delivery"]
-    assert store.scenario_delivery("nightly", "d-recent")["id"] == "scn_delivery"
-    assert store.scenario_delivery("nightly", "d-old") is None
+    assert [run["id"] for run in store.scenario_runs("nightly")] == [
+        "scn_new",
+        "scn_running",
+        "scn_launch",
+        "scn_delivery",
+    ]
+    assert store.scenario_launch("nightly", "webhook", "d-recent")["run"] == "scn_delivery"
+    assert store.scenario_launch("nightly", "api", "k-recent")["run"] == "scn_launch"
+    # Each trigger has its own keys; an expired key returns nothing.
+    assert store.scenario_launch("nightly", "api", "d-recent") is None
+    assert store.scenario_launch("nightly", "webhook", "d-old") is None
+    with closing(sqlite3.connect(store.paths.database)) as connection, connection:
+        connection.execute("UPDATE scenario_idempotency SET expires = ?", (expired,))
+    assert store.scenario_launch("nightly", "webhook", "d-recent") is None
+    store.prune_scenario_runs("nightly", keep=1)
+    assert [run["id"] for run in store.scenario_runs("nightly")] == ["scn_new", "scn_running"]
 
 
 def test_webhooks_need_operator_tokens_and_ignore_duplicate_deliveries(instance):
@@ -450,12 +475,141 @@ def test_webhooks_need_operator_tokens_and_ignore_duplicate_deliveries(instance)
     again = webhook(call, "nightly", "d1", {"amount": 3})
     assert again.status_code == 202 and again.json()["id"] == run["id"] and again.json()["duplicate"]
     assert again.json()["status"] == "success" and again.json()["steps"][0]["run"]
+    # The same delivery identifier with another body is refused, as an idempotency key is.
+    response = webhook(call, "nightly", "d1", {"amount": 4})
+    assert response.status_code == 422 and response.json()["detail"] == {"code": "invalid_request"}
     assert len(history(call, "nightly")) == 1
     response = webhook(call, "closed", "d1")
     assert response.status_code == 409 and response.json()["detail"]["code"] == "webhook_disabled"
     assert history(call, "closed")[0]["status"] == "rejected"
     openapi = call("GET", "/v1/openapi.json").json()
     assert "/api/v1/scenarios/{scenario}/webhook" in openapi["paths"]
+
+
+def v1(call, method, path, data=None, actor="operator", key=None):
+    headers = {"Idempotency-Key": key} if key else None
+    return call(method, "/v1" + path, data, actor=actor, headers=headers)
+
+
+def test_v1_scenarios_launch_read_wait_and_replay(instance):
+    app, tree, call, _ = instance
+    store = app.state.services.store
+    create(instance, steps=("load", "report"), parameters=["amount"], description="Two steps")
+    create(instance, "other")
+    assert [item["slug"] for item in v1(call, "GET", "/scenarios", actor="reader").json()] == [
+        "nightly",
+        "other",
+    ]
+    assert v1(call, "GET", "/scenarios", actor="outsider").json() == []
+    scenario = v1(call, "GET", "/scenarios/nightly", actor="reader").json()
+    assert scenario == {
+        "slug": "nightly",
+        "name": "Nightly",
+        "description": "Two steps",
+        "project": tree["project"],
+        "enabled": True,
+        "webhook": False,
+        "steps": [{"job": "load", "run_if": "success"}, {"job": "report", "run_if": "success"}],
+        "parameters": [{"name": "amount", "type": "number"}],
+        "schedules": [],
+        "last_run": None,
+    }
+    response = v1(call, "GET", "/scenarios/nightly", actor="outsider")
+    assert response.status_code == 404 and response.json()["detail"] == {"code": "scenario_not_found"}
+    body = {"parameters": {"amount": 5}, "trigger": {"source": "airflow", "reference": "sales/1"}}
+    response = v1(call, "POST", "/scenarios/nightly/runs", body, actor="reader", key="k1")
+    assert response.status_code == 403 and response.json()["detail"] == {"code": "forbidden"}
+    response = v1(call, "POST", "/scenarios/nightly/runs", body, actor="outsider", key="k1")
+    assert response.status_code == 404 and response.json()["detail"] == {"code": "scenario_not_found"}
+    for invalid in ({"parameters": {"amount": "five"}}, {"parameters": {"other": 1}}, {"confirmed": True}):
+        response = v1(call, "POST", "/scenarios/nightly/runs", invalid, key="k1")
+        assert response.status_code == 422 and response.json()["detail"]["code"] == "invalid_request"
+    accepted = v1(call, "POST", "/scenarios/nightly/runs", body, key="k1")
+    assert accepted.status_code == 202, accepted.text
+    run = accepted.json()
+    assert run["trigger"] == {"source": "api", "client": "airflow", "reference": "sales/1"}
+    assert run["requester"] == {"id": run["requester"]["id"], "username": "operator", "token_name": "Tests"}
+    assert run["parameters"] == {"amount": 5} and not run["duplicate"]
+    assert run["links"] == {
+        "self": f"/api/v1/scenario-runs/{run['id']}",
+        "cancel": f"/api/v1/scenario-runs/{run['id']}/cancel",
+    }
+    done = v1(call, "GET", f"/scenario-runs/{run['id']}?wait=30", actor="reader").json()
+    assert done["status"] == "success" and done["finished"] and done["error"] is None
+    assert [(step["job"], step["status"]) for step in done["steps"]] == [
+        ("load", "success"),
+        ("report", "success"),
+    ]
+    # Each step is a Job run, which a client follows with its log.
+    step = v1(call, "GET", f"/runs/{done['steps'][0]['run']}", actor="reader").json()
+    assert step["job"] == "load" and step["variables"]["amount"] == {
+        "type": "number",
+        "value": 5,
+        "source": "launch",
+        "error": None,
+        "from": None,
+        "state": None,
+        "code": None,
+        "resolution": None,
+        "producer_run": None,
+        "producer_commit": None,
+    }
+    assert step["trigger"] == {"source": "scenario", "reference": f"nightly/{run['id']}"}
+    assert v1(call, "GET", "/scenarios/nightly", actor="reader").json()["last_run"] == done
+    # The same key and body return the run; another body with that key is refused.
+    reordered = {"trigger": {"reference": "sales/1", "source": "airflow"}, "parameters": {"amount": 5}}
+    replay = v1(call, "POST", "/scenarios/nightly/runs", reordered, key="k1")
+    assert replay.status_code == 202 and replay.json() == {**done, "duplicate": True}
+    response = v1(call, "POST", "/scenarios/nightly/runs", {"parameters": {"amount": 6}}, key="k1")
+    assert response.status_code == 422 and response.json()["detail"] == {"code": "invalid_request"}
+    # Keys belong to their trigger: a webhook delivery with the same identifier is another key.
+    assert len(history(call, "nightly")) == 1
+    other = v1(call, "POST", "/scenarios/other/runs", {}, key="k1")
+    assert other.status_code == 202 and other.json()["trigger"] == {
+        "source": "api",
+        "client": None,
+        "reference": None,
+    }
+    finished(app, other.json()["id"])
+    for method, suffix in (("GET", ""), ("POST", "/cancel")):
+        response = v1(call, method, f"/scenario-runs/{run['id']}{suffix}", actor="outsider")
+        assert response.status_code == 404 and response.json()["detail"] == {"code": "scenario_run_not_found"}
+        response = v1(call, method, f"/scenario-runs/scn_missing{suffix}")
+        assert response.status_code == 404 and response.json()["detail"] == {"code": "scenario_run_not_found"}
+    assert store.scenario_run_status(run["id"]) == "success"
+
+
+def test_v1_scenario_launches_are_refused_without_a_record_and_canceled(instance, held):
+    app, _, call, _ = instance
+    store = app.state.services.store
+    create(instance, enabled=False)
+    job_run = call("POST", "/jobs/load/runs", {}, actor="operator").json()
+    response = v1(call, "POST", "/scenarios/nightly/runs", {}, key="later")
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "job_busy", "run": job_run["id"]}
+    # An API caller reads the refusal, like a person: nothing is recorded or remembered.
+    assert history(call, "nightly") == []
+    held.set()
+    join_run(store, job_run["id"])
+    held.clear()
+    # A disabled scenario still runs when someone asks for it.
+    run = v1(call, "POST", "/scenarios/nightly/runs", {}, key="later").json()
+    response = v1(call, "POST", "/scenarios/nightly/runs", {}, key="another")
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "scenario_busy", "run": run["id"]}
+    wait_until(lambda: store.get("scenario_run", run["id"])["steps"][0].get("run"))
+    started = time.monotonic()
+    waited = v1(call, "GET", f"/scenario-runs/{run['id']}?wait=0.3", actor="reader").json()
+    assert time.monotonic() - started >= 0.3 and waited["status"] == "running"
+    response = v1(call, "POST", f"/scenario-runs/{run['id']}/cancel", actor="reader")
+    assert response.status_code == 403 and response.json()["detail"] == {"code": "forbidden"}
+    canceling = v1(call, "POST", f"/scenario-runs/{run['id']}/cancel").json()
+    assert canceling["status"] == "canceling"
+    held.set()
+    canceled = v1(call, "GET", f"/scenario-runs/{run['id']}?wait=30").json()
+    assert canceled["status"] == "canceled"
+    assert canceled["steps"][0]["status"] == "canceled" and canceled["steps"][0]["run"]
+    assert v1(call, "POST", f"/scenario-runs/{run['id']}/cancel").json() == canceled
 
 
 def test_protected_environments_need_a_person_to_confirm(instance):
@@ -478,8 +632,11 @@ def test_protected_environments_need_a_person_to_confirm(instance):
     response = call("POST", "/scenarios/nightly/runs", {"confirmed": True}, actor="operator")
     assert response.status_code == 202
     assert finished(app, response.json()["id"])["status"] == "success"
-    # Creating the scenario confirmed its environments for automatic triggers.
+    # Creating the scenario confirmed its environments for automatic triggers and API launches.
     response = webhook(call, "nightly", "confirmed-by-definition")
+    assert response.status_code == 202
+    assert finished(app, response.json()["id"])["status"] == "success"
+    response = v1(call, "POST", "/scenarios/nightly/runs", {})
     assert response.status_code == 202
     assert finished(app, response.json()["id"])["status"] == "success"
 
@@ -631,7 +788,6 @@ def test_restart_interrupts_active_scenario_runs(tmp_path):
                 "status": "running",
                 "started": "2026-01-01T00:00:00+00:00",
                 "finished": None,
-                "delivery": None,
                 "name": "Nightly",
                 "project": instance[1]["project"],
                 "trigger": {"source": "manual"},
