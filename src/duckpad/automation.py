@@ -493,10 +493,10 @@ def partition_problem(error):
 
 
 NOT_FOUND = {
-    "job": "Job not found",
-    "run": "Run not found",
-    "scenario": "Scenario not found",
-    "scenario_run": "Scenario run not found",
+    "job": ("Job not found", {"code": "job_not_found"}),
+    "run": ("Run not found", {"code": "run_not_found"}),
+    "scenario": ("Scenario not found", {"code": "scenario_not_found"}),
+    "scenario_run": ("Scenario run not found", {"code": "scenario_run_not_found"}),
 }
 
 
@@ -510,7 +510,8 @@ def router(jobs, scenarios, access):
 
     def require(record, project, user, kind, role):
         if not record or not project or not access.role(user, project):
-            raise Problem(NOT_FOUND[kind], 404, {"code": f"{kind}_not_found"})
+            message, detail = NOT_FOUND[kind]
+            raise Problem(message, 404, dict(detail))
         access.require(user, project, role)
         return record
 

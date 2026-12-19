@@ -337,10 +337,10 @@ locale when it is translated.
 | --- | --- | --- |
 | Runs | `run_active` (`run`), `run_not_found`, `upstream_failed` (`nodes`), `confirmation_required` (`environments`, `variables`), `python_disabled`, `missing_extension` (`extension`, `name`) | `missing_inputs` (`inputs`), `project_extensions_failed` (`extensions`), `unknown_function` (`function`) |
 | Previews | `python_preview`, `partitioned_preview` | `inputs_not_materialized` (`missing`), `preview_failed` (`diagnostic`) |
-| Partitions | `partition_not_calculated` (`node`), `partition_not_retained`, `partition_none_retained`, `partition_incomplete` (`node`, `port`, `keys`), `partition_column_missing` (`column`), `partition_column_lossy` (`column`) | `partition_definition`, `partition_destination`, `partition_duplicate`, `partition_execution`, `partition_null`, `partition_schema`, `partition_selection`, `partition_storage`, `partition_type`, `invalid_value_source` |
+| Partitions | `partition_not_calculated` (`node`), `partition_not_retained`, `partition_none_retained`, `partition_incomplete` (`node`, `port`, `keys`), `partition_column_missing` (`column`), `partition_column_lossy` (`column`), `partition_not_found` | `partition_definition`, `partition_destination`, `partition_duplicate`, `partition_execution`, `partition_null`, `partition_schema`, `partition_selection`, `partition_storage`, `partition_type`, `invalid_value_source` |
 | Saves and Git | `edit_conflict` (`id`), `revision_unavailable`, `branch_exists`, `invalid_branch_name`, `ssh_key_required`, `ssh_consent_required` (`url`) | `python_contract` (`line`) |
 | Catalog | `connection_exists`, `connection_missing`, `connector_exists` | |
-| Jobs and scenarios | `job_busy` (`run`), `job_in_use` (`scenarios`), `job_not_found`, `target_unavailable`, `scenario_busy` (`run`), `scenario_disabled`, `scenario_not_found`, `webhook_disabled` | `invalid_project` (`errors`), `invalid_request` |
+| Jobs and scenarios | `job_busy` (`run`), `job_in_use` (`scenarios`), `job_not_found`, `target_unavailable`, `scenario_busy` (`run`), `scenario_disabled`, `scenario_not_found`, `scenario_run_not_found`, `webhook_disabled` | `invalid_project` (`errors`), `invalid_request` |
 
 The automation API reuses these codes; see [error handling](AUTOMATION.md#handle-errors)
 for the codes it documents.
