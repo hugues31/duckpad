@@ -28,7 +28,7 @@ class ToolSpec:
     # - "read": with a reader's access, on any branch the token can open;
     # - "write": on a branch the token can edit, such as cancel_run;
     # - "edit": a write that saves project files, guarded by the revision the agent last read.
-    # Names and argument schemas of these tools are public: tests/snapshots/mcp_tools.json pins them.
+    # Names and argument schemas of these tools are public: tests/fixtures/contracts/mcp_tools.json pins them.
     mcp: Literal["read", "write", "edit"] | None = None
     # Whether the assistant offers the tool; the external-agent workflow (branches, run requests)
     # has its own tools.

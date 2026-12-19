@@ -56,7 +56,7 @@ def add_server_options(parser):
 def server_address(parser, args):
     """The validated server URL, without a trailing slash; a refused address is a usage error.
 
-    The address is never quoted back: credentials or a query in it would reach scheduler logs.
+    A refused address is never quoted back: credentials or a query in it would reach scheduler logs.
     """
     server = (args.server or os.environ.get("DUCKPAD_SERVER") or LOCAL_SERVER).rstrip("/")
     try:

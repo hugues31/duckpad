@@ -76,8 +76,8 @@ which starts with `dpk_`. The server address must use `https://`, or `http://` t
 the same machine (`127.0.0.1`, `::1` or `localhost`): plain HTTP to another computer
 would send the token unencrypted, so it needs `--insecure`, on a network you trust.
 An address with credentials, a query or a fragment is refused. These rules apply to
-[`duckpad validate` and `duckpad mcp`](MCP.md) too, and neither the token nor the
-address is ever printed.
+[`duckpad validate` and `duckpad mcp`](MCP.md) too. The token is never printed, and
+a refused address is not quoted back.
 
 The command prints the run ID, its tag, commit and environment, a line each time the
 run status or node counts change, then the run's
