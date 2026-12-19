@@ -149,8 +149,8 @@ def test_lineage_explains_large_integers_with_their_digits(services):
     calculation = lineage.explain(worktree, "dev", page["id"], 0, "next")
     assert calculation["value"] == "9007199254740994"
     assert calculation["calculation"]["evaluated"] == "9007199254740993 + 1"
-    rows = lineage.explain(
-        worktree, "dev", page["id"], 0, "account", rows_dataset=contribution["dataset"], page_size=10
+    rows = lineage.contributing_rows(
+        worktree, "dev", page["id"], 0, "account", contribution["dataset"], page_size=10
     )
     assert [row["values"] for row in rows["rows"]] == [[1, str(EXACT), str(HUGE_MAX)]]
 
