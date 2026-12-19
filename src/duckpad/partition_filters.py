@@ -3,7 +3,7 @@
 import copy
 import re
 
-from .util import Problem, qi
+from .util import MAX_SAFE_INTEGER, Problem, qi
 from .value_types import convert, resolve_column
 
 
@@ -49,6 +49,6 @@ def filter_statements(statements, node, entry, cursor=None):
 
 def canonical(kind, sql_type, value):
     result = convert(kind, sql_type, value)
-    if kind == "number" and isinstance(result, int) and abs(result) > 2**53 - 1:
+    if kind == "number" and isinstance(result, int) and abs(result) > MAX_SAFE_INTEGER:
         raise Problem("Numeric partition keys must round-trip through the browser; cast this key to text")
     return result

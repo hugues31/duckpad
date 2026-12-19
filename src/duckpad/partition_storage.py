@@ -12,7 +12,7 @@ from sqlmodel import col, select
 from . import models as m
 from .artifacts import Artifacts, open_regular, signature
 from .datasets import Dataset
-from .util import Problem, clean, digest, literal, qi, uid
+from .util import Problem, digest, jsonable, literal, qi, uid
 
 
 def run_manifest(run, *, detail=None):
@@ -125,7 +125,7 @@ class PartitionStorage:
 
     def attempt(self, run, partition_id, node, state):
         statement = insert(m.PartitionAttempt).values(
-            run=run, partition_id=partition_id, node=node, state=clean(state)
+            run=run, partition_id=partition_id, node=node, state=jsonable(state)
         )
         with self.store.session() as session:
             session.execute(
@@ -165,7 +165,7 @@ class PartitionStorage:
                 environment=self.environment,
                 node=node,
                 key_hash=entry["key_hash"],
-                state=clean(record),
+                state=jsonable(record),
             )
             session.execute(
                 statement.on_conflict_do_update(
@@ -219,7 +219,7 @@ class PartitionStorage:
             record = self.store.get("artifact", identity)
             metadata = {
                 "id": identity,
-                "dataset": clean(asdict(dataset)),
+                "dataset": jsonable(asdict(dataset)),
                 "ordinal_column": ordinal,
                 "bytes": record["size"],
                 "signature": record["signature"],

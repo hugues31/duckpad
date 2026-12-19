@@ -72,24 +72,45 @@ def dumps(value: object) -> str:
     return json.dumps(value, default=json_default, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
 
 
-JSON_SCALARS = frozenset({str, int, bool, type(None)})
+JSON_SCALARS = frozenset({str, bool, type(None)})
+# JavaScript reads every JSON number as a double: beyond this magnitude, integers lose digits.
+MAX_SAFE_INTEGER = 2**53 - 1
 
 
 def clean(value: Any) -> Any:
-    """Convert a value to JSON-compatible data, keeping non-finite floats readable."""
+    """Convert a value to JSON data that every client reads back exactly.
+
+    Non-finite floats become readable text. Like DECIMAL values, integers beyond ±(2^53 - 1)
+    become their digits: a browser would round them to the nearest double.
+    """
+    return _converted(value, MAX_SAFE_INTEGER)
+
+
+def jsonable(value: Any) -> Any:
+    """Convert a value to JSON data, keeping integers of any size as numbers.
+
+    Python reads them back exactly: the messages between Duckpad's processes and the state it
+    stores keep a large integer's type, so that it still binds as one. Responses use `clean`.
+    """
+    return _converted(value, None)
+
+
+def _converted(value: Any, limit: int | None) -> Any:
     kind = type(value)
     # A page of a wide result holds a hundred thousand scalars that JSON represents as they are.
     if kind in JSON_SCALARS or (kind is float and math.isfinite(value)):
         return value
+    if kind is int:
+        return value if limit is None or -limit <= value <= limit else str(value)
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     if isinstance(value, (list, tuple)):
-        return [clean(x) for x in value]
+        return [_converted(x, limit) for x in value]
     if isinstance(value, dict):
-        return {str(k): clean(v) for k, v in value.items()}
+        return {str(k): _converted(v, limit) for k, v in value.items()}
     if isinstance(value, (str, int, float)):
         # A subclass becomes the plain value JSON reads back.
-        return json.loads(json.dumps(value))
+        return _converted(json.loads(json.dumps(value)), limit)
     return json_default(value)
 
 

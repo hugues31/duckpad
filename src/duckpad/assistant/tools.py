@@ -27,7 +27,7 @@ from ..node_names import node_name
 from ..project_schema import documentation
 from ..search import node_entries
 from ..services import Services
-from ..util import Problem, clean
+from ..util import Problem, jsonable
 from .registry import tool
 
 LOST_ACCESS = "This conversation read content you can no longer open. Start a new conversation."
@@ -240,9 +240,10 @@ class Dependencies:
     def safe(self, value):
         """Redact configured credentials even if user-authored content happens to repeat one.
 
-        Tool results need no call: `guarded` redacts each of them.
+        Tool results need no call: `guarded` redacts each of them. Row values arrive as clients
+        read them; definitions and recorded actions keep the integers their files hold.
         """
-        text = json.dumps(clean(value), ensure_ascii=False)
+        text = json.dumps(jsonable(value), ensure_ascii=False)
         for key in self.secrets or ():
             if key:
                 text = text.replace(json.dumps(key, ensure_ascii=False)[1:-1], "[redacted]")

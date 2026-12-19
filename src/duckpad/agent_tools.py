@@ -23,7 +23,7 @@ from .assistant.tools import Dependencies
 from .builtin_templates import BUILTINS
 from .catalog import secret_names
 from .git.workspace import diagnose, require_valid
-from .util import Problem, clean
+from .util import Problem, jsonable
 
 MAX_RESPONSE = 128 * 1024
 
@@ -101,7 +101,8 @@ def redact(value, hidden):
             return [mask(item) for item in value]
         return "[redacted]" if str(value) in hidden else value
 
-    return mask(clean(value))
+    # Row values arrive as clients read them; definitions keep the integers their files hold.
+    return mask(jsonable(value))
 
 
 def dependencies(ctx, token, worktree="", environment="", hidden=None):

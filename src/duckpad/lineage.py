@@ -47,7 +47,7 @@ def record(row):
         "port": row[2],
         "row": row[3],
         "column": row[4],
-        "value": json.loads(row[5], parse_constant=str) if row[5] is not None else None,
+        "value": clean(json.loads(row[5], parse_constant=str)) if row[5] is not None else None,
         "source": row[6],
     }
 
@@ -353,7 +353,7 @@ class Lineage:
                             page = self.distinct_groups(cursor, distinct, offset, page_size)
                         else:
                             page = self.page(cursor, chosen, offset, page_size)
-                            page["group"] = json.loads(group, parse_constant=str)
+                            page["group"] = clean(json.loads(group, parse_constant=str))
                         if contributions and summary:
                             columns_read = max(1, sum(len(d.columns) for d in tracer.sources.values()))
                             if (
@@ -446,7 +446,8 @@ class Lineage:
             "kind": "distinct_groups",
             "total": total,
             "groups": [
-                {"value": json.loads(v, parse_constant=str), "rows": count, "key": v} for v, count in rows
+                {"value": clean(json.loads(v, parse_constant=str)), "rows": count, "key": v}
+                for v, count in rows
             ],
             "contributions": [],
         }
