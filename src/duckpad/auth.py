@@ -71,17 +71,17 @@ class Auth:
         # The first launch also prints a link that lets its reader choose the administrator's
         # password instead. The token lives in memory only, so a restart revokes it.
         self.setup_token = None
-        self._initial_hash = None
+        self._initial_admin = self._initial_hash = None
         if not store.all("user"):
             self.initial_password = secrets.token_urlsafe(18)
             self.setup_token = secrets.token_urlsafe(32)
             credentials = self.credentials(self.initial_password)
-            self._initial_hash = credentials["hash"]
+            self._initial_admin, self._initial_hash = uid("user_"), credentials["hash"]
             store.put(
                 "user",
-                "admin",
+                self._initial_admin,
                 {
-                    "id": "admin",
+                    "id": self._initial_admin,
                     "username": "admin",
                     "role": "admin",
                     "active": True,
@@ -198,12 +198,12 @@ class Auth:
         credentials = self.credentials(password)
         with self.store.transaction():
             self._check_setup_token(token)
-            user = self.store.get("user", "admin")
+            user = self.store.get("user", self._initial_admin)
             if not user or not user["active"] or user.get("hash") != self._initial_hash:
                 self.setup_token = None
                 raise Problem(SETUP_LINK_INVALID, 403)
             user = {**user, **credentials}
-            self.store.put("user", "admin", user)
+            self.store.put("user", user["id"], user)
             self.setup_token = None
             self.succeeded(attempt)
             return self.start_session(user, credential=user["hash"])
@@ -250,7 +250,7 @@ class Auth:
         token = secrets.token_urlsafe(32)
         now = time.time()
         with self.store.transaction():
-            self.store.purge_expired("session", now)
+            self.store.purge_sessions(now)
             self.store.put(
                 "session",
                 session_key(token),

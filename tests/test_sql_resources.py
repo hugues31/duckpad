@@ -28,7 +28,7 @@ def test_sql_resources_restart_sessions_at_their_next_run_and_persist(tmp_path, 
         worktree = instance.projects.create("SQL resources", bundle())
         if isolated:
             Auth(instance.store)
-            instance.engine.access.own(worktree, {"id": "admin"}, [])
+            instance.engine.access.own(worktree, instance.store.find_user("admin"), [])
         identity = worktree["id"]
 
         def preview():
@@ -103,7 +103,7 @@ def test_sql_resources_api_validates_values_and_keeps_active_runs(tmp_path):
         worktree = services.projects.create(
             "Active pipeline", bundle("SELECT sum(i::HUGEINT) FROM range(1000000000000) r(i)")
         )
-        app.state.access.own(worktree, {"id": "admin"}, [])
+        app.state.access.own(worktree, services.store.find_user("admin"), [])
         run = services.engine.launch(worktree["id"], "dev")
         try:
             wait_until(lambda: services.store.get("run", run["id"])["status"] == "running")

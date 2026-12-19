@@ -51,7 +51,7 @@ def test_token_lifecycle_storage_and_last_use_throttle(instance, monkeypatch):
     instant = time.time()
     monkeypatch.setattr("duckpad.auth.time.time", lambda: instant)
     headers = bearer(token["token"])
-    assert client.get("/api/session", headers=headers).json()["id"] == "admin"
+    assert client.get("/api/session", headers=headers).json()["username"] == "admin"
     used = store.get("api_token", token["id"])["last_used"]
     assert used == instant
     monkeypatch.setattr("duckpad.auth.time.time", lambda: instant + 59)
@@ -195,8 +195,9 @@ def test_agent_scope_is_chosen_at_creation_and_limits_the_token(instance):
             response = client.request(method, url, headers=headers)
             assert response.status_code == 403
             assert response.json()["error"] == "This token only works with the agent API"
+    admin = app.state.auth.public(app.state.services.store.find_user("admin"))
     with pytest.raises(Problem, match="Unknown token scope"):
-        app.state.auth.create_api_token({"id": "admin", "role": "admin"}, "admin", "Scope", scope="read")
+        app.state.auth.create_api_token(admin, admin["id"], "Scope", scope="read")
 
 
 @pytest.mark.parametrize("role", ["admin", "member"])
@@ -207,7 +208,12 @@ def test_api_tokens_cannot_create_list_or_revoke_tokens(instance, role):
     expiry = (datetime.now(UTC) + timedelta(days=90)).timestamp()
     token = auth.create_api_token(user, user["id"], "Expiring", expires=expiry)
     before = app.state.services.store.all("api_token")
-    for root in ("/api/api-tokens", f"/api/users/{user['id']}/api-tokens", "/api/users/admin/api-tokens"):
+    admin = app.state.services.store.find_user("admin")
+    for root in (
+        "/api/api-tokens",
+        f"/api/users/{user['id']}/api-tokens",
+        f"/api/users/{admin['id']}/api-tokens",
+    ):
         for method, path in (("GET", root), ("POST", root), ("DELETE", root + "/" + token["id"])):
             response = client.request(
                 method, path, headers=bearer(token["token"]), json={"name": "Permanent"}
@@ -306,6 +312,7 @@ def test_sso_tokens_follow_enabled_state_without_binding_to_session_revision(ins
 def test_run_requester_survives_revocation_and_ignores_caller_supplied_identity(instance):
     app, client = instance
     store = app.state.services.store
+    admin = store.find_user("admin")
     worktree = client.post("/api/projects", json={"name": "Attribution"}).json()
     token = issue_token(client, name="Scheduled reports")
     for headers, token_name in (({}, None), (bearer(token["token"]), "Scheduled reports")):
@@ -317,14 +324,14 @@ def test_run_requester_survives_revocation_and_ignores_caller_supplied_identity(
         assert response.status_code == 200
         run = wait_run(store, response.json())
         assert run["requester"] == {
-            "id": "admin",
+            "id": admin["id"],
             "username": "admin",
             "token_name": token_name,
             "service": False,
         }
     assert client.delete(f"/api/api-tokens/{token['id']}").status_code == 200
     assert store.get("run", run["id"])["requester"]["token_name"] == "Scheduled reports"
-    assert token["token"] not in json.dumps(store.runs({"id": "admin", "role": "admin"}))
+    assert token["token"] not in json.dumps(store.runs(admin))
 
 
 def test_api_tokens_and_service_accounts_survive_restart(tmp_path):
@@ -332,7 +339,7 @@ def test_api_tokens_and_service_accounts_survive_restart(tmp_path):
     app = create_app(home, watch=False)
     with TestClient(app):
         auth = app.state.auth
-        admin = auth.public(app.state.services.store.get("user", "admin"))
+        admin = auth.public(app.state.services.store.find_user("admin"))
         user = auth.create_user("durable-service", service=True)
         token = auth.create_api_token(admin, user["id"], "Durable")
     reopened = create_app(home, watch=False)

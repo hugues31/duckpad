@@ -206,7 +206,7 @@ def test_save_reload_replacement_schema_change_failure_and_downstream_export(pre
     worktree = instance.projects.create("Data preparation", bundle)
     if instance.engine.enforce_access:
         Auth(instance.store)
-        instance.engine.access.own(worktree, {"id": "admin"}, ["input_files"])
+        instance.engine.access.own(worktree, instance.store.find_user("admin"), ["input_files"])
     wt = worktree["id"]
     snapshot = instance.projects.snapshot(wt)
     instance.projects.write(wt, snapshot["revision"], bundle_to_files(snapshot["bundle"]))

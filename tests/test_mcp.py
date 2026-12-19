@@ -438,7 +438,6 @@ def test_approvals_survive_a_restart_and_trace_their_run(tmp_path):
     app, browser = reopened(home)
     try:
         auth = app.state.auth
-        admin = auth.public(app.state.services.store.get("user", "admin"))
         browser.post("/api/login", json={"username": "admin", "password": auth.initial_password})
         tree = browser.post("/api/projects", json={"name": "Durable"}).json()
         actor = auth.create_user("agent", PASSWORD)
@@ -453,7 +452,6 @@ def test_approvals_survive_a_restart_and_trace_their_run(tmp_path):
         expiring = result(instance, "request_run")
         approve(browser, moved)
         approve(browser, expiring)
-        assert admin["id"] == "admin"
     finally:
         browser.__exit__(None, None, None)
 

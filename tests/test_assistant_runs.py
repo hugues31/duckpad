@@ -76,7 +76,7 @@ def test_approval_survives_restart_and_records_entry_point(instance):
         runs = resumed.get(f"/api/runs?worktree={context['worktree']}").json()
         assert len(runs) == 1
         assert runs[0]["entry_point"] == "assistant"
-        assert runs[0]["requester"]["id"] == "admin"
+        assert runs[0]["requester"]["username"] == "admin"
         assert runs[0]["id"] in result["text"]
         assert result["tools"][0]["run"]["id"] == runs[0]["id"]
         assert decide(resumed, identity, saved).status_code == 409

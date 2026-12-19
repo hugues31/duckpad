@@ -33,7 +33,7 @@ def test_authentication_password_survives_restart_without_plaintext(services):
     restarted = Auth(store)
     assert restarted.initial_password is None
     restarted.login("admin", password)
-    assert password not in json.dumps(store.get("user", "admin"))
+    assert password not in json.dumps(store.find_user("admin"))
 
 
 def test_rejected_save_writes_and_commits_nothing(services, tmp_path):
@@ -137,7 +137,7 @@ def test_merge_review_keeps_files_without_a_trailing_newline(services, tmp_path)
 def test_login_purges_expired_sessions(services):
     store, *_ = services
     auth = Auth(store)
-    store.put("session", "expired", {"user": "admin", "version": 0, "expires": 0})
+    store.put("session", "expired", {"user": store.find_user("admin")["id"], "version": 0, "expires": 0})
     auth.login("admin", auth.initial_password)
     assert store.get("session", "expired") is None
 
@@ -314,7 +314,7 @@ def test_refreshed_ui_conflict_includes_new_conflicting_fields(services):
     assert result["bundle"]["flow"]["description"] == "Proposal description"
 
 
-def test_snapshots_record_no_revision_and_a_restarted_save_finds_its_base(services, tmp_path):
+def test_a_restarted_save_finds_its_base(services, tmp_path):
     store, projects, _, _ = services
     worktree = projects.create("Revisions", example_bundle(tmp_path / "input.csv"))
     snapshot = projects.snapshot(worktree["id"], committed=True)
@@ -330,7 +330,6 @@ def test_snapshots_record_no_revision_and_a_restarted_save_finds_its_base(servic
     assert result["bundle"]["flow"]["nodes"][1]["label"] == "Renamed filter"
     with pytest.raises(Problem, match="unavailable"):
         restarted.write(worktree["id"], "unknown", bundle_to_files(snapshot["bundle"]))
-    assert store.items("revision") == []
 
 
 def test_watcher_observes_other_projects_while_a_repository_is_busy(services, tmp_path):

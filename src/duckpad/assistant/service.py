@@ -113,9 +113,6 @@ message mean those of this page context, even right after another project was di
 MAX_TURNS = 100
 # The title of a conversation until its first prompt names it, unless the user renames it first.
 UNTITLED = "New conversation"
-# A conversation is tied to no project or branch. Its table keeps these columns until the next
-# schema baseline, for the conversations started while they were (see `Assistant.reads`).
-UNBOUND = {"project": None, "worktree": "", "branch": ""}
 # Seconds between access rechecks while a response streams; tools recheck on every call.
 RECHECK_INTERVAL = 1.0
 
@@ -221,7 +218,7 @@ class Assistant:
         return {
             k: v
             for k, v in record.items()
-            if k not in ("user", "messages", "allow_data", *UNBOUND) and (full or k != "turns")
+            if k not in ("user", "messages", "allow_data") and (full or k != "turns")
         }
 
     def list(self, user, offset=0):
@@ -245,7 +242,6 @@ class Assistant:
         record = {
             "id": uid("chat_"),
             "user": user["id"],
-            **UNBOUND,
             "title": UNTITLED,
             "updated": now(),
             "allow_data": config["allow_data"],
@@ -304,7 +300,7 @@ class Assistant:
                 config["revision"],
                 context,
                 secrets=Configuration.credentials(config),
-                earlier=self.reads(record),
+                earlier=recorded_reads(record["turns"]),
             )
             # Also rechecks the worktree's project and branch, and the user's access to it.
             deps.check()
@@ -324,19 +320,6 @@ class Assistant:
         return self.stream(
             identity, record, data, provider, config, deps, cancellation, resume=resume
         ), cancellation
-
-    @staticmethod
-    def reads(record):
-        """What the conversation's turns read so far."""
-        reads = recorded_reads(record["turns"])
-        if record["worktree"]:
-            # A conversation started while tied to a branch recorded no read: it read that branch,
-            # and the runs its tool calls name.
-            runs = {card.get("args", {}).get("run") for turn in record["turns"] for card in turn["tools"]}
-            reads.append(
-                {k: record[k] for k in UNBOUND} | {"results": True, "runs": sorted(runs - {None, ""})}
-            )
-        return reads
 
     @staticmethod
     def admit(record, config, resume):

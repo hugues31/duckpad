@@ -124,7 +124,7 @@ def test_baseline_downgrade_and_recreation(store):
 
 def test_schema_constraints_apply_outside_services(store):
     auth = Auth(store)
-    admin = store.get("user", "admin")
+    admin = store.find_user("admin")
     with pytest.raises(IntegrityError), store.transaction() as session:
         session.add(
             User(
@@ -313,7 +313,6 @@ def test_project_delete_cascades_without_deleting_shared_catalog_or_accounts(sto
     other = projects.create("Keep")
     project = worktree["project"]
     store.put("access", project, {"members": {user["id"]: "admin"}, "connections": [add_connection(store)]})
-    store.put("revision", worktree["id"] + ":revision", {"flow.json": "{}"})
     store.put("conflict", "conflict", {"worktree": worktree["id"], "base": {}})
     store.put("git_remote", project, {"version": "v1", "url": None, "mappings": {}})
     store.put(
@@ -333,7 +332,7 @@ def test_project_delete_cascades_without_deleting_shared_catalog_or_accounts(sto
         },
     )
     projects.delete(project)
-    for kind in ("revision", "conflict", "git_remote", "git_consent", "run"):
+    for kind in ("conflict", "git_remote", "git_consent", "run"):
         assert store.all(kind) == []
     assert store.get("project", other["project"])
     assert store.get("user", user["id"])
@@ -347,10 +346,12 @@ def test_project_delete_cascades_without_deleting_shared_catalog_or_accounts(sto
 def test_user_update_does_not_delete_sessions_but_deletion_does(store):
     auth = Auth(store)
     token = auth.login("admin", auth.initial_password)
-    user = store.get("user", "admin")
-    store.put("user", "admin", {**user, "commit_identity": {"name": "Admin", "email": "admin@example.com"}})
-    assert auth.check(token)["id"] == "admin"
-    store.delete("user", "admin")
+    user = store.find_user("admin")
+    store.put(
+        "user", user["id"], {**user, "commit_identity": {"name": "Admin", "email": "admin@example.com"}}
+    )
+    assert auth.check(token)["id"] == user["id"]
+    store.delete("user", user["id"])
     assert store.all("session") == []
 
 
@@ -368,7 +369,7 @@ def test_batch_migration_preserves_children_and_rolls_back_on_failure(store):
 
     with pytest.raises(RuntimeError, match="migration failure"):
         fail_migration()
-    assert auth.check(token)["id"] == "admin"
+    assert auth.check(token)["username"] == "admin"
     with store.engine.connect() as connection:
         assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
         assert "_alembic_tmp_user" not in inspect(connection).get_table_names()
@@ -381,7 +382,7 @@ def test_unknown_fields_are_rejected_without_changing_records(store, kind):
     Auth(store)
     worktree = Projects(store).create("Strict records")
     keys = {
-        "user": "admin",
+        "user": store.find_user("admin")["id"],
         "project": worktree["project"],
         "worktree": worktree["id"],
         "connection": add_connection(store),
@@ -407,16 +408,6 @@ def test_converted_fields_and_arbitrary_json_snapshots_round_trip(store):
     connection["environments"]["dev"] = {"arbitrary_parameter": "value"}
     store.put("connection", "files", connection)
     assert store.get("connection", "files") == connection
-    transaction = {
-        "browser": "browser",
-        "nonce": "nonce",
-        "verifier": "verifier",
-        "revision": "revision",
-        "metadata": {"custom_provider_field": [1, 2]},
-        "expires": 123.0,
-    }
-    store.put("oidc_transaction", "transaction", transaction)
-    assert store.get("oidc_transaction", "transaction") == transaction
     connector = {"id": "custom", "custom_definition_field": {"nested": True}}
     store.put("connector", "custom", connector)
     assert store.get("connector", "custom") == connector
@@ -448,9 +439,7 @@ def test_converted_fields_and_arbitrary_json_snapshots_round_trip(store):
         "bytes": "00ff",
     }
     store.put("settings", "custom", {"arbitrary": [1, 2]})
-    store.put("revision", worktree["id"] + ":custom", {"custom.txt": "contents"})
     assert store.get("settings", "custom") == {"arbitrary": [1, 2]}
-    assert store.get("revision", worktree["id"] + ":custom") == {"custom.txt": "contents"}
 
 
 def test_scoped_queries_and_bulk_deletes_leave_other_projects_untouched(store):
@@ -459,6 +448,7 @@ def test_scoped_queries_and_bulk_deletes_leave_other_projects_untouched(store):
     from duckpad.git.credentials import GitCredentials
 
     Auth(store)
+    admin = store.find_user("admin")["id"]
     projects = Projects(store)
     first, second = projects.create("First"), projects.create("Second")
     credentials = GitCredentials(store)
@@ -496,7 +486,7 @@ def test_scoped_queries_and_bulk_deletes_leave_other_projects_untouched(store):
                 "signature": [],
             },
         )
-        credentials.consent("admin", tree["project"], "https://example.com/repo.git")
+        credentials.consent(admin, tree["project"], "https://example.com/repo.git")
     statements = []
 
     def capture(_connection, _cursor, statement, _parameters, _context, _many):
@@ -513,8 +503,8 @@ def test_scoped_queries_and_bulk_deletes_leave_other_projects_untouched(store):
         assert [a["id"] for a in store.artifacts(project=first["project"])] == [first["id"]]
         assert [a["id"] for a in store.artifacts(worktree=second["id"])] == [second["id"]]
         credentials.forget_project(first["project"])
-        assert not credentials.consented("admin", first["project"], "https://example.com/repo.git")
-        assert credentials.consented("admin", second["project"], "https://example.com/repo.git")
+        assert not credentials.consented(admin, first["project"], "https://example.com/repo.git")
+        assert credentials.consented(admin, second["project"], "https://example.com/repo.git")
     finally:
         event.remove(store.engine, "before_cursor_execute", capture)
     queries = [s for s in statements if s.startswith(("SELECT", "DELETE"))]
@@ -528,8 +518,8 @@ def test_visible_projects_come_with_their_role_from_one_query(store):
     created = [projects.create(f"Project {index}")["project"] for index in range(4)]
     for role, project in (("reader", created[2]), ("editor", created[1])):
         store.put("access", project, {"members": {member["id"]: role}, "connections": []})
-    store.put("access", created[3], {"members": {"admin": "admin"}, "connections": []})
-    admin = store.get("user", "admin")
+    admin = store.find_user("admin")
+    store.put("access", created[3], {"members": {admin["id"]: "admin"}, "connections": []})
     statements = []
 
     def record(connection, cursor, statement, *args):

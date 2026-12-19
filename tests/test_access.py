@@ -483,7 +483,7 @@ def test_every_api_route_requires_its_classified_access_level(instance):
             "worktree": worktree["id"],
             "branch": "main",
             "commit": run["commit"],
-            "requester": "admin",
+            "requester": store.find_user("admin")["id"],
             "owner": "token:probe",
             "token_name": "Probe",
             "plan": {"environment": "dev", "node": ""},
@@ -547,7 +547,8 @@ def test_revocation_deactivation_password_reset_and_last_admin(instance):
     app.state.access.member(project, user["id"], None)
     assert request(client, headers, "GET", f"/worktrees/{worktree['id']}").status_code == 404
     assert client.patch(f"/api/users/{owner['id']}", json={"active": False}).status_code == 409
-    assert client.patch("/api/users/admin", json={"role": "member"}).status_code == 409
+    admin = app.state.services.store.find_user("admin")
+    assert client.patch(f"/api/users/{admin['id']}", json={"role": "member"}).status_code == 409
     assert (
         request(client, owner_headers, "DELETE", f"/projects/{project}/members/{owner['id']}").status_code
         == 409

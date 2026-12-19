@@ -151,7 +151,7 @@ def test_authentication_service_token_revocation_and_session(api):
     service = app.state.auth.create_user("scheduler", service=True)
     app.state.access.member(tree["project"], service["id"], "operator")
     token = app.state.auth.create_api_token(
-        app.state.services.store.get("user", "admin"), service["id"], "Schedule"
+        app.state.services.store.find_user("admin"), service["id"], "Schedule"
     )
     users["service"] = (service, {"Authorization": "Bearer " + token["token"]})
     run = launch(call, actor="service")

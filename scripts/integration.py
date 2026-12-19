@@ -420,7 +420,7 @@ def database_run(home, mode, connector, environments, tables, attach, extra=None
         bundle = table_flow(schema, source, destination)
         if isolated:
             Auth(store)
-            owner = store.get("user", "admin")
+            owner = store.find_user("admin")
             access = engine.access
             assert access is not None
             worktree = access.create(

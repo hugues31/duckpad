@@ -79,5 +79,6 @@ with tempfile.TemporaryDirectory(prefix="duckpad-e2e-") as directory:
         return result.stdout.strip()
 
     remotes.network = disposable_transport
-    app.state.access.update_user("admin", {"password": "duckpad-browser-test"})
+    admin = app.state.services.store.find_user("admin")
+    app.state.access.update_user(admin["id"], {"password": "duckpad-browser-test"})
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

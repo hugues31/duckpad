@@ -201,13 +201,6 @@ class ProjectConnection(SQLModel, table=True):
     connection: str = Field(primary_key=True, foreign_key="connection.id", ondelete="CASCADE", index=True)
 
 
-class Revision(SQLModel, table=True):
-    __tablename__ = "revision"
-    worktree: str = Field(primary_key=True, foreign_key="worktree.id", ondelete="CASCADE")
-    revision: str = Field(primary_key=True)
-    files: dict[str, str] = Field(sa_type=JSON)
-
-
 class Conflict(SQLModel, table=True):
     __tablename__ = "conflict"
     id: str = Field(primary_key=True)
@@ -334,11 +327,6 @@ class AssistantConversation(SQLModel, table=True):
     __table_args__ = (Index("assistant_owner_updated", "user", "updated"),)
     id: str = Field(primary_key=True)
     user: str = Field(foreign_key="user.id", ondelete="CASCADE")
-    # Set by conversations started while they were tied to a branch; empty since. Removed with
-    # the next baseline.
-    project: str | None = Field(default=None, foreign_key="project.id", ondelete="CASCADE")
-    branch: str
-    worktree: str
     title: str
     updated: str
     allow_data: bool
@@ -372,20 +360,6 @@ class GitRemote(SQLModel, table=True):
     mappings: dict = Field(sa_type=JSON)
     checked: str | None = None
     seen: list = Field(default_factory=list, sa_type=JSON)
-
-
-class OIDCTransaction(SQLModel, table=True):
-    """Unused: pending sign-ins now live in a sealed cookie. Dropped with the next schema baseline."""
-
-    __tablename__ = "oidc_transaction"
-    id: str = Field(primary_key=True)
-    browser: str
-    nonce: str
-    verifier: str
-    revision: str
-    # SQLAlchemy reserves the attribute name metadata.
-    provider: dict = Field(sa_type=JSON)
-    expires: float = Field(index=True)
 
 
 class OAuthClient(SQLModel, table=True):

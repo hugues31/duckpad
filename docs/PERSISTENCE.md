@@ -2,12 +2,13 @@
 
 Duckpad stores instance metadata in SQLite through SQLModel. Alembic applies the
 packaged revisions in `src/duckpad/migrations/versions/` before the application
-starts serving requests. The single `0001_v0_run_approvals` revision creates the
-business tables, including assistant conversations, API tokens, the OAuth apps,
-authorizations, codes and tokens of agent connectors, the run requests of agents,
-Jobs, idempotency keys,
-scenarios and their runs, partitions and explicit artifact storage locations. It seeds
-the `dev` and `prod` environments, but no connector or connection.
+starts serving requests. The `0001_v0_run_approvals` revision, released with
+0.30.0, creates the business tables, including assistant conversations, API
+tokens, the OAuth apps, authorizations, codes and tokens of agent connectors, the
+run requests of agents, Jobs, idempotency keys, scenarios and their runs,
+partitions and explicit artifact storage locations. It seeds the `dev` and `prod`
+environments, but no connector or connection. `0002_text_timestamps_passwords`
+drops the tables and columns that 0.30.0 no longer used.
 
 Startup upgrades the database of an earlier release to the current revision, in
 one transaction. Before that, it copies the database with SQLite's backup API to
@@ -24,9 +25,9 @@ instance for those, as described in [Installation](INSTALLATION.md#upgrade). Do
 not stamp an old database with the current revision: its schema and data were
 never converted.
 
-Private assistant conversations belong to their author and optionally a project.
-Foreign keys cascade on author or project deletion; the `setting` table retains
-write-only provider configuration. Neither is part of project export.
+Private assistant conversations belong to their author and are deleted with the
+account; the `setting` table retains write-only provider configuration. Neither
+is part of project export.
 
 `job_idempotency`, keyed by Job and the hash of an idempotency key, stores a
 canonical request hash, the accepted run and its seven-day expiry. Admission
@@ -96,7 +97,6 @@ erDiagram
     connection ||--o{ project_connection : shared_with
     connection ||--o{ connection_environment : configures
     environment ||--o{ connection_environment : selects
-    worktree ||--o{ revision : snapshots
     worktree ||--o{ conflict : retains
     worktree ||--o{ run : executes
     project ||--o{ scenario : schedules
@@ -211,15 +211,6 @@ erDiagram
         boolean consumed
         string run FK
     }
-    oidc_transaction {
-        string id PK "unused, dropped with the next baseline"
-        string browser
-        string nonce
-        string verifier
-        string revision
-        json provider
-        float expires
-    }
 ```
 
 The project `main` reference is a deferred composite foreign key to a worktree
@@ -231,9 +222,9 @@ Usernames have a unique case-folded key, and `(oidc_issuer, oidc_subject)` is
 unique. Local credentials and OIDC identities are mutually exclusive. Service
 accounts have neither and must have the member role.
 
-Project/worktree deletion cascades to owned metadata, including revisions,
-conflicts, runs, artifacts, latest export results and access links. Project
-deletion also removes its remote and consents. Shared connections and accounts
+Project/worktree deletion cascades to owned metadata, including conflicts, runs,
+artifacts, latest export results and access links. Project deletion also removes
+its remote and consents. Shared connections and accounts
 survive. Deleting a user cascades to sessions, keys, tokens, memberships,
 consents, app authorizations and the run requests of its agents.
 Updating a row uses ORM updates rather than SQLite `INSERT OR REPLACE`, which
@@ -251,8 +242,7 @@ new run replaces it, the download copy of the previous run and its artifact reco
 are deleted.
 
 JSON columns hold variable connector definitions, connection parameters,
-revision files, conflict/run snapshots, Git mappings, provider metadata and
-settings. Secrets remain private instance configuration. `Store` encrypts them on
+conflict/run snapshots, Git mappings and settings. Secrets remain private instance configuration. `Store` encrypts them on
 write and decrypts them on read: secret connection parameters, the `oidc` client
 secret, `assistant` provider API keys, the `notifications` SMTP password and
 webhook destination URLs, and `ssh_key.private_key`. A sealed value

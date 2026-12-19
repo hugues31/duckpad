@@ -324,7 +324,7 @@ def benchmark(instance, args):
     # The isolated worker reads the sample data through the grants of a project and its creator.
     Auth(instance.store)
     tree = instance.engine.access.create(
-        {"id": "admin"},
+        instance.store.find_user("admin"),
         lambda grant: create_example(instance.projects, instance.catalog, None, grant),
         sample=True,
     )
