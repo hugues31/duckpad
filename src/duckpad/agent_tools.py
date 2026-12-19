@@ -1,16 +1,24 @@
-"""External-agent tools over the assistant's bounded views and application services."""
+"""External-agent tools over the assistant's bounded views and application services.
+
+The tools come from the assistant's registry: a tool is published when its `mcp` option says how
+external agents call it. The workflow tools below (branches, validation, run requests) are
+registered there too, for external agents only.
+"""
 
 import inspect
 import json
 from copy import deepcopy
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, get_type_hints
 
 from pydantic import ConfigDict, create_model
 
 from . import secret_references
-from .assistant import editing, knowledge, runs, tools, workspace
+from .assistant import editing, knowledge, runs, tools, workspace  # noqa: F401  (registers their tools)
 from .assistant.actions import describe
+from .assistant.registry import TOOLS as REGISTRY
+from .assistant.registry import tool
 from .assistant.tools import Dependencies
 from .builtin_templates import BUILTINS
 from .catalog import secret_names
@@ -38,7 +46,11 @@ class TokenAuth:
         return self.auth.check_api_token(token)[0]
 
 
+@dataclass
 class AgentDependencies(Dependencies):
+    # Run requests: external agents never launch a run that a person has not approved.
+    approvals: Any = None
+
     def safe(self, value):
         return redact(value, self.secrets or [])
 
@@ -107,9 +119,11 @@ def dependencies(ctx, token, worktree="", environment="", hidden=None):
         "mcp",
         context,
         secrets=hidden if hidden is not None else secrets(ctx, token),
+        approvals=ctx.run_approvals,
     )
 
 
+@tool(mcp="read", assistant=False)
 def validate_project(ctx):
     """Validate current working definitions without executing code. Return revision and Git commit."""
     branch = tools.reading(ctx)
@@ -123,6 +137,7 @@ def validate_project(ctx):
     }
 
 
+@tool(mcp="write", assistant=False)
 def create_branch(ctx, name: str):
     """Create a working branch from worktree. Return its worktree ID; never merge a branch."""
     ctx.deps.check(write=True)
@@ -130,6 +145,7 @@ def create_branch(ctx, name: str):
     return {k: branch[k] for k in ("id", "project", "branch")}
 
 
+@tool(mcp="read", assistant=False)
 def list_templates(ctx, template: str = "", offset: int = 0, limit: int = 20):
     """List the release's built-in templates, or read one's SQL. read_flow lists a project's templates."""
     ctx.deps.check()
@@ -140,27 +156,25 @@ def list_templates(ctx, template: str = "", offset: int = 0, limit: int = 20):
     return tools.page([{"id": name} for name in BUILTINS], offset, limit)
 
 
-READS = (
-    workspace.list_projects,
-    tools.read_flow,
-    tools.read_file,
-    tools.read_sql,
-    tools.read_documentation,
-    tools.read_variables,
-    tools.read_schemas,
-    tools.read_runs,
-    tools.read_history,
-    tools.preview_output,
-    tools.aggregate_output,
-    tools.explain_column,
-    tools.explain_value,
-    runs.inspect_run,
-    runs.wait_for_run,
-    knowledge.read_guide,
-    validate_project,
-    list_templates,
-)
-EDITS = (editing.edit_flow, editing.write_sql)
+@tool(mcp="write", assistant=False)
+def request_run(ctx, node: str = ""):
+    """Request human approval for a run or node preview; returns a review path. Does not execute."""
+    return ctx.deps.approvals.request(ctx.deps, node)
+
+
+@tool(mcp="read", assistant=False)
+def read_approval(ctx, approval: str):
+    """Read a run request made by this token, including its human decision and expiry."""
+    approvals = ctx.deps.approvals
+    return approvals.receipt(approvals.owned(ctx.deps, approval))
+
+
+@tool(mcp="write", assistant=False)
+def launch_approved_run(ctx, approval: str):
+    """Consume a human-approved request and launch it once; repeat calls return the same run."""
+    return ctx.deps.approvals.launch(ctx.deps, approval)
+
+
 # Definition reads that page or truncate text: they read masked files and bundle.
 MASKED_READS = (
     tools.read_flow,
@@ -250,6 +264,10 @@ class Tool:
         return result
 
 
-TOOLS = {f.__name__: Tool(f) for f in READS}
-TOOLS.update({f.__name__: Tool(f, write=True, edit=True) for f in EDITS})
-TOOLS.update({f.__name__: Tool(f, write=True) for f in (create_branch, runs.cancel_run)})
+# The assistant modules imported above have registered their tools. Sorted by name, the listing
+# does not depend on the order in which the server imported them.
+TOOLS = {
+    name: Tool(spec.function, write=spec.mcp != "read", edit=spec.mcp == "edit")
+    for name, spec in sorted(REGISTRY.items())
+    if spec.mcp
+}

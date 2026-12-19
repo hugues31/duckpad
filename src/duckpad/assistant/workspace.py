@@ -7,7 +7,7 @@ from .registry import tool
 from .tools import Dependencies, page
 
 
-@tool
+@tool(mcp="read")
 def list_projects(ctx: RunContext[Dependencies], offset: int = 0, limit: int = 20) -> dict:
     """List the projects the user can open, with the user's role and each working branch.
 

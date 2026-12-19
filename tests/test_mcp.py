@@ -119,6 +119,38 @@ def test_edit_validation_revision_and_git_history(instance):
     assert snapshot["bundle"]["flow"]["edges"] == []
 
 
+def test_documentation_variables_and_search_through_the_shared_registry(instance):
+    """Tools the assistant offers reach external agents with the same validators and Git writer."""
+    app, _, tree, _, _ = instance
+    saved = seed(instance)
+    documented = result(
+        instance,
+        "write_documentation",
+        revision=saved["revision"],
+        entry={"section": "nodes", "node": "answer", "text": "The answer to everything."},
+    )
+    assert documented["commit"] != saved["commit"]
+    stale = call(
+        instance,
+        "edit_variable",
+        revision=saved["revision"],
+        change={"operation": "create", "name": "region", "definition": {"type": "text"}},
+    )
+    assert stale["error"]["status"] == 409
+    declared = result(
+        instance,
+        "edit_variable",
+        revision=documented["revision"],
+        change={"operation": "create", "name": "region", "definition": {"type": "text"}},
+    )
+    bundle = app.state.services.projects.snapshot(tree["id"])["bundle"]
+    assert bundle["documentation"]["nodes"]["answer"] == "The answer to everything."
+    assert "region" in bundle["variables"]
+    assert declared["commit"] in json.dumps(result(instance, "read_history"))
+    found = result(instance, "search_project", query="everything")
+    assert found["items"], found
+
+
 def test_permissions_tokens_and_hidden_projects(instance):
     app, browser, tree, actor, token = instance
     seed(instance)

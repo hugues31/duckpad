@@ -1,7 +1,8 @@
-"""The assistant's tools and what a response needs to offer each of them.
+"""The tools of the assistant and of external agents, and when each surface offers them.
 
-A tool is a function decorated with `tool`, in any module that `service` imports. Its options
-are the only place that says when it is offered and how it is called.
+A tool is a function decorated with `tool`, in any module that `service` or `agent_tools`
+imports. Its options are the only place that says when it is offered and how it is called, in
+the assistant and over MCP: one registry serves both surfaces.
 """
 
 from collections.abc import Callable
@@ -23,13 +24,22 @@ class ToolSpec:
     # Corrections allowed for rejected arguments: tools whose arguments are validated by
     # operation-specific models get one more than the default.
     retries: int | None = None
+    # How external agents call the tool over MCP and the agent API, if at all:
+    # - "read": with a reader's access, on any branch the token can open;
+    # - "write": on a branch the token can edit, such as cancel_run;
+    # - "edit": a write that saves project files, guarded by the revision the agent last read.
+    # Names and argument schemas of these tools are public: tests/snapshots/mcp_tools.json pins them.
+    mcp: Literal["read", "write", "edit"] | None = None
+    # Whether the assistant offers the tool; the external-agent workflow (branches, run requests)
+    # has its own tools.
+    assistant: bool = True
 
 
 TOOLS: dict[str, ToolSpec] = {}
 
 
 def tool(function=None, **options):
-    """Register an assistant tool under its function name."""
+    """Register a tool under its function name."""
 
     def register(function):
         TOOLS[function.__name__] = ToolSpec(function, **options)
@@ -41,4 +51,4 @@ def tool(function=None, **options):
 def offered(*, data, write):
     """The tools of a response, given what it may do beyond reading."""
     allowed = {"read": True, "data": data, "write": write}
-    return [spec for spec in TOOLS.values() if allowed[spec.needs]]
+    return [spec for spec in TOOLS.values() if spec.assistant and allowed[spec.needs]]

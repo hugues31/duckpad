@@ -1,0 +1,2320 @@
+{
+  "aggregate_output": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "$defs": {
+        "Measure": {
+          "additionalProperties": false,
+          "properties": {
+            "alias": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Alias"
+            },
+            "column": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Column"
+            },
+            "function": {
+              "enum": [
+                "count",
+                "count_distinct",
+                "sum",
+                "avg",
+                "min",
+                "max"
+              ],
+              "title": "Function",
+              "type": "string"
+            }
+          },
+          "required": [
+            "function"
+          ],
+          "title": "Measure",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "filter": {
+          "default": "",
+          "title": "Filter",
+          "type": "string"
+        },
+        "group_by": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group By"
+        },
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "measures": {
+          "items": {
+            "$ref": "#/$defs/Measure"
+          },
+          "title": "Measures",
+          "type": "array"
+        },
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "order": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Order"
+        },
+        "port": {
+          "default": "result",
+          "title": "Port",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "measures"
+      ],
+      "title": "aggregate_outputArguments",
+      "type": "object"
+    }
+  },
+  "cancel_run": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "run": {
+          "title": "Run",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "worktree"
+      ],
+      "title": "cancel_runArguments",
+      "type": "object"
+    }
+  },
+  "column_impact": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "column": {
+          "title": "Column",
+          "type": "string"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "port": {
+          "default": "result",
+          "title": "Port",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "column"
+      ],
+      "title": "column_impactArguments",
+      "type": "object"
+    }
+  },
+  "compare_run": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "run": {
+          "title": "Run",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "title": "compare_runArguments",
+      "type": "object"
+    }
+  },
+  "create_branch": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "worktree"
+      ],
+      "title": "create_branchArguments",
+      "type": "object"
+    }
+  },
+  "edit_chart": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "$defs": {
+        "CreateChart": {
+          "additionalProperties": false,
+          "description": "Add a named chart to the output.",
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "node": {
+              "description": "Expanded node or component-instance ID shown on the canvas",
+              "minLength": 1,
+              "title": "Node",
+              "type": "string"
+            },
+            "operation": {
+              "const": "create",
+              "title": "Operation",
+              "type": "string"
+            },
+            "output": {
+              "description": "Output port name",
+              "minLength": 1,
+              "title": "Output",
+              "type": "string"
+            },
+            "spec": {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "description": "Vega-Lite 6 spec within Duckpad's chart allowlist",
+              "title": "Spec",
+              "type": "object"
+            }
+          },
+          "required": [
+            "name",
+            "node",
+            "output",
+            "operation",
+            "spec"
+          ],
+          "title": "CreateChart",
+          "type": "object"
+        },
+        "DeleteChart": {
+          "additionalProperties": false,
+          "description": "Delete a chart; the output leaves charts.json with its last chart.",
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "node": {
+              "description": "Expanded node or component-instance ID shown on the canvas",
+              "minLength": 1,
+              "title": "Node",
+              "type": "string"
+            },
+            "operation": {
+              "const": "delete",
+              "title": "Operation",
+              "type": "string"
+            },
+            "output": {
+              "description": "Output port name",
+              "minLength": 1,
+              "title": "Output",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "node",
+            "output",
+            "operation"
+          ],
+          "title": "DeleteChart",
+          "type": "object"
+        },
+        "JsonValue": {},
+        "RenameChart": {
+          "additionalProperties": false,
+          "description": "Rename a chart on the same output.",
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "new_name": {
+              "minLength": 1,
+              "title": "New Name",
+              "type": "string"
+            },
+            "node": {
+              "description": "Expanded node or component-instance ID shown on the canvas",
+              "minLength": 1,
+              "title": "Node",
+              "type": "string"
+            },
+            "operation": {
+              "const": "rename",
+              "title": "Operation",
+              "type": "string"
+            },
+            "output": {
+              "description": "Output port name",
+              "minLength": 1,
+              "title": "Output",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "node",
+            "output",
+            "operation",
+            "new_name"
+          ],
+          "title": "RenameChart",
+          "type": "object"
+        },
+        "UpdateChart": {
+          "additionalProperties": false,
+          "description": "Replace the whole spec of a chart; nothing is merged.",
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "node": {
+              "description": "Expanded node or component-instance ID shown on the canvas",
+              "minLength": 1,
+              "title": "Node",
+              "type": "string"
+            },
+            "operation": {
+              "const": "update",
+              "title": "Operation",
+              "type": "string"
+            },
+            "output": {
+              "description": "Output port name",
+              "minLength": 1,
+              "title": "Output",
+              "type": "string"
+            },
+            "spec": {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "description": "Vega-Lite 6 spec within Duckpad's chart allowlist",
+              "title": "Spec",
+              "type": "object"
+            }
+          },
+          "required": [
+            "name",
+            "node",
+            "output",
+            "operation",
+            "spec"
+          ],
+          "title": "UpdateChart",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "discriminator": {
+            "mapping": {
+              "create": "#/$defs/CreateChart",
+              "delete": "#/$defs/DeleteChart",
+              "rename": "#/$defs/RenameChart",
+              "update": "#/$defs/UpdateChart"
+            },
+            "propertyName": "operation"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CreateChart"
+            },
+            {
+              "$ref": "#/$defs/UpdateChart"
+            },
+            {
+              "$ref": "#/$defs/RenameChart"
+            },
+            {
+              "$ref": "#/$defs/DeleteChart"
+            }
+          ],
+          "title": "Change"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "worktree",
+        "revision"
+      ],
+      "title": "edit_chartArguments",
+      "type": "object"
+    }
+  },
+  "edit_flow": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "$defs": {
+        "AddNode": {
+          "additionalProperties": false,
+          "description": "Add a node with at most one of sql, python, template or component; SELECT 1 by default.",
+          "properties": {
+            "component": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Component"
+            },
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Label"
+            },
+            "operation": {
+              "const": "add",
+              "title": "Operation",
+              "type": "string"
+            },
+            "params": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/JsonValue"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Params"
+            },
+            "position": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Position"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "python": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Python"
+            },
+            "sql": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Sql"
+            },
+            "template": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Template"
+            }
+          },
+          "required": [
+            "id",
+            "operation"
+          ],
+          "title": "AddNode",
+          "type": "object"
+        },
+        "ConnectEdge": {
+          "additionalProperties": false,
+          "description": "Connect an output port of the source node to an input port of the target node.",
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "operation": {
+              "const": "connect",
+              "title": "Operation",
+              "type": "string"
+            },
+            "source": {
+              "title": "Source",
+              "type": "string"
+            },
+            "source_handle": {
+              "default": "result",
+              "title": "Source Handle",
+              "type": "string"
+            },
+            "target": {
+              "title": "Target",
+              "type": "string"
+            },
+            "target_handle": {
+              "default": "input",
+              "title": "Target Handle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "id",
+            "source",
+            "target"
+          ],
+          "title": "ConnectEdge",
+          "type": "object"
+        },
+        "DisconnectEdge": {
+          "additionalProperties": false,
+          "description": "Remove a connection.",
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "operation": {
+              "const": "disconnect",
+              "title": "Operation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "id"
+          ],
+          "title": "DisconnectEdge",
+          "type": "object"
+        },
+        "JsonValue": {},
+        "Position": {
+          "additionalProperties": false,
+          "description": "Canvas coordinates of a node.",
+          "properties": {
+            "x": {
+              "title": "X",
+              "type": "number"
+            },
+            "y": {
+              "title": "Y",
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "title": "Position",
+          "type": "object"
+        },
+        "RemoveNode": {
+          "additionalProperties": false,
+          "description": "Remove a node, its code and its connections.",
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "operation": {
+              "const": "remove",
+              "title": "Operation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "id"
+          ],
+          "title": "RemoveNode",
+          "type": "object"
+        },
+        "UpdateNode": {
+          "additionalProperties": false,
+          "description": "Relabel, move or configure a node; params merges keys, remove_parameters deletes overrides.\n\nCode and template or component links cannot change here: edit existing code with write_sql.",
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string"
+            },
+            "label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Label"
+            },
+            "operation": {
+              "const": "update",
+              "title": "Operation",
+              "type": "string"
+            },
+            "params": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/JsonValue"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Params"
+            },
+            "position": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Position"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "remove_parameters": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Remove Parameters"
+            }
+          },
+          "required": [
+            "id",
+            "operation"
+          ],
+          "title": "UpdateNode",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "default": "",
+          "title": "Component",
+          "type": "string"
+        },
+        "edges": {
+          "anyOf": [
+            {
+              "items": {
+                "discriminator": {
+                  "mapping": {
+                    "connect": "#/$defs/ConnectEdge",
+                    "disconnect": "#/$defs/DisconnectEdge"
+                  },
+                  "propertyName": "operation"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/ConnectEdge"
+                  },
+                  {
+                    "$ref": "#/$defs/DisconnectEdge"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Edges"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "nodes": {
+          "anyOf": [
+            {
+              "items": {
+                "discriminator": {
+                  "mapping": {
+                    "add": "#/$defs/AddNode",
+                    "remove": "#/$defs/RemoveNode",
+                    "update": "#/$defs/UpdateNode"
+                  },
+                  "propertyName": "operation"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/AddNode"
+                  },
+                  {
+                    "$ref": "#/$defs/UpdateNode"
+                  },
+                  {
+                    "$ref": "#/$defs/RemoveNode"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nodes"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree",
+        "revision"
+      ],
+      "title": "edit_flowArguments",
+      "type": "object"
+    }
+  },
+  "edit_variable": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "$defs": {
+        "CreateVariable": {
+          "additionalProperties": false,
+          "description": "Declare a new variable.",
+          "properties": {
+            "definition": {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "minProperties": 1,
+              "title": "Definition",
+              "type": "object"
+            },
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "operation": {
+              "const": "create",
+              "title": "Operation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "operation",
+            "definition"
+          ],
+          "title": "CreateVariable",
+          "type": "object"
+        },
+        "DeleteVariable": {
+          "additionalProperties": false,
+          "description": "Delete a variable that nothing uses.",
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "operation": {
+              "const": "delete",
+              "title": "Operation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "operation"
+          ],
+          "title": "DeleteVariable",
+          "type": "object"
+        },
+        "JsonValue": {},
+        "RenameVariable": {
+          "additionalProperties": false,
+          "description": "Rename a variable and update its references.",
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "new_name": {
+              "minLength": 1,
+              "title": "New Name",
+              "type": "string"
+            },
+            "operation": {
+              "const": "rename",
+              "title": "Operation",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "operation",
+            "new_name"
+          ],
+          "title": "RenameVariable",
+          "type": "object"
+        },
+        "UpdateVariable": {
+          "additionalProperties": false,
+          "description": "Merge definition fields and environments; removals happen first.",
+          "properties": {
+            "definition": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/JsonValue"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Definition"
+            },
+            "name": {
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            },
+            "operation": {
+              "const": "update",
+              "title": "Operation",
+              "type": "string"
+            },
+            "remove_environments": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Remove Environments"
+            },
+            "remove_fields": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "description",
+                      "default",
+                      "environments",
+                      "from"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Remove Fields"
+            }
+          },
+          "required": [
+            "name",
+            "operation"
+          ],
+          "title": "UpdateVariable",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "discriminator": {
+            "mapping": {
+              "create": "#/$defs/CreateVariable",
+              "delete": "#/$defs/DeleteVariable",
+              "rename": "#/$defs/RenameVariable",
+              "update": "#/$defs/UpdateVariable"
+            },
+            "propertyName": "operation"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/CreateVariable"
+            },
+            {
+              "$ref": "#/$defs/UpdateVariable"
+            },
+            {
+              "$ref": "#/$defs/RenameVariable"
+            },
+            {
+              "$ref": "#/$defs/DeleteVariable"
+            }
+          ],
+          "title": "Change"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "change",
+        "worktree",
+        "revision"
+      ],
+      "title": "edit_variableArguments",
+      "type": "object"
+    }
+  },
+  "explain_column": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "column": {
+          "title": "Column",
+          "type": "string"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "port": {
+          "default": "result",
+          "title": "Port",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "column"
+      ],
+      "title": "explain_columnArguments",
+      "type": "object"
+    }
+  },
+  "explain_value": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "column": {
+          "title": "Column",
+          "type": "string"
+        },
+        "context_values": {
+          "default": false,
+          "title": "Context Values",
+          "type": "boolean"
+        },
+        "dataset": {
+          "title": "Dataset",
+          "type": "string"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "row": {
+          "title": "Row",
+          "type": "integer"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset",
+        "row",
+        "column"
+      ],
+      "title": "explain_valueArguments",
+      "type": "object"
+    }
+  },
+  "group_nodes": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "default": "",
+          "title": "Component",
+          "type": "string"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "nodes",
+        "name",
+        "worktree",
+        "revision"
+      ],
+      "title": "group_nodesArguments",
+      "type": "object"
+    }
+  },
+  "inspect_run": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "node": {
+          "default": "",
+          "title": "Node",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "run": {
+          "title": "Run",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "title": "inspect_runArguments",
+      "type": "object"
+    }
+  },
+  "launch_approved_run": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "title": "Approval",
+          "type": "string"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval",
+        "worktree"
+      ],
+      "title": "launch_approved_runArguments",
+      "type": "object"
+    }
+  },
+  "list_projects": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "title": "list_projectsArguments",
+      "type": "object"
+    }
+  },
+  "list_templates": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "template": {
+          "default": "",
+          "title": "Template",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "title": "list_templatesArguments",
+      "type": "object"
+    }
+  },
+  "preview_output": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "column_offset": {
+          "default": 0,
+          "title": "Column Offset",
+          "type": "integer"
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Columns"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "filter": {
+          "default": "",
+          "title": "Filter",
+          "type": "string"
+        },
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "port": {
+          "default": "result",
+          "title": "Port",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "title": "preview_outputArguments",
+      "type": "object"
+    }
+  },
+  "read_approval": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "title": "Approval",
+          "type": "string"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval"
+      ],
+      "title": "read_approvalArguments",
+      "type": "object"
+    }
+  },
+  "read_documentation": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "default": "",
+          "title": "Query",
+          "type": "string"
+        },
+        "section": {
+          "enum": [
+            "project",
+            "nodes",
+            "datasets",
+            "columns",
+            "effective_columns",
+            "variables",
+            "files"
+          ],
+          "title": "Section",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "read_documentationArguments",
+      "type": "object"
+    }
+  },
+  "read_file": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "read_fileArguments",
+      "type": "object"
+    }
+  },
+  "read_flow": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "default": "",
+          "title": "Component",
+          "type": "string"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "section": {
+          "enum": [
+            "nodes",
+            "edges",
+            "components",
+            "templates"
+          ],
+          "title": "Section",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "read_flowArguments",
+      "type": "object"
+    }
+  },
+  "read_guide": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "topic": {
+          "title": "Topic",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic"
+      ],
+      "title": "read_guideArguments",
+      "type": "object"
+    }
+  },
+  "read_history": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "title": "read_historyArguments",
+      "type": "object"
+    }
+  },
+  "read_run_sql": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "run": {
+          "title": "Run",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "node"
+      ],
+      "title": "read_run_sqlArguments",
+      "type": "object"
+    }
+  },
+  "read_runs": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 10,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "title": "read_runsArguments",
+      "type": "object"
+    }
+  },
+  "read_schemas": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "column_offset": {
+          "default": 0,
+          "title": "Column Offset",
+          "type": "integer"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "node": {
+          "default": "",
+          "title": "Node",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "title": "read_schemasArguments",
+      "type": "object"
+    }
+  },
+  "read_sql": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "compiled": {
+          "default": false,
+          "title": "Compiled",
+          "type": "boolean"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "node": {
+          "default": "",
+          "title": "Node",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "template": {
+          "default": "",
+          "title": "Template",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "title": "read_sqlArguments",
+      "type": "object"
+    }
+  },
+  "read_variables": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "section": {
+          "default": "declarations",
+          "enum": [
+            "declarations",
+            "usages"
+          ],
+          "title": "Section",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "title": "read_variablesArguments",
+      "type": "object"
+    }
+  },
+  "request_run": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "node": {
+          "default": "",
+          "title": "Node",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree"
+      ],
+      "title": "request_runArguments",
+      "type": "object"
+    }
+  },
+  "search_project": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "title": "search_projectArguments",
+      "type": "object"
+    }
+  },
+  "trace_row": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dataset": {
+          "title": "Dataset",
+          "type": "string"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "row": {
+          "title": "Row",
+          "type": "integer"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset",
+        "row"
+      ],
+      "title": "trace_rowArguments",
+      "type": "object"
+    }
+  },
+  "validate_project": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "title": "validate_projectArguments",
+      "type": "object"
+    }
+  },
+  "wait_for_run": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "run": {
+          "title": "Run",
+          "type": "string"
+        },
+        "seconds": {
+          "default": 10,
+          "title": "Seconds",
+          "type": "integer"
+        },
+        "worktree": {
+          "default": "",
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "title": "wait_for_runArguments",
+      "type": "object"
+    }
+  },
+  "write_documentation": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "$defs": {
+        "ColumnDocumentation": {
+          "additionalProperties": false,
+          "description": "The description of one column of a node output.",
+          "properties": {
+            "column": {
+              "minLength": 1,
+              "title": "Column",
+              "type": "string"
+            },
+            "node": {
+              "description": "Expanded node or component-instance ID shown on the canvas",
+              "minLength": 1,
+              "title": "Node",
+              "type": "string"
+            },
+            "output": {
+              "description": "Output port name",
+              "minLength": 1,
+              "title": "Output",
+              "type": "string"
+            },
+            "section": {
+              "const": "columns",
+              "title": "Section",
+              "type": "string"
+            },
+            "text": {
+              "title": "Text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "section",
+            "node",
+            "output",
+            "column",
+            "text"
+          ],
+          "title": "ColumnDocumentation",
+          "type": "object"
+        },
+        "DatasetDocumentation": {
+          "additionalProperties": false,
+          "description": "The description of a node output.",
+          "properties": {
+            "node": {
+              "description": "Expanded node or component-instance ID shown on the canvas",
+              "minLength": 1,
+              "title": "Node",
+              "type": "string"
+            },
+            "output": {
+              "description": "Output port name",
+              "minLength": 1,
+              "title": "Output",
+              "type": "string"
+            },
+            "section": {
+              "const": "datasets",
+              "title": "Section",
+              "type": "string"
+            },
+            "text": {
+              "title": "Text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "section",
+            "node",
+            "output",
+            "text"
+          ],
+          "title": "DatasetDocumentation",
+          "type": "object"
+        },
+        "NodeDocumentation": {
+          "additionalProperties": false,
+          "description": "The description of a node.",
+          "properties": {
+            "node": {
+              "description": "Expanded node or component-instance ID shown on the canvas",
+              "minLength": 1,
+              "title": "Node",
+              "type": "string"
+            },
+            "section": {
+              "const": "nodes",
+              "title": "Section",
+              "type": "string"
+            },
+            "text": {
+              "title": "Text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "section",
+            "node",
+            "text"
+          ],
+          "title": "NodeDocumentation",
+          "type": "object"
+        },
+        "ProjectDocumentation": {
+          "additionalProperties": false,
+          "description": "The project README.",
+          "properties": {
+            "section": {
+              "const": "project",
+              "title": "Section",
+              "type": "string"
+            },
+            "text": {
+              "title": "Text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "section",
+            "text"
+          ],
+          "title": "ProjectDocumentation",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "discriminator": {
+            "mapping": {
+              "columns": "#/$defs/ColumnDocumentation",
+              "datasets": "#/$defs/DatasetDocumentation",
+              "nodes": "#/$defs/NodeDocumentation",
+              "project": "#/$defs/ProjectDocumentation"
+            },
+            "propertyName": "section"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ProjectDocumentation"
+            },
+            {
+              "$ref": "#/$defs/NodeDocumentation"
+            },
+            {
+              "$ref": "#/$defs/DatasetDocumentation"
+            },
+            {
+              "$ref": "#/$defs/ColumnDocumentation"
+            }
+          ],
+          "title": "Entry"
+        },
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entry",
+        "worktree",
+        "revision"
+      ],
+      "title": "write_documentationArguments",
+      "type": "object"
+    }
+  },
+  "write_sql": {
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "default": "",
+          "title": "Environment",
+          "type": "string"
+        },
+        "node": {
+          "default": "",
+          "title": "Node",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "sql": {
+          "title": "Sql",
+          "type": "string"
+        },
+        "template": {
+          "default": "",
+          "title": "Template",
+          "type": "string"
+        },
+        "worktree": {
+          "title": "Worktree",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sql",
+        "worktree",
+        "revision"
+      ],
+      "title": "write_sqlArguments",
+      "type": "object"
+    }
+  }
+}

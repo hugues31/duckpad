@@ -19,7 +19,8 @@ from duckpad.assistant.service import guarded
 from duckpad.assistant.tools import read_variables
 from duckpad.util import Problem
 
-READING = {name for name, spec in TOOLS.items() if spec.needs == "read"}
+# External-agent workflow tools share the registry but are not offered in the chat.
+READING = {name for name, spec in TOOLS.items() if spec.assistant and spec.needs == "read"}
 
 
 def test_manual_is_available_without_a_project_and_instructions_reach_each_turn(instance):
