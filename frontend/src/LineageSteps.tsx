@@ -25,6 +25,7 @@ import {
   type Operand,
   type Query,
   type TableLineage,
+  resourceText,
 } from "./lineageGraph";
 import { nodeLocation } from "./nodeCode";
 import { worktreeUrl } from "./navigation";
@@ -302,18 +303,7 @@ export function TableSteps({
 
 function useResource(node: string, tables: TableLineage) {
   const { snapshot } = useLoadedWorktree();
-  return Object.entries(tables.nodes[node]?.resource || {})
-    .map(([key, value]) => {
-      if (value === null || value === undefined || value === "") return null;
-      if (key === "connection")
-        return (
-          snapshot.connections.find((c) => c.id === value)?.name ||
-          String(value)
-        );
-      return typeof value === "object" ? JSON.stringify(value) : String(value);
-    })
-    .filter(Boolean)
-    .join(" · ");
+  return resourceText(tables.nodes[node]?.resource || {}, snapshot.connections);
 }
 
 export function Resource({
@@ -932,7 +922,9 @@ function Contributions({
       setBusy(false);
     }
   };
-  const groups = "groups" in page ? page.groups : undefined;
+  const groups = page.groups;
+  // The distinct values listed before this page: an operand lists only its first page.
+  const groupsRead = ("offset" in page && page.offset) || 0;
   const operation =
     "operation" in initial ? initial.operation : initial.calculation?.operation;
   const rowInputs =
@@ -981,16 +973,11 @@ function Contributions({
             ))}
           </div>
           <div className="lineage-actions">
-            {groups.length < page.total && (
+            {groupsRead + groups.length < (page.group_total ?? 0) && (
               <button
                 className="text-button"
                 disabled={busy || disabled}
-                onClick={() =>
-                  void load(
-                    ("offset" in page ? Number(page.offset) : 0) +
-                      groups.length,
-                  )
-                }
+                onClick={() => void load(groupsRead + groups.length)}
               >
                 {t("next")}
               </button>

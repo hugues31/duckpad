@@ -549,7 +549,8 @@ function ValueLineage({
             `${result.column} = ${result.calculation?.formula || result.expression || shownValue(result)}`,
             `${result.calculation?.evaluated || ""} = ${shownValue(result)}`,
             ...(result.operands || []).map(
-              (p) => `${p.formula} = ${formatValue(p.value)} (${p.total})`,
+              (p) =>
+                `${p.formula} = ${formatValue(p.value)} (${p.group_total ?? p.total})`,
             ),
             ...(result.calculation?.selection || []),
             ...evaluatedSelection(t, result.calculation),

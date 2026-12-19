@@ -3,9 +3,12 @@ import { api, send } from "./api";
 import DataGrid from "./DataGrid";
 import { formatValue } from "./graph";
 import { useT } from "./i18n";
-import type { Cell, ContributingRows } from "./lineageGraph";
+import type {
+  Cell,
+  ContributingRows,
+  ContributingRowsPage,
+} from "./lineageGraph";
 import Pager from "./Pager";
-import type { PreviewPage } from "./types";
 import { useResource } from "./useApiResource";
 
 export default function ContributingRowsData({
@@ -43,7 +46,7 @@ export default function ContributingRowsData({
     environment,
   };
   // The current page stays visible while another page or search loads.
-  const { data, error, pending } = useResource<PreviewPage>(
+  const { data, error, pending } = useResource<ContributingRowsPage>(
     JSON.stringify([value.query, value.input.dataset, environment]),
     (signal) =>
       api(`/worktrees/${worktree}/lineage/rows`, { ...send(body), signal }),
@@ -82,7 +85,7 @@ export default function ContributingRowsData({
             onClick={() =>
               data &&
               onExplain({
-                dataset: data.id,
+                dataset: data.dataset,
                 node: value.input.node,
                 port: value.input.port,
                 row: row.id,
