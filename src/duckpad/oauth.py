@@ -21,12 +21,12 @@ import secrets
 import socket
 import ssl
 import threading
-import time
+from datetime import datetime
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit
 
 from .auth import OAUTH_TOKEN_PREFIX, session_key
 from .throttle import Throttle
-from .util import SECURE_COOKIES, Problem, environment_flag, uid
+from .util import SECURE_COOKIES, Problem, environment_flag, from_now, now, uid
 
 SCOPE = "agent"
 # Accepted and echoed for clients that ask for it; refresh tokens are always issued.
@@ -380,7 +380,6 @@ class OAuth:
         """RFC 7591 dynamic registration: an identifier, plus a secret for confidential clients."""
         if self.registrations.take(peer) is None:
             raise OAuthError("too_many_requests", "Too many registrations. Try again later.", 429)
-        now = time.time()
         if not isinstance(data, dict):
             raise OAuthError("invalid_client_metadata", "Send the client metadata as a JSON object")
         uris = data.get("redirect_uris")
@@ -409,6 +408,7 @@ class OAuth:
         if not isinstance(responses, list) or set(responses) != {"code"}:
             raise OAuthError("invalid_client_metadata", "Only the code response type is supported")
         secret = None if method == "none" else secrets.token_urlsafe(32)
+        registered = now()
         client = {
             "id": uid("oauth_client_"),
             "name": display_name(data.get("client_name")),
@@ -416,19 +416,19 @@ class OAuth:
             "auth_method": method,
             "secret_hash": session_key(secret) if secret else None,
             "document": False,
-            "created": now,
+            "created": registered,
             "fetched": None,
-            "last_used": now,
+            "last_used": registered,
         }
         with self.store.transaction():
-            self.store.purge_oauth(now, now - IDLE_CLIENT)
+            self.store.purge_oauth(registered, from_now(-IDLE_CLIENT))
             # A flood of registrations evicts apps nobody authorized rather than blocking new ones.
             if self.store.count_oauth_clients() >= MAX_CLIENTS and not self.store.evict_oauth_client():
                 raise OAuthError("too_many_requests", "Too many registered apps. Try again later.", 429)
             self.store.put("oauth_client", client["id"], client)
         response = {
             "client_id": client["id"],
-            "client_id_issued_at": int(now),
+            "client_id_issued_at": int(datetime.fromisoformat(registered).timestamp()),
             "redirect_uris": uris,
             "token_endpoint_auth_method": method,
             "grant_types": ["authorization_code", "refresh_token"],
@@ -457,25 +457,25 @@ class OAuth:
         if problem := document_problem(client_id):
             raise Problem(problem)
         record = self.store.get("oauth_client", client_id)
-        now = time.time()
-        if record and now - record["fetched"] < DOCUMENT_TTL:
+        if record and record["fetched"] > from_now(-DOCUMENT_TTL):
             return record
         try:
             described = document_client(client_id, self.fetch(client_id))
         except Problem:
             # Keep a recent copy while its publisher is unreachable.
-            if record and now - record["fetched"] < DOCUMENT_STALE:
+            if record and record["fetched"] > from_now(-DOCUMENT_STALE):
                 return record
             raise
+        fetched = now()
         record = {
             "id": client_id,
             **described,
             "auth_method": "none",
             "secret_hash": None,
             "document": True,
-            "created": record["created"] if record else now,
-            "fetched": now,
-            "last_used": now,
+            "created": record["created"] if record else fetched,
+            "fetched": fetched,
+            "last_used": fetched,
         }
         with self.store.transaction():
             self.store.put("oauth_client", client_id, record)
@@ -604,7 +604,6 @@ class OAuth:
             }
             return {"redirect": with_query(checked["redirect_uri"], details)}
         code = secrets.token_urlsafe(32)
-        now = time.time()
         with self.store.transaction():
             account = self.store.get("user", user["id"])
             if not self.auth.usable(account):
@@ -612,7 +611,7 @@ class OAuth:
             client = self.store.get("oauth_client", checked["client_id"])
             if not client:
                 raise Problem("This app is no longer registered. Connect it again from the app.")
-            self.store.put("oauth_client", client["id"], {**client, "last_used": now})
+            self.store.put("oauth_client", client["id"], {**client, "last_used": now()})
             self.store.put(
                 "oauth_code",
                 session_key(code),
@@ -623,7 +622,7 @@ class OAuth:
                     "challenge": checked["challenge"],
                     "scope": checked["scope"],
                     "resource": resource(base),
-                    "expires": now + CODE_LIFETIME,
+                    "expires": from_now(CODE_LIFETIME),
                     "grant": None,
                 },
             )
@@ -647,7 +646,7 @@ class OAuth:
             return self.refresh(values, client)
         raise OAuthError("unsupported_grant_type", "Use authorization_code or refresh_token")
 
-    def issue(self, grant, now):
+    def issue(self, grant):
         access = OAUTH_TOKEN_PREFIX + secrets.token_urlsafe(32)
         refresh = REFRESH_PREFIX + secrets.token_urlsafe(32)
         for secret, kind, lifetime in (
@@ -657,7 +656,7 @@ class OAuth:
             self.store.put(
                 "oauth_token",
                 session_key(secret),
-                {"grant": grant["id"], "kind": kind, "expires": now + lifetime, "used": None},
+                {"grant": grant["id"], "kind": kind, "expires": from_now(lifetime), "used": None},
             )
         return {
             "access_token": access,
@@ -676,11 +675,11 @@ class OAuth:
         code, verifier = values.get("code"), values.get("code_verifier")
         if not code or not verifier:
             raise OAuthError("invalid_request", "Send code and code_verifier")
-        now = time.time()
+        exchanged = now()
         replayed = False
         with self.store.transaction():
             record = self.store.get("oauth_code", session_key(code))
-            if not record or record["client"] != client["id"] or record["expires"] <= now:
+            if not record or record["client"] != client["id"] or record["expires"] <= exchanged:
                 raise OAuthError("invalid_grant", "Invalid or expired authorization code")
             if record["grant"] is not None:
                 # A replayed code may have leaked: revoke what it produced (RFC 6749, section 4.1.2).
@@ -708,15 +707,15 @@ class OAuth:
                     "client": client["id"],
                     "scope": record["scope"],
                     "resource": record["resource"],
-                    "created": now,
+                    "created": exchanged,
                     "last_used": None,
-                    "expires": now + REFRESH_LIFETIME,
+                    "expires": from_now(REFRESH_LIFETIME),
                 }
                 self.store.put("oauth_grant", grant["id"], grant)
                 self.store.put("oauth_code", session_key(code), {**record, "grant": grant["id"]})
-                self.store.put("oauth_client", client["id"], {**client, "last_used": now})
-                tokens = self.issue(grant, now)
-                self.store.purge_oauth(now, now - IDLE_CLIENT)
+                self.store.put("oauth_client", client["id"], {**client, "last_used": exchanged})
+                tokens = self.issue(grant)
+                self.store.purge_oauth(exchanged, from_now(-IDLE_CLIENT))
         if replayed:
             raise OAuthError(
                 "invalid_grant", "This authorization code was already used; its tokens are revoked"
@@ -727,7 +726,7 @@ class OAuth:
         secret = values.get("refresh_token")
         if not secret:
             raise OAuthError("invalid_request", "Send refresh_token")
-        now = time.time()
+        refreshed = now()
         replayed = False
         with self.store.transaction():
             token = self.store.get("oauth_token", session_key(secret))
@@ -739,23 +738,23 @@ class OAuth:
             if not grant or grant["client"] != client["id"]:
                 raise OAuthError("invalid_grant", "Invalid refresh token")
             if token["used"] is not None:
-                if now - token["used"] <= REUSE_LEEWAY:
+                if token["used"] >= from_now(-REUSE_LEEWAY):
                     raise OAuthError("invalid_grant", "This refresh token was just rotated")
                 # Rotation means a used token in other hands: revoke the whole authorization.
                 self.store.delete("oauth_grant", grant["id"])
                 replayed = True
             else:
-                if token["expires"] <= now or grant["expires"] <= now:
+                if token["expires"] <= refreshed or grant["expires"] <= refreshed:
                     raise OAuthError("invalid_grant", "The authorization expired. Connect the app again.")
                 if not set(values.get("scope", grant["scope"]).split()) <= set(grant["scope"].split()):
                     raise OAuthError("invalid_scope", "A refresh cannot add scopes")
                 self.check_target(values, grant["resource"])
                 if not self.auth.usable(self.store.get("user", grant["user"])):
                     raise OAuthError("invalid_grant", "The account is no longer active")
-                self.store.put("oauth_token", token["id"], {**token, "used": now})
-                grant = {**grant, "expires": now + REFRESH_LIFETIME, "last_used": now}
+                self.store.put("oauth_token", token["id"], {**token, "used": refreshed})
+                grant = {**grant, "expires": from_now(REFRESH_LIFETIME), "last_used": refreshed}
                 self.store.put("oauth_grant", grant["id"], grant)
-                tokens = self.issue(grant, now)
+                tokens = self.issue(grant)
         if replayed:
             raise OAuthError(
                 "invalid_grant", "This refresh token was already used; the authorization is revoked"
@@ -778,11 +777,11 @@ class OAuth:
 
     def grants(self, actor, identity):
         self.auth.token_account(actor, identity)
-        now = time.time()
+        current = now()
         result = []
         for grant in self.store.oauth_grants(identity):
             client = self.store.get("oauth_client", grant["client"])
-            if grant["expires"] > now and client:
+            if grant["expires"] > current and client:
                 result.append(
                     {
                         "id": grant["id"],

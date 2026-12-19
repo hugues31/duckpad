@@ -2,15 +2,13 @@
 
 import hashlib
 import hmac
-import math
 import re
 import secrets
-import time
 from urllib.parse import urlsplit
 
 from .git.identity import account_identity
 from .throttle import Backoff, Throttle
-from .util import Problem, uid
+from .util import Problem, from_now, now, timestamp, uid
 
 SESSION_LIFETIME = 7 * 24 * 3600
 API_TOKEN_PREFIX = "dpk_"
@@ -248,16 +246,15 @@ class Auth:
         if user.get("service") or user.get("auth_method") == "service":
             raise Problem("Service accounts cannot sign in interactively", 403)
         token = secrets.token_urlsafe(32)
-        now = time.time()
         with self.store.transaction():
-            self.store.purge_sessions(now)
+            self.store.purge_sessions(now())
             self.store.put(
                 "session",
                 session_key(token),
                 {
                     "user": user["id"],
                     "version": user.get("session_version", 0),
-                    "expires": now + SESSION_LIFETIME,
+                    "expires": from_now(SESSION_LIFETIME),
                     **binding,
                 },
             )
@@ -268,7 +265,7 @@ class Auth:
         user = self.store.get("user", session["user"]) if session else None
         if (
             not session
-            or session["expires"] < time.time()
+            or session["expires"] < now()
             or not user
             or not user["active"]
             or user.get("service")
@@ -307,12 +304,14 @@ class Auth:
         return [self.public_token(token) for token in self.store.api_tokens(identity)]
 
     def create_api_token(self, actor, identity, name, expires=None, scope="full"):
+        """Create a token; `expires`, an aware datetime, ends it."""
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 128:
             raise Problem("Use a token name of 1-128 characters")
         if scope not in API_TOKEN_SCOPES:
             raise Problem("Unknown token scope")
-        now = time.time()
-        if expires is not None and (not math.isfinite(expires) or expires <= now):
+        created = now()
+        expires = timestamp(expires) if expires is not None else None
+        if expires is not None and expires <= created:
             raise Problem("Token expiration must be in the future")
         with self.store.transaction():
             user = self.token_account(actor, identity, create=True)
@@ -325,7 +324,7 @@ class Auth:
                 "hash": session_key(secret),
                 "name": name.strip(),
                 "scope": scope,
-                "created": now,
+                "created": created,
                 "expires": expires,
                 "last_used": None,
             }
@@ -367,24 +366,24 @@ class Auth:
                 else None
             )
             user = self.store.get("user", token["user"]) if token else None
-            now = time.time()
+            current = now()
             if (
                 not token
                 or not user
                 or not user["active"]
-                or (token["expires"] is not None and token["expires"] <= now)
+                or (token["expires"] is not None and token["expires"] <= current)
                 or (user.get("oidc") and not self.store.get("settings", "oidc", {}).get("enabled"))
             ):
                 raise Problem("Authentication required", 401)
             if token["scope"] == "agent" and not agent:
                 raise Problem(AGENT_ONLY, 403)
-            if token["last_used"] is None or token["last_used"] <= now - 60:
-                token["last_used"] = now
+            if token["last_used"] is None or token["last_used"] <= from_now(-60):
+                token["last_used"] = current
                 self.store.put("api_token", token["id"], token)
             return self.public(user), token["name"]
 
     def check_oauth_token(self, secret, audience=None):
-        now = time.time()
+        current = now()
         with self.store.transaction():
             token = self.store.get("oauth_token", session_key(secret))
             grant = (
@@ -394,16 +393,16 @@ class Auth:
             client = self.store.get("oauth_client", grant["client"]) if grant else None
             if (
                 not token
-                or token["expires"] <= now
+                or token["expires"] <= current
                 or not grant
-                or grant["expires"] <= now
+                or grant["expires"] <= current
                 or not client
                 or not self.usable(user)
                 or (audience is not None and grant["resource"] != audience)
             ):
                 raise Problem("Authentication required", 401)
-            if grant["last_used"] is None or grant["last_used"] <= now - 60:
-                self.store.put("oauth_grant", grant["id"], {**grant, "last_used": now})
+            if grant["last_used"] is None or grant["last_used"] <= from_now(-60):
+                self.store.put("oauth_grant", grant["id"], {**grant, "last_used": current})
             name = (
                 client["name"]
                 or urlsplit(client["id"] if client["document"] else client["redirect_uris"][0]).netloc

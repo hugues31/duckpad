@@ -137,7 +137,10 @@ def test_merge_review_keeps_files_without_a_trailing_newline(services, tmp_path)
 def test_login_purges_expired_sessions(services):
     store, *_ = services
     auth = Auth(store)
-    store.put("session", "expired", {"user": store.find_user("admin")["id"], "version": 0, "expires": 0})
+    admin = store.find_user("admin")["id"]
+    store.put(
+        "session", "expired", {"user": admin, "version": 0, "expires": "2026-01-01T00:00:00.000000+00:00"}
+    )
     auth.login("admin", auth.initial_password)
     assert store.get("session", "expired") is None
 

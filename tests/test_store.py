@@ -20,7 +20,7 @@ from duckpad.migrations import configuration, migration_connection
 from duckpad.models import LoginSession, ProjectMember, User
 from duckpad.projects import Projects
 from duckpad.store import Store
-from duckpad.util import Problem
+from duckpad.util import Problem, now
 
 
 @pytest.fixture
@@ -150,7 +150,7 @@ def test_schema_constraints_apply_outside_services(store):
             )
         )
     with pytest.raises(IntegrityError), store.transaction() as session:
-        session.add(LoginSession(id="orphan", user="missing", version=0, expires=1))
+        session.add(LoginSession(id="orphan", user="missing", version=0, expires=now()))
     user = auth.create_user("member", "test-password-123")
     worktree = Projects(store).create("Ownership")
     with pytest.raises(IntegrityError), store.transaction() as session:

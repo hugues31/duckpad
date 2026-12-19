@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from helpers import LockHolder, asgi_client, assert_responsive, wait_run
 
 from duckpad.app import create_app
-from duckpad.util import Problem
+from duckpad.util import Problem, from_now, now
 
 PASSWORD = "individual-test-password"
 PUBLIC, SESSION, READER, OPERATOR, EDITOR, PROJECT_ADMIN, INSTANCE_ADMIN = range(7)
@@ -474,7 +474,6 @@ def test_every_api_route_requires_its_classified_access_level(instance):
             "steps": [],
         },
     )
-    instant = time.time()
     store.put(
         "run_approval",
         "approval_probe",
@@ -487,8 +486,8 @@ def test_every_api_route_requires_its_classified_access_level(instance):
             "owner": "token:probe",
             "token_name": "Probe",
             "plan": {"environment": "dev", "node": ""},
-            "created": instant,
-            "expires": instant + 900,
+            "created": now(),
+            "expires": from_now(900),
             "decision": None,
             "reviewer": None,
             "decided": None,
@@ -672,7 +671,6 @@ def test_account_validation_and_no_credential_disclosure(instance):
 
 
 def test_sql_worker_cancels_and_recovers_after_process_exit(instance):
-    import time
 
     from duckpad.bundle import bundle_to_files
 

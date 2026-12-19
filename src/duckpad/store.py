@@ -11,7 +11,7 @@ import json
 import math
 import threading
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy import URL, and_, delete, event, func, literal_column, or_
@@ -22,7 +22,7 @@ from . import models as m
 from .migrations import upgrade
 from .paths import InstancePaths
 from .sealing import MasterKeys, sealed_fields, sealed_with
-from .util import Problem, dumps, json_default
+from .util import Problem, dumps, from_now, json_default, now
 
 MODELS = {
     "assistant_conversation": m.AssistantConversation,
@@ -301,17 +301,17 @@ class Store:
             )
             return [row.model_dump() for row in rows]
 
-    def job_launch(self, job, key, instant):
+    def job_launch(self, job, key):
         with self.session() as session:
             row = session.get(m.JobIdempotency, (job, key))
-            return row.model_dump() if row is not None and row.expires > instant else None
+            return row.model_dump() if row is not None and row.expires > now() else None
 
-    def remember_job_launch(self, data, run, instant):
+    def remember_job_launch(self, data, run):
         """Called in the transaction that first persists a run, before execution starts."""
         with self.session() as session:
-            session.exec(delete(m.JobIdempotency).where(m.JobIdempotency.expires <= instant))
+            session.exec(delete(m.JobIdempotency).where(m.JobIdempotency.expires <= now()))
             session.add(
-                m.JobIdempotency(**data, run=run, expires=instant + IDEMPOTENCY_RETENTION.total_seconds())
+                m.JobIdempotency(**data, run=run, expires=from_now(IDEMPOTENCY_RETENTION.total_seconds()))
             )
             session.flush()
 
@@ -604,7 +604,7 @@ class Store:
 
     def prune_scenario_runs(self, scenario, keep=SCENARIO_RUN_RETENTION):
         # A delivery retried after its run left the most recent ones must still find it.
-        remembered = (datetime.now(UTC) - IDEMPOTENCY_RETENTION).isoformat()
+        remembered = from_now(-IDEMPOTENCY_RETENTION.total_seconds())
         with self.session() as session:
             old = (
                 select(m.ScenarioRun.id)

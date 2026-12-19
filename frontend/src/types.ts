@@ -344,8 +344,8 @@ export interface WaitingRunApproval {
   worktree: string;
   branch: string;
   environment: string;
-  /** Seconds since the epoch. */
-  expires: number;
+  /** An ISO 8601 instant, like every time the API returns. */
+  expires: string;
   requester: RunApprovalRequester;
 }
 /** What a run would execute and change, as shown before it is approved. */
@@ -365,9 +365,9 @@ export interface RunApproval {
   worktree: string;
   branch: string;
   commit: string;
-  created: number;
-  expires: number;
-  decided: number | null;
+  created: string;
+  expires: string;
+  decided: string | null;
   plan: RunPlan;
   /** `used`: a launch was refused, or its run is no longer kept. */
   status: "pending" | "approved" | "declined" | "launched" | "used" | "expired";

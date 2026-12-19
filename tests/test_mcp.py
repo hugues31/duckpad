@@ -23,6 +23,7 @@ from duckpad import agent_api, run_approvals
 from duckpad.api.security import PUBLIC_API_PATHS
 from duckpad.app import create_app
 from duckpad.auth import AGENT_ONLY
+from duckpad.util import from_now
 
 PASSWORD = "agent-test-password"
 
@@ -199,7 +200,7 @@ def test_approval_is_human_only_bound_and_consumed(instance):
 
     def expire(receipt, since=1):
         record = store.get("run_approval", receipt["id"])
-        store.put("run_approval", receipt["id"], {**record, "expires": time.time() - since})
+        store.put("run_approval", receipt["id"], {**record, "expires": from_now(-since)})
 
     expire(declined)
     assert call(instance, "read_approval", approval=declined["id"])["error"]["status"] == 404
@@ -493,7 +494,7 @@ def test_approvals_survive_a_restart_and_trace_their_run(tmp_path):
         store.put(
             "run_approval",
             expiring["id"],
-            {**store.get("run_approval", expiring["id"]), "expires": time.time() - 1},
+            {**store.get("run_approval", expiring["id"]), "expires": from_now(-1)},
         )
         assert call(instance, "launch_approved_run", approval=expiring["id"])["error"]["status"] == 404
         assert browser.get(review_api(expiring)).json()["status"] == "expired"

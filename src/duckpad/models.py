@@ -1,4 +1,7 @@
-"""Relational instance metadata. Public API responses are assembled by services."""
+"""Relational instance metadata. Public API responses are assembled by services.
+
+Timestamps are text of one fixed width (see `util.timestamp`): SQL compares and sorts them.
+"""
 
 from typing import Any
 
@@ -37,7 +40,7 @@ class LoginSession(SQLModel, table=True):
     __tablename__ = "session"
     id: str = Field(primary_key=True)
     user: str = Field(foreign_key="user.id", ondelete="CASCADE", index=True)
-    expires: float = Field(index=True)
+    expires: str = Field(index=True)
     version: int
     credential: str | None = None
     oidc_revision: str | None = None
@@ -52,9 +55,9 @@ class APIToken(SQLModel, table=True):
     name: str
     # The whole API with the account's roles, or only the agent API.
     scope: str
-    created: float
-    expires: float | None = None
-    last_used: float | None = None
+    created: str
+    expires: str | None = None
+    last_used: str | None = None
 
 
 class Project(SQLModel, table=True):
@@ -160,7 +163,7 @@ class JobIdempotency(SQLModel, table=True):
     key: str = Field(primary_key=True)
     request_hash: str
     run: str = Field(foreign_key="run.id", ondelete="CASCADE")
-    expires: float = Field(index=True)
+    expires: str = Field(index=True)
 
 
 # A custom connector type, or an administrator's override of a built-in one.
@@ -379,11 +382,11 @@ class OAuthClient(SQLModel, table=True):
     auth_method: str
     secret_hash: str | None = None
     document: bool = False
-    created: float
+    created: str
     # When a metadata document was last read from its publisher.
-    fetched: float | None = None
+    fetched: str | None = None
     # Registration, document fetch or latest authorization; idle apps without grants are deleted.
-    last_used: float = Field(index=True)
+    last_used: str = Field(index=True)
 
 
 class OAuthGrant(SQLModel, table=True):
@@ -395,9 +398,9 @@ class OAuthGrant(SQLModel, table=True):
     client: str = Field(foreign_key="oauth_client.id", ondelete="CASCADE", index=True)
     scope: str
     resource: str
-    created: float
-    last_used: float | None = None
-    expires: float = Field(index=True)
+    created: str
+    last_used: str | None = None
+    expires: str = Field(index=True)
 
 
 class OAuthToken(SQLModel, table=True):
@@ -408,8 +411,8 @@ class OAuthToken(SQLModel, table=True):
     id: str = Field(primary_key=True)
     grant: str = Field(foreign_key="oauth_grant.id", ondelete="CASCADE", index=True)
     kind: str
-    expires: float = Field(index=True)
-    used: float | None = None
+    expires: str = Field(index=True)
+    used: str | None = None
 
 
 class OAuthCode(SQLModel, table=True):
@@ -423,7 +426,7 @@ class OAuthCode(SQLModel, table=True):
     challenge: str
     scope: str
     resource: str
-    expires: float = Field(index=True)
+    expires: str = Field(index=True)
     # Set when the code is exchanged: replaying it revokes that grant.
     grant: str | None = None
 
@@ -442,11 +445,11 @@ class RunApproval(SQLModel, table=True):
     owner: str
     token_name: str
     plan: dict = Field(sa_type=JSON)
-    created: float
-    expires: float = Field(index=True)
+    created: str
+    expires: str = Field(index=True)
     decision: bool | None = None
     reviewer: str | None = Field(default=None, foreign_key="user.id", ondelete="SET NULL")
-    decided: float | None = None
+    decided: str | None = None
     # Set before the launch is admitted, so that a lost answer never makes an approval replayable.
     consumed: bool = False
     run: str | None = Field(default=None, foreign_key="run.id", ondelete="SET NULL")

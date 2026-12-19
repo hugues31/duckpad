@@ -7,7 +7,7 @@ import json
 import math
 import os
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -40,8 +40,22 @@ def uid(prefix: str = "") -> str:
     return prefix + uuid.uuid4().hex[:16]
 
 
+def timestamp(instant: datetime) -> str:
+    """The text of an instant: ISO 8601 in UTC with microseconds, so always as wide.
+
+    Every timestamp Duckpad stores or returns has this form: comparing their text, as SQL
+    queries and run cursors do, compares the instants.
+    """
+    return instant.astimezone(UTC).isoformat(timespec="microseconds")
+
+
 def now() -> str:
-    return datetime.now(UTC).isoformat()
+    return timestamp(datetime.now(UTC))
+
+
+def from_now(seconds: float) -> str:
+    """The instant `seconds` after the current one, or before it when negative."""
+    return timestamp(datetime.now(UTC) + timedelta(seconds=seconds))
 
 
 def json_default(value: object) -> str:

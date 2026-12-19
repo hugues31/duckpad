@@ -92,7 +92,7 @@ export default function RunApprovalPage() {
   const environment = workspace.catalog.environment_details.find(
     (item) => item.id === plan.environment,
   );
-  const time = (value: number) => new Date(value * 1000).toLocaleString();
+  const time = (value: string) => new Date(value).toLocaleString();
   const decide = (approve: boolean) =>
     void action.run(async () => {
       await api(`${path}/decision`, send({ approve }));

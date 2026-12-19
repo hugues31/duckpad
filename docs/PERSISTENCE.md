@@ -8,7 +8,8 @@ tokens, the OAuth apps, authorizations, codes and tokens of agent connectors, th
 run requests of agents, Jobs, idempotency keys, scenarios and their runs,
 partitions and explicit artifact storage locations. It seeds the `dev` and `prod`
 environments, but no connector or connection. `0002_text_timestamps_passwords`
-drops the tables and columns that 0.30.0 no longer used.
+drops the tables and columns that 0.30.0 no longer used and converts the
+timestamps it stored as seconds since the epoch to text.
 
 Startup upgrades the database of an earlier release to the current revision, in
 one transaction. Before that, it copies the database with SQLite's backup API to
@@ -173,7 +174,7 @@ erDiagram
         string auth_method
         string secret_hash
         boolean document
-        float last_used
+        string last_used
     }
     oauth_grant {
         string id PK
@@ -181,22 +182,22 @@ erDiagram
         string client FK
         string scope
         string resource
-        float expires
+        string expires
     }
     oauth_token {
         string id PK
         string grant FK
         string kind
-        float expires
-        float used
+        string expires
+        string used
     }
     api_token {
         string id PK
         string user FK
         string name
         string scope
-        float expires
-        float last_used
+        string expires
+        string last_used
     }
     run_approval {
         string id PK
@@ -205,13 +206,19 @@ erDiagram
         string requester FK
         string token_name
         json plan
-        float expires
+        string expires
         boolean decision
         string reviewer FK
         boolean consumed
         string run FK
     }
 ```
+
+Timestamps are ISO 8601 text in UTC with microseconds, such as
+`2026-12-18T09:30:00.000000+00:00`: every value has the same width, so comparing
+the text compares the instants, and SQL filters, sorts and run cursors work on
+the column as is. The API returns stored timestamps as they are. Durations,
+such as `run.duration`, are seconds.
 
 The project `main` reference is a deferred composite foreign key to a worktree
 of that same project. Project and main worktree are inserted in one transaction.
