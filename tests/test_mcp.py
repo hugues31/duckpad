@@ -19,10 +19,11 @@ from fastapi.testclient import TestClient
 from mcp import Client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 
-from duckpad import agent_api, run_approvals
+from duckpad import agent_api, mcp_server, run_approvals
 from duckpad.api.security import PUBLIC_API_PATHS
 from duckpad.app import create_app
 from duckpad.auth import AGENT_ONLY
+from duckpad.client_options import FAILED, REFUSED, UNREACHABLE
 from duckpad.util import from_now
 
 PASSWORD = "agent-test-password"
@@ -1049,3 +1050,76 @@ def test_real_stdio_workflow_and_cli(instance, tmp_path):
         )
         assert check.returncode == 0, check.stderr
         assert json.loads(check.stdout)["result"]["valid"]
+
+
+@pytest.mark.parametrize("command", ["mcp", "validate"])
+@pytest.mark.parametrize(
+    ("args", "token", "message"),
+    [
+        (["--server", "http://duckpad.example"], "dpk_valid", "unencrypted to duckpad.example"),
+        (["--server", "https://me:dpk_secret@duckpad.example"], "dpk_valid", "cannot contain credentials"),
+        (["--server", "https://duckpad.example/?token=dpk_secret"], "dpk_valid", "cannot contain"),
+        (["--server", "ftp://duckpad.example"], "dpk_valid", "must be an http:// or https:// address"),
+        ([], None, "set DUCKPAD_TOKEN or pass --token-file"),
+        ([], "dpk_secret and more", "the token must be a Duckpad API token"),
+        ([], "dpo_secret", "the token must be a Duckpad API token"),
+        (["--unknown"], "dpk_valid", "unrecognized arguments"),
+    ],
+)
+def test_mcp_and_validate_refuse_unsafe_servers_and_malformed_tokens(
+    monkeypatch, capsys, command, args, token, message
+):
+    monkeypatch.delenv("DUCKPAD_SERVER", raising=False)
+    monkeypatch.delenv("DUCKPAD_TOKEN", raising=False)
+    if token is not None:
+        monkeypatch.setenv("DUCKPAD_TOKEN", token)
+    worktree = ["worktree_1"] if command == "validate" else []
+    with pytest.raises(SystemExit) as exit:
+        mcp_server.main(command, [*worktree, *args])
+    assert exit.value.code == REFUSED
+    stderr = capsys.readouterr().err
+    assert message in stderr and "dpk_secret" not in stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "codes"), [("mcp", "0 the MCP client"), ("validate", "7 server unreachable")]
+)
+def test_help_lists_the_exit_codes(capsys, command, codes):
+    with pytest.raises(SystemExit) as exit:
+        mcp_server.main(command, ["--help"])
+    assert exit.value.code == 0
+    # The help wraps its lines at the terminal width.
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Exit codes: " in out and codes in out
+
+
+@pytest.mark.parametrize(
+    ("server", "insecure"), [("http://127.0.0.1:{port}", False), ("http://127.0.0.2:{port}", True)]
+)
+def test_validate_accepts_loopback_or_insecure_http_and_exits_7_when_unreachable(
+    monkeypatch, capsys, server, insecure
+):
+    monkeypatch.setenv("DUCKPAD_TOKEN", "dpk_test")
+    with socket.create_server(("127.0.0.1", 0)) as closed:
+        port = closed.getsockname()[1]
+    args = ["worktree_1", "--server", server.format(port=port), *(["--insecure"] if insecure else [])]
+    assert mcp_server.main("validate", args) == UNREACHABLE
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "transport_error"
+
+
+def test_validate_exits_1_for_invalid_definitions_and_5_when_refused(instance, tmp_path, capsys):
+    app, _, tree, _, token = instance
+    projects = app.state.services.projects
+    snapshot = projects.snapshot(tree["id"])
+    flow = json.loads(snapshot["files"]["flow.json"])
+    flow["nodes"].append({"id": "broken", "template": "missing", "params": {}})
+    projects.write(tree["id"], snapshot["revision"], {**snapshot["files"], "flow.json": json.dumps(flow)})
+    with served(app) as address:
+        arguments = [tree["id"], "--server", address]
+        token_file = tmp_path / "token"
+        token_file.write_text(token["token"])
+        assert mcp_server.main("validate", [*arguments, "--token-file", str(token_file)]) == FAILED
+        assert not json.loads(capsys.readouterr().out)["result"]["valid"]
+        token_file.write_text("dpk_unknown")
+        assert mcp_server.main("validate", [*arguments, "--token-file", str(token_file)]) == REFUSED
+        assert json.loads(capsys.readouterr().out)["error"]["status"] == 401
