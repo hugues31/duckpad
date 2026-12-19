@@ -376,11 +376,20 @@ schema and partition definition are unchanged. Its IDs and original provenance
 remain immutable; each new run stores separate attempts against those IDs.
 Changed values or ordering create a new manifest.
 
-The internal `/api/runs` and `/api/jobs/{slug}/runs` lists return summaries without
-captured project definitions, connection settings or node logs. They default to
-50 records and accept `limit` from 1 to 100. When another page exists,
-`X-Next-Cursor` contains the opaque value to pass as `cursor` on the next request,
-with the same filters. Ordering uses start time and run ID, so equal timestamps
-and concurrent new runs do not duplicate records. `/api/runs/{id}` retains the
-complete record. The History and Jobs pages load older records explicitly and
-fetch details when a run is opened.
+The internal API serves views of a run, never its stored record:
+
+| Route | Content |
+| --- | --- |
+| `GET /api/runs`, `GET /api/jobs/{slug}/runs` | Summaries: who ran what, where, when and with which outcome |
+| `GET /api/runs/{id}` | The summary with phase, variables, partition progress, Python preparation, the status, timings and results of each node, and the connections used |
+| `GET /api/runs/{id}/nodes/{node}` | The summary and one node's Log: the rows each input held, its outputs with row and column counts, executed statements with secrets masked, and whether a download copy exists |
+| `GET /api/runs/{id}/definitions` | The flow, templates, node code and components the run executed |
+
+Connections appear by name and family; only instance administrators also
+receive the non-secret settings the run used. Readers of a project can read
+every route. The lists default to 50 records and accept `limit` from 1 to 100.
+When another page exists, `X-Next-Cursor` contains the opaque value to pass as
+`cursor` on the next request, with the same filters. Ordering uses start time and
+run ID, so equal timestamps and concurrent new runs do not duplicate records.
+The History and Jobs pages load older records explicitly and fetch details when
+a run is opened.

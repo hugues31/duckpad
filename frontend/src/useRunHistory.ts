@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "./api";
-import type { Run } from "./types";
+import type { RunSummary } from "./types";
 import { useResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -15,7 +15,7 @@ async function page<T extends Entry>(path: string, signal?: AbortSignal) {
 }
 
 /** Poll only the newest summaries; older pages are fetched explicitly. */
-export function useRunHistory<T extends Entry = Run>(
+export function useRunHistory<T extends Entry = RunSummary>(
   path: string,
   interval?: number,
 ) {

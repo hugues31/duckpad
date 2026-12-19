@@ -9,10 +9,11 @@ import {
   Upload,
   User,
 } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { withQuery } from "./api";
 import AskAssistant from "./AskAssistant";
+import ExecutedSql from "./ExecutedSql";
 import { messageOrigin, WarningBadge } from "./ExecutionMessages";
 import ExportDownload, { type ExportDownloadState } from "./ExportDownload";
 import { countLabel, useT } from "./i18n";
@@ -22,15 +23,13 @@ import { clock, seconds } from "./results";
 import type {
   ExecutionResult,
   NodeResult,
-  Run,
+  RunNode,
   Snapshot,
   Statuses,
 } from "./types";
 import { useApiResource } from "./useApiResource";
-import { StatementVariables } from "./VariableFields";
 import { usePartitionQuery } from "./worktree";
 
-const CodeEditor = lazy(() => import("./Editor"));
 const FILTERS = ["all", "messages", "warnings", "errors"] as const;
 type LogFilter = (typeof FILTERS)[number];
 const FILTER_LABELS = {
@@ -87,11 +86,9 @@ export default function ResultsLog({
   const partition = usePartitionQuery(fullNode);
   const worktree = snapshot.worktree.id;
   const [filter, setFilter] = useState<LogFilter>("all");
-  // Monaco loads only once the executed SQL is opened.
-  const [sqlOpen, setSqlOpen] = useState(false);
   // The latest attempt: a failed run after the retained result, or the run that produced it.
   const runId = (result?.error && result.error_run) || result?.result_run;
-  const perKey = useApiResource<Run>(
+  const perKey = useApiResource<RunNode>(
     partition.partition_id
       ? withQuery(
           `/worktrees/${worktree}/partition-attempts/${encodeURIComponent(fullNode)}`,
@@ -100,18 +97,21 @@ export default function ResultsLog({
       : null,
     { refresh: JSON.stringify(statuses.active) },
   );
-  const loaded = useApiResource<Run>(
-    runId ? `/runs/${encodeURIComponent(runId)}` : null,
+  const loaded = useApiResource<RunNode>(
+    runId
+      ? `/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(fullNode)}`
+      : null,
     {
       refresh: JSON.stringify(result),
     },
   );
-  const run = partition.manifest
+  const view = partition.manifest
     ? perKey.data
-    : loaded.data?.id === runId
+    : loaded.data?.run.id === runId
       ? loaded.data
       : null;
-  const state = run?.nodes?.[fullNode];
+  const run = view?.run;
+  const state = view?.node;
   if (partition.partition_mode === "all")
     return <p className="muted partition-strip">{t("partitionChooseKey")}</p>;
   if (!runId && !run)
@@ -155,8 +155,11 @@ export default function ResultsLog({
     detail: inputs.length
       ? inputs
           .map((input) => {
+            // Runs of earlier releases did not record their inputs: show the retained rows.
             const count =
-              run.nodes[input.node]?.outputs?.[input.port]?.count ??
+              state.inputs?.find(
+                (read) => read.node === input.node && read.port === input.port,
+              )?.count ??
               statuses.nodes[input.node]?.outputs?.[input.port]?.count;
             return `${input.input} ← ${input.label}${count !== undefined ? ` · ${count.toLocaleString()} ${t(count === 1 ? "row" : "rows")}` : ""}`;
           })
@@ -173,7 +176,7 @@ export default function ResultsLog({
           {t("logComputedOutput")} <code>{port}</code>
         </>
       ),
-      detail: `${output.count.toLocaleString()} ${t(output.count === 1 ? "row" : "rows")} · ${countLabel(t, output.columns.length, "logColumnsOne", "logColumns")}`,
+      detail: `${output.count.toLocaleString()} ${t(output.count === 1 ? "row" : "rows")} · ${countLabel(t, output.column_count, "logColumnsOne", "logColumns")}`,
       aside: output.duration == null ? undefined : seconds(output.duration),
     });
   for (const item of messages)
@@ -394,45 +397,7 @@ export default function ResultsLog({
           </section>
         )}
         {statements.length > 0 && (
-          <details
-            className="executed-sql"
-            onToggle={(event) => setSqlOpen(event.newState === "open")}
-          >
-            <summary>{t("executedSqlTitle")}</summary>
-            {sqlOpen && (
-              <Suspense fallback={<p>{t("loading")}</p>}>
-                <CodeEditor
-                  value={statements
-                    .map((s) =>
-                      s.materialization_sql
-                        ? s.materialization_sql.join(";\n") + ";"
-                        : s.sql + ";",
-                    )
-                    .join("\n\n")}
-                  readOnly
-                  height="260px"
-                />
-              </Suspense>
-            )}
-            <StatementVariables
-              statements={statements}
-              environment={run.environment}
-            />
-            {statements.some(
-              (s) => Object.keys(s.bindings || {}).length > 0,
-            ) && (
-              <>
-                <h4>{t("bindings")}</h4>
-                <pre className="expression">
-                  {JSON.stringify(
-                    Object.assign({}, ...statements.map((s) => s.bindings)),
-                    null,
-                    2,
-                  )}
-                </pre>
-              </>
-            )}
-          </details>
+          <ExecutedSql statements={statements} environment={run.environment} />
         )}
       </div>
     </div>

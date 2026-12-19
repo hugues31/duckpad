@@ -74,6 +74,15 @@ It is not a stored copy of every historical result table. Use an export when you
 result file to keep or share. Job results follow the same context lifetime;
 see [Jobs](JOBS.md#results-and-history).
 
+Opening a run in History shows its variables, partitions and **Execution
+configuration**: commit, tag, environment, scope, trigger, Job, external trigger,
+where it was launched from, who requested and approved it, its timings and the
+connections it used. Members see each connection by its name and family;
+instance administrators also see the non-secret settings the run used. Secrets
+are never recorded. **Executed definitions** loads the flow, templates, node
+code and components the run executed. Each node lists its outcome, messages and
+timings, and its **Executed SQL** loads when opened.
+
 ## Data and samples
 
 The **Data** tab pages through the retained result, 100 rows at a time. Select a
@@ -201,7 +210,7 @@ with its row count and computing time, each `-- @message` result, the tests and
 the publication, or the error that prevented it, with **Ask the assistant**. A
 filter shows all entries, messages, warnings or errors. **Executed SQL** shows
 the statements, bound values and variables of that run, with secrets masked.
-**Open the run in History** opens its full record.
+**Open the run in History** opens its details.
 
 ## Download exported data
 

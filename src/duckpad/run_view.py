@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from .catalog import FAMILIES
 from .partitions import DEFAULT_EXECUTION
@@ -80,6 +80,13 @@ class NamePart(BaseModel):
     template: str | None = None
 
 
+class ErrorDetail(BaseModel):
+    """The stable code of an error, its parameters beside it (docs/ARCHITECTURE.md#error-codes)."""
+
+    model_config = ConfigDict(extra="allow")
+    code: str
+
+
 class RunSummary(BaseModel):
     """A run as lists show it: who ran what, where and how it ended."""
 
@@ -104,6 +111,7 @@ class RunSummary(BaseModel):
     duration: float | None
     # Why the run stopped before or between its nodes.
     error: str | None
+    error_detail: ErrorDetail | None
     warning_count: int
     # How many nodes kept a valid result instead of running.
     kept_results: int
@@ -158,6 +166,7 @@ class NodeRun(BaseModel):
     finished: str | None = None
     duration: float | None = None
     error: str | None = None
+    error_detail: ErrorDetail | None = None
     results: list[ExecutionResult] = []
     external_outcome: ExternalOutcome | None = None
     # Parameter -> the variable bound to it.
@@ -292,6 +301,7 @@ NODE_FIELDS = (
     "finished",
     "duration",
     "error",
+    "error_detail",
     "results",
     "external_outcome",
     "variables",
@@ -351,6 +361,7 @@ def run_summary(record: Record) -> Record:
         "finished": record.get("finished"),
         "duration": record.get("duration"),
         "error": record.get("error"),
+        "error_detail": record.get("error_detail"),
         "warning_count": record.get("warning_count", 0),
         "kept_results": record.get("kept_results", 0),
         "requester": {

@@ -54,7 +54,7 @@ it("shows an honest placeholder during preparation and the first untimed node", 
       run={{
         ...run,
         status: "running",
-        nodes: { a: { status: "running", label: "A", writes_external: false } },
+        nodes: { a: { status: "running", label: "A" } },
       }}
     />,
   );
