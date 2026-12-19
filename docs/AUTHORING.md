@@ -67,13 +67,13 @@ the file without stopping runs: descriptions never change a result.
 
 ### Project format
 
-`flow.json` records the format of the project's files, as `"format": 1`. Every
-save writes the format of the running release. A project from an earlier
-release, without the marker or with a lower one, opens normally: Duckpad
-migrates its files when it reads them, and the next save writes them in the
-current format. Read-only worktrees, such as tags, stay as they are and are
-migrated each time they are read. Projects written before format 1 get these
-changes:
+`flow.json` records the format of the project's files, as `"format": 1`. Saves
+from the editor write the format of the running release. A project from an
+earlier release, without the marker or with a lower one, opens and runs
+normally: Duckpad migrates its files when it reads them, and the next save from
+the editor writes them in the current format. Read-only worktrees, such as tags,
+stay as they are and are migrated each time they are read. Projects written
+before format 1 get these changes:
 
 - `pyproject.toml` loses the DuckDB requirement, `requires-python` and the
   runtime source, which the server now supplies;
