@@ -6,6 +6,7 @@ import io
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
@@ -53,7 +54,10 @@ def test_release_versions_and_github_outputs(repository, monkeypatch, tmp_path, 
     actual_version, prerelease = release.prepare_release("v" + version, "Example/Duckpad", notes)
     assert actual_version == version
     assert prerelease is (version != "1.2.3")
-    assert f"version={version}\nprerelease={str(prerelease).lower()}\n" == output.read_text()
+    tags = "1.2.3 1.2 1 latest" if version == "1.2.3" else version
+    assert f"version={version}\nprerelease={str(prerelease).lower()}\ncontainer_tags={tags}\n" == (
+        output.read_text()
+    )
     assert f"pip install duckpad=={version}" in notes.read_text()
     assert f"docker pull ghcr.io/example/duckpad:{version}" in notes.read_text().splitlines()
     assert ("**Pre-release:**" in notes.read_text()) is prerelease
@@ -246,6 +250,43 @@ def test_maintenance_only_release_has_explicit_empty_notes(repository, tmp_path)
     notes = tmp_path / "notes.md"
     release.prepare_release("v0.1.1", "example/duckpad", notes)
     assert "No user-facing changes in this release." in notes.read_text()
+
+
+@pytest.mark.parametrize(
+    ("version", "prerelease", "tags", "line"),
+    [
+        ("0.30.0", False, ["0.30.0", "0.30", "latest"], "0.30"),
+        ("0.30.1", False, ["0.30.1", "0.30", "latest"], "0.30"),
+        ("1.0.0", False, ["1.0.0", "1.0", "1", "latest"], "1"),
+        ("2.3.4", False, ["2.3.4", "2.3", "2", "latest"], "2"),
+        ("1.0.0rc1", True, ["1.0.0rc1"], "1"),
+        ("0.31.0b2", True, ["0.31.0b2"], "0.31"),
+    ],
+)
+def test_container_tags_follow_the_release_line(version, prerelease, tags, line):
+    assert release.container_tags(version, prerelease) == tags
+    assert release.release_line(version) == line
+
+
+def test_documented_images_follow_the_release_line():
+    """The release PR moves Compose and the documented commands to the new line."""
+    root = Path(__file__).parents[1]
+    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    if release.RELEASE_TAG.fullmatch(f"v{version}")["pre"]:
+        pytest.skip("A pre-release keeps the line of the previous stable release.")
+    # compose.yaml is not in the source archive; the jobs that test the checkout read it.
+    files = [path for path in [root / "compose.yaml", root / "README.md"] if path.exists()]
+    files += sorted((root / "docs").glob("*.md"))
+    tags = {
+        (path.name, tag)
+        for path in files
+        for tag in re.findall(
+            r"ghcr\.io/hugues31/duckpad:(?:\$\{DUCKPAD_VERSION:-)?([\w.-]+)", path.read_text()
+        )
+        if not tag.isupper()
+    }
+    assert ("README.md", release.release_line(version)) in tags
+    assert {tag for _, tag in tags} == {release.release_line(version)}, sorted(tags)
 
 
 class GitHub:

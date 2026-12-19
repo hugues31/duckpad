@@ -14,7 +14,7 @@ jobs:
   smoke:
     name: Northstar on linux/${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       matrix:
         include:
@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Release tags and their history choose the image that the upgrade starts from.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: uv.lock
@@ -39,6 +41,18 @@ jobs:
           if [[ -f "$WHEEL_DIR/SHA256SUMS" ]]; then (cd "$WHEEL_DIR" && sha256sum --check SHA256SUMS); fi
           bash scripts/build-container.sh "$IMAGE" "$WHEEL_DIR"/*.whl
           python3 scripts/smoke_container.py "$IMAGE"
+      - name: Upgrade an instance of the latest earlier release
+        env:
+          IMAGE: duckpad-tested:${{ matrix.arch }}
+        run: |
+          # The highest stable release merged before this commit; a release skips its own tag.
+          previous=$(git tag --merged HEAD --no-contains HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+          if [[ -z "$previous" ]]; then
+            echo "No earlier release to upgrade from."
+            exit 0
+          fi
+          # Published images of the upstream project, so that forks test the same upgrade.
+          python3 scripts/smoke_container.py "$IMAGE" --previous-image "ghcr.io/hugues31/duckpad:${previous#v}"
       - if: inputs.release
         run: docker save duckpad-tested:${{ matrix.arch }} | gzip -1 > image-${{ matrix.arch }}.tar.gz
       - if: inputs.release

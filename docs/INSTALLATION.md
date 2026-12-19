@@ -20,11 +20,15 @@ trusted single-user workstation you can explicitly select the Python package's
 [trusted local mode](#trusted-local-mode).
 
 ```sh
-docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:latest
+docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.30
 ```
 
 Docker pulls the image, binds port 8765 to your computer's loopback interface
-and creates the named volume. Run `docker logs duckpad` privately, open the
+and creates the named volume. The `0.30` tag follows the compatible releases of
+the current line; from 1.0, use the major version, such as `1`. `--init` runs a
+minimal init process that forwards stop signals and reaps the SQL worker
+processes, and `--restart unless-stopped` starts Duckpad again after a crash or
+a reboot, unless you stopped it. Run `docker logs duckpad` privately, open the
 one-time setup link and choose a password for **admin**. On subsequent visits,
 sign in at `http://127.0.0.1:8765`. If you map a different host port, use it in
 the link too. Treat the setup link and generated password in the logs as secrets.
@@ -44,10 +48,11 @@ ownership. A bind mount must be writable by UID/GID **10001:10001**.
 
 Save the [Compose example](../compose.yaml) as `compose.yaml` and run
 `docker compose up -d`. Read the setup link with `docker compose logs duckpad`.
-The example uses the same port and named volume as the command above. Stop the
-first container before switching. Use `docker compose stop` and `docker compose
-start` for normal restarts. Set `DUCKPAD_VERSION` in a local `.env` file to pin
-a published version (the package version without the leading `v`).
+The example uses the same image tag, options, port and named volume as the
+command above. Stop the first container before switching. Use `docker compose
+stop` and `docker compose start` for normal restarts. Set `DUCKPAD_VERSION` in a
+local `.env` file to choose another line or pin a published version (the package
+version without the leading `v`).
 
 ### Coolify
 
@@ -60,7 +65,9 @@ previews and needs a locally prepared base image. In a Coolify project, add a
 ```yaml
 services:
   duckpad:
-    image: ghcr.io/hugues31/duckpad:latest
+    image: ghcr.io/hugues31/duckpad:0.30
+    init: true
+    restart: unless-stopped
     environment:
       - SERVICE_URL_DUCKPAD_8765
       - DUCKPAD_MASTER_KEY=${SERVICE_REALBASE64_32_MASTERKEY}
@@ -92,8 +99,9 @@ Deploy, then open the service's **Logs**. The first-launch link starts with
 password printed below it. The server must meet the [Docker requirements](#run-with-docker):
 AVX2 and BMI2 on amd64, and Landlock ABI 2+ in its kernel.
 
-To pin a version, replace `latest` in **Edit Compose file**. **Pull latest and
-restart** moves `latest` to the newest release: read its notes first. To
+**Pull latest and restart** moves the service to the newest compatible release
+of its line. To change line or pin a version, replace `0.30` in **Edit Compose
+file**, after reading the release notes. To
 [back up](#back-up-upgrade-and-recover-a-container), stop the service and run the
 commands on the server with the volume name shown in **Persistent Storage**.
 
@@ -123,22 +131,24 @@ the `command` list in **Servers → your server → Proxy**, then restart the pr
    master key. For Compose, use `docker compose stop duckpad` and
    `docker compose cp duckpad:/data/before-upgrade.tar.gz ./before-upgrade.tar.gz`.
 
-2. After backup succeeds, pull the desired version, remove the stopped container,
-   and start the new image on the **same volume**:
+2. After backup succeeds, pull the line tag again, remove the stopped container,
+   and start the image on the **same volume**. To move to a newer line, replace
+   `0.30` after reading its release notes.
 
    ```sh
-   docker pull ghcr.io/hugues31/duckpad:NEW_VERSION
+   docker pull ghcr.io/hugues31/duckpad:0.30
    docker rm duckpad
-   docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:NEW_VERSION
+   docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.30
    ```
 
-   With Compose, update `DUCKPAD_VERSION`, run `docker compose pull`, then
-   `docker compose up -d`. Sign in with the existing account and open your
-   project. Rerun it to populate the in-memory results.
+   At startup, Duckpad keeps a copy of the instance database, then upgrades it in
+   place. With Compose, run `docker compose pull`, then `docker compose up -d`;
+   set `DUCKPAD_VERSION` first to change line. Sign in with the existing account
+   and open your project. Rerun it to populate the in-memory results.
 
-3. To roll back, stop the new server. The old version cannot read a database that
-   the new one upgraded: restore the backup with the **old version** into a fresh
-   volume, retaining the original path inside the container:
+3. To roll back, stop the new server: an older Duckpad refuses a database that a
+   newer one upgraded. Restore with the **old version** into a fresh volume,
+   retaining the original path inside the container:
 
    ```sh
    docker run --rm -v duckpad-restored:/data -v duckpad-data:/backup:ro ghcr.io/hugues31/duckpad:OLD_VERSION duckpad restore /backup/before-upgrade.tar.gz --home /data/duckpad
@@ -508,7 +518,9 @@ published image, which runs as UID 10001 with its home in `/data`:
 ```yaml
 services:
   duckpad:
-    image: ghcr.io/hugues31/duckpad:latest
+    image: ghcr.io/hugues31/duckpad:0.30
+    init: true
+    restart: unless-stopped
     ports: ["127.0.0.1:8765:8765"]
     volumes: ["duckpad-data:/data"]
     environment:

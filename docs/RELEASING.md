@@ -46,9 +46,18 @@ A tagged release builds the same wheel into native AMD64 and ARM64 Linux images
 using `Dockerfile.release`, public base images pinned by digest and hashed
 dependencies from `uv.lock`. Each runner starts its image as the default user,
 creates an admin account, runs Northstar, replaces the container on its volume,
-resets the password and restores an offline backup. The release publishes those
-tested images to GHCR and combines them under `ghcr.io/hugues31/duckpad:VERSION`
-(package version, without `v`). Stable releases also update `latest`.
+resets the password and restores an offline backup. Each runner then upgrades an
+instance of the latest earlier release, found among the Git tags merged before the
+commit, with its published image: it runs Northstar there, starts the new image on
+the same volume, signs in, reads the earlier run history and runs Northstar again,
+then restores the earlier backup with the earlier image. Pull requests and pushes
+to `main` run the same container tests on the wheel that CI builds.
+
+The release publishes those tested images to GHCR under
+`ghcr.io/hugues31/duckpad:VERSION` (package version, without `v`). A stable
+release also moves its line tag, `X.Y`, the major tag `X` from 1.0, and `latest`.
+Pre-releases publish their version only. Compose and the Docker instructions use
+the line tag, so that pulling it again brings the compatible releases of the line.
 
 Allow the release workflow to write packages. On the **first publication**, the
 package owner must set the container package visibility to **Public** in GitHub
@@ -64,9 +73,8 @@ bash scripts/build-container.sh duckpad:test dist/duckpad-*.whl
 python3 scripts/smoke_container.py duckpad:test
 ```
 
-For a compatible cross-version upgrade, supply `--previous-image` with an
-earlier release image. The smoke test uses disposable volumes and checks that
-the new container can sign in and read the previous run history.
+Add `--previous-image ghcr.io/hugues31/duckpad:<earlier-version>` to test the
+upgrade from an earlier release, as CI does. The smoke test uses disposable volumes.
 
 ## Publish a version
 
@@ -75,8 +83,14 @@ Replace `<version>` below with the package version from the approved commit.
 1. Update `[project].version` in `pyproject.toml` and run `uv lock`. Use a release
    PR with a Conventional Commit title such as `chore(release): prepare <version>`.
    The frontend's private npm version is not the Python package version.
+   When a stable release starts a new line (a new minor before 1.0, a new major
+   from 1.0), the same PR moves the image tag in `compose.yaml`, `README.md` and
+   `docs/INSTALLATION.md` to that line; `tests/test_release.py` fails until it does.
+   The 1.0 release PR also moves the `Development Status` classifier in
+   `pyproject.toml` from `3 - Alpha` to `5 - Production/Stable`.
 2. Review and merge the PR into `main`, following the project's approval workflow.
-3. Tag the approved commit and push that specific tag:
+3. Wait for the CI run of the merge on `main`, then tag the approved commit and
+   push that specific tag:
 
    ```sh
    git fetch origin main --tags

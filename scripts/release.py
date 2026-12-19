@@ -65,6 +65,20 @@ def stable_version(tag):
     return tuple(int(number) for number in STABLE_TAG.match(tag).groups())
 
 
+def release_line(version):
+    """The image tag that follows compatible releases: the major from 1.0, the minor before."""
+    major, minor, _ = stable_version(f"v{version}")
+    return str(major) if major else f"0.{minor}"
+
+
+def container_tags(version, prerelease):
+    """Image tags a release publishes; pre-releases never move a line or latest."""
+    if prerelease:
+        return [version]
+    major, minor, _ = stable_version(f"v{version}")
+    return [version, f"{major}.{minor}", *([str(major)] if major else []), "latest"]
+
+
 def previous_stable_tag(tag):
     """Return the highest stable tag below this tag's version in its history, if any.
 
@@ -137,7 +151,10 @@ def prepare_release(tag, repository, output):
     )
     if os.environ.get("GITHUB_OUTPUT"):
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
-            stream.write(f"version={version}\nprerelease={str(prerelease).lower()}\n")
+            stream.write(
+                f"version={version}\nprerelease={str(prerelease).lower()}\n"
+                f"container_tags={' '.join(container_tags(version, prerelease))}\n"
+            )
     return version, prerelease
 
 

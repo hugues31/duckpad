@@ -1,6 +1,10 @@
 services:
   duckpad:
-    image: ghcr.io/hugues31/duckpad:${DUCKPAD_VERSION:-latest}
+    # The default tag follows the compatible releases of the current line.
+    image: ghcr.io/hugues31/duckpad:${DUCKPAD_VERSION:-0.30}
+    # A minimal init process forwards stop signals and reaps the SQL worker processes.
+    init: true
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8765:8765"
     volumes:

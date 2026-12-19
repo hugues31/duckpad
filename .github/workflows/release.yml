@@ -39,6 +39,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       prerelease: ${{ steps.release.outputs.prerelease }}
+      container_tags: ${{ steps.release.outputs.container_tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,7 +129,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          # The version, then for stable releases its line (X.Y, and X from 1.0) and latest.
+          TAGS: ${{ needs.build.outputs.container_tags }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -137,8 +139,8 @@ jobs:
             docker tag "duckpad-tested:$arch" "$image:$VERSION-$arch"
             docker push "$image:$VERSION-$arch"
           done
-          tags=(-t "$image:$VERSION")
-          if [[ "$PRERELEASE" == false ]]; then tags+=(-t "$image:latest"); fi
+          tags=()
+          for tag in $TAGS; do tags+=(-t "$image:$tag"); done
           docker buildx imagetools create "${tags[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
           docker logout ghcr.io
           docker buildx imagetools inspect "$image:$VERSION"

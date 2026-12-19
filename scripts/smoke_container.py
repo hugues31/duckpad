@@ -103,7 +103,8 @@ def smoke(image, previous):
         rollback = session(start(previous, name, restored))
         rollback("/api/login", {"username": "admin", "password": password})
         assert rollback(history)["status"] == "success"
-        print("Northstar run, container replacement, password reset and backup restoration passed.")
+        replacement = "container replacement" if previous == image else f"upgrade from {previous}"
+        print(f"Northstar run, {replacement}, password reset and backup restoration passed.")
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         subprocess.run(["docker", "volume", "rm", volume, restored], capture_output=True)

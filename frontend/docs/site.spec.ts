@@ -144,7 +144,7 @@ test("homepage, captions and recorded media are available", async ({
       .filter({ hasText: "docker run -d --name duckpad" })
       .first(),
   ).toContainText(
-    "-p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:latest",
+    "--init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:",
   );
   expect(
     (
