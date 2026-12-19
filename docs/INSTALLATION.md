@@ -237,7 +237,8 @@ duckpad info --home /path/to/my-instance --json
 instance/database paths and master-key source without opening the instance or
 printing secrets. Use the same `--home` and environment as the server.
 Administrative commands exit with 0 on success, 1 for operational failures and
-2 for invalid arguments. `duckpad run` keeps its [Job exit codes](AUTOMATION.md).
+2 for invalid arguments. `duckpad run`, `duckpad validate` and `duckpad mcp` use
+the [client exit codes](AUTOMATION.md#exit-codes) instead.
 
 ### Run in the background
 

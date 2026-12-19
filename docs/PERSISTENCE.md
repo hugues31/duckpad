@@ -10,7 +10,9 @@ partitions and explicit artifact storage locations. It seeds the `dev` and `prod
 environments, but no connector or connection. `0002_text_timestamps_passwords`
 drops the tables and columns that 0.30.0 no longer used, converts the
 timestamps it stored as seconds since the epoch to text and the password hashes
-to strings that name their parameters.
+to strings that name their parameters. `0003_scenario_idempotency` moves the
+webhook delivery identifiers of scenario runs to `scenario_idempotency`, so that
+webhooks and scenario launches follow the replay rule of Job idempotency keys.
 
 Startup upgrades the database of an earlier release to the current revision, in
 one transaction. Before that, it copies the database with SQLite's backup API to
@@ -41,10 +43,15 @@ a Job removes its keys while retaining its run history.
 `scenario`, keyed by its instance-wide slug, belongs to a project and stores its
 steps, launch values, schedules with their next occurrence, webhook switch and
 notification rules as JSON; steps name Jobs without foreign keys, and deleting a
-used Job is refused. `scenario_run` cascades from its scenario and keeps the
-accepted webhook delivery identifier in an indexed column for duplicate
-detection; its snapshot holds the trigger, requester, launch values, steps and
-notification deliveries. Each scenario keeps its 500 most recent runs.
+used Job is refused. `scenario_run` cascades from its scenario; its snapshot
+holds the trigger, requester, launch values, steps and notification deliveries.
+Each scenario keeps its 500 most recent runs, and the runs that unexpired keys
+admitted. `scenario_idempotency` follows `job_idempotency`: keyed by scenario,
+source (`api` for an `Idempotency-Key`, `webhook` for a `Webhook-Id`) and the hash
+of the key, it stores the request hash, the accepted run and the seven-day
+expiry, and cascades from both. A refused webhook delivery stores no key: its
+retries find the rejected run they update through the delivery identifier in its
+trigger.
 
 `oauth_client` holds the apps that registered dynamically, with their redirect
 URIs and the hash of their secret if they have one, and cached copies of client
@@ -103,6 +110,8 @@ erDiagram
     worktree ||--o{ run : executes
     project ||--o{ scenario : schedules
     scenario ||--o{ scenario_run : records
+    scenario ||--o{ scenario_idempotency : replays
+    scenario_run ||--o{ scenario_idempotency : admitted_by
     run ||--o{ artifact : captures
     run ||--o{ export_result : updates
     artifact |o--o{ export_result : downloadable
@@ -160,8 +169,15 @@ erDiagram
         string status
         string started
         string finished
-        string delivery
         json snapshot
+    }
+    scenario_idempotency {
+        string scenario PK, FK
+        string source PK
+        string key PK
+        string request_hash
+        string run FK
+        string expires
     }
     setting {
         string id PK

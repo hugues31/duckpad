@@ -53,7 +53,7 @@ Deleting a Job keeps its run history and results available in **History**. The
 **Open results** link in a historical Job run still opens its retained checkout.
 
 For external schedulers, API tokens and the `duckpad run` command, see
-[Automate Jobs](AUTOMATION.md).
+[Automate Jobs and scenarios](AUTOMATION.md).
 
 ## Scenarios
 
@@ -77,14 +77,16 @@ permanent, instance-wide slug, which the webhook URL uses. Then configure:
   `variables.json` never changes. Without a value, the run uses the project's
   value. Run details show these values with the source *launch*, and results
   computed with them are fingerprinted like any other value.
-- **Triggers**: Operators can always run a scenario manually. Add
-  [schedules](#schedules), and turn on **Accept webhook deliveries** to accept the
+- **Triggers**: Operators can always run a scenario manually, or launch it from
+  a scheduler through the [API](AUTOMATION.md#launch-and-follow-a-scenario-run)
+  or `duckpad run --scenario`. Add [schedules](#schedules), and turn on **Accept
+  webhook deliveries** to accept the
   [webhook trigger](AUTOMATION.md#trigger-a-scenario-with-a-webhook).
 - **Notifications**: destinations configured by an instance administrator, each
   with **On failure**, **On success** or **On every outcome**.
 
 A disabled scenario keeps its definition and history; schedules and webhooks no
-longer start it, but Operators can still run it. A Job used by a scenario cannot
+longer start it, but Operators can still run it, from the interface or the API. A Job used by a scenario cannot
 be deleted until it is removed from that scenario.
 
 ### Schedules
@@ -140,8 +142,8 @@ becomes busy or unavailable while earlier steps run is **Refused** and counts as
 a failure.
 
 A manual run asks for confirmation when a step runs in an environment that
-requires it. Creating the scenario confirms these environments for its schedules
-and webhook.
+requires it. Creating the scenario confirms these environments for its schedules,
+its webhook and launches through the API.
 
 ### Runs and history
 
@@ -150,7 +152,8 @@ even if a step that runs after a failure then succeeds. **Stop** cancels the
 active step and skips the remaining ones, **Always** steps included.
 
 **Scenario runs** lists each run with its trigger, requester, duration and
-outcome. Expand a run to see its launch values, each step's status, duration
+outcome. A launch through the API shows the trigger its caller declared, such as
+the scheduler and its task. Expand a run to see its launch values, each step's status, duration
 and error, the notifications sent, and, for a refused or missed trigger, the
 reason. **Run details** opens a step's Job run, and **Open results** its
 read-only results. Step runs also appear in **History** as runs of their Jobs,

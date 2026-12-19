@@ -124,7 +124,10 @@ Alternatively set `DUCKPAD_SERVER` and `DUCKPAD_TOKEN` in the client process's
 private environment. Do not paste credentials into prompts, project files or
 client configuration committed to Git. The bridge reserves standard output for
 MCP and writes diagnostics to standard error. It refuses redirects, never retries
-failed mutations, and adds the full `review_url` to run requests.
+failed mutations, and adds the full `review_url` to run requests. It checks the
+server address and the token as `duckpad run` does: an API token (`dpk_…`), and
+HTTPS or plain HTTP to the same machine, unless you pass `--insecure`; see
+[the command line](AUTOMATION.md#run-a-job-or-a-scenario-from-the-command-line).
 
 ## Web apps and OAuth
 
@@ -363,8 +366,11 @@ duckpad validate WORKTREE_ID --server http://127.0.0.1:8765 --token-file /path/t
 ```
 
 The command prints JSON and exits 0 for valid definitions, 1 for validation errors,
-or 2 for authentication, transport or request failures. Structural validation does
-not execute code, prove external connectivity or guarantee runtime success.
+5 for invalid usage or a refused request, such as an authentication failure, and 7
+when the server is unreachable or failing; `duckpad mcp` exits 5 for invalid usage.
+These codes belong to the [exit code table](AUTOMATION.md#exit-codes) of every
+client command. Structural validation does not execute code, prove external
+connectivity or guarantee runtime success.
 
 ## Project instructions template
 
