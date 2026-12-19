@@ -4,6 +4,7 @@ from typing import get_args
 
 import duckdb
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlglot import exp
 
@@ -136,7 +137,10 @@ def test_lineage_routes_declare_their_response_models(tmp_path):
         ("post", "/lineage/simulate-type"): "TypeChangeImpact",
         ("post", "/git/reviews/{review}/schema-impact"): "SchemaImpact",
     }
-    schema = create_app(tmp_path / "instance", watch=False).openapi()
+    app = create_app(tmp_path / "instance", watch=False)
+    # The shutdown closes the instance database: Python 3.13 reports a connection left to GC.
+    with TestClient(app):
+        schema = app.openapi()
     for (method, path), model in routes.items():
         response = schema["paths"]["/api/worktrees/{worktree}" + path][method]["responses"]["200"]
         assert response["content"]["application/json"]["schema"] == {"$ref": f"#/components/schemas/{model}"}
