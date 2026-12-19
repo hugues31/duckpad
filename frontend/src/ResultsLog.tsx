@@ -136,9 +136,10 @@ export default function ResultsLog({
         </div>
       </div>
     );
+  const failed = partition.manifest ? perKey.error : loaded.error;
   if (!run || !state)
-    return loaded.error ? (
-      <div className="inline-error">{loaded.error}</div>
+    return failed ? (
+      <div className="inline-error">{failed}</div>
     ) : (
       <p className="muted small results-note">{t("loading")}</p>
     );

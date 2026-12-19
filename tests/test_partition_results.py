@@ -6,6 +6,7 @@ import pytest
 from helpers import join_run
 from test_partitions import bundle
 
+from duckpad.run_view import RunNode, node_detail
 from duckpad.util import Problem
 
 
@@ -66,7 +67,11 @@ def test_explicit_contexts_paging_and_retained_reads(services, monkeypatch):
     assert rows["partition_context"] == selected
     # The Log tab reads the key's executed statements from its attempt, not from each page.
     assert "executed_sql" not in rows
-    assert engine.partitions.attempt(worktree, "dev", "transform", selected)[1]["statements"]
+    record, state = engine.partitions.attempt(worktree, "dev", "transform", selected)
+    assert state["statements"]
+    # The attempt keeps its input generations under `inputs`; its Log view leaves them out.
+    attempt = RunNode.model_validate(node_detail(record, state))
+    assert attempt.node.statements and attempt.node.inputs == []
     missing, lookup = engine.input_columns(worktree, "dev", "transform", partition_context=selected)["inputs"]
     assert missing["columns"] is None
     assert lookup["columns"] == [{"name": "rate", "type": "INTEGER"}]

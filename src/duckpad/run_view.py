@@ -185,6 +185,13 @@ class PartitionExecution(BaseModel):
     on_error: Literal["stop", "continue"]
 
 
+class PartitionSelection(BaseModel):
+    """The keys a partitioned launch computes: all, those failed or missing, or the listed `keys`."""
+
+    mode: Literal["all", "failed", "missing", "selected"]
+    keys: list[PartitionKey] | None = None
+
+
 class RunPartitions(BaseModel):
     """Progress over the keys of a partitioned run."""
 
@@ -229,6 +236,8 @@ class Run(RunSummary):
     # Name -> type and value of each variable the run used, as `/variables/scope` describes them.
     variables: dict[str, dict[str, Any]]
     partitions: RunPartitions | None
+    # The keys the launch selected; null when it selected none, so every key.
+    partition_selection: PartitionSelection | None
     preparation: list[PreparationStage]
     nodes: dict[str, NodeRun]
     connections: dict[str, RunConnection]
@@ -398,6 +407,16 @@ def partitions_view(summary: Record | None) -> Record | None:
     }
 
 
+def selection_view(selection: Record | None) -> Record | None:
+    if not selection:
+        return None
+    keys = selection.get("keys")
+    return {
+        "mode": selection["mode"],
+        **({"keys": [picked(key, ("type", "value")) for key in keys]} if keys is not None else {}),
+    }
+
+
 def connection_view(captured: Record, admin: bool) -> Record:
     family = (captured.get("definition") or {}).get("family")
     return {
@@ -425,6 +444,7 @@ def progress_view(record: Record) -> Record:
         "phase": record.get("phase"),
         "variables": record.get("variables", {}),
         "partitions": partitions_view(record.get("partitions")),
+        "partition_selection": selection_view(record.get("partition_selection")),
         "preparation": [picked(stage, PREPARATION_FIELDS) for stage in record.get("preparation", [])],
         "nodes": {key: node_run(state) for key, state in record.get("nodes", {}).items()},
     }
@@ -436,7 +456,8 @@ def node_detail(record: Record, state: Record) -> Record:
         "run": run_summary(record),
         "node": {
             **node_run(state),
-            **({"inputs": state["inputs"]} if "inputs" in state else {}),
+            # Partition attempts keep, under `inputs`, the input generations their validity compares.
+            **({"inputs": state["inputs"]} if isinstance(state.get("inputs"), list) else {}),
             "outputs": {
                 port: {
                     "count": output["count"],

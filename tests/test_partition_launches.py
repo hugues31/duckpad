@@ -10,6 +10,7 @@ from test_partitions import bundle
 from duckpad.builtin_templates import BUILTINS
 from duckpad.bundle import bundle_to_files
 from duckpad.partition_storage import PartitionStorage
+from duckpad.run_view import Run, run_view
 from duckpad.util import Problem
 
 
@@ -83,6 +84,9 @@ def test_failed_retry_refreshes_manifest_and_skips_successful_exports(services, 
     launched = engine.launch(worktree, "dev", partition_selection={"mode": "failed"})
     # The launch answers while the run prepares; it already describes the requested selection.
     assert launched["partition_selection"] == {"mode": "failed"}
+    # The run's view, which the launch route returns, carries it too.
+    view = Run.model_validate(run_view(launched, admin=False))
+    assert view.partition_selection is not None and view.partition_selection.mode == "failed"
     second = join_run(store, launched["id"])
     assert second["status"] == "success", second
     assert second["partitions"]["selected"] == 1

@@ -32,6 +32,7 @@ const launched: Run = {
   phase: null,
   variables: {},
   partitions: null,
+  partition_selection: null,
   preparation: [],
   nodes: {},
   connections: {},

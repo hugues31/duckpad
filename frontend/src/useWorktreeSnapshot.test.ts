@@ -53,6 +53,7 @@ const run = (id: string, worktree: string): Run => ({
   phase: null,
   variables: {},
   partitions: null,
+  partition_selection: null,
   preparation: [],
   nodes: {},
   connections: {},

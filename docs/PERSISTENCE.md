@@ -381,7 +381,7 @@ The internal API serves views of a run, never its stored record:
 | Route | Content |
 | --- | --- |
 | `GET /api/runs`, `GET /api/jobs/{slug}/runs` | Summaries: who ran what, where, when and with which outcome |
-| `GET /api/runs/{id}` | The summary with phase, variables, partition progress, Python preparation, the status, timings and results of each node, and the connections used |
+| `GET /api/runs/{id}` | The summary with phase, variables, partition progress and selection, Python preparation, the status, timings and results of each node, and the connections used |
 | `GET /api/runs/{id}/nodes/{node}` | The summary and one node's Log: the rows each input held, its outputs with row and column counts, executed statements with secrets masked, and whether a download copy exists |
 | `GET /api/runs/{id}/definitions` | The flow, templates, node code and components the run executed |
 

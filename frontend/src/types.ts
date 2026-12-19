@@ -652,6 +652,11 @@ export interface Run extends RunSummary {
     active_keys?: { type: string; value: string | number | boolean }[];
     execution: { parallelism: number; on_error: "stop" | "continue" };
   } | null;
+  /** The keys the launch selected; null when it selected none, so every key. */
+  partition_selection: {
+    mode: "all" | "failed" | "missing" | "selected";
+    keys?: { type: string; value: string | number | boolean }[];
+  } | null;
   preparation: PreparationStatus[];
   nodes: Record<string, NodeRun>;
   connections: Record<string, RunConnection>;
