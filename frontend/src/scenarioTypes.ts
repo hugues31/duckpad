@@ -50,7 +50,10 @@ export interface ScenarioRun {
   started: string;
   finished: string | null;
   trigger: {
-    source: "manual" | "schedule" | "webhook";
+    source: "manual" | "api" | "schedule" | "webhook";
+    /** API launches: the source and reference that the caller declared. */
+    client?: string | null;
+    reference?: string | null;
     delivery?: string;
     cron?: string;
     timezone?: string;
@@ -112,6 +115,7 @@ export const triggerKeys: Record<
   TranslationKey
 > = {
   manual: "scenarioManual",
+  api: "scenarioApi",
   schedule: "scenarioSchedule",
   webhook: "scenarioWebhook",
 };

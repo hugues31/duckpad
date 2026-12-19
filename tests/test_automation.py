@@ -1,11 +1,15 @@
 """Public v1 contracts, safe retries, waiting and automation permissions."""
 
 import asyncio
+import difflib
 import hashlib
+import json
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 
 import anyio
 import httpx
@@ -16,11 +20,15 @@ from helpers import join_run, set_clock
 from sqlalchemy import text
 
 from duckpad.app import create_app
+from duckpad.automation import Error, ErrorDetail, ErrorIssue, problem
 from duckpad.jobs import Jobs
 from duckpad.store import Store
 from duckpad.util import Problem, from_now
 
 instance = test_jobs.instance
+# The frozen OpenAPI description of /api/v1. Regenerate it after a deliberate contract change with
+# DUCKPAD_UPDATE_CONTRACTS=1 pytest tests/test_automation.py -k openapi
+CONTRACT = Path(__file__).parent / "fixtures" / "contracts" / "automation_openapi.json"
 
 
 @pytest.fixture
@@ -46,9 +54,15 @@ def launch(call, **kwargs):
 
 
 def error(response, status, code):
+    """Check an error against the v1 contract: its model, and no field the model does not document."""
     assert response.status_code == status, response.text
-    assert isinstance(response.json()["error"], str)
-    assert response.json()["detail"]["code"] == code
+    body = response.json()
+    Error.model_validate(body)
+    assert set(body) == {"error", "detail"} and set(body["detail"]) <= set(ErrorDetail.model_fields)
+    for issue in body["detail"].get("errors") or []:
+        assert set(issue) <= set(ErrorIssue.model_fields)
+    assert body["detail"]["code"] == code
+    return body
 
 
 def hold_execution(app, monkeypatch):
@@ -112,7 +126,19 @@ def test_job_and_run_contract_trigger_requester_and_log(api):
     internal = app.state.services.store.get("run", run["id"])
     assert internal["trigger"] == "job" and internal["external_trigger"] == trigger
     assert internal["worktree"] == job["worktree"] and internal["project"] == tree["project"]
-    assert call("GET", "/jobs/daily").json()["last_run"] == finished
+    # Job lists summarize their last runs without reading the node logs of full run records.
+    store, read = app.state.services.store, app.state.services.store.get
+
+    def without_runs(kind, key, default=None):
+        assert kind != "run", "A Job list read a full run record"
+        return read(kind, key, default)
+
+    store.get = without_runs
+    try:
+        assert call("GET", "/jobs/daily").json()["last_run"] == finished
+        assert call("GET", "/jobs").json()[0]["last_run"] == finished
+    finally:
+        del store.get
     log = call("GET", f"/runs/{run['id']}/log", actor="reader")
     assert log.headers["content-type"].startswith("text/plain")
     assert "Node source (SQL template): success" in log.text and "Outcome: success" in log.text
@@ -414,11 +440,114 @@ def test_openapi_only_documents_public_routes_and_error_contract(api):
         "/api/v1/runs/{run_id}/cancel",
         "/api/v1/runs/{run_id}/log",
         "/api/v1/runs/{run_id}/partitions",
+        "/api/v1/scenarios",
+        "/api/v1/scenarios/{scenario}",
+        "/api/v1/scenarios/{scenario}/runs",
         "/api/v1/scenarios/{scenario}/webhook",
+        "/api/v1/scenario-runs/{scenario_run_id}",
+        "/api/v1/scenario-runs/{scenario_run_id}/cancel",
     }
     assert schema["security"] == [{"BearerAuth": []}, {"SessionCookie": []}]
-    assert schema["paths"]["/api/v1/jobs/{slug}/runs"]["post"]["responses"]["422"]["content"][
-        "application/json"
-    ]["schema"]["$ref"].endswith("/Error")
-    assert "Run" in schema["components"]["schemas"]
-    assert "text/plain" in schema["paths"]["/api/v1/runs/{run_id}/log"]["get"]["responses"]["200"]["content"]
+    for path, methods in schema["paths"].items():
+        for method, operation in methods.items():
+            for status in ("401", "403", "404", "409", "422"):
+                content = operation["responses"][status]["content"]
+                assert content == {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}, (
+                    path,
+                    method,
+                    status,
+                )
+    log = schema["paths"]["/api/v1/runs/{run_id}/log"]["get"]["responses"]["200"]["content"]
+    assert log == {"text/plain": {"schema": {"type": "string"}}}
+    assert free_objects(schema) == []
+    text = json.dumps(schema, indent=2, sort_keys=True) + "\n"
+    if os.environ.get("DUCKPAD_UPDATE_CONTRACTS") == "1":
+        CONTRACT.parent.mkdir(parents=True, exist_ok=True)
+        CONTRACT.write_text(text)
+    frozen = CONTRACT.read_text()
+    diff = "".join(
+        difflib.unified_diff(
+            frozen.splitlines(keepends=True),
+            text.splitlines(keepends=True),
+            str(CONTRACT),
+            "/api/v1/openapi.json",
+        )
+    )
+    assert not diff, (
+        "The /api/v1 contract changed. If the change is deliberate, regenerate the snapshot with "
+        "DUCKPAD_UPDATE_CONTRACTS=1 and document it in docs/AUTOMATION.md:\n" + diff
+    )
+
+
+def free_objects(node, path="#"):
+    """Schemas that accept any value, or an object whose fields are not described."""
+    found = []
+    if isinstance(node, dict):
+        described = "properties" in node or isinstance(node.get("additionalProperties"), dict)
+        if node == {} or (node.get("type") == "object" and not described):
+            found.append(path)
+        for key, value in node.items():
+            found += free_objects(value, f"{path}/{key}")
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found += free_objects(value, f"{path}/{index}")
+    return found
+
+
+def test_the_free_object_check_finds_untyped_schemas():
+    typed = {"type": "object", "properties": {"x": {"type": "string"}}}
+    schema = {"a": {"type": "object"}, "b": {"items": {}}, "c": typed}
+    assert free_objects(schema) == ["#/a", "#/b/items"]
+    assert free_objects({"type": "object", "additionalProperties": {"type": "string"}}) == []
+
+
+@pytest.mark.parametrize(
+    ("raised", "detail"),
+    [
+        (Problem("Authentication required", 401), {"code": "unauthenticated"}),
+        (Problem("Not found", 404), {"code": "not_found"}),
+        (Problem("Shutting down", 503), {"code": "service_unavailable"}),
+        (Problem("Unexpected", 500), {"code": "internal_error"}),
+        (Problem("Conflict", 409, {"confirmation_required": []}), {"code": "invalid_request"}),
+        (
+            Problem("Busy", 409, {"code": "job_busy", "run": "run_1", "extra": 1}),
+            {"code": "job_busy", "run": "run_1"},
+        ),
+        (Problem("Unknown code", 422, {"code": "internal_only"}), {"code": "invalid_request"}),
+        (
+            Problem("Invalid request: body.x", 422, [{"location": "body.x", "message": "Extra inputs"}]),
+            {"code": "invalid_request", "errors": [{"location": "body.x", "message": "Extra inputs"}]},
+        ),
+        (
+            Problem(
+                "Invalid",
+                422,
+                {"code": "invalid_project", "errors": [{"file": "flow.json", "message": "Bad", "port": "p"}]},
+            ),
+            {"code": "invalid_project", "errors": [{"file": "flow.json", "message": "Bad"}]},
+        ),
+    ],
+)
+def test_every_error_gets_a_documented_code_and_fields(raised, detail):
+    converted = problem(raised)
+    assert (str(converted), converted.status, converted.detail) == (str(raised), raised.status, detail)
+    Error.model_validate({"error": str(converted), "detail": converted.detail})
+
+
+def test_waiting_reads_the_status_and_the_full_run_once(api, monkeypatch):
+    app, call, _, _, _, _ = api
+    store = app.state.services.store
+    _, release = hold_execution(app, monkeypatch)
+    try:
+        run = launch(call)
+        reads, statuses = [], []
+        get, status = store.get, store.run_status
+        monkeypatch.setattr(
+            store, "get", lambda kind, key, *rest: reads.append(kind) or get(kind, key, *rest)
+        )
+        monkeypatch.setattr(store, "run_status", lambda key: statuses.append(key) or status(key))
+        assert call("GET", f"/runs/{run['id']}?wait=0.5").json()["status"] == "preparing"
+        # Once to authorize the read, once at the end.
+        assert reads.count("run") == 2 and len(statuses) >= 3
+    finally:
+        release.set()

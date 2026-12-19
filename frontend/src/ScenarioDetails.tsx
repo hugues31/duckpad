@@ -480,6 +480,17 @@ function ScenarioRunRow({
               {t("webhookDelivery")}: <code>{run.trigger.delivery}</code>
             </p>
           )}
+          {run.trigger.client && (
+            <p className="muted">
+              {t("declaredTrigger")}: <code>{run.trigger.client}</code>
+              {run.trigger.reference && (
+                <>
+                  {" · "}
+                  <code>{run.trigger.reference}</code>
+                </>
+              )}
+            </p>
+          )}
           {retried && run.last_attempt && (
             <p className="muted">
               {t("lastDeliveryAttempt")}:{" "}
