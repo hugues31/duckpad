@@ -866,15 +866,14 @@ class Projects:
             # Untouched dependencies keep their lock; a launch reports a manifest this server cannot use.
             return proposal
 
-        return {
-            **proposal,
-            "uv.lock": python_environment.lock_files(
-                proposal,
-                self.store.home,
-                allow_builds=policy.get("allow_builds", False),
-                worktree=record["id"],
-            ),
-        }
+        # The save commits the lock of this server's runtime, even one adapted from another's.
+        locked, _ = python_environment.lock_files(
+            proposal,
+            self.store.home,
+            allow_builds=policy.get("allow_builds", False),
+            worktree=record["id"],
+        )
+        return {**proposal, "uv.lock": locked}
 
     def prune_column_documentation(
         self,

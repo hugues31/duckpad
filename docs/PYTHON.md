@@ -126,17 +126,29 @@ immutable and separated by project, manifest, lock and runtime fingerprint.
 Changing a helper, code or dependencies invalidates the affected results.
 Run again after a dependency change; existing contexts are recreated.
 
-Keep the generated `duckdb==...` pin, `.duckpad-runtime/...` source and
-`tool.duckpad.sdk-contract`. The runtime wheel is supplied from the server's
-installed DuckDB binary, including an operator's portable CPU build. It is not
-downloaded from PyPI. Package `.pth` hooks run only after the worker applies confinement. The
-generated `tzdata` dependency supplies IANA time zones for DuckDB timestamp
-conversion when Python cannot read the system time zone database. Tags and jobs
-use `uv --locked`: missing, conflicting, stale or incompatible locks fail without
-editing the tag. Regenerate a conflicted lock on an editable branch and tag the
-result. Moving a project to another Python ABI, OS or DuckDB runtime requires
-updating these declarations and its lock on an editable branch first. Until then,
-runs report the expected runtime source; edits that leave dependencies alone still save.
+The server supplies Python and DuckDB: `pyproject.toml` declares neither
+`requires-python`, a `duckdb` requirement nor `[tool.uv.sources]`, and the server
+refuses a manifest that does. When it resolves or installs, it adds its own Python
+version, DuckDB version and runtime wheel, built from the server's installed DuckDB
+binary, including an operator's portable CPU build, never downloaded from PyPI.
+Package `.pth` hooks run only after the worker applies confinement. The generated
+`tzdata` dependency supplies IANA time zones for DuckDB timestamp conversion when
+Python cannot read the system time zone database.
+
+A project therefore moves between servers, and survives a Duckpad, Python or
+DuckDB upgrade, without an edit. A `uv.lock` resolved on another runtime (another
+Python version, DuckDB release, platform or CPU build) is resolved again for this
+server, keeping its locked versions wherever possible; runs use that lock without
+committing it, on editable branches and tags alike. Saving a dependency change
+commits the lock of the server that saves it. Tags and jobs never edit their
+files: a missing or conflicted lock fails, and so does a lock resolved on this
+runtime for an older manifest. Regenerate it on an editable branch and tag the
+result.
+
+`tool.duckpad.sdk-contract` names the SDK contract the project's code was written
+for; new projects get the newest. A server runs every contract from its oldest
+supported one to its newest, and refuses a project written for a newer contract,
+asking for a newer Duckpad.
 
 The server installation includes `uv`. Wheels are required by default; source builds
 need a separate administrator opt-in and run dependency build code with the
@@ -148,6 +160,9 @@ standard `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` variables. User and system
 `uv.toml` files can also supply these settings (see below). Cache the locked wheels
 in advance. Project manifests cannot override the operator index, cache, or build policy, including through optional dependencies or dependency groups. A `uv.lock` that takes packages from another index or file host is resolved again on an editable branch and refused for tags. Validated manifest/lock pairs are cached, so unchanged executions do not relock or contact the index. A missing offline dependency produces a preparation error. The
 operator can supply `DUCKPAD_RUNTIME_WHEEL` matching the installed runtime.
+Each `uv lock` or installation may take 15 minutes; operators change this limit
+with `DUCKPAD_PYTHON_SETUP_TIMEOUT_SECONDS`, a positive whole number of seconds.
+The server refuses to start with any other value.
 A run is recorded as **preparing** before dependency resolution or worker startup.
 Its run ID appears immediately in status and history, and **Stop** also works during
 `uv lock` or environment installation. Cancellation stops the dependency command;
@@ -222,8 +237,8 @@ default = true
 
 Duckpad accepts sources declared in these operator files when validating
 `uv.lock`. `pip.conf` and `PIP_INDEX_URL` do not configure uv. Project index
-overrides are still rejected: only `tool.uv.package` and the server's DuckDB
-source may appear in the project manifest.
+overrides are still rejected: `tool.uv.package` is the only uv setting a project
+manifest may hold.
 
 If Artifactory uses a private certificate authority, set `SSL_CERT_FILE` to a
 PEM CA bundle readable by the Duckpad service account, and mount it into the

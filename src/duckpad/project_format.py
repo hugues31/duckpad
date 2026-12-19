@@ -36,17 +36,22 @@ def version(flow: object) -> int:
     return value
 
 
+def files_version(files: Files) -> int | None:
+    """The format of project files; None when flow.json is not JSON, which reading them reports."""
+    try:
+        flow = loads(files["flow.json"]) if "flow.json" in files else None
+    except ValueError:
+        return None
+    return version(flow)
+
+
 def check_files(files: Files) -> None:
     """Refuse files whose flow.json declares a format this release cannot read.
 
     Saves call it on the files they would overwrite and on the proposal: a newer project is
     never rewritten by a release that would drop what it does not know.
     """
-    try:
-        flow = loads(files["flow.json"]) if "flow.json" in files else None
-    except ValueError:
-        return  # Reading the files reports the invalid JSON.
-    version(flow)
+    files_version(files)
 
 
 def graphs(bundle: Record) -> list[Record]:

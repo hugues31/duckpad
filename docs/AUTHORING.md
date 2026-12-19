@@ -121,10 +121,10 @@ start with `duckpad_`, in any case, are kept for built-ins added by later
 releases: a project template cannot take one, so a new built-in never meets a
 project template of the same ID.
 
-New projects declare the server's Python ABI, DuckDB version and SDK contract
-in `pyproject.toml`. Edit `project.dependencies` to add business packages; comments and
-custom TOML tables survive UI saves. Malformed TOML remains editable with a
-diagnostic.
+New projects declare their SDK contract and business dependencies in
+`pyproject.toml`; the server supplies Python and DuckDB. Edit
+`project.dependencies` to add business packages; comments and custom TOML tables
+survive UI saves. Malformed TOML remains editable with a diagnostic.
 
 The manifest sets `tool.uv.package = false` because the project is a pipeline.
 See [Python nodes](PYTHON.md) for activation, locking, runtime compatibility and

@@ -473,7 +473,7 @@ def import_definition(destination, source, kind, identity, origin):
             .get("dependencies", [])
         }
         # Names only: versions are resolved by this project's lock.
-        missing = [item for item in required if requirement_name(item) not in {*available, "duckdb"}]
+        missing = [item for item in required if requirement_name(item) not in available]
         if missing:
             raise Problem(
                 "The imported Python component requires project dependencies: "

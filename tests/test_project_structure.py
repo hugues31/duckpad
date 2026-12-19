@@ -1,10 +1,8 @@
 import copy
 import json
-import sys
 import tomllib
 from pathlib import Path
 
-import duckdb
 import pytest
 from helpers import example_bundle, wait_until
 
@@ -27,10 +25,10 @@ def test_new_project_has_a_dependency_manifest_and_separate_markdown(services, t
         "name": "duckpad-project-revenue-2026",
         "version": "0.1.0",
         "readme": "README.md",
-        "requires-python": f"=={sys.version_info.major}.{sys.version_info.minor}.*",
-        "dependencies": [f"duckdb=={duckdb.__version__}", "tzdata>=2025.2"],
+        "dependencies": ["tzdata>=2025.2"],
     }
-    assert manifest["tool"]["uv"]["package"] is False
+    # The server supplies Python and DuckDB: the manifest moves between servers unchanged.
+    assert manifest["tool"] == {"uv": {"package": False}, "duckpad": {"sdk-contract": 1}}
     assert snapshot["bundle"]["documentation"] == bundle["documentation"]
     assert not snapshot["diagnostics"]
     assert bundle_to_files(snapshot["bundle"]) == files
@@ -82,9 +80,7 @@ def test_raw_manifest_survives_bundle_saves_and_documentation_reconciliation(ser
     worktree = projects.create("Dependencies", example_bundle(tmp_path / "input.csv"))
     snapshot = projects.snapshot(worktree["id"])
     manifest = (
-        snapshot["files"]["pyproject.toml"].replace(
-            f'"duckdb=={duckdb.__version__}"', f'"duckdb=={duckdb.__version__}", "pandas>=2"'
-        )
+        snapshot["files"]["pyproject.toml"].replace('"tzdata>=2025.2"', '"tzdata>=2025.2", "pandas>=2"')
         + '\n# Preserve custom configuration.\n[tool.custom]\nvalue = "custom"\n'
     )
     files = {**snapshot["files"], "pyproject.toml": manifest, "README.md": "# Context\n"}

@@ -36,6 +36,7 @@ from .monitoring import Monitoring
 from .notifications import Notifications
 from .oauth import OAuth
 from .oidc import OIDC
+from .python_environment import setup_timeout
 from .run_approvals import RunApprovals
 from .scenarios import Scenarios
 from .services import Services
@@ -49,6 +50,7 @@ def create_app(
 ) -> FastAPI:
     """`schedule` starts the scenario scheduler with the application."""
     environment_flag(SECURE_COOKIES)  # An unknown value stops the start instead of disabling it.
+    setup_timeout()  # So does an invalid limit for dependency setup.
     services = Services.open(home, isolated=not trusted_local)
     auth = Auth(services.store)
     jobs_service, notifications = Jobs(services), Notifications(services.store)

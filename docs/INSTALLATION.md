@@ -680,3 +680,9 @@ separate opt-in; wheels are the default. See [Python nodes](PYTHON.md) for
 operator indexes (including an
 [on-premises Artifactory](PYTHON.md#use-an-on-premises-artifactory-index)),
 offline wheel caches, runtime compatibility and memory limits.
+
+Each uv command that resolves or installs a project's dependencies stops after
+`DUCKPAD_PYTHON_SETUP_TIMEOUT_SECONDS`, 900 by default; set a positive whole
+number of seconds for slow indexes or large dependencies. `duckpad start` refuses
+any other value. `DUCKPAD_PYTHON_TIMEOUT_SECONDS` limits Python node execution
+instead (see [execution timeout](PYTHON.md#execution-timeout-and-cancellation)).

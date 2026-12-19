@@ -152,7 +152,7 @@ def test_preparing_run_is_visible_and_cancellable_during_uv(services, tmp_path, 
     store.put("settings", "python:" + tree["project"], {"enabled": True})
     if command == "sync":
         snapshot = projects.snapshot(tree["id"])
-        locked = python_environment.lock_files(snapshot["files"], store.home)
+        locked, _ = python_environment.lock_files(snapshot["files"], store.home)
         projects.write(tree["id"], snapshot["revision"], {**snapshot["files"], "uv.lock": locked})
     marker = tmp_path / "uv-started"
     uv = tmp_path / "uv"
