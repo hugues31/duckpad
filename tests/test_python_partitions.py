@@ -147,7 +147,7 @@ class Source(dp.Node):
 """
     with duckdb.connect() as db:
         result = execute(Cursor(db), request)
-        assert "partition_column" in result["error"]
+        assert result["error_detail"] == {"code": "partition_column_missing", "column": "batch"}
         assert "write must not run" not in result["error"]
         assert db.execute("SHOW TABLES").fetchall() == []
 

@@ -21,6 +21,18 @@ class Problem(Exception):
         self.status, self.detail = status, detail
 
 
+def error_detail(error: BaseException) -> dict[str, Any] | None:
+    """The stable code of an error with its parameters, which clients act on and translate."""
+    detail = error.detail if isinstance(error, Problem) else None
+    return detail if isinstance(detail, dict) and isinstance(detail.get("code"), str) else None
+
+
+def failure(message: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
+    """An error as run, node and partition records keep it: the English text, and its code with
+    parameters (`error_detail`, null without one), so that the interface can translate it."""
+    return {"error": message, "error_detail": detail}
+
+
 SECURE_COOKIES = "DUCKPAD_SECURE_COOKIES"
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 FALSE_VALUES = frozenset({"", "0", "false", "no", "off"})

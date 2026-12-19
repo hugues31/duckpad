@@ -628,7 +628,8 @@ def test_protected_environments_need_a_person_to_confirm(instance):
     create(instance, steps=("load", "load-prod"), webhook=True)
     response = call("POST", "/scenarios/nightly/runs", {}, actor="operator")
     assert response.status_code == 409
-    assert [item["id"] for item in response.json()["detail"]["confirmation_required"]] == ["prod"]
+    assert response.json()["detail"]["code"] == "confirmation_required"
+    assert [item["id"] for item in response.json()["detail"]["environments"]] == ["prod"]
     response = call("POST", "/scenarios/nightly/runs", {"confirmed": True}, actor="operator")
     assert response.status_code == 202
     assert finished(app, response.json()["id"])["status"] == "success"

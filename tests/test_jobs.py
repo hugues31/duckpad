@@ -257,7 +257,8 @@ def test_branch_job_tracks_head_and_ui_confirmation_is_required(instance):
     job = create(instance, kind="branch", ref="main", environment="prod")
     launch = {"entry_point": "ui", "revision": job["revision"]}
     response = call("POST", "/jobs/daily/runs", launch, "operator")
-    assert response.status_code == 409 and response.json()["detail"]["confirmation_required"]["id"] == "prod"
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "confirmation_required"
+    assert [item["id"] for item in response.json()["detail"]["environments"]] == ["prod"]
     assert not app.state.services.store.all("run")
     first_run = call("POST", "/jobs/daily/runs", {**launch, "confirmed": True}, "operator")
     assert first_run.status_code == 202, first_run.text

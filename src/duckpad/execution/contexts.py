@@ -582,11 +582,12 @@ class ContextPool:
             )
             return database, captured, secrets
         except Problem as error:
-            message = redact(str(error), secrets)
+            message, detail = redact(str(error), secrets), error.detail
             if requirements:
-                names = ", ".join(item["name"] for item in requirements)
-                message += f" Project extensions: {names}. Check their binaries, server CPU and native dependencies in Instance settings → Extensions."
-            raise Problem(message, error.status, error.detail) from None
+                names = [item["name"] for item in requirements]
+                message += f" Project extensions: {', '.join(names)}. Check their binaries, server CPU and native dependencies in Instance settings → Extensions."
+                detail = {"code": "project_extensions_failed", "extensions": names}
+            raise Problem(message, error.status, detail) from None
 
     def mark_stale(
         self, context: Context, fingerprints: dict[str, str], generations: dict[str, str] | None = None

@@ -100,8 +100,9 @@ def test_eviction_is_honest_and_all_is_incomplete(services):
     run = join_run(store, engine.launch(worktree, "dev")["id"])
     page = engine.partitions.page(worktree, "dev", node="source")
     selected = {"manifest": run["partitions"]["manifest"], "partition_id": page["entries"][0]["partition_id"]}
-    with pytest.raises(Problem, match="partition_not_retained"):
+    with pytest.raises(Problem) as refused:
         engine.preview(worktree, "dev", "source", partition_context=selected)
+    assert refused.value.detail == {"code": "partition_not_retained"}
     preview = engine.preview(
         worktree,
         "dev",

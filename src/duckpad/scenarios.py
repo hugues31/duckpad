@@ -219,7 +219,7 @@ class Scenarios:
             raise Problem(
                 "Confirm these environments before running",
                 409,
-                {"confirmation_required": list(protected.values())},
+                {"code": "confirmation_required", "environments": list(protected.values())},
             )
 
     def launch(

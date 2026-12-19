@@ -921,7 +921,8 @@ def test_ui_runs_require_current_environment_confirmation_each_time(app, client,
         count = len(store.all("run"))
         response = client.post(path, json=body)
         assert response.status_code == 409
-        assert response.json()["detail"]["confirmation_required"]["id"] == "prod"
+        assert response.json()["detail"]["code"] == "confirmation_required"
+        assert [item["id"] for item in response.json()["detail"]["environments"]] == ["prod"]
         assert len(store.all("run")) == count
         assert not engine.active
         response = client.post(path, json={**body, "confirmed": True})

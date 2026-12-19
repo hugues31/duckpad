@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ..comparison import compare_files
 from ..git.identity import commit_author
-from ..util import Problem
+from ..util import Problem, error_detail
 from .tools import PageContext, validate_context
 
 
@@ -54,9 +54,10 @@ class Actions:
         self.store = assistant.store
 
     def retain_conflict(self, error, identity, turn, action, operation):
-        if error.status != 409 or not isinstance(error.detail, dict) or not error.detail.get("id"):
+        if (error_detail(error) or {}).get("code") != "edit_conflict":
             raise error
-        conflict = error.detail
+        # The refusal's detail is the retained conflict with its code.
+        conflict = {key: value for key, value in error.detail.items() if key != "code"}
         conflict["assistant_action"] = {
             "conversation": identity,
             "turn": turn["id"],

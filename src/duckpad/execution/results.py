@@ -28,7 +28,7 @@ from ..store import Store
 from ..templates import VARIABLE_REFERENCE
 from ..trace.normalize import rename_tables
 from ..types import Record, RunToken, SQLCursor
-from ..util import Problem, clean, now, qi
+from ..util import Problem, clean, failure, now, qi
 from .aggregates import Measure, aggregate_query
 from .contexts import ContextPool, interrupt
 from .samples import (
@@ -300,6 +300,7 @@ class Results:
         for node, run_id in error_runs.items():
             states = runs[run_id]["nodes"]
             result[node]["diagnostic"] = states[node].get("diagnostic")
+            result[node]["error_detail"] = states[node].get("error_detail")
             if not states[node].get("blocked_by"):
                 continue
             roots = root_failures(states, node, resolved[run_id])
@@ -310,7 +311,7 @@ class Results:
                     {
                         "node": root,
                         "outputs": {},
-                        "error": states[root]["error"],
+                        **failure(states[root]["error"], states[root].get("error_detail")),
                         "execution_status": states[root]["status"],
                         "error_run": run_id,
                         "diagnostic": states[root].get("diagnostic"),
@@ -460,11 +461,18 @@ class Results:
         run = self.store.get("run", dataset.run)
         with context.lock:
             error = context.errors.get(dataset.node)
+            error_run = context.result_runs.get(dataset.node)
         state = (
             self.partitions.evidence(worktree, environment, dataset)
             if self.partitions and dataset.partition
             else run["nodes"][dataset.node]
         )
+        if dataset.partition:
+            error, detail = state.get("error"), state.get("error_detail")
+        else:
+            # The failure's code is in the run that failed, which can follow this result.
+            failed = self.store.get("run", error_run) if error and error_run else None
+            detail = (failed or {}).get("nodes", {}).get(dataset.node, {}).get("error_detail")
         return {
             **dataset.public(),
             "columns": shown,
@@ -476,7 +484,8 @@ class Results:
             "results": state.get("results", []),
             "commit": run["commit"],
             "environment": environment,
-            "error": state.get("error") if dataset.partition else error,
+            "error": error,
+            "error_detail": detail,
         }
 
     def _sample_page(

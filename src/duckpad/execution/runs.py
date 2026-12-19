@@ -18,7 +18,7 @@ from ..partition_runs import PartitionRun
 from ..projects import Projects
 from ..store import Store
 from ..types import Record, RunToken
-from ..util import Problem, now, uid
+from ..util import Problem, error_detail, failure, now, uid
 from .contexts import ContextPool, interrupt
 from .exports import Exports
 from .fingerprints import Fingerprints
@@ -224,8 +224,8 @@ class Runner:
             run["status"] = execution_outcome(execution)
         except Exception as error:
             run.update(
+                failure(redact(str(error), secrets), error_detail(error)),
                 status="canceled" if execution.canceled else "failed",
-                error=redact(str(error), secrets),
             )
             for state in run["nodes"].values():
                 if state["status"] in ("pending", "running"):

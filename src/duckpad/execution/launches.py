@@ -20,7 +20,7 @@ from ..projects import Projects
 from ..python_policy import get_policy
 from ..store import Store
 from ..types import Connections, Record, RunToken, SQLCursor
-from ..util import Problem, now
+from ..util import Problem, error_detail, failure, now
 from .contexts import ContextPool
 from .exports import Exports
 from .fingerprints import Fingerprints
@@ -205,7 +205,9 @@ class LaunchPlanner:
             if (exposed[0] if exposed else diagnostic["node"]) in scope:
                 missing_inputs.append(diagnostic)
         if entry_point == "ui" and missing_inputs:
-            raise Problem(missing_inputs[0]["message"], 422, missing_inputs)
+            raise Problem(
+                missing_inputs[0]["message"], 422, {"code": "missing_inputs", "inputs": missing_inputs}
+            )
         python = any(nodes[key].get("language") == "python" for key in scope)
         if python and not get_policy(self.store, snapshot["worktree"]["project"]).get("enabled"):
             raise Problem(
@@ -280,13 +282,11 @@ class LaunchPlanner:
             with self.lock:
                 try:
                     run.update(
+                        failure(redact(str(error), secrets), error_detail(error)),
                         status="canceled" if token["cancel"].is_set() else "failed",
-                        error=redact(str(error), secrets),
                         finished=now(),
                         duration=time.monotonic() - started,
                     )
-                    if isinstance(error, Problem):
-                        run["error_detail"] = error.detail
                     self.journal.persist(run, secrets)
                 finally:
                     self.journal.active.pop(run["worktree"], None)
@@ -549,7 +549,7 @@ class LaunchPlanner:
             try:
                 captured.update(self.pool.connections.for_context(context, references, secrets))
             except Problem as error:
-                node["error"] = str(error)
+                node.update(failure(str(error), error_detail(error)))
                 if strict:
                     raise Problem(str(error), 422) from error
             if strict and (error := blocking_error(node)):
@@ -669,6 +669,6 @@ class LaunchPlanner:
                 raise Problem(
                     "This worktree already has an active execution. Wait or stop it before running again.",
                     409,
-                    {"run": self.journal.active[worktree]["id"]},
+                    {"code": "run_active", "run": self.journal.active[worktree]["id"]},
                 )
             self.journal.active[worktree] = token

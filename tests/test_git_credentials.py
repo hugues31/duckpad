@@ -255,11 +255,11 @@ def test_fetch_and_push_require_the_requesting_account_key_and_consent(team):
     url = "git@git.example.com:team/repo.git"
     assert configure(client, owner_headers, worktree, url).status_code == 200
     response = fetch(client, editor_headers, worktree)
-    assert response.status_code == 409 and response.json()["detail"] == {"ssh_key_required": True}
+    assert response.status_code == 409 and response.json()["detail"] == {"code": "ssh_key_required"}
     assert call(client, editor_headers, "POST", "/ssh-key").status_code == 200
     response = fetch(client, editor_headers, worktree)
     assert response.status_code == 409
-    assert response.json()["detail"] == {"consent_required": {"url": url}}
+    assert response.json()["detail"] == {"code": "ssh_consent_required", "url": url}
     assert not calls
     # Consent is bound to the exact displayed URL.
     response = consent(client, editor_headers, worktree, "git@git.example.com:team/other.git")
@@ -273,14 +273,20 @@ def test_fetch_and_push_require_the_requesting_account_key_and_consent(team):
     # The administrator's own key cannot use the editor's consent.
     assert call(client, owner_headers, "POST", "/ssh-key").status_code == 200
     response = fetch(client, owner_headers, worktree)
-    assert response.json()["detail"] == {"consent_required": {"url": url}}
+    assert response.json()["detail"] == {"code": "ssh_consent_required", "url": url}
 
     # Every origin change requires new consent, including a return to an earlier URL.
     other = "git@git.example.com:team/other.git"
     assert configure(client, owner_headers, worktree, other).status_code == 200
-    assert fetch(client, editor_headers, worktree).json()["detail"] == {"consent_required": {"url": other}}
+    assert fetch(client, editor_headers, worktree).json()["detail"] == {
+        "code": "ssh_consent_required",
+        "url": other,
+    }
     assert configure(client, owner_headers, worktree, url).status_code == 200
-    assert fetch(client, editor_headers, worktree).json()["detail"] == {"consent_required": {"url": url}}
+    assert fetch(client, editor_headers, worktree).json()["detail"] == {
+        "code": "ssh_consent_required",
+        "url": url,
+    }
     assert consent(client, editor_headers, worktree, url).status_code == 200
 
     status = fetch(client, editor_headers, worktree).json()
@@ -307,7 +313,7 @@ def test_fetch_and_push_require_the_requesting_account_key_and_consent(team):
     fetch(client, editor_headers, worktree)
     assert calls[-1]["key"] not in (None, previous)
     call(client, editor_headers, "DELETE", "/ssh-key")
-    assert fetch(client, editor_headers, worktree).json()["detail"] == {"ssh_key_required": True}
+    assert fetch(client, editor_headers, worktree).json()["detail"] == {"code": "ssh_key_required"}
 
 
 def test_https_origins_run_without_credentials_or_consent(team):

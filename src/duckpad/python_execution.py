@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover - Windows has no POSIX resource limits
 from .partition_filters import filter_statements
 from .python_contract import parse_python
 from .python_sdk import Node, Outputs, Partition, Relation
-from .util import qi
+from .util import error_detail, qi
 
 
 class BoundedLog(io.TextIOBase):
@@ -221,6 +221,9 @@ def execute(cursor, payload):
         detail = detail.replace(str(modules), "modules").replace(str(workspace), "<execution>")
         detail = detail.replace(str(Path(__file__).parent), "<duckpad>")
         output["error"] = detail
+        # Duckpad's own errors, such as a partition column the output lacks, keep their code.
+        if coded := error_detail(error):
+            output["error_detail"] = coded
     finally:
         # Limits first: DuckDB can crash under limits that Python lowered.
         if not restore_limits(limits):

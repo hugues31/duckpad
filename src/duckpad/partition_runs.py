@@ -16,7 +16,7 @@ from .graph import reachable, topological
 from .materialize import drop_dataset
 from .partition_storage import PartitionStorage
 from .types import Record
-from .util import Problem, digest, now, qi, uid
+from .util import Problem, digest, error_detail, failure, now, qi, uid
 
 
 class PartitionRun:
@@ -71,11 +71,14 @@ class PartitionRun:
     def resolve(self):
         execution, source = self.execution, self.plan["source"]
         if not source or not self.dimension:
-            raise Problem("partition_definition: partition values have no valid source")
+            raise Problem("Partition values have no valid source", detail={"code": "partition_definition"})
         signature = partitions.signature(self.dimension)
         if source["node"] in execution.order:
             if self.root["nodes"][source["node"]]["status"] != "success":
-                raise Problem("partition_not_calculated: the partition value source failed")
+                raise Problem(
+                    f"Partition values not calculated: the value source {source['from']['node']} failed",
+                    detail={"code": "partition_not_calculated", "node": source["from"]["node"]},
+                )
             dataset = execution.published[source["node"]][source["port"]]
             self.entries, schema = partitions.extract(
                 execution.cursor, dataset, self.dimension, source, self.root
@@ -95,7 +98,8 @@ class PartitionRun:
             self.manifest = self.storage.manifest(signature=signature)
             if self.manifest is None:
                 raise Problem(
-                    f"partition_not_calculated: Partition values not calculated; run {source['from']['node']}"
+                    f"Partition values not calculated; run {source['from']['node']}",
+                    detail={"code": "partition_not_calculated", "node": source["from"]["node"]},
                 )
             self.entries = self.storage.entries(self.manifest["id"])
         self.root["partitions"].update(
@@ -165,7 +169,10 @@ class PartitionRun:
             wanted = {partitions.identity(k) for k in self.selection["keys"]}
             available = {e["key_hash"] for e in self.entries}
             if wanted - available:
-                raise Problem("partition_selection: selected keys are absent from the refreshed manifest")
+                raise Problem(
+                    "Selected partition keys are absent from the refreshed manifest",
+                    detail={"code": "partition_selection"},
+                )
             return [e for e in self.entries if e["key_hash"] in wanted]
         selected = []
         for entry in self.entries:
@@ -222,7 +229,8 @@ class PartitionRun:
                         owner = (key, entry["key_hash"])
                         if previous is not None and previous != owner:
                             raise Problem(
-                                f"partition_destination: distinct partition exports resolve to the same destination on {key}"
+                                f"Distinct partition exports resolve to the same destination on {key}",
+                                detail={"code": "partition_destination"},
                             )
                         destinations[path] = owner
 
@@ -262,9 +270,9 @@ class PartitionRun:
             self.resolve()
         except Problem as error:
             self.release_kept()
-            self.root["partitions"].update(error=str(error), phase="failed")
+            self.root["partitions"].update(failure(str(error), error_detail(error)), phase="failed")
             for key in self.partitioned:
-                execution.nodes[key]["error"] = str(error)
+                execution.nodes[key].update(failure(str(error), error_detail(error)))
             self.runner.nodes.execute_nodes(
                 execution, [k for k in execution.order if k not in execution.value_phase]
             )
@@ -298,7 +306,7 @@ class PartitionRun:
                     execution.schema_only = not self.entries and key in only_empty
                     self.runner.nodes.execute_nodes(execution, unit)
                 except Problem as error:
-                    self.root["nodes"][key].update(status="blocked", error=str(error))
+                    self.root["nodes"][key].update(failure(str(error), error_detail(error)), status="blocked")
                     with execution.context.lock:
                         execution.context.errors[key] = str(error)
                         execution.context.result_runs[key] = self.root["id"]
@@ -406,7 +414,9 @@ class PartitionRun:
                         self.runner.nodes.execute_nodes(execution, [key])
                         execution.run["nodes"][key]["inputs"] = generations
                 except Problem as error:
-                    execution.run["nodes"][key].update(status="blocked", error=str(error))
+                    execution.run["nodes"][key].update(
+                        failure(str(error), error_detail(error)), status="blocked"
+                    )
                 state = execution.run["nodes"][key]
                 with self.lock:
                     saved = self.saved.pop((entry["partition_id"], key), {})
@@ -512,7 +522,7 @@ class PartitionRun:
                 self.storage.attempt(run["id"], run["partition_attempt"], key, self.safe(state))
                 self.persisted[identity] = signature
                 if state.get("error"):
-                    self.root["nodes"][key]["error"] = state["error"]
+                    self.root["nodes"][key].update(failure(state["error"], state.get("error_detail")))
                 self.attempt_states.setdefault(run["partition_attempt"], {})[key] = state["status"]
 
     def safe(self, value):
@@ -532,7 +542,10 @@ class PartitionRun:
             with self.lock:
                 previous = self.schemas.setdefault((key, port), data.columns)
             if previous != data.columns:
-                raise Problem(f"partition_schema: {key}.{port} changes columns or types between keys")
+                raise Problem(
+                    f"{key}.{port} changes columns or types between partition keys",
+                    detail={"code": "partition_schema"},
+                )
             data.partition = copy.deepcopy(entry)
             names = {
                 binding["name"]: "partition"
@@ -572,7 +585,10 @@ class PartitionRun:
                         execution.run["nodes"][key]["preview_reason"] = "Preview not retained: size limit"
                 except Exception as error:
                     if mandatory:
-                        raise Problem(f"partition_storage: cannot persist {key}.{port}: {error}") from error
+                        raise Problem(
+                            f"Cannot persist the partition output {key}.{port}: {error}",
+                            detail={"code": "partition_storage"},
+                        ) from error
                     execution.run["nodes"][key]["preview_reason"] = (
                         "Preview not retained: storage unavailable"
                     )
@@ -615,7 +631,8 @@ class PartitionRun:
                     artifacts.append(artifact)
             if missing:
                 raise Problem(
-                    f"partition_incomplete: {source}.{port} lacks valid results for {', '.join(missing)}"
+                    f"{source}.{port} lacks valid results for {', '.join(missing)}",
+                    detail={"code": "partition_incomplete", "node": source, "port": port, "keys": missing},
                 )
             data, inputs = self.storage.collect(
                 execution.cursor, source, port, artifacts, self.schemas.get((source, port))

@@ -11,7 +11,7 @@ from . import value_sources, variables
 from .graph import reachable, topological
 from .partition_filters import canonical
 from .types import Record
-from .util import Problem, digest, qi, uid
+from .util import Problem, digest, failure, qi, uid
 from .value_types import IDENTIFIER_CASE, INTEGER, base_type, resolve_column
 
 REFERENCE = re.compile(r"\{\{\s*partition(?:\.([a-z][a-z0-9_]*))?\s*\}\}")
@@ -316,7 +316,13 @@ def bind(nodes, entry=None):
         if not node.get("partitioned"):
             continue
         if entry is None:
-            node.setdefault("error", "Partition values not calculated; select a key from a resolved manifest")
+            if "error" not in node:
+                node.update(
+                    failure(
+                        "Partition values not calculated; select a key from a resolved manifest",
+                        {"code": "partition_not_calculated"},
+                    )
+                )
             node.setdefault("partition_error", "partition_not_calculated")
         for param, value in list(node.get("params", {}).items()):
             try:
@@ -387,7 +393,10 @@ def scalar_type(sql_type):
         or sql_type.startswith("DECIMAL(")
     ):
         return "number"
-    raise Problem(f"partition_type: {sql_type} is not a supported scalar type; cast it explicitly")
+    raise Problem(
+        f"The partition value type {sql_type} is not a supported scalar type; cast it explicitly",
+        detail={"code": "partition_type"},
+    )
 
 
 def extract(cursor, dataset, dimension, source, run):
@@ -398,15 +407,19 @@ def extract(cursor, dataset, dimension, source, run):
         try:
             column = resolve_column(dataset.source_columns or dataset.columns, name)
         except Problem as error:
-            raise Problem(f"invalid_value_source: {error}") from error
+            raise Problem(f"Partition values: {error}", detail={"code": "invalid_value_source"}) from error
         kind = scalar_type(column["type"])
         if not columns and kind != dimension["type"] and not (kind == "text" and dimension["type"] == "date"):
             raise Problem(
-                f"partition_type: column {name} has type {column['type']}, expected {dimension['type']}"
+                f"The partition key column {name} has type {column['type']}, expected {dimension['type']}",
+                detail={"code": "partition_type"},
             )
         columns.append({**column, "scalar_type": dimension["type"] if not columns else kind})
     if len({c["name"].translate(IDENTIFIER_CASE) for c in columns}) != len(columns):
-        raise Problem("partition_definition: attributes must be distinct from the key column")
+        raise Problem(
+            "Partition attributes must be distinct from the key column",
+            detail={"code": "partition_definition"},
+        )
     rows = cursor.execute(
         f"SELECT {', '.join(qi(c['name']) for c in columns)} FROM {qi(dataset.table)}"
     ).fetchall()
@@ -417,8 +430,10 @@ def extract(cursor, dataset, dimension, source, run):
             try:
                 value = canonical(column["scalar_type"], column["type"], cell)
             except (Problem, ValueError, OverflowError) as error:
-                code = "partition_null" if cell is None else "partition_type"
-                raise Problem(f"{code}: column {column['name']}, row {ordinal}: {error}") from error
+                raise Problem(
+                    f"Partition column {column['name']}, row {ordinal}: {error}",
+                    detail={"code": "partition_null" if cell is None else "partition_type"},
+                ) from error
             evidence.append(
                 {
                     "type": column["scalar_type"],
@@ -434,7 +449,8 @@ def extract(cursor, dataset, dimension, source, run):
         key_hash = identity(evidence[0])
         if key_hash in seen:
             raise Problem(
-                f"partition_duplicate: column {columns[0]['name']}, rows {seen[key_hash]} and {ordinal}"
+                f"Duplicate partition key in column {columns[0]['name']}, rows {seen[key_hash]} and {ordinal}",
+                detail={"code": "partition_duplicate"},
             )
         seen[key_hash] = ordinal
         entries.append(
@@ -454,7 +470,7 @@ def launch_options(dimension, selection=None, execution=None):
     if selection is None and execution is None:
         return {}, {}
     if dimension is None:
-        raise Problem("partition_selection: partition options require a partitioned flow", 422)
+        raise Problem("Partition options require a partitioned flow", 422, {"code": "partition_selection"})
     selection = selection if selection is not None else {"mode": "all"}
     execution = execution if execution is not None else {}
     if (
@@ -462,32 +478,38 @@ def launch_options(dimension, selection=None, execution=None):
         or selection.keys() - {"mode", "keys"}
         or selection.get("mode") not in ("all", "selected", "failed", "missing")
     ):
-        raise Problem("partition_selection: unknown partition selector", 422)
+        raise Problem("Unknown partition selector", 422, {"code": "partition_selection"})
     if (selection["mode"] == "selected") != ("keys" in selection):
-        raise Problem("partition_selection: only selected mode requires keys", 422)
+        raise Problem("Only the selected partition mode requires keys", 422, {"code": "partition_selection"})
     seen = set()
     if "keys" in selection:
         if not isinstance(selection["keys"], list):
-            raise Problem("partition_selection: keys must be a typed array", 422)
+            raise Problem("Partition keys must be a typed array", 422, {"code": "partition_selection"})
         for key in selection["keys"]:
             if not isinstance(key, dict) or set(key) != {"type", "value"} or key["type"] != dimension["type"]:
-                raise Problem("partition_selection: selected key type differs from the dimension", 422)
+                raise Problem(
+                    "The selected key type differs from the partition dimension",
+                    422,
+                    {"code": "partition_selection"},
+                )
             kind, value = key["type"], key["value"]
             expected = {"text": (str,), "date": (str,), "boolean": (bool,), "number": (int, float)}[kind]
             if type(value) not in expected:
-                raise Problem("partition_selection: incompatible typed key", 422)
+                raise Problem("Incompatible typed partition key", 422, {"code": "partition_selection"})
             sql_type = {"text": "VARCHAR", "date": "VARCHAR", "boolean": "BOOLEAN", "number": "DOUBLE"}[kind]
             canonical(kind, sql_type, value)
             identity_value = identity(key)
             if identity_value in seen:
-                raise Problem("partition_selection: duplicate selected key", 422)
+                raise Problem("Duplicate selected partition key", 422, {"code": "partition_selection"})
             seen.add(identity_value)
     if not isinstance(execution, dict) or execution.keys() - {"parallelism", "on_error"}:
-        raise Problem("partition_execution: unknown execution setting", 422)
+        raise Problem("Unknown partition execution setting", 422, {"code": "partition_execution"})
     if "parallelism" in execution and (
         type(execution["parallelism"]) is not int or execution["parallelism"] < 1
     ):
-        raise Problem("partition_execution: parallelism must be a positive integer", 422)
+        raise Problem(
+            "Partition parallelism must be a positive integer", 422, {"code": "partition_execution"}
+        )
     if "on_error" in execution and execution["on_error"] not in ("stop", "continue"):
-        raise Problem("partition_execution: on_error must be stop or continue", 422)
+        raise Problem("Partition on_error must be stop or continue", 422, {"code": "partition_execution"})
     return copy.deepcopy(selection), copy.deepcopy(execution)

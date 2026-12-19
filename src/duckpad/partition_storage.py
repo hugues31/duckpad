@@ -285,7 +285,7 @@ class PartitionStorage:
 
     def restore(self, cursor, metadata):
         if not self.available(metadata):
-            raise Problem("partition_not_retained: partition data is missing or has changed", 409)
+            raise Problem("Partition data is missing or has changed", 409, {"code": "partition_not_retained"})
         data = Dataset(**copy.deepcopy(metadata["dataset"]))
         data.disk = True
         data.artifact_id = metadata["id"]
@@ -306,9 +306,11 @@ class PartitionStorage:
         inputs = [self.restore(cursor, a) for a in artifacts]
         columns = inputs[0].columns if inputs else columns
         if columns is None:
-            raise Problem("partition_schema_unavailable: no typed output is available")
+            raise Problem("No typed partition output is available", detail={"code": "partition_schema"})
         if any(data.columns != columns for data in inputs):
-            raise Problem("partition_schema: output columns or types differ between keys")
+            raise Problem(
+                "Partition output columns or types differ between keys", detail={"code": "partition_schema"}
+            )
         identity = uid("data_")
         mapping = {c["name"]: uid("__dp_user_") for c in columns if c["name"].casefold() == "rowid"}
         statements, origins, offset = [], [], 0

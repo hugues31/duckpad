@@ -254,12 +254,12 @@ class GitCredentials:
                 "Generate your SSH key in User settings and add its public key to your account on the Git "
                 "host before synchronizing over SSH.",
                 409,
-                {"ssh_key_required": True},
+                {"code": "ssh_key_required"},
             )
         if not self.consented(user["id"], project, url):
             raise Problem(
                 "Confirm that Duckpad may use your SSH key for this origin.",
                 409,
-                {"consent_required": {"url": url}},
+                {"code": "ssh_consent_required", "url": url},
             )
         return key
