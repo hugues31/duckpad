@@ -381,7 +381,7 @@ def worker(args):
         timings["lineage_distinct_seconds"], distinct = timed(
             lambda: instance.lineage.explain(worktree, "dev", preview["id"], region["id"], "customers")
         )
-        assert distinct["complete"] and distinct["total"] == region["values"][4]
+        assert distinct["complete"] and distinct["group_total"] == region["values"][4]
         group = distinct["groups"][0]
         timings["lineage_distinct_group_seconds"], grouped = timed(
             lambda: instance.lineage.explain(
