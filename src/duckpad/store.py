@@ -125,7 +125,7 @@ class Store:
         path.chmod(0o600)
         self.engine = metadata_engine(path, lambda: getattr(self._local, "durable", True))
         try:
-            upgrade(self.engine)
+            upgrade(self.engine, self.paths.upgrade_copies)
             records = self._sealed_records()
             self.keys = MasterKeys.load(
                 self.home,

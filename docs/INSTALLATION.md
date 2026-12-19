@@ -136,9 +136,9 @@ the `command` list in **Servers → your server → Proxy**, then restart the pr
    `docker compose up -d`. Sign in with the existing account and open your
    project. Rerun it to populate the in-memory results.
 
-3. If the release requires a fresh database, follow its migration notes or roll
-   back. To roll back, stop the new server. Restore with the **old version** into a
-   fresh volume, retaining the original path inside the container:
+3. To roll back, stop the new server. The old version cannot read a database that
+   the new one upgraded: restore the backup with the **old version** into a fresh
+   volume, retaining the original path inside the container:
 
    ```sh
    docker run --rm -v duckpad-restored:/data -v duckpad-data:/backup:ro ghcr.io/hugues31/duckpad:OLD_VERSION duckpad restore /backup/before-upgrade.tar.gz --home /data/duckpad
@@ -313,11 +313,12 @@ To restore a trusted archive, stop Duckpad and move any existing instance aside
 duckpad restore /path/to/backups/before-upgrade.tar.gz
 ```
 
-`restore` checks the recorded version and original absolute path, validates the
-archive and database, then moves the extracted instance into place. It refuses a
-nonempty destination; optional `--home` must match the original path. Restore
-with the original operating-system user and provide external keys before
-restarting. Moving an instance to another path is not supported. A project ZIP
+`restore` checks the original absolute path, validates the archive and database,
+then moves the extracted instance into place. It accepts a backup of this release
+or of an earlier one, whose database the next start upgrades, and refuses a backup
+of a newer release. It refuses a nonempty destination; optional `--home` must
+match the original path. Restore with the original operating-system user and
+provide external keys before restarting. Moving an instance to another path is not supported. A project ZIP
 is not an instance backup.
 
 ### Back up a service or container
@@ -351,10 +352,22 @@ See [Compose run](https://docs.docker.com/reference/cli/docker/compose/run/).
 
 ### Upgrade
 
-Upgrade with `pip install --upgrade duckpad`. Breaking releases may require a
-fresh instance; check the [release notes](https://github.com/hugues31/duckpad/releases)
-first. Startup rejects unsupported databases without changing them. In that case,
-keep the backup and choose a new instance directory:
+Read the [release notes](https://github.com/hugues31/duckpad/releases), stop
+Duckpad and [back it up](#upgrades-and-backups), then upgrade with
+`pip install --upgrade duckpad` and start it again. The first start upgrades the
+instance database. Before changing it, Duckpad copies it to the `upgrade-copies`
+folder of the instance directory, as `<time>-<revision>.sqlite`, keeps the three
+most recent copies and prints the new copy's path.
+
+To return to the previous release, stop Duckpad, reinstall that release and
+restore the backup taken before the upgrade. Without that backup, put the newest
+copy in place of `instance.sqlite`: it holds the database only, not the project
+files.
+
+Startup refuses a database that a newer release upgraded, without changing it:
+install that release, or restore a backup taken before the upgrade. Instances of
+0.x releases before 0.29.0 cannot be upgraded; keep their backup and choose a new
+instance directory:
 
 ```sh
 duckpad start --home /path/to/new-instance

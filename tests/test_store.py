@@ -63,12 +63,23 @@ def test_initial_migration_matches_models_and_survives_restart(store):
         reopened.close()
 
 
+UNSUPPORTED = r"unsupported schema.*--home <new-directory>"
+NEWER = r"upgraded by a newer Duckpad release; install that release or restore a backup"
+
+
 @pytest.mark.parametrize(
-    "revision",
-    [None, "", "0002_artifact_storage", "0001_v0_baseline", "0001_v0_scenarios", "unknown_revision"],
-    ids=["unversioned", "empty", "previous_baseline", "replaced_baseline", "scenarios_baseline", "unknown"],
+    ("revision", "message"),
+    [
+        (None, UNSUPPORTED),
+        ("", UNSUPPORTED),
+        ("0002_artifact_storage", UNSUPPORTED),
+        ("0001_v0_baseline", UNSUPPORTED),
+        ("0001_v0_scenarios", UNSUPPORTED),
+        ("0002_released_later", NEWER),
+    ],
+    ids=["unversioned", "empty", "previous_baseline", "replaced_baseline", "scenarios_baseline", "newer"],
 )
-def test_unrecognized_database_is_rejected_without_changes(tmp_path, revision):
+def test_unrecognized_database_is_rejected_without_changes(tmp_path, revision, message):
     path = tmp_path / "instance.sqlite"
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("CREATE TABLE setting (id TEXT PRIMARY KEY, value JSON NOT NULL)")
@@ -78,7 +89,7 @@ def test_unrecognized_database_is_rejected_without_changes(tmp_path, revision):
         if revision:
             connection.execute("INSERT INTO alembic_version VALUES (?)", (revision,))
         original = list(connection.iterdump())
-    with pytest.raises(Problem, match=r"unsupported schema.*--home <new-directory>"):
+    with pytest.raises(Problem, match=message):
         Store(tmp_path)
     with closing(sqlite3.connect(path)) as connection:
         assert list(connection.iterdump()) == original

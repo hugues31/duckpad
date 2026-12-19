@@ -1,6 +1,8 @@
 """Exercise release guards and notes against real Git histories."""
 
+import hashlib
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 
@@ -78,6 +80,26 @@ def test_unmerged_commit_is_rejected(repository):
     git("update-ref", "refs/remotes/origin/main", merged)
     with pytest.raises(ValueError, match="already merged"):
         release.validate_tag("v0.2.0")
+
+
+def test_unrecorded_database_revisions_are_rejected(repository):
+    migrations = Path("src/duckpad/migrations")
+    (migrations / "versions").mkdir(parents=True)
+    (migrations / "versions" / "0001_first.py").write_text('revision = "0001_first"\n')
+    # Line endings of the checkout do not count.
+    (migrations / "versions" / "0002_second.py").write_bytes(b'revision = "0002_second"\r\n')
+    repository("feat: add the second revision", "0.2.0", "v0.2.0")
+    with pytest.raises(ValueError, match=r"not recorded as released: 0001_first\.py, 0002_second\.py"):
+        release.prepare_release("v0.2.0", "example/duckpad", Path("notes.md"))
+    record = {"0001_first": hashlib.sha256(b'revision = "0001_first"\n').hexdigest()}
+    (migrations / "released.json").write_text(json.dumps(record))
+    with pytest.raises(
+        ValueError, match=r"released: 0002_second\.py\. Run python -m duckpad\.migrations freeze"
+    ):
+        release.check_released_migrations()
+    record["0002_second"] = hashlib.sha256(b'revision = "0002_second"\n').hexdigest()
+    (migrations / "released.json").write_text(json.dumps(record))
+    release.check_released_migrations()
 
 
 def test_first_release_groups_changes_and_retains_breaking_details(repository, tmp_path):

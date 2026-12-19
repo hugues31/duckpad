@@ -22,6 +22,11 @@ class InstancePaths:
         return self.home / "duckpad-master.key"
 
     @property
+    def upgrade_copies(self) -> Path:
+        """Copies of the database taken before upgrades, to return to the previous release."""
+        return self.home / "upgrade-copies"
+
+    @property
     def python_cache(self) -> Path:
         return self.home / "python"
 

@@ -1,6 +1,7 @@
 """Validate an immutable release tag and render its Conventional Commit notes."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -33,6 +34,26 @@ def validate_tag(tag):
     if subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"]).returncode:
         raise ValueError("Release tags must point to a commit already merged into origin/main.")
     return version, bool(match["pre"])
+
+
+def check_released_migrations(migrations=Path("src/duckpad/migrations")):
+    """Refuse a tree whose database revisions are not all recorded as released.
+
+    `python -m duckpad.migrations freeze` records them during release preparation: once
+    released, a revision never changes, so later releases can upgrade its databases.
+    """
+    record = migrations / "released.json"
+    recorded = set(json.loads(record.read_text()).values()) if record.is_file() else set()
+    unrecorded = [
+        path.name
+        for path in sorted((migrations / "versions").glob("*.py"))
+        if hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() not in recorded
+    ]
+    if unrecorded:
+        raise ValueError(
+            f"Database revisions not recorded as released: {', '.join(unrecorded)}. "
+            "Run python -m duckpad.migrations freeze in the release pull request."
+        )
 
 
 def stable_version(tag):
@@ -76,6 +97,7 @@ def omit_duplicate_breaking_merges(releases):
 
 def prepare_release(tag, repository, output):
     version, prerelease = validate_tag(tag)
+    check_released_migrations()
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("Repository must use the owner/name form.")
     cliff = ["git-cliff", "--config", str(CONFIG), "--offline", "--no-exec"]

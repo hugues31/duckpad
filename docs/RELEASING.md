@@ -91,6 +91,16 @@ marked as pre-releases on GitHub, without replacing its latest stable release.
 Other tag formats, mismatched versions, and commits outside `origin/main` fail
 before publishing. Both annotated and lightweight tags are supported.
 
+## Database revisions
+
+A release freezes the database revisions it ships, so that later releases can
+upgrade its instances. In the release pull request, run
+`uv run python -m duckpad.migrations freeze`; when it records a new revision, also
+record the release's instance fixture with
+`uv run python scripts/instance_fixture.py tests/fixtures/instances/<version>`.
+Commit `src/duckpad/migrations/released.json` and the fixture. Tag validation fails
+while a revision is unrecorded. See [Evolving the schema](PERSISTENCE.md#evolving-the-schema).
+
 ## Release notes
 
 `git-cliff`, pinned in the development dependencies, parses Conventional Commits.
