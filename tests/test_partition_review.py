@@ -373,8 +373,9 @@ def test_refused_partition_options_leave_results_valid(services):
     project["flow"]["edges"] = []
     worktree = projects.create("Refused options", project)["id"]
     assert join_run(store, engine.launch(worktree, "dev")["id"])["status"] == "success"
-    with pytest.raises(Problem, match="partition options require a partitioned flow"):
+    with pytest.raises(Problem, match="Partition options require a partitioned flow") as refused:
         engine.launch(worktree, "dev", partition_selection={"mode": "all"})
+    assert refused.value.detail == {"code": "partition_selection"}
     assert engine.preview(worktree, "dev", "lookup")["status"] == "valid"
 
 
