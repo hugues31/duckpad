@@ -183,6 +183,7 @@ MASKED_READS = (
     tools.read_sql,
     tools.read_documentation,
     tools.read_variables,
+    tools.search_project,
 )
 
 

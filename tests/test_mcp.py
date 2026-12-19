@@ -636,6 +636,37 @@ def test_definitions_are_masked_before_pagination_and_truncation(instance):
         assert fragment not in text
 
 
+def test_search_and_executed_sql_mask_secrets_before_cutting_them(instance):
+    from helpers import wait_run
+
+    app, browser, tree, _, _ = instance
+    secret = "kq7vaultTOKENzz9"
+    # Copies of the value on one long line, offset so that excerpts (500 characters) and
+    # statements (2,000) are both cut inside one of them.
+    seed(instance, "-- @output result\nSELECT 'abcdef" + "-".join([secret] * 200) + "' AS value;")
+    run = browser.post(f"/api/worktrees/{tree['id']}/runs", json={"environment": "dev"}).json()
+    assert wait_run(app.state.services.store, run)["status"] == "success"
+    # The value becomes a secret after the run, so its recorded statements still hold it.
+    app.state.services.store.put(
+        "connection",
+        "private",
+        {
+            "id": "private",
+            "name": "Secret",
+            "connector": "local",
+            "secret_fields": ["password"],
+            "environments": {"dev": {"password": secret}},
+        },
+    )
+    found = result(instance, "search_project", query="SELECT 'abcdef")
+    statements = result(instance, "read_run_sql", run=run["id"], node="answer")
+    text = json.dumps([found, statements])
+    assert found["items"] and statements["items"] and "[redacted]" in text
+    assert "7vault" not in text and "TOKENzz" not in text
+    # Searching the masked files: matching a secret's prefix tells nothing about it.
+    assert result(instance, "search_project", query="kq7v")["items"] == []
+
+
 def test_northstar_region_definition_is_searchable_before_a_run(instance):
     app, browser, _, actor, _ = instance
     tree = browser.post("/api/example", json={}).json()

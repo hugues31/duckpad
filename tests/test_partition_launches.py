@@ -180,7 +180,9 @@ def test_stop_finishes_active_keys_and_marks_others_missing(services, monkeypatc
     statuses = {}
     for entry in engine.partitions.page(worktree, "dev", node="source", limit=10)["entries"]:
         selected = {"manifest": manifest, "partition_id": entry["partition_id"]}
-        attempt = RunNode.model_validate(node_detail(*engine.partitions.attempt(worktree, "dev", "source", selected)))
+        attempt = RunNode.model_validate(
+            node_detail(*engine.partitions.attempt(worktree, "dev", "source", selected))
+        )
         statuses[entry["key"]["value"]] = attempt.node.status
     assert statuses == {"a": "failed", "b": "success", "c": "not_started"}
     monkeypatch.setattr(engine.runs.nodes, "compute", compute)

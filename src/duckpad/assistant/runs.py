@@ -194,7 +194,8 @@ def read_run_sql(ctx: RunContext[Dependencies], run: str, node: str, offset: int
     state = record["nodes"].get(node)
     if state is None:
         raise Problem("Node execution not found", 404)
-    return page(state.get("statements", []), offset, 5)
+    # Redact before page() cuts long statements: a cut secret would no longer match its mask.
+    return page(ctx.deps.safe(state.get("statements", [])), offset, 5)
 
 
 @tool(mcp="read")
