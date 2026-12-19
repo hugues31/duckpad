@@ -128,8 +128,9 @@ class Access:
                 raise Problem("SSO accounts authenticate with their identity provider")
             if user.get("service") and ("password" in data or data.get("role", "member") != "member"):
                 raise Problem("Service accounts must be Members without a password")
-            if data.get("active") is False:
-                user["session_version"] = user.get("session_version", 0) + 1
+            # Deactivation and a new password sign out every session of the account.
+            if data.get("active") is False or credentials:
+                user["session_version"] += 1
             user.update({k: v for k, v in data.items() if k != "password"})
             user.update(credentials)
             users = [user if u["id"] == identity else u for u in self.store.all("user")]

@@ -133,8 +133,7 @@ def test_schema_constraints_apply_outside_services(store):
                 username_key="admin",
                 role="member",
                 active=True,
-                salt=admin["salt"],
-                hash=admin["hash"],
+                password_hash=admin["password_hash"],
             )
         )
     with pytest.raises(IntegrityError), store.transaction() as session:
@@ -145,8 +144,7 @@ def test_schema_constraints_apply_outside_services(store):
                 username_key="other",
                 role="owner",
                 active=True,
-                salt=admin["salt"],
-                hash=admin["hash"],
+                password_hash=admin["password_hash"],
             )
         )
     with pytest.raises(IntegrityError), store.transaction() as session:
@@ -169,7 +167,7 @@ def test_oidc_identity_is_unique_and_credentials_are_exclusive(store):
     with pytest.raises(IntegrityError):
         store.put("user", "sso-two", {**value, "username": "sso-two"})
     with pytest.raises(IntegrityError):
-        store.put("user", "sso-one", {**value, "salt": "salt", "hash": "hash"})
+        store.put("user", "sso-one", {**value, "password_hash": "$scrypt$ln=4,r=8,p=1$c2FsdA$aGFzaA"})
     assert store.find_oidc_user("https://identity.example", "subject")["id"] == "sso-one"
 
 

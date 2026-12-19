@@ -64,7 +64,7 @@ def fill(store):
             ]
         },
     )
-    store.put("user", "u1", {"username": "ana", "role": "admin", "active": True, "salt": "s", "hash": "h"})
+    store.put("user", "u1", {"username": "ana", "role": "admin", "active": True, "password_hash": "h"})
     store.put(
         "ssh_key",
         "u1",

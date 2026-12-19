@@ -1,5 +1,7 @@
 """Revision 0002 upgrades the database of a 0.30.0 instance in place, without losing data."""
 
+import base64
+import hashlib
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -7,17 +9,24 @@ from datetime import UTC, datetime
 import pytest
 from alembic import command
 from sqlalchemy import create_engine, inspect
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import SQLModel
 
-from duckpad.auth import session_key
+from duckpad.auth import Auth, session_key, verify_password
 from duckpad.migrations import configuration, migration_connection
+from duckpad.models import User
 from duckpad.paths import InstancePaths
 from duckpad.store import Store, metadata_engine
+from duckpad.util import Problem
 
 RELEASED = "0001_v0_run_approvals"
 # An instant with microseconds, stored by 0.30.0 as seconds since the epoch.
 LATER = datetime(2099, 1, 2, 3, 4, 5, 678901, tzinfo=UTC)
 EARLIER = datetime(2026, 12, 1, 8, 0, 0, 250000, tzinfo=UTC)
+PASSWORD = "a password chosen with 0.30.0"
+SALT = bytes(range(32))
+# How 0.30.0 derived and stored it.
+KEY = hashlib.scrypt(PASSWORD.encode(), salt=SALT, n=16384, r=8, p=1)
 
 
 def migrate(path, target):
@@ -45,8 +54,30 @@ def released_instance(home):
                 "active": 1,
                 "service": 0,
                 "description": "",
-                "salt": "00" * 32,
-                "hash": "11" * 64,
+                "salt": SALT.hex(),
+                "hash": KEY.hex(),
+                "session_version": 0,
+            },
+            {
+                "id": "user_sso",
+                "username": "sso",
+                "username_key": "sso",
+                "role": "member",
+                "active": 1,
+                "service": 0,
+                "description": "",
+                "oidc_issuer": "https://identity.example",
+                "oidc_subject": "subject",
+                "session_version": 0,
+            },
+            {
+                "id": "user_service",
+                "username": "robot",
+                "username_key": "robot",
+                "role": "member",
+                "active": 1,
+                "service": 1,
+                "description": "Nightly",
                 "session_version": 0,
             },
         ],
@@ -56,7 +87,22 @@ def released_instance(home):
                 "user": "admin",
                 "expires": later,
                 "version": 0,
-                "credential": "11" * 64,
+                "credential": KEY.hex(),
+            },
+            # Ended by an earlier password: 0.30.0 refused it.
+            {
+                "id": session_key("stale"),
+                "user": "admin",
+                "expires": later,
+                "version": 0,
+                "credential": "00" * 64,
+            },
+            {
+                "id": session_key("sso"),
+                "user": "user_sso",
+                "expires": later,
+                "version": 0,
+                "oidc_revision": "r1",
             },
         ],
         "api_token": [
@@ -300,14 +346,18 @@ def test_the_upgraded_schema_is_the_models_and_the_downgrade_restores_the_releas
     assert described(upgraded) == described(released)
 
 
-def test_the_downgrade_restores_the_released_values(tmp_path):
-    home = tmp_path / "instance"
-    path = released_instance(home)
+def released_rows(path):
     with closing(sqlite3.connect(path)) as connection:
-        before = {
-            table: connection.execute(f'SELECT * FROM "{table}" ORDER BY 1').fetchall()
-            for table in ("api_token", "run_approval", "oauth_token")
+        connection.row_factory = sqlite3.Row
+        return {
+            table: [dict(row) for row in connection.execute(f'SELECT * FROM "{table}" ORDER BY rowid')]
+            for table in ("user", "session", "api_token", "job_idempotency", "oauth_client", "run_approval")
         }
+
+
+def test_the_downgrade_restores_the_released_values(tmp_path):
+    path = released_instance(tmp_path / "instance")
+    before = released_rows(path)
     migrate(path, "head")
     engine = metadata_engine(path)
     try:
@@ -315,8 +365,73 @@ def test_the_downgrade_restores_the_released_values(tmp_path):
             command.downgrade(configuration(connection), RELEASED)
     finally:
         engine.dispose()
-    with closing(sqlite3.connect(path)) as connection:
-        after = {
-            table: connection.execute(f'SELECT * FROM "{table}" ORDER BY 1').fetchall() for table in before
-        }
-    assert after == before
+    after = released_rows(path)
+    # The upgrade deleted the session that 0.30.0 refused.
+    stale = session_key("stale")
+    assert after == {**before, "session": [row for row in before["session"] if row["id"] != stale]}
+
+
+def test_passwords_keep_working_and_sessions_stay_valid(upgraded):
+    expected = "$scrypt$ln=14,r=8,p=1$" + base64.b64encode(SALT).decode().rstrip("=")
+    admin = upgraded.get("user", "admin")
+    assert admin["password_hash"] == expected + "$" + base64.b64encode(KEY).decode().rstrip("=")
+    assert not {"salt", "hash"} & admin.keys()
+    assert "password_hash" not in upgraded.get("user", "user_sso")
+    assert "password_hash" not in upgraded.get("user", "user_service")
+    assert set(column(upgraded, "session", "user")) == {session_key("valid"), session_key("sso")}
+    assert "credential" not in upgraded.get("session", session_key("valid"))
+    upgraded.put("settings", "oidc", {"enabled": True, "revision": "r1"})
+    accounts = Auth(upgraded)
+    assert accounts.check("valid")["id"] == "admin"
+    assert accounts.check("sso")["id"] == "user_sso"
+    with pytest.raises(Problem, match="Authentication required"):
+        accounts.check("stale")
+    # The first sign-in replaces the hash with one of the current parameters, and ends no session.
+    token = accounts.login("admin", PASSWORD)
+    rehashed = upgraded.get("user", "admin")["password_hash"]
+    assert rehashed.startswith("$scrypt$ln=4,r=8,p=1$") and verify_password(PASSWORD, rehashed)
+    assert accounts.check(token)["id"] == accounts.check("valid")["id"] == "admin"
+
+
+def test_a_local_account_still_needs_a_password_hash(upgraded):
+    with pytest.raises(IntegrityError), upgraded.transaction() as session:
+        session.add(User(id="bare", username="bare", username_key="bare", role="member", active=True))
+    with pytest.raises(IntegrityError), upgraded.transaction() as session:
+        session.add(
+            User(
+                id="both",
+                username="both",
+                username_key="both",
+                role="member",
+                active=True,
+                password_hash=upgraded.get("user", "admin")["password_hash"],
+                oidc_issuer="https://identity.example",
+                oidc_subject="other",
+            )
+        )
+
+
+def test_the_downgrade_refuses_hashes_that_0_30_0_cannot_verify(tmp_path):
+    home = tmp_path / "instance"
+    path = released_instance(home)
+    store = Store(home)
+    try:
+        Auth(store).login("admin", PASSWORD)
+    finally:
+        store.close()
+    engine = metadata_engine(path)
+    try:
+        with (
+            pytest.raises(
+                RuntimeError, match=r"0\.30\.0 cannot verify the passwords of these accounts.*: admin"
+            ),
+            migration_connection(engine) as connection,
+        ):
+            command.downgrade(configuration(connection), RELEASED)
+    finally:
+        engine.dispose()
+    store = Store(home)
+    try:
+        assert store.get("user", "admin")["password_hash"].startswith("$scrypt$ln=4,")
+    finally:
+        store.close()

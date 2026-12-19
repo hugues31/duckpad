@@ -8,8 +8,9 @@ tokens, the OAuth apps, authorizations, codes and tokens of agent connectors, th
 run requests of agents, Jobs, idempotency keys, scenarios and their runs,
 partitions and explicit artifact storage locations. It seeds the `dev` and `prod`
 environments, but no connector or connection. `0002_text_timestamps_passwords`
-drops the tables and columns that 0.30.0 no longer used and converts the
-timestamps it stored as seconds since the epoch to text.
+drops the tables and columns that 0.30.0 no longer used, converts the
+timestamps it stored as seconds since the epoch to text and the password hashes
+to strings that name their parameters.
 
 Startup upgrades the database of an earlier release to the current revision, in
 one transaction. Before that, it copies the database with SQLite's backup API to
@@ -114,8 +115,7 @@ erDiagram
         boolean active
         string oidc_issuer
         string oidc_subject
-        string salt
-        string hash
+        string password_hash
         int session_version
         json commit_identity
     }
@@ -228,6 +228,15 @@ primary keys; membership roles are constrained to reader, operator, editor or ad
 Usernames have a unique case-folded key, and `(oidc_issuer, oidc_subject)` is
 unique. Local credentials and OIDC identities are mutually exclusive. Service
 accounts have neither and must have the member role.
+
+A local password is stored as one scrypt hash that names its parameters, in the
+PHC string format: `$scrypt$ln=17,r=8,p=1$<salt>$<key>`, with salt and key in
+base64 without padding. New hashes follow the OWASP parameters (N = 2^17, r = 8,
+p = 1, so 128 MiB per derivation; at most four derivations run at once).
+Verification reads the parameters from the stored hash, so older hashes keep
+working, and a successful sign-in replaces a hash made with other parameters.
+Sessions record the account's `session_version`, which deactivating the account
+or setting a new password increments: every session of the account then ends.
 
 Project/worktree deletion cascades to owned metadata, including conflicts, runs,
 artifacts, latest export results and access links. Project deletion also removes

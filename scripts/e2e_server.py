@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from starlette.routing import Mount
 
+from duckpad import auth
 from duckpad.app import create_app
 from duckpad.util import Problem
 
@@ -26,6 +27,8 @@ from pydantic_ai import models
 models.ALLOW_MODEL_REQUESTS = False
 
 port = int(os.environ.get("DUCKPAD_E2E_PORT", "8766"))
+# Like the Python suite, browser tests sign in many times: derive password hashes cheaply.
+auth.PASSWORD_COST = 4
 
 with tempfile.TemporaryDirectory(prefix="duckpad-e2e-") as directory:
     app = create_app(Path(directory))

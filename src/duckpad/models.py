@@ -15,9 +15,10 @@ class User(SQLModel, table=True):
         CheckConstraint("role IN ('admin', 'member')", name="user_role"),
         UniqueConstraint("oidc_issuer", "oidc_subject", name="user_oidc_identity"),
         CheckConstraint(
-            "(service = 0 AND ((oidc_issuer IS NULL AND oidc_subject IS NULL AND salt IS NOT NULL AND hash IS NOT NULL) "
-            "OR (oidc_issuer IS NOT NULL AND oidc_subject IS NOT NULL AND salt IS NULL AND hash IS NULL))) "
-            "OR (service = 1 AND role = 'member' AND oidc_issuer IS NULL AND oidc_subject IS NULL AND salt IS NULL AND hash IS NULL)",
+            "(service = 0 AND ((oidc_issuer IS NULL AND oidc_subject IS NULL AND password_hash IS NOT NULL) "
+            "OR (oidc_issuer IS NOT NULL AND oidc_subject IS NOT NULL AND password_hash IS NULL))) "
+            "OR (service = 1 AND role = 'member' AND oidc_issuer IS NULL AND oidc_subject IS NULL "
+            "AND password_hash IS NULL)",
             name="user_credentials",
         ),
     )
@@ -28,10 +29,11 @@ class User(SQLModel, table=True):
     active: bool
     service: bool = False
     description: str = ""
-    salt: str | None = None
-    hash: str | None = None
+    # A scrypt hash that names its parameters (see `auth.hash_password`).
+    password_hash: str | None = None
     oidc_issuer: str | None = None
     oidc_subject: str | None = None
+    # Incremented to sign out every session of the account: deactivation, a new password.
     session_version: int = 0
     commit_identity: dict | None = Field(default=None, sa_type=JSON)
 
@@ -41,8 +43,8 @@ class LoginSession(SQLModel, table=True):
     id: str = Field(primary_key=True)
     user: str = Field(foreign_key="user.id", ondelete="CASCADE", index=True)
     expires: str = Field(index=True)
+    # The account's `session_version` when the session started.
     version: int
-    credential: str | None = None
     oidc_revision: str | None = None
 
 

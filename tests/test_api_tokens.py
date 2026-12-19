@@ -234,7 +234,7 @@ def test_service_accounts_are_reader_only_and_admin_managed(instance):
     assert user["role"] == "member" and user["auth_method"] == "service"
     assert user["description"] == "Nightly reports"
     stored = app.state.services.store.get("user", user["id"])
-    assert not {"salt", "hash", "oidc"} & stored.keys()
+    assert not {"password_hash", "oidc"} & stored.keys()
     assert (
         client.post("/api/login", json={"username": user["username"], "password": PASSWORD}).status_code
         == 401
