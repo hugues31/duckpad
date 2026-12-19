@@ -614,7 +614,8 @@ These limits apply to each session, not to the whole instance. Sessions keep the
 results in memory between runs, and several can run at the same time. On a server
 shared by several users or projects, choose a memory limit that lets the sessions
 likely to run together fit in the server's memory. Otherwise, the operating system
-may stop Duckpad processes when memory runs out.
+may stop Duckpad processes when memory runs out. Password sign-ins also take
+128 MiB each while the password is checked, at most four at a time.
 
 ## Develop from source
 

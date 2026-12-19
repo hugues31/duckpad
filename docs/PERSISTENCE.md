@@ -331,7 +331,7 @@ holds an instance recorded by a release with that schema, archived by its own
 `tests/test_instance_upgrades.py` starts the current code on it, directly and
 after `duckpad restore`, and checks that accounts, tokens, projects, runs, Jobs,
 scenarios, run approvals, app authorizations, secrets and conversations are all
-readable. In the release pull request, freeze the revisions and, when `freeze`
+readable, and that the project opens without problems and runs. In the release pull request, freeze the revisions and, when `freeze`
 records a new one, add the fixture of that release:
 
 ```sh
