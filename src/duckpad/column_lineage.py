@@ -17,6 +17,7 @@ from .project_schema import documentation
 from .projection import generated_source
 from .reshape import identifier_key
 from .sql_groups import parse_query
+from .templates import resource_parameters
 from .trace.coverage import Coverage, OutsideCellLineage, limitation, metadata_rows
 from .types import Record
 from .util import Problem, digest, qi
@@ -400,12 +401,7 @@ class ColumnLineage:
                             else [],
                             "tables": [{"node": e["source"], "port": e["source_handle"]} for e in incoming],
                             "description": descriptions.get(col["name"], ""),
-                            "resource": {
-                                p["name"]: node.get("params", {}).get(p["name"], p.get("default"))
-                                for p in node["parsed"]["parameters"]
-                                if p["name"] in {"file", "path", "table", "filename"}
-                                or p["type"] == "connection"
-                            }
+                            "resource": resource_parameters(node["parsed"], node.get("params", {}))
                             if source
                             else {},
                             "run_nodes": missing,

@@ -1,5 +1,6 @@
 import duckdb
 import pytest
+from lineage_contract import install
 from pydantic_ai import models
 
 from duckpad import auth
@@ -7,6 +8,7 @@ from duckpad.services import Services
 
 # Unit tests must never contact paid model APIs.
 models.ALLOW_MODEL_REQUESTS = False
+install()
 
 
 @pytest.fixture(autouse=True)

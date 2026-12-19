@@ -1,5 +1,5 @@
 import type { Translate, TranslationKey } from "./i18n";
-import type { VariableValue } from "./types";
+import type { Column, Json, VariableValue } from "./types";
 import type {
   PartitionContext,
   PartitionEntry,
@@ -18,6 +18,26 @@ export const coverageMessage = {
   internal_error: "lineageInternalError",
 } as const satisfies Record<CoverageCategory, TranslationKey>;
 
+/** The SQL construct of the step that computed an explained cell (docs/LINEAGE.md). */
+export type CellKind =
+  | "source"
+  | "python"
+  | "partition_origin"
+  | "projection"
+  | "expression"
+  | "filter"
+  | "join"
+  | "semi"
+  | "anti"
+  | "distinct"
+  | "aggregate"
+  | "window"
+  | "union"
+  | "intersect"
+  | "except"
+  | "pivot"
+  | "unpivot";
+
 export type Cell = {
   dataset: string;
   row: number;
@@ -35,14 +55,20 @@ export type Query = Cell & {
   group?: string;
   context?: boolean;
 };
+/** One distinct value counted by COUNT(DISTINCT ...); its `key` reads its contributions. */
+export type DistinctGroup = { key: string; value: unknown; rows: number };
 export type Operand = {
   id: string;
   formula: string;
   value: unknown;
   aggregate: boolean;
+  /** A stable operation name: the DuckDB function written, `expression`, `column`… */
   operation: string;
   total: number;
   contributions: Input[];
+  /** A COUNT(DISTINCT ...) lists its distinct values; `group_total` counts them. */
+  groups?: DistinctGroup[];
+  group_total?: number;
 };
 export type Explanation = Input & {
   value_length?: number;
@@ -68,9 +94,11 @@ export type Explanation = Input & {
   };
   variables?: Record<string, VariableValue>;
   environment?: string;
-  kind?: string;
+  /** Null when the explanation stopped before identifying the step. */
+  kind?: CellKind | null;
   expression?: string;
   calculation?: {
+    /** A stable operation name: the DuckDB function written, `expression`, `column`… */
     operation: string;
     formula: string;
     evaluated?: string;
@@ -89,9 +117,47 @@ export type Explanation = Input & {
   contributions: Input[];
   context_total: number;
   context?: Input[];
-  groups?: { key: string; value: unknown; rows: number }[];
+  /**
+   * A COUNT(DISTINCT ...) value lists its distinct values first, without contributions;
+   * `group_total` counts them. Its contributions are read with a chosen `key`.
+   */
+  groups?: DistinctGroup[];
+  group_total?: number;
+  /** The distinct value whose contributions are paged. */
   group?: unknown;
 };
+/** A page of the whole input rows contributing to an explained value. */
+export type ContributingRowsPage = {
+  dataset: string;
+  node: string;
+  port: string;
+  columns: Column[];
+  count: number;
+  filtered_count: number;
+  rows: { id: number; values: Json[] }[];
+};
+/** What a node reads or writes, from its typed parameters. Credentials never appear. */
+export type Resource = {
+  connection?: unknown;
+  file?: unknown;
+  destination?: unknown;
+  schema?: unknown;
+  table?: unknown;
+};
+/** A resource on one line: its connection by name, then its file, schema or table. */
+export const resourceText = (
+  resource: Resource,
+  connections: { id: string; name: string }[],
+) =>
+  Object.entries(resource)
+    .map(([field, value]) => {
+      if (value === null || value === undefined || value === "") return null;
+      if (field === "connection")
+        return connections.find((c) => c.id === value)?.name || String(value);
+      return typeof value === "object" ? JSON.stringify(value) : String(value);
+    })
+    .filter(Boolean)
+    .join(" · ");
 
 export type TableLineage = {
   node: string;
@@ -102,7 +168,7 @@ export type TableLineage = {
       id: string;
       source: boolean;
       export: boolean;
-      resource: Record<string, unknown>;
+      resource: Resource;
       variables: { name: string; node?: string }[];
       error?: string;
     }

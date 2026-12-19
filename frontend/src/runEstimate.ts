@@ -1,4 +1,4 @@
-import type { ActiveNodeRun, ActiveRun } from "./types";
+import type { ActiveRun, NodeRun } from "./types";
 
 const positive = (value: number | undefined): value is number =>
   typeof value === "number" && Number.isFinite(value) && value > 0;
@@ -96,7 +96,7 @@ const ACTIVE_RUN = ["preparing", "running", "canceling"];
  * A partitioned node's own state stays pending until the run ends: it executes
  * from the first partition key to the last one settled.
  */
-function partitionedState(state: ActiveNodeRun, run: ActiveRun): ActiveNodeRun {
+function partitionedState(state: NodeRun, run: ActiveRun): NodeRun {
   const partitions = run.partitions;
   if (!state.partitioned || state.status !== "pending" || !partitions?.selected)
     return state;
@@ -127,7 +127,7 @@ export function nodeProgress(
     .filter(([, state]) => !state.kept)
     .map(([, state]) => partitionedState(state, run));
   if (!states.length) return undefined;
-  const open = (state: ActiveNodeRun) =>
+  const open = (state: NodeRun) =>
     state.status === "pending" || state.status === "running";
   const settled = states.filter((state) => !open(state));
   // A failure, even among nodes still to run, keeps its own status.
@@ -136,7 +136,7 @@ export function nodeProgress(
     return { phase: "done", done: 0, running: [] };
   const executing = states.filter((state) => state.status === "running");
   // Partition summaries are not the timing of one execution.
-  const weight = (state: ActiveNodeRun) =>
+  const weight = (state: NodeRun) =>
     state.partitioned
       ? undefined
       : positive(state.estimated_duration)

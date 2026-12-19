@@ -7,7 +7,7 @@ import { useT } from "./i18n";
 import type { Cell } from "./lineageGraph";
 import NoResult from "./NoResult";
 import Pager from "./Pager";
-import { partitionMessage } from "./partitions";
+import { failureMessage } from "./problems";
 import {
   outputKey,
   type FailingRows,
@@ -74,7 +74,6 @@ export default function ResultsData({
 }) {
   const t = useT();
   const {
-    partition,
     worktree,
     offset,
     setOffset,
@@ -83,6 +82,7 @@ export default function ResultsData({
     query,
     data,
     error,
+    errorDetail,
     pending,
     page,
     rows,
@@ -129,14 +129,12 @@ export default function ResultsData({
     setOffset(0);
     onSample(normalizedSample(next), name);
   };
-  const errorText = (message: string) =>
-    partitionMessage(t, message, partition.partition_mode === "all");
   if (!dataset && !page && !failing)
     return (
       <NoResult
         icon={Database}
         error={error}
-        all={partition.partition_mode === "all"}
+        errorDetail={errorDetail}
         run={run}
       />
     );
@@ -168,7 +166,7 @@ export default function ResultsData({
       />
       {(error || (!run.failureShown && page?.error)) && (
         <div className="inline-error" role="alert">
-          {errorText(error || page?.error || "")}
+          {error || (page && failureMessage(t, page))}
           {error && !failing && !sameSample(sample, ALL_ROWS) && (
             <button className="text-button" onClick={() => change(ALL_ROWS)}>
               {t("resetSample")}

@@ -18,6 +18,7 @@ from .execution.statements import compile_node, statement_kind
 from .graph import connection_references, reachable, topological
 from .node_code import code_path, find_node, template_path
 from .node_names import node_name
+from .templates import resource_parameters
 from .types import Record
 from .util import Problem, digest, qi
 
@@ -366,11 +367,7 @@ def review_impact(engine, worktree, environment, current, proposed):
         exports.append(
             {
                 **location(after_bundle, key),
-                "resource": {
-                    p["name"]: n.get("params", {}).get(p["name"], p.get("default"))
-                    for p in n["parsed"]["parameters"]
-                    if p["type"].split("(")[0] in {"destination", "table_name", "schema_name"}
-                },
+                "resource": resource_parameters(n["parsed"], n.get("params", {})),
             }
         )
     return {

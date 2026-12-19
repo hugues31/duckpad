@@ -14,6 +14,8 @@ describe("roundDecimals", () => {
   it("keeps values with two decimals or fewer, dates and other text", () => {
     for (const value of [
       "31",
+      "9007199254740993",
+      "-170141183460469231731687303715884105728",
       "12.30",
       "1.5",
       "-0.001",

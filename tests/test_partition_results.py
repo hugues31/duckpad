@@ -6,6 +6,7 @@ import pytest
 from helpers import join_run
 from test_partitions import bundle
 
+from duckpad.run_view import RunNode, node_detail
 from duckpad.util import Problem
 
 
@@ -66,9 +67,11 @@ def test_explicit_contexts_paging_and_retained_reads(services, monkeypatch):
     assert rows["partition_context"] == selected
     # The Log tab reads the key's executed statements from its attempt, not from each page.
     assert "executed_sql" not in rows
-    assert engine.partitions.attempt(worktree, "dev", "transform", selected)["nodes"]["transform"][
-        "statements"
-    ]
+    record, state = engine.partitions.attempt(worktree, "dev", "transform", selected)
+    assert state["statements"]
+    # The attempt keeps its input generations under `inputs`; its Log view leaves them out.
+    attempt = RunNode.model_validate(node_detail(record, state))
+    assert attempt.node.statements and attempt.node.inputs == []
     missing, lookup = engine.input_columns(worktree, "dev", "transform", partition_context=selected)["inputs"]
     assert missing["columns"] is None
     assert lookup["columns"] == [{"name": "rate", "type": "INTEGER"}]
@@ -100,8 +103,9 @@ def test_eviction_is_honest_and_all_is_incomplete(services):
     run = join_run(store, engine.launch(worktree, "dev")["id"])
     page = engine.partitions.page(worktree, "dev", node="source")
     selected = {"manifest": run["partitions"]["manifest"], "partition_id": page["entries"][0]["partition_id"]}
-    with pytest.raises(Problem, match="partition_not_retained"):
+    with pytest.raises(Problem) as refused:
         engine.preview(worktree, "dev", "source", partition_context=selected)
+    assert refused.value.detail == {"code": "partition_not_retained"}
     preview = engine.preview(
         worktree,
         "dev",

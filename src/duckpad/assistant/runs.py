@@ -120,7 +120,7 @@ def run_summary(record):
     return {k: record.get(k) for k in ("id", "environment", "scope", "status", "entry_point", "commit")}
 
 
-@tool(needs="write")
+@tool(needs="write", mcp="write")
 def cancel_run(ctx: RunContext[Dependencies], run: str) -> dict:
     """Cancel an active run of the open branch. External writes already made cannot be undone."""
     ctx.deps.check(write=True)
@@ -129,7 +129,7 @@ def cancel_run(ctx: RunContext[Dependencies], run: str) -> dict:
     return run_summary(ctx.deps.services.engine.cancel(run))
 
 
-@tool
+@tool(mcp="read")
 def wait_for_run(ctx: RunContext[Dependencies], run: str, seconds: int = 10) -> dict:
     """Wait at most 15 seconds for a run, then return its current status. Use inspect_run for errors."""
     deadline = time.monotonic() + max(0, min(15, seconds))
@@ -140,7 +140,7 @@ def wait_for_run(ctx: RunContext[Dependencies], run: str, seconds: int = 10) -> 
         time.sleep(0.2)
 
 
-@tool
+@tool(mcp="read")
 def inspect_run(
     ctx: RunContext[Dependencies], run: str, node: str = "", offset: int = 0, limit: int = 20
 ) -> dict:
@@ -183,7 +183,7 @@ def inspect_run(
     return details
 
 
-@tool(needs="data")
+@tool(needs="data", mcp="read")
 def read_run_sql(ctx: RunContext[Dependencies], run: str, node: str, offset: int = 0) -> dict:
     """Read the SQL actually executed in this run, including materialization statements.
 
@@ -194,10 +194,11 @@ def read_run_sql(ctx: RunContext[Dependencies], run: str, node: str, offset: int
     state = record["nodes"].get(node)
     if state is None:
         raise Problem("Node execution not found", 404)
-    return page(state.get("statements", []), offset, 5)
+    # Redact before page() cuts long statements: a cut secret would no longer match its mask.
+    return page(ctx.deps.safe(state.get("statements", [])), offset, 5)
 
 
-@tool
+@tool(mcp="read")
 def compare_run(ctx: RunContext[Dependencies], run: str, offset: int = 0, limit: int = 20) -> dict:
     """Compare node outcomes with the preceding successful run in the same environment and scope."""
     record = run_record(ctx, run)

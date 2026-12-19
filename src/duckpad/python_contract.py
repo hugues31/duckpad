@@ -46,7 +46,12 @@ def spelling(node):
 
 
 def fail(node, message) -> NoReturn:
-    raise Problem(f"Python line {getattr(node, 'lineno', 1)}: {message}", 422)
+    raise located(getattr(node, "lineno", 1), message)
+
+
+def located(line, message):
+    """A contract problem at a line of the code, which the editor marks from its `line`."""
+    return Problem(f"Python line {line}: {message}", 422, {"code": "python_contract", "line": line})
 
 
 def constant(node):
@@ -212,17 +217,23 @@ def parsed_contract(source):
         return read_contract(source)
     except (RecursionError, MemoryError):
         # Python's parser and the standard library recurse into nested expressions.
-        raise Problem("Python code nests expressions too deeply to read its contract", 422) from None
+        raise Problem(
+            "Python code nests expressions too deeply to read its contract", 422, {"code": "python_contract"}
+        ) from None
 
 
 def read_contract(source):
     try:
         tree = ast.parse(source)
     except SyntaxError as error:
-        raise Problem(f"Python line {error.lineno}: {error.msg}", 422) from None
+        raise located(error.lineno or 1, error.msg) from None
     cls = node_class(tree)
     if cls is None:
-        raise Problem("Declare exactly one direct dp.Node subclass and import duckpad as dp", 422)
+        raise Problem(
+            "Declare exactly one direct dp.Node subclass and import duckpad as dp",
+            422,
+            {"code": "python_contract"},
+        )
     if len(cls.bases) != 1 or cls.decorator_list:
         fail(cls, "Node inheritance and decorators must not change the static contract")
     presented = presentation(cls)

@@ -1,6 +1,7 @@
 import { KeyRound, PlugZap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, errorDetail, send } from "./api";
+import { api, send } from "./api";
+import { translatedError } from "./problems";
 import { FAMILIES, familyOf } from "./connectionFamilies";
 import { useT } from "./i18n";
 import { ModalForm } from "./modals";
@@ -123,16 +124,7 @@ export default function ConnectionEditorModal({
         try {
           await api(`/catalog/connection?create=${isNew}`, send(data, "PUT"));
         } catch (error) {
-          const { code } = errorDetail(error);
-          if (code === "connection_exists")
-            throw new Error(t("connectionAlreadyExists"), {
-              cause: error,
-            });
-          if (code === "connection_missing")
-            throw new Error(t("connectionMissing"), {
-              cause: error,
-            });
-          throw error;
+          throw translatedError(t, error);
         }
         if (isNew) setCreated(true);
         await refresh();

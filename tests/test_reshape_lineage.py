@@ -307,3 +307,29 @@ def test_multiple_unpivot_values_and_repeated_labels(services):
         column = "b" if x == 1 else "d"
         cells = source_cells(engine, worktree, context, out, i, "y")
         assert len(cells) == 1 and next(iter(cells))[1] == column
+
+
+def test_pivot_measures_report_the_aggregate_written(services):
+    source = (
+        "SELECT * FROM (VALUES (1,'x',2,true,'a'),(1,'x',3,false,'b')) t(region,channel,amount,flag,label)"
+    )
+    measures = {
+        "product(amount)": "product",
+        "entropy(amount)": "entropy",
+        "bool_and(flag)": "bool_and",
+        "string_agg(label)": "string_agg",
+        "group_concat(label)": "string_agg",
+        "list(label)": "list",
+        "array_agg(label)": "list",
+        "first(amount ORDER BY label)": "first",
+        "sum(amount)": "sum",
+        "sum(amount * 2)": "expression",
+    }
+    using = ", ".join(f"{measure} AS m{i}" for i, measure in enumerate(measures))
+    worktree, engine, _, _, output, _ = run_query(
+        services, f"PIVOT {{{{ sales }}}} ON channel IN ('x') USING {using} GROUP BY region", source
+    )
+    for i, operation in enumerate(measures.values()):
+        result = Lineage(engine).explain(worktree, "dev", output.id, 0, f"x_m{i}")
+        assert result["complete"] and result["kind"] == "pivot", result
+        assert result["calculation"]["operation"] == operation, result["calculation"]

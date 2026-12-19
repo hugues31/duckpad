@@ -74,8 +74,9 @@ describe("in a time zone west of UTC", () => {
 
 it("turns integer, floating point, DECIMAL and HUGEINT values into numbers", () => {
   expect(convert("INTEGER", 7, null)).toEqual([7, null]);
-  // HUGEINT already arrives as a JSON number; only DECIMAL arrives as a string.
-  expect(convert("HUGEINT", 1e30)).toEqual([1e30]);
+  // Integers beyond ±(2^53 − 1) arrive as their digits; a chart plots the nearest double.
+  expect(convert("HUGEINT", "1000000000000000000000000000000")).toEqual([1e30]);
+  expect(convert("BIGINT", "9007199254740993", 42)).toEqual([2 ** 53, 42]);
   expect(convert("UTINYINT", "255")).toEqual([255]);
   expect(convert("DECIMAL(18,2)", "1250.50", "-0.01")).toEqual([1250.5, -0.01]);
   expect(convert("DOUBLE", 0.5, "nan", "inf", "-inf")).toEqual([

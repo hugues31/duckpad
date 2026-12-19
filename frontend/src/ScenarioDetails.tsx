@@ -1,7 +1,7 @@
 import { ChevronRight, Play, Square } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { api, errorDetail, send, withQuery } from "./api";
+import { api, confirmationRequired, send, withQuery } from "./api";
 import { RunDetails } from "./HistoryPanel";
 import { scheduleSummary } from "./cronSchedule";
 import { useLanguage, useT } from "./i18n";
@@ -72,8 +72,7 @@ export function ScenarioDetails({
         send({ parameters: values, confirmed }),
       );
     } catch (error) {
-      const environments = errorDetail(error).confirmation_required as
-        Environment[] | undefined;
+      const environments = confirmationRequired(error);
       if (!environments) throw error;
       setConfirming({ values, environments });
       return;
@@ -478,6 +477,17 @@ function ScenarioRunRow({
           {run.trigger.delivery && (
             <p className="muted">
               {t("webhookDelivery")}: <code>{run.trigger.delivery}</code>
+            </p>
+          )}
+          {run.trigger.client && (
+            <p className="muted">
+              {t("declaredTrigger")}: <code>{run.trigger.client}</code>
+              {run.trigger.reference && (
+                <>
+                  {" · "}
+                  <code>{run.trigger.reference}</code>
+                </>
+              )}
             </p>
           )}
           {retried && run.last_attempt && (

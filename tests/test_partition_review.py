@@ -373,8 +373,9 @@ def test_refused_partition_options_leave_results_valid(services):
     project["flow"]["edges"] = []
     worktree = projects.create("Refused options", project)["id"]
     assert join_run(store, engine.launch(worktree, "dev")["id"])["status"] == "success"
-    with pytest.raises(Problem, match="partition options require a partitioned flow"):
+    with pytest.raises(Problem, match="Partition options require a partitioned flow") as refused:
         engine.launch(worktree, "dev", partition_selection={"mode": "all"})
+    assert refused.value.detail == {"code": "partition_selection"}
     assert engine.preview(worktree, "dev", "lookup")["status"] == "valid"
 
 
@@ -404,4 +405,10 @@ def test_blocked_collector_status_keeps_its_reason(services, monkeypatch):
     assert join_run(store, engine.launch(worktree, "dev")["id"])["status"] == "partial_failure"
     status = engine.statuses(worktree, "dev")["nodes"]["collect"]
     assert status["execution_status"] == "blocked"
-    assert status["error"] == "partition_incomplete: transform.result lacks valid results for b"
+    assert status["error"] == "transform.result lacks valid results for b"
+    assert status["error_detail"] == {
+        "code": "partition_incomplete",
+        "node": "transform",
+        "port": "result",
+        "keys": ["b"],
+    }

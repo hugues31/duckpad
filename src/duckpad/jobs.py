@@ -1,14 +1,12 @@
 """Instance-owned execution targets, pinned versions and audited promotion."""
 
-import hashlib
-import json
 import logging
 import threading
 from contextlib import suppress
 
 from sqlalchemy.exc import IntegrityError
 
-from . import variables
+from . import util, variables
 from .bundle import files_to_bundle
 from .components import expand_for
 from .execution.launch import confirm_environment
@@ -16,6 +14,7 @@ from .execution.launches import launch_scope
 from .git.command import check_branch_name
 from .git.workspace import require_valid
 from .node_names import node_names
+from .run_view import run_summary
 from .util import Problem, now, uid
 
 logger = logging.getLogger("duckpad.execution")
@@ -176,7 +175,7 @@ class Jobs:
             "slug": job["id"],
             "warning": warning,
             "resolved_commit": resolved,
-            "last_run": runs[0] if runs else None,
+            "last_run": run_summary(runs[0]) if runs else None,
         }
 
     def runs(self, job, limit=50, cursor=None, *, summary=True):
@@ -286,20 +285,17 @@ class Jobs:
             self.get(slug)
             idempotency = None
             if idempotency_key is not None:
-                key = hashlib.sha256(idempotency_key.encode()).hexdigest()
-                request_hash = hashlib.sha256(
-                    json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-                ).hexdigest()
+                key, digest = util.idempotency_key(idempotency_key), util.request_hash(body)
                 previous = self.store.job_launch(slug, key)
                 if previous:
-                    if previous["request_hash"] != request_hash:
+                    if previous["request_hash"] != digest:
                         raise Problem(
                             "Idempotency key was already used with a different body",
                             422,
                             {"code": "invalid_request"},
                         )
                     return self.store.get("run", previous["run"])
-                idempotency = {"job": slug, "key": key, "request_hash": request_hash}
+                idempotency = {"job": slug, "key": key, "request_hash": digest}
             return self._launch(slug, data, requester, external_trigger, idempotency, launch_values, scenario)
 
     def _launch(

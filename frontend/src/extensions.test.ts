@@ -126,39 +126,3 @@ describe("extension catalog", () => {
     );
   });
 });
-import {
-  missingFunctionExtension,
-  projectExtensionsFailed,
-} from "./extensions";
-
-it("offers extension setup for missing functions without guessing an extension", () => {
-  expect(
-    missingFunctionExtension(
-      "Catalog Error: Scalar Function with name missing_fn does not exist!",
-    ),
-  ).toEqual({ name: "" });
-  expect(
-    missingFunctionExtension(
-      'Catalog Error: Scalar Function with name "st_point" is not in the catalog, but it exists in the spatial extension.',
-    ),
-  ).toEqual({ name: "spatial" });
-  expect(missingFunctionExtension("Table orders does not exist")).toBeNull();
-  expect(
-    missingFunctionExtension('Referenced column "function_id" not found'),
-  ).toBeNull();
-  expect(
-    missingFunctionExtension("Table with name functions does not exist!"),
-  ).toBeNull();
-  expect(missingFunctionExtension("Syntax error near SELECT")).toBeNull();
-});
-
-it("recognizes a worker that could not start with the project's extensions", () => {
-  expect(
-    projectExtensionsFailed(
-      "Cannot initialize execution worker: Import delta from core in Instance settings → Extensions. An instance administrator must install a compatible binary first. Project extensions: delta. Check their binaries, server CPU and native dependencies in Instance settings → Extensions.",
-    ),
-  ).toBe(true);
-  expect(projectExtensionsFailed("Resolve conflicts before running prod")).toBe(
-    false,
-  );
-});

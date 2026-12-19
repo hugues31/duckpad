@@ -614,4 +614,5 @@ def test_every_tool_has_a_chat_label():
     """The chat names each tool call by a translated label: a new tool needs one."""
     source = LABELS.read_text()
     table = source[source.index("const toolLabels") : source.index("};")]
-    assert set(re.findall(r"^\s*(\w+):", table, re.MULTILINE)) == set(TOOLS)
+    offered = {name for name, spec in TOOLS.items() if spec.assistant}
+    assert set(re.findall(r"^\s*(\w+):", table, re.MULTILINE)) == offered

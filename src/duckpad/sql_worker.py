@@ -9,7 +9,7 @@ import duckdb
 from . import project_extensions
 from .native import Cursor
 from .python_execution import execute as execute_python
-from .util import Problem, clean, literal
+from .util import Problem, jsonable, literal
 from .worker_connections import setup_connections
 
 
@@ -20,7 +20,7 @@ def serve(stream, channel, message):
     db = None
 
     def reply(message, value=None, error=None):
-        response = {"id": message["id"], "value": clean(value)}
+        response = {"id": message["id"], "value": jsonable(value)}
         if error is not None:
             response = {"id": message["id"], "error": str(error), "type": type(error).__name__}
         with send_lock:

@@ -303,7 +303,7 @@ test("invalid branch names explain how to recover in fr", async ({ page }) => {
     .getByRole("button", { name: labels.create, exact: true })
     .click();
   await expect(dialog.locator(".notice.error")).toHaveText(
-    labels.invalidBranchName,
+    labels.error_invalid_branch_name,
   );
   await expect(name).toHaveValue("experiment/");
   const workspace = await (await page.request.get("/api/workspace")).json();
@@ -837,7 +837,9 @@ test("the branches tab creates branches with the shared branch dialog", async ({
     .click();
   await name.fill("experiment/");
   await create.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(create.getByRole("alert")).toHaveText(en.invalidBranchName);
+  await expect(create.getByRole("alert")).toHaveText(
+    en.error_invalid_branch_name,
+  );
   await name.fill("experiment/from-git");
   await create.getByRole("button", { name: "Create", exact: true }).click();
   await expect(create).toBeHidden();

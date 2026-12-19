@@ -997,6 +997,66 @@ test("SQL reshape cells show the category, calculation and original input", asyn
   await expect(carried).toContainText("Carried from Sales · result · amount");
 });
 
+test("integers beyond exact doubles keep every digit in the grid and the lineage", async ({
+  page,
+}) => {
+  await signIn(page);
+  const project = await (
+    await page.request.post("/api/projects", { data: { name: "Accounts" } })
+  ).json();
+  const path = `/api/worktrees/${project.id}`;
+  const snapshot = await (await page.request.get(path)).json();
+  const flow = {
+    nodes: ["accounts", "next"].map((id) => ({ id, params: {} })),
+    edges: [
+      {
+        id: "next",
+        source: "accounts",
+        source_handle: "result",
+        target: "next",
+        target_handle: "accounts",
+      },
+    ],
+  };
+  const saved = await page.request.put(path, {
+    data: {
+      revision: snapshot.revision,
+      files: {
+        ...snapshot.files,
+        "flow.json": JSON.stringify(flow),
+        "nodes/accounts.sql":
+          "-- @label Accounts\n-- @output result\nSELECT 9007199254740993::BIGINT AS account, hash('x') AS hashed",
+        "nodes/next.sql":
+          "-- @label Next\n-- @input accounts\n-- @output result\nSELECT account + 1 AS next FROM {{ accounts }}",
+      },
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBeTruthy();
+  const run = await (
+    await page.request.post(`${path}/runs`, { data: { environment: "dev" } })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/runs/${run.id}`)).json()).status,
+    )
+    .toBe("success");
+  // As JSON numbers, they would read 9007199254740992 and 9649651756170475000.
+  await page.goto(`/worktrees/${project.id}/flow?node=accounts`);
+  await expect(
+    page.getByRole("button", { name: /Explain this value: account, rows 1,/ }),
+  ).toHaveText("9007199254740993");
+  await expect(
+    page.getByRole("button", { name: /Explain this value: hashed, rows 1,/ }),
+  ).toHaveText("9649651756170474746");
+  await page.goto(`/worktrees/${project.id}/flow?node=next`);
+  const panel = await explain(page, "next");
+  await expect(
+    panel.locator(".lineage-step.root .lineage-equation").first(),
+  ).toContainText("9007199254740993 + 1 = 9007199254740994");
+  await expect(panel).toContainText("account = 9007199254740993");
+});
+
 test("QUALIFY shows the retained rank and the original non-null neighbor", async ({
   page,
 }) => {

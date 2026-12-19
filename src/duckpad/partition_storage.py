@@ -12,7 +12,7 @@ from sqlmodel import col, select
 from . import models as m
 from .artifacts import Artifacts, open_regular, signature
 from .datasets import Dataset
-from .util import Problem, clean, digest, literal, qi, uid
+from .util import Problem, digest, jsonable, literal, qi, uid
 
 
 def run_manifest(run, *, detail=None):
@@ -125,7 +125,7 @@ class PartitionStorage:
 
     def attempt(self, run, partition_id, node, state):
         statement = insert(m.PartitionAttempt).values(
-            run=run, partition_id=partition_id, node=node, state=clean(state)
+            run=run, partition_id=partition_id, node=node, state=jsonable(state)
         )
         with self.store.session() as session:
             session.execute(
@@ -165,7 +165,7 @@ class PartitionStorage:
                 environment=self.environment,
                 node=node,
                 key_hash=entry["key_hash"],
-                state=clean(record),
+                state=jsonable(record),
             )
             session.execute(
                 statement.on_conflict_do_update(
@@ -219,7 +219,7 @@ class PartitionStorage:
             record = self.store.get("artifact", identity)
             metadata = {
                 "id": identity,
-                "dataset": clean(asdict(dataset)),
+                "dataset": jsonable(asdict(dataset)),
                 "ordinal_column": ordinal,
                 "bytes": record["size"],
                 "signature": record["signature"],
@@ -285,7 +285,7 @@ class PartitionStorage:
 
     def restore(self, cursor, metadata):
         if not self.available(metadata):
-            raise Problem("partition_not_retained: partition data is missing or has changed", 409)
+            raise Problem("Partition data is missing or has changed", 409, {"code": "partition_not_retained"})
         data = Dataset(**copy.deepcopy(metadata["dataset"]))
         data.disk = True
         data.artifact_id = metadata["id"]
@@ -306,9 +306,11 @@ class PartitionStorage:
         inputs = [self.restore(cursor, a) for a in artifacts]
         columns = inputs[0].columns if inputs else columns
         if columns is None:
-            raise Problem("partition_schema_unavailable: no typed output is available")
+            raise Problem("No typed partition output is available", detail={"code": "partition_schema"})
         if any(data.columns != columns for data in inputs):
-            raise Problem("partition_schema: output columns or types differ between keys")
+            raise Problem(
+                "Partition output columns or types differ between keys", detail={"code": "partition_schema"}
+            )
         identity = uid("data_")
         mapping = {c["name"]: uid("__dp_user_") for c in columns if c["name"].casefold() == "rowid"}
         statements, origins, offset = [], [], 0

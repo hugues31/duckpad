@@ -58,7 +58,9 @@ export function useResultsPage(
         },
       );
   // The current page stays visible while another page, sample or search loads.
-  const { data, error, pending } = useResource<PreviewPage | TestRows | null>(
+  const { data, error, errorDetail, pending } = useResource<
+    PreviewPage | TestRows | null
+  >(
     `${worktree}:${target.node}:${target.port}:${JSON.stringify(partition)}`,
     (signal) =>
       failing ? api<TestRows>(path, { signal }) : fetchPreview(path, signal),
@@ -84,6 +86,7 @@ export function useResultsPage(
     query,
     data,
     error,
+    errorDetail,
     pending,
     page,
     rows,

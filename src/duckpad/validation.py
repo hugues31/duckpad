@@ -9,7 +9,7 @@ from .node_code import node_sql, template_path
 from .node_names import node_name
 from .project_schema import problems as structure_problems
 from .templates import parse_template
-from .util import Problem
+from .util import Problem, error_detail
 
 
 def validate(bundle):
@@ -76,7 +76,8 @@ def validate(bundle):
         try:
             parse_template(sql, "python" if name.endswith(".py") else "sql")
         except Problem as error:
-            errors.append({"file": name, "message": str(error)})
+            # A Python contract problem keeps its code and line for the editor.
+            errors.append({"file": name, "message": str(error), **(error_detail(error) or {})})
     errors.extend(project_extensions.problems(bundle))
     errors.extend(variables.problems(bundle))
     try:

@@ -27,7 +27,7 @@ from ..node_names import node_name
 from ..project_schema import documentation
 from ..search import node_entries
 from ..services import Services
-from ..util import Problem, clean
+from ..util import Problem, jsonable
 from .registry import tool
 
 LOST_ACCESS = "This conversation read content you can no longer open. Start a new conversation."
@@ -240,9 +240,10 @@ class Dependencies:
     def safe(self, value):
         """Redact configured credentials even if user-authored content happens to repeat one.
 
-        Tool results need no call: `guarded` redacts each of them.
+        Tool results need no call: `guarded` redacts each of them. Row values arrive as clients
+        read them; definitions and recorded actions keep the integers their files hold.
         """
-        text = json.dumps(clean(value), ensure_ascii=False)
+        text = json.dumps(jsonable(value), ensure_ascii=False)
         for key in self.secrets or ():
             if key:
                 text = text.replace(json.dumps(key, ensure_ascii=False)[1:-1], "[redacted]")
@@ -415,7 +416,7 @@ def page(items, offset=0, limit=20):
     return {"items": selected, "total": len(values), "next_offset": end if end < len(values) else None}
 
 
-@tool
+@tool(mcp="read")
 def read_flow(
     ctx: RunContext[Dependencies],
     section: Literal["nodes", "edges", "components", "templates"],
@@ -449,7 +450,7 @@ def read_flow(
     return page(items, offset, limit)
 
 
-@tool
+@tool(mcp="read")
 def read_file(ctx: RunContext[Dependencies], path: str, offset: int = 0, worktree: str = "") -> dict:
     """Read saved SQL, README documentation, variables, extensions or another project definition.
 
@@ -467,7 +468,7 @@ def text_page(text, offset):
     return {"text": text[offset:end], "next_offset": end if end < len(text) else None}
 
 
-@tool
+@tool(mcp="read")
 def read_sql(
     ctx: RunContext[Dependencies],
     node: str = "",
@@ -522,7 +523,7 @@ def searched(items, query):
     return [item for item in items if all(word in text(item).casefold() for word in words)]
 
 
-@tool
+@tool(mcp="read")
 def read_documentation(
     ctx: RunContext[Dependencies],
     section: Literal["project", "nodes", "datasets", "columns", "effective_columns", "variables", "files"],
@@ -595,7 +596,7 @@ def read_documentation(
     return page(searched(items, query) if query.strip() else items, offset, limit)
 
 
-@tool
+@tool(mcp="read")
 def read_variables(
     ctx: RunContext[Dependencies],
     name: str = "",
@@ -634,7 +635,7 @@ def read_variables(
     return {**page(items, offset, limit), "file_error": summary["file_error"]}
 
 
-@tool
+@tool(mcp="read")
 def read_schemas(
     ctx: RunContext[Dependencies],
     node: str = "",
@@ -685,7 +686,7 @@ def read_schemas(
     return page(items, offset)
 
 
-@tool
+@tool(mcp="read")
 def read_runs(ctx: RunContext[Dependencies], offset: int = 0, limit: int = 10, worktree: str = "") -> dict:
     """Read a page of a branch's run history, newest first: IDs, status, scope and timing.
 
@@ -716,7 +717,7 @@ def read_runs(ctx: RunContext[Dependencies], offset: int = 0, limit: int = 10, w
     return page(items, offset, limit)
 
 
-@tool
+@tool(mcp="read")
 def search_project(
     ctx: RunContext[Dependencies], query: str, offset: int = 0, limit: int = 20, worktree: str = ""
 ) -> dict:
@@ -733,7 +734,7 @@ def search_project(
     return page(items, offset, limit)
 
 
-@tool
+@tool(mcp="read")
 def read_history(ctx: RunContext[Dependencies], offset: int = 0, limit: int = 20, worktree: str = "") -> dict:
     """Read a page of the Git commits of one branch only."""
     branch = reading(ctx, worktree)
@@ -742,7 +743,7 @@ def read_history(ctx: RunContext[Dependencies], offset: int = 0, limit: int = 20
     )
 
 
-@tool(needs="data")
+@tool(needs="data", mcp="read")
 def preview_output(
     ctx: RunContext[Dependencies],
     node: str,
@@ -819,7 +820,7 @@ def preview_output(
     }
 
 
-@tool(needs="data")
+@tool(needs="data", mcp="read")
 def aggregate_output(
     ctx: RunContext[Dependencies],
     node: str,
@@ -865,7 +866,7 @@ def aggregate_output(
     return result
 
 
-@tool
+@tool(mcp="read")
 def explain_column(
     ctx: RunContext[Dependencies],
     node: str,
@@ -909,7 +910,7 @@ def explain_column(
     }
 
 
-@tool
+@tool(mcp="read")
 def column_impact(
     ctx: RunContext[Dependencies],
     node: str,
@@ -948,7 +949,7 @@ def column_impact(
     }
 
 
-@tool(needs="data")
+@tool(needs="data", mcp="read")
 def trace_row(
     ctx: RunContext[Dependencies],
     dataset: str,
@@ -985,7 +986,7 @@ def trace_row(
     return {**result, **selected}
 
 
-@tool(needs="data")
+@tool(needs="data", mcp="read")
 def explain_value(
     ctx: RunContext[Dependencies],
     dataset: str,
@@ -1006,8 +1007,9 @@ def explain_value(
         row: Stable rows[].id from preview_output or row ID from a contribution, not a page offset.
         column: Exact output column name to explain.
         offset: Contribution page offset, starting at zero.
-        group: Only an exact groups[].key returned by an earlier distinct_groups explanation.
-            Leave unset for the first call and for ordinary aggregates such as SUM.
+        group: Only an exact groups[].key returned by an earlier explanation of a COUNT(DISTINCT ...)
+            value, whose groups list its distinct values. Leave unset for the first call and for
+            ordinary aggregates such as SUM.
         context_values: Include values that influenced row selection when available.
         worktree: The worktree passed to the preview_output call that returned the dataset.
     """

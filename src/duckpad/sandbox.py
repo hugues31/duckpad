@@ -19,7 +19,7 @@ import duckdb
 from filelock import FileLock
 
 from .types import Record
-from .util import Problem, clean, uid
+from .util import Problem, jsonable, uid
 
 # How long a new worker may take to load extensions and set up its connections.
 START_TIMEOUT = 300.0
@@ -190,7 +190,9 @@ class Database:
                 identity = self.serial
                 self.pending[identity] = target
                 self.socket.sendall(
-                    (json.dumps(clean({"id": identity, "operation": operation, **arguments})) + "\n").encode()
+                    (
+                        json.dumps(jsonable({"id": identity, "operation": operation, **arguments})) + "\n"
+                    ).encode()
                 )
             try:
                 result = self._answer(target, timeout, canceled)

@@ -29,7 +29,7 @@ from ..set_stages import capture_stages
 from ..sql_errors import SqlSourceError
 from ..store import Store
 from ..types import Record
-from ..util import Problem, now, qi, uid
+from ..util import Problem, error_detail, failure, now, qi, uid
 from ..value_types import base_type
 from .contexts import ContextPool
 from .exports import Exports
@@ -121,17 +121,19 @@ class NodeExecutor:
             return {"status": "canceled"}
         node = execution.nodes[key]
         if node.get("error"):
-            return {"status": "blocked", "error": node["error"]}
-        failed = [
-            e["source"]
-            for e in execution.edges
-            if e["target"] == key and execution.run["nodes"][e["source"]]["status"] != "success"
-        ]
+            return {"status": "blocked", **failure(node["error"], node.get("error_detail"))}
+        failed = list(
+            dict.fromkeys(
+                e["source"]
+                for e in execution.edges
+                if e["target"] == key and execution.run["nodes"][e["source"]]["status"] != "success"
+            )
+        )
         if failed:
             return {
                 "status": "blocked",
-                "error": "Blocked by " + ", ".join(failed),
-                "blocked_by": list(dict.fromkeys(failed)),
+                **failure("Blocked by " + ", ".join(failed), {"code": "upstream_failed", "nodes": failed}),
+                "blocked_by": failed,
             }
         return None
 
@@ -167,7 +169,10 @@ class NodeExecutor:
             message = failure_message(error, node, secrets)
             if isinstance(error, SqlSourceError) and not execution.canceled:
                 state["diagnostic"] = {**error.diagnostic, "message": message, "source": node["template_sql"]}
-            state.update(status="canceled" if execution.canceled else "failed", error=message)
+            state.update(
+                failure(message, error_detail(error) or project_extensions.catalog_error(message)),
+                status="canceled" if execution.canceled else "failed",
+            )
             with context.lock:
                 context.errors[key] = message
             if state.get("writes_external") and state.get("external_outcome") != "completed":
@@ -221,11 +226,19 @@ class NodeExecutor:
         assert cursor is not None
         node, state = execution.nodes[key], run["nodes"][key]
         self.prepare_connections(execution, node)
+        sources = [e for e in execution.edges if e["target"] == key]
         input_datasets = {
-            e["target_handle"]: execution.published[e["source"]][e["source_handle"]]
-            for e in execution.edges
-            if e["target"] == key
+            e["target_handle"]: execution.published[e["source"]][e["source_handle"]] for e in sources
         }
+        # The rows each input held when the node read it, for its Log.
+        state["inputs"] = [
+            {
+                "node": e["source"],
+                "port": e["source_handle"],
+                "count": input_datasets[e["target_handle"]].count,
+            }
+            for e in sources
+        ]
         physical = {port: uid("data_") for port in node["parsed"]["outputs"]}
         project_files = self.store.paths.project_files(run["project"], context.worktree, context.environment)
         project_files["destination"].mkdir(parents=True, exist_ok=True)

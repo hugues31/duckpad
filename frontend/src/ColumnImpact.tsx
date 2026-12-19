@@ -5,7 +5,11 @@ import { codeFileUrl } from "./navigation";
 import { api, send, withQuery } from "./api";
 import { countLabel, useT } from "./i18n";
 import { projectFileLanguage } from "./projectFiles";
-import type { LineageTarget } from "./lineageGraph";
+import {
+  resourceText,
+  type LineageTarget,
+  type Resource,
+} from "./lineageGraph";
 import type { LineageMap } from "./LineageSteps";
 import { displayNodeName } from "./nodeNames";
 import type { Snapshot } from "./types";
@@ -23,7 +27,7 @@ type Entry = {
   excerpt?: string;
   expression?: string;
   parameters?: string[];
-  resource?: Record<string, unknown>;
+  resource?: Resource;
   instances?: number;
   reason?: string;
 };
@@ -407,7 +411,7 @@ export function ColumnImpact({
                     ))}
                     {entry.resource && (
                       <code>
-                        {Object.values(entry.resource).map(String).join(" · ")}
+                        {resourceText(entry.resource, snapshot.connections)}
                       </code>
                     )}
                     {(entry.instances || 0) > 1 && (

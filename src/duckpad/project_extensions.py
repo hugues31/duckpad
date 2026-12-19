@@ -26,6 +26,11 @@ EXPLICIT_LOADING = {"autoload_known_extensions": False, "autoinstall_known_exten
 # DuckDB's error for a function, copy format or type that a known, unloaded extension provides,
 # followed by INSTALL/LOAD advice that does not apply to Duckpad sessions.
 MISSING = re.compile(r"(is not in the catalog, but it exists in the (\w+) extension\.).*", re.DOTALL)
+# The same errors, read once here so that clients act on a code rather than on DuckDB's text.
+NAMED_MISSING = re.compile(
+    r'with name "?([^"\s]+)"? is not in the catalog, but it exists in the (\w+) extension\.'
+)
+UNKNOWN_FUNCTION = re.compile(r'\bFunction with name "?([^"\s]+?)"? does not exist\b')
 
 
 read = DOCUMENT.read
@@ -84,6 +89,16 @@ def explain_missing(message: str) -> str:
         message,
         count=1,
     )
+
+
+def catalog_error(message: str):
+    """The code of DuckDB's error for a function, format or type that no loaded extension provides:
+    `missing_extension` names the known extension, `unknown_function` may come from any other."""
+    if found := NAMED_MISSING.search(message):
+        return {"code": "missing_extension", "extension": found[2], "name": found[1]}
+    if found := UNKNOWN_FUNCTION.search(message):
+        return {"code": "unknown_function", "function": found[1]}
+    return None
 
 
 def installed(db):

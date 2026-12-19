@@ -141,9 +141,10 @@ const editorTheme = () =>
     ? EDITOR_THEMES.dark
     : EDITOR_THEMES.light;
 
-/** A problem the server reported in the saved code: `Python line 3: …` locates it. */
+/** A problem the server reported in the saved code; a Python contract problem has its line. */
 export interface SavedProblem {
   message: string;
+  line?: number;
 }
 
 export default function CodeEditor({
@@ -194,12 +195,11 @@ export default function CodeEditor({
     monaco.editor.setModelMarkers(
       model,
       "duckpad-saved",
-      saved.map(({ message }) => {
-        const located = /^Python line (\d+): ([\s\S]*)$/.exec(message);
-        const line = Math.min(Number(located?.[1] ?? 1), model.getLineCount());
+      saved.map(({ message, line: located = 1 }) => {
+        const line = Math.min(located, model.getLineCount());
         return {
           severity: monaco.MarkerSeverity.Error,
-          message: located?.[2] ?? message,
+          message,
           startLineNumber: line,
           endLineNumber: line,
           startColumn: model.getLineFirstNonWhitespaceColumn(line) || 1,

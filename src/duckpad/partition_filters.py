@@ -3,7 +3,7 @@
 import copy
 import re
 
-from .util import Problem, qi
+from .util import MAX_SAFE_INTEGER, Problem, qi
 from .value_types import convert, resolve_column
 
 
@@ -14,7 +14,10 @@ def filter_statements(statements, node, entry, cursor=None):
         if not boundary:
             continue
         if entry is None:
-            raise Problem("Partition values not calculated; select a key from a resolved manifest")
+            raise Problem(
+                "Partition values not calculated; select a key from a resolved manifest",
+                detail={"code": "partition_not_calculated"},
+            )
         column = boundary["column"]
         key = entry["key"]
         target_type = {"text": "VARCHAR", "number": "DOUBLE", "date": "DATE", "boolean": "BOOLEAN"}[
@@ -25,13 +28,19 @@ def filter_statements(statements, node, entry, cursor=None):
             try:
                 target_type = resolve_column([{"name": c[0], "type": c[1]} for c in schema], column)["type"]
             except Problem as error:
-                raise Problem(f"partition_column: {error}") from error
+                raise Problem(
+                    f"The partition column {column} is missing or ambiguous",
+                    detail={"code": "partition_column_missing", "column": column},
+                ) from error
             # Compare the round-tripped binding, never cast the scanned column.
             converted = cursor.execute(
                 f"SELECT CAST($key AS {target_type})", {"key": key["value"]}
             ).fetchone()[0]
             if canonical(key["type"], target_type, converted) != key["value"]:
-                raise Problem(f"partition_column: {column} cannot losslessly compare this key")
+                raise Problem(
+                    f"The column {column} cannot losslessly compare this partition key",
+                    detail={"code": "partition_column_lossy", "column": column},
+                )
         placeholder = "dp_partition_key"
         while (
             re.search(r"\$" + re.escape(placeholder) + r"\b", statement["sql"])
@@ -49,6 +58,6 @@ def filter_statements(statements, node, entry, cursor=None):
 
 def canonical(kind, sql_type, value):
     result = convert(kind, sql_type, value)
-    if kind == "number" and isinstance(result, int) and abs(result) > 2**53 - 1:
+    if kind == "number" and isinstance(result, int) and abs(result) > MAX_SAFE_INTEGER:
         raise Problem("Numeric partition keys must round-trip through the browser; cast this key to text")
     return result

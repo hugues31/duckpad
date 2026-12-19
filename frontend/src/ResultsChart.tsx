@@ -17,7 +17,7 @@ import { chartRows } from "./chartValues";
 import { useT, useTranslateValue } from "./i18n";
 import { codeFileUrl } from "./navigation";
 import NoResult, { EmptyState } from "./NoResult";
-import { partitionMessage } from "./partitions";
+import { failureMessage } from "./problems";
 import {
   outputKey,
   type ResultsTarget,
@@ -214,14 +214,18 @@ function ChartView({
       target.replaceChildren();
     };
   }, [rows, missing, spec, appearance]);
-  const all = partition.partition_mode === "all";
   if (!dataset && !page)
     return (
-      <NoResult icon={ChartColumn} error={preview.error} all={all} run={run} />
+      <NoResult
+        icon={ChartColumn}
+        error={preview.error}
+        errorDetail={preview.errorDetail}
+        run={run}
+      />
     );
   const error =
     preview.error ||
-    (!run.failureShown && page?.error) ||
+    (!run.failureShown && page?.error && failureMessage(t, page)) ||
     (missing && t("chartUnknownFields").replace("{fields}", missing)) ||
     // A refused load rejects with a translation key.
     (failure?.spec === spec ? translate(failure.message) : "");
@@ -229,7 +233,7 @@ function ChartView({
     <div className="results-chart">
       {error && (
         <div className="inline-error" role="alert">
-          {partitionMessage(t, error, all)}
+          {error}
         </div>
       )}
       {!!staleVariables.length && (

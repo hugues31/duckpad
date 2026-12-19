@@ -224,8 +224,10 @@ test("Job history retries failed keys using the Job launch contract", async ({
     .click();
   const response = await launching;
   expect(response.ok()).toBeTruthy();
+  expect(response.request().postDataJSON().partitions).toEqual({
+    mode: "failed",
+  });
   const retry = await response.json();
-  expect(retry.partition_selection).toEqual({ mode: "failed" });
   await expect
     .poll(
       async () =>

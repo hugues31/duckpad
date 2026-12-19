@@ -29,7 +29,8 @@ import type { ContributingRows, Cell } from "./lineageGraph";
 import { localDefinitions, nodeCode, nodeLocation } from "./nodeCode";
 import { displayNodeName } from "./nodeNames";
 import { PartitionStrip } from "./PartitionControls";
-import { partitionMessage, type PartitionPage } from "./partitions";
+import type { PartitionPage } from "./partitions";
+import { failureMessage } from "./problems";
 import type { FailingRows } from "./results";
 import ResultsChart from "./ResultsChart";
 import ResultsColumns from "./ResultsColumns";
@@ -42,7 +43,7 @@ import type {
   FlowEdge,
   FlowNode,
   PreviewPage,
-  Run,
+  RunNode,
   Snapshot,
   Statuses,
 } from "./types";
@@ -255,7 +256,7 @@ export default function ResultsPanel({
     downloadable ? producer : null,
   );
   // A blocked collector waits for keys: retry those that failed rather than every key.
-  const blocked = collector ? baseResult?.error || undefined : undefined;
+  const blocked = collector && baseResult?.error ? baseResult : undefined;
   const failedKeys = useApiResource<PartitionPage>(
     blocked
       ? withQuery(`/worktrees/${snapshot.worktree.id}/partitions`, {
@@ -264,7 +265,7 @@ export default function ResultsPanel({
           limit: 1,
         })
       : null,
-    { refresh: JSON.stringify([statuses.active?.id, blocked]) },
+    { refresh: JSON.stringify([statuses.active?.id, blocked?.error]) },
   );
   const retryFailed = !!failedKeys.data?.entries.length;
   const runLabel = t(
@@ -298,6 +299,7 @@ export default function ResultsPanel({
           outputs: dataset ? { [target.port]: dataset } : {},
           results: partitionPreview.data?.results || [],
           error: partitionPreview.data?.error || null,
+          error_detail: partitionPreview.data?.error_detail,
           result_run: dataset?.run,
         }
       : baseResult;
@@ -326,12 +328,16 @@ export default function ResultsPanel({
   // A preview lacking some partitions is incomplete, as the banner below details.
   const datasetStatus = dataset?.incomplete ? "incomplete" : dataset?.status;
   const running = computing(statuses, fullNode);
-  // The run that produced the displayed rows, for the header.
-  const generation = useApiResource<Run>(
-    dataset ? `/runs/${encodeURIComponent(dataset.run)}` : null,
+  // The node's state in the run that produced the displayed rows, for the header.
+  const generation = useApiResource<RunNode>(
+    dataset
+      ? `/runs/${encodeURIComponent(dataset.run)}/nodes/${encodeURIComponent(stored(target).node)}`
+      : null,
   );
-  const run = generation.data?.id === dataset?.run ? generation.data : null;
-  const state = run?.nodes?.[stored(target).node];
+  const view =
+    generation.data?.run.id === dataset?.run ? generation.data : null;
+  const run = view?.run;
+  const state = view?.node;
   const tests = declaredTests(signature, result?.results);
   const testResults = (result?.results || []).filter(
     (item) => item.origin.kind === "test",
@@ -477,10 +483,7 @@ export default function ResultsPanel({
             )
           )}
           {result?.error && dataset && (
-            <span
-              className="results-failure"
-              title={partitionMessage(t, result.error)}
-            >
+            <span className="results-failure" title={failureMessage(t, result)}>
               {t("lastRunFailed")}
             </span>
           )}

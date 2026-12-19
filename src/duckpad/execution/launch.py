@@ -22,7 +22,7 @@ def confirm_environment(
     """Interactive runs need confirmation; API clients choose their environment explicitly."""
     if entry_point != "ui" or not settings["confirm_before_run"] or confirmed:
         return
-    detail = {"confirmation_required": settings}
+    detail = {"code": "confirmation_required", "environments": [settings]}
     if variables is not None:
         try:
             detail["variables"] = variables()

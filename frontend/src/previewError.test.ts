@@ -22,13 +22,13 @@ it("keeps structured missing inputs and diagnostics and distinguishes refusal re
   expect(
     previewError(new ApiError("Python", 409, { code: "python_preview" }), t)
       .error,
-  ).toBe(en.previewPython);
+  ).toBe(en.error_python_preview);
   expect(
     previewError(
       new ApiError("Partitioned", 409, { code: "partitioned_preview" }),
       t,
     ).error,
-  ).toBe(en.previewPartitioned);
+  ).toBe(en.error_partitioned_preview);
   expect(previewError(new Error("Offline"), t).error).toBe(
     en.previewFailed.replace("{message}", "Offline"),
   );

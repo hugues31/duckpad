@@ -731,7 +731,11 @@ class Projects:
         """
         base = self.base(worktree, revision, current)
         if base is None:
-            raise Problem("The editing revision is unavailable. Reload before saving.", 409)
+            raise Problem(
+                "The editing revision is unavailable. Reload before saving.",
+                409,
+                {"code": "revision_unavailable"},
+            )
         proposal = project_extensions.activate_file_readers(base, proposal)
         proposal = builtin_templates.link_builtins(base, proposal)
         manifest_edited = proposal.get("pyproject.toml") != base.get("pyproject.toml")
@@ -757,7 +761,11 @@ class Projects:
                     base, current, proposal, choices=dict.fromkeys(paths, "incoming"), evidence=[]
                 )
             conflict = self._retain_conflict(worktree["id"], base, current, proposal, paths, assistant)
-            raise Problem("Concurrent edits conflict. Both versions have been retained.", 409, conflict)
+            raise Problem(
+                "Concurrent edits conflict. Both versions have been retained.",
+                409,
+                {"code": "edit_conflict", **conflict},
+            )
         if (
             manifest_edited
             and merged.get("pyproject.toml") != proposal.get("pyproject.toml")
@@ -1002,7 +1010,9 @@ class Projects:
                 )
                 self.store.put("conflict", conflict_id, conflict)
                 raise Problem(
-                    "Files changed again. Review the refreshed conflict before resolving.", 409, conflict
+                    "Files changed again. Review the refreshed conflict before resolving.",
+                    409,
+                    {"code": "edit_conflict", **conflict},
                 )
             if choice not in ("current", "proposal", "combined"):
                 raise Problem("Choose current, proposal or combined")

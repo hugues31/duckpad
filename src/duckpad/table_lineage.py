@@ -3,6 +3,7 @@
 from . import value_sources, variables
 from .components import expand
 from .graph import reachable
+from .templates import resource_parameters
 from .util import Problem
 
 
@@ -37,21 +38,11 @@ def describe(bundle, node, port=None, direction="origin", environment="dev"):
         if key not in selected:
             continue
         parsed = item["parsed"]
-        params = item.get("params", {})
-        resource = {}
-        # Never return credentials or the contents of connections.
-        for parameter in parsed["parameters"]:
-            name = parameter["name"]
-            if (
-                name in {"file", "path", "table", "filename", "destination"}
-                or parameter["type"] == "connection"
-            ):
-                value = params.get(name, parameter.get("default"))
-                reference = variables.reference(value)
-                if reference in declared:
-                    resolved = variables.resolve(declared[reference], environment)
-                    value = resolved.get("value", value)
-                resource[name] = value
+        resource = resource_parameters(parsed, item.get("params", {}))
+        for field, value in resource.items():
+            reference = variables.reference(value)
+            if reference in declared:
+                resource[field] = variables.resolve(declared[reference], environment).get("value", value)
         result[key] = {
             "id": key,
             "source": not parsed["inputs"] and not parsed.get("writes_external"),

@@ -70,6 +70,50 @@
   margin: 0;
 }
 
+/* What a run executed, where and for whom, in run details. */
+.run-configuration {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 12px;
+  border: 1px solid var(--border);
+}
+.run-configuration th,
+.run-configuration td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.run-configuration th {
+  width: 150px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.run-configuration td {
+  overflow-wrap: anywhere;
+}
+.run-connection {
+  display: block;
+}
+.run-connection + .run-connection {
+  margin-top: 6px;
+}
+.run-connection small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.run-definitions summary {
+  font-weight: 600;
+}
+.run-definitions h5 {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  font-weight: 400;
+}
+
 /* Who asked for a run, in history rows and run details. */
 .run-requester {
   display: inline-flex;

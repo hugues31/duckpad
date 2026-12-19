@@ -4,6 +4,7 @@ from sqlglot import exp
 
 from ..reshape import identifier_key
 from ..reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout, unalias
+from ..sql_operations import aggregate_operation
 from ..sqlast import sql
 from . import builders as b
 from .aggregate_rule import AggregateRule
@@ -165,12 +166,7 @@ def reshape(tracer, shape, index, all_context):
             selection.append(sql(label.eq(text)))
         conditions.append(b.same(exp.cast(category, "VARCHAR"), exp.cast(v.copy(), "VARCHAR")))
     tracer.expression = sql(aggregate)
-    tracer.calculation = {
-        "operation": "expression"
-        if isinstance(aggregate, exp.Sum) and not isinstance(aggregate.this, exp.Column)
-        else aggregate.key,
-        "selection": selection,
-    }
+    tracer.calculation = {"operation": aggregate_operation(aggregate) or "expression", "selection": selection}
     context = tracer.contributions(compared, rows)
     if all_context:
         return Trace(context, context)

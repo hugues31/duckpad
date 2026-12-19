@@ -72,7 +72,7 @@ afterEach(cleanup);
 
 /** The answer of a save that the server retained as the given conflict. */
 const retained = (id: string) =>
-  new ApiError("Concurrent edits conflict", 409, { id });
+  new ApiError("Concurrent edits conflict", 409, { code: "edit_conflict", id });
 
 describe("useRevisionDraft", () => {
   it("starts with the value as a clean draft", () => {

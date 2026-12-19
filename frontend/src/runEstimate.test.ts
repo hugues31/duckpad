@@ -13,7 +13,6 @@ const now = Date.parse("2026-01-01T00:01:00Z");
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
 const node = (state: Partial<NodeRun>): NodeRun => ({
   label: "Node",
-  writes_external: false,
   status: "pending",
   ...state,
 });
@@ -123,7 +122,7 @@ describe("remainingSeconds", () => {
     expect(remainingSeconds(current, now)).toBeNull();
     current.partitions!.phase = "values";
     expect(remainingSeconds(current, now)).toBeNull();
-    delete current.partitions;
+    current.partitions = null;
     expect(remainingSeconds(current, now)).toBeNull();
   });
 

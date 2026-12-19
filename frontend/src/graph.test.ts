@@ -94,6 +94,15 @@ describe("formatValue", () => {
     expect(formatValue(false)).toBe("false");
     expect(formatValue("")).toBe("");
   });
+
+  it("shows the digits of integers beyond exact doubles as received", () => {
+    // The server sends them as strings: a number would already be rounded.
+    expect(formatValue("9007199254740993")).toBe("9007199254740993");
+    expect(formatValue("-170141183460469231731687303715884105728")).toBe(
+      "-170141183460469231731687303715884105728",
+    );
+    expect(formatValue(9007199254740991)).toBe("9007199254740991");
+  });
 });
 
 describe("component paths", () => {

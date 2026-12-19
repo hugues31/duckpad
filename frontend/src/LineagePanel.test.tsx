@@ -11,7 +11,7 @@ import { useState } from "react";
 import type { LineageTarget } from "./lineageGraph";
 import { MemoryRouter } from "react-router";
 import LineagePanel from "./LineagePanel";
-import type { Explanation } from "./lineageGraph";
+import type { CellKind, Explanation } from "./lineageGraph";
 
 const worktree = {
   id: "tree",
@@ -266,7 +266,7 @@ it("lists both equal pivot inputs and separates bucket selection from the sum", 
   ).toContain("region = 'North' · lane = 'web'");
 });
 
-it.each([
+it.each<[CellKind, string]>([
   ["unpivot", "web"],
   ["union", "amount"],
   ["filter", "amount"],
@@ -340,7 +340,7 @@ it.each(["UNION BY NAME", "INTERSECT", "INTERSECT ALL", "EXCEPT"])(
         node: "total",
         dataset: "total",
         row: 0,
-        kind: operator.split(" ")[0].toLowerCase(),
+        kind: operator.split(" ")[0].toLowerCase() as CellKind,
         complete: true,
         warnings: [],
         total: 2,
@@ -399,4 +399,114 @@ it("shows the missing EXCEPT ALL pairing beside the stored value", async () => {
     /amount\s*=\s*10/,
   );
   expect(document.querySelector(".root .lineage-contributions")).toBeNull();
+});
+
+it("shows integers beyond exact doubles with every digit the server sent", async () => {
+  const account = {
+    dataset: "accounts",
+    node: "accounts",
+    port: "result",
+    row: 0,
+    column: "account",
+    value: "9007199254740993",
+    source: true,
+  };
+  serve({
+    "total:0": {
+      dataset: "total",
+      node: "total",
+      port: "result",
+      row: 0,
+      column: "amount",
+      value: "9007199254740994",
+      kind: "projection",
+      calculation: {
+        operation: "expression",
+        formula: "account + 1",
+        evaluated: "9007199254740993 + 1",
+        passthrough: false,
+      },
+      complete: true,
+      warnings: [],
+      total: 1,
+      page_size: 5,
+      contributions: [account],
+      context_total: 0,
+    },
+  });
+  open("total", 0);
+  await screen.findByText("account + 1");
+  const text = document.querySelector(".lineage-panel")?.textContent;
+  // As numbers, the input would read 9007199254740992 beside an exact calculation.
+  expect(text).toContain("9007199254740993 + 1 = 9007199254740994");
+  expect(text).toContain("account = 9007199254740993");
+});
+
+it("pages the distinct values of a COUNT(DISTINCT ...) by their own count", async () => {
+  const cell = (row: number) => ({
+    node: "orders",
+    dataset: "orders",
+    port: "result",
+    row,
+    column: "region",
+    value: `r${row}`,
+    source: true,
+  });
+  const groups = (offset: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      key: JSON.stringify(`r${offset + i}`),
+      value: `r${offset + i}`,
+      rows: 1,
+    }));
+  const requests: { offset?: number; group?: string }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.includes("/lineage/tables"))
+        return json({ node: "total", seeds: ["total"], nodes: {}, edges: [] });
+      if (url.includes("/generations/")) return json({ valid: true });
+      const query = JSON.parse(String(options?.body));
+      requests.push(query);
+      if (query.dataset === "orders") return json({ ...cell(query.row) });
+      const offset = query.offset || 0;
+      return json({
+        dataset: "total",
+        node: "total",
+        port: "result",
+        row: 0,
+        column: "amount",
+        value: 7,
+        kind: "aggregate",
+        calculation: {
+          operation: "count_distinct",
+          formula: "count(DISTINCT region)",
+          passthrough: false,
+        },
+        complete: true,
+        warnings: [],
+        offset,
+        page_size: 5,
+        context_total: 0,
+        // A chosen distinct value pages its contributions; otherwise its values come first.
+        ...(query.group
+          ? {
+              group: JSON.parse(query.group),
+              total: 1,
+              contributions: [cell(0)],
+            }
+          : {
+              total: 0,
+              contributions: [],
+              groups: groups(offset, offset ? 2 : 5),
+              group_total: 7,
+            }),
+      });
+    }),
+  );
+  open("total", 0);
+  await screen.findByRole("button", { name: "Show source rows: r0 (1)" });
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await screen.findByRole("button", { name: "Show source rows: r6 (1)" });
+  expect(requests.at(-1)?.offset).toBe(5);
+  expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
 });

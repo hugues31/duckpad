@@ -179,6 +179,7 @@ class PartitionResults:
                         "rows": evidence.get("outputs", {}).get(port, {}).get("count"),
                         "duration": evidence.get("duration"),
                         "error": evidence.get("error"),
+                        "error_detail": evidence.get("error_detail"),
                         "run": evidence.get("outputs", {}).get(port, {}).get("run"),
                         "skipped": evidence.get("skipped", False),
                         "attempt": evidence if node else None,
@@ -231,7 +232,9 @@ class PartitionResults:
         node, port = target
         self.authorize(worktree, node, snapshot=snapshot)
         if not selection and description["manifest"] is None:
-            raise Problem("partition_not_calculated: Partition values not calculated; run the pipeline", 409)
+            raise Problem(
+                "Partition values not calculated; run the pipeline", 409, {"code": "partition_not_calculated"}
+            )
         storage, manifest, entry = self.selected(worktree, environment, selection)
         entries = [entry] if entry else storage.entries(manifest["id"])
         fingerprints = self.fingerprints(worktree, environment, snapshot=snapshot, node=node)
@@ -245,13 +248,14 @@ class PartitionResults:
         if entry and not artifacts:
             attempt = storage.result(node, entry["key_hash"]).get("attempt", {})
             if attempt.get("error"):
-                raise Problem(attempt["error"], 409)
+                raise Problem(attempt["error"], 409, attempt.get("error_detail"))
             raise Problem(
-                "partition_not_retained: this partition's result is not retained; run this key to inspect it",
+                "This partition's result is not retained; run this key to inspect it",
                 409,
+                {"code": "partition_not_retained"},
             )
         if not artifacts:
-            raise Problem("partition_not_retained: no partition output is retained", 409)
+            raise Problem("No partition output is retained", 409, {"code": "partition_none_retained"})
         context = self.engine.pool.ensure_started(worktree, environment)
         cache_key = digest([selection, node, port, [a["id"] for a in artifacts]])
         with context.lock:
@@ -304,6 +308,7 @@ class PartitionResults:
         return storage.attempts(dataset.run, dataset.partition["partition_id"]).get(dataset.node, {})
 
     def attempt(self, worktree, environment, node, selection):
+        """The run of a key's latest attempt at a node, and the node's state in that attempt."""
         storage, _, entry = self.selected(worktree, environment, selection)
         if entry is None:
             raise Problem("Choose one key to inspect its executed statements", 422)
@@ -311,7 +316,9 @@ class PartitionResults:
         run = self.engine.store.get("run", state.get("run", ""))
         if not run:
             raise Problem("No attempt for this key", 404)
-        return {**run, "nodes": {node: state}, "partition": entry}
+        # A key that never started, or was canceled before it did, records only its status.
+        label = (run.get("nodes", {}).get(node) or {}).get("label", node)
+        return run, {"label": label, **state}
 
     def authorize(self, worktree, node, *, snapshot=None):
         if self.engine.enforce_access:

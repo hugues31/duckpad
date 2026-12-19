@@ -98,7 +98,7 @@ def test_invalid_manifest_does_not_start_partition_sources(services, sql, code):
     project["templates"]["keys"] = "-- @output result\n" + sql + ";"
     worktree = projects.create("Invalid manifest", project)["id"]
     run = join_run(store, engine.launch(worktree, "dev")["id"])
-    assert code in run["partitions"]["error"]
+    assert run["partitions"]["error_detail"]["code"] == code
     assert run["nodes"]["source"]["status"] == "blocked"
     assert run["nodes"]["lookup"]["status"] == "success"
 
@@ -106,8 +106,9 @@ def test_invalid_manifest_does_not_start_partition_sources(services, sql, code):
 def test_targeted_run_reuses_its_environment_manifest(services):
     store, projects, _, engine = services
     worktree = projects.create("Targeted partitions", bundle())["id"]
-    with pytest.raises(Problem, match="partition_not_calculated"):
+    with pytest.raises(Problem) as refused:
         engine.preview(worktree, "dev", "transform")
+    assert refused.value.detail == {"code": "partition_not_calculated"}
     # Without a retained list, the first targeted run calculates it.
     run = join_run(store, engine.launch(worktree, "dev", "transform")["id"])
     assert run["status"] == "success", run

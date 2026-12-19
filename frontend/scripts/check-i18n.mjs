@@ -77,6 +77,13 @@ const DYNAMIC_KEYS = [
 const frontend = fileURLToPath(new URL("..", import.meta.url));
 const sourceDir = join(frontend, "src");
 const localeDir = join(sourceDir, "locales");
+// Error codes the server reports, which problemMessage() translates as error_<code>.
+const errorCodes = JSON.parse(
+  readFileSync(join(sourceDir, "errorCodes.json"), "utf8"),
+);
+DYNAMIC_KEYS.push(
+  ...Object.keys(errorCodes.translated).map((code) => `error_${code}`),
+);
 const errors = [];
 
 function report(file, node, message) {

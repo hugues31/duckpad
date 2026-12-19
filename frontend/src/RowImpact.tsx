@@ -37,8 +37,21 @@ type State =
   | "written"
   | "unreached"
   | "unknown";
+/** Why a followed row is missing from a step, or a condition a kept row satisfied. */
 type Reason = {
-  kind: string;
+  kind:
+    | "where"
+    | "having"
+    | "qualify"
+    | "join"
+    | "filtering_join"
+    | "selection"
+    | "expansion"
+    | "reshape"
+    | "set"
+    | "intersect"
+    | "except"
+    | "rejection";
   condition: string;
   evaluated: string;
   result: boolean | null;

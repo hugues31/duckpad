@@ -133,11 +133,11 @@ test("upload a worksheet and export it as project files through the canvas", asy
       (node: any) => (node.template || node.origin) === "export_xlsx",
     )!.id;
     const executed = await (
-      await page.request.get(`/api/runs/${run.id}`)
+      await page.request.get(`/api/runs/${run.id}/nodes/${exportNode}`)
     ).json();
-    const exportPath = executed.nodes[exportNode].statements.find(
-      (statement: any) => statement.export_file,
-    ).export_file.path;
+    const exportPath = executed.node.statements
+      .map((statement: any) => statement.sql.match(/'([^']*export\.xlsx)'/))
+      .find(Boolean)[1];
     expect(exportPath).toMatch(/export\.xlsx$/);
     snapshot = await (await page.request.get(endpoint)).json();
     snapshot.bundle.flow.nodes.push({

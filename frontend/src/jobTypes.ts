@@ -1,5 +1,5 @@
 import type { Comparison } from "./gitTypes";
-import type { Run } from "./types";
+import type { RunSummary } from "./types";
 export interface Target {
   kind: "tag" | "branch";
   tag?: string;
@@ -17,7 +17,7 @@ export interface Job {
   revision: string;
   warning: "tag_moved" | "target_unavailable" | null;
   resolved_commit: string | null;
-  last_run: Run | null;
+  last_run: RunSummary | null;
   versions: {
     at: string;
     actor: { username: string };
@@ -33,6 +33,6 @@ export interface Review {
   commit: string;
   comparison: Comparison;
 }
-export const active = (run: Run | null) =>
+export const active = (run: RunSummary | null) =>
   !!run && ["preparing", "running", "canceling"].includes(run.status);
 export const version = (target: Target) => target.tag || target.branch;

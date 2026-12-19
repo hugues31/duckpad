@@ -124,7 +124,10 @@ Alternatively set `DUCKPAD_SERVER` and `DUCKPAD_TOKEN` in the client process's
 private environment. Do not paste credentials into prompts, project files or
 client configuration committed to Git. The bridge reserves standard output for
 MCP and writes diagnostics to standard error. It refuses redirects, never retries
-failed mutations, and adds the full `review_url` to run requests.
+failed mutations, and adds the full `review_url` to run requests. It checks the
+server address and the token as `duckpad run` does: an API token (`dpk_…`), and
+HTTPS or plain HTTP to the same machine, unless you pass `--insecure`; see
+[the command line](AUTOMATION.md#run-a-job-or-a-scenario-from-the-command-line).
 
 ## Web apps and OAuth
 
@@ -239,7 +242,11 @@ app's address without a click.
 ## Tools and workflow
 
 Tool discovery returns JSON schemas generated from the same validated arguments
-used on the server. Each call returns a structured object. Failures set MCP
+used on the server. External agents get the assistant's own tools, except
+`launch_run` (agents request a reviewed run instead) and `read_connections`, plus
+the workflow tools below for branches, validation and run requests. Tool names and
+argument schemas are part of the 1.0 contract: a release can add tools and
+optional arguments, never rename or remove them. Each call returns a structured object. Failures set MCP
 `isError` and include `error.code`, `error.status`, `error.message` and
 `error.details`. Pagination uses `offset`, `limit` and `next_offset` where offered.
 Responses have a size limit; use smaller pages when a response is too large.
@@ -247,18 +254,25 @@ Responses have a size limit; use smaller pages when a response is too large.
 1. `list_projects` discovers authorized projects and their working branches.
 2. `create_branch` creates an editable branch from a discovered worktree.
 3. `read_flow`, `read_sql`, `read_file`, `read_documentation`, `read_variables`
-   and `list_templates` inspect definitions. `read_guide` reads Duckpad's manual.
+   and `list_templates` inspect definitions; `search_project` finds text in them
+   and `read_history` lists the branch's commits. `read_guide` reads Duckpad's
+   manual.
 4. `validate_project` returns the branch's revision, commit and structured errors.
-5. `edit_flow` adds, updates or removes nodes and edges; `write_sql` changes code.
-   Both require that revision. Read the returned revision before the next edit.
+5. `edit_flow` adds, updates or removes nodes and edges; `write_sql` changes code;
+   `write_documentation`, `edit_variable` and `edit_chart` change descriptions,
+   variables and charts; `group_nodes` turns nodes into a component. Every edit
+   requires that revision. Read the returned revision before the next edit.
 6. Validate again, then `request_run` with the worktree, environment and optional
    node. Share the returned review path with a human, who opens it on the same
    Duckpad address; Editors of the branch also find the request in Duckpad's top
    bar. Apps connected through OAuth also receive the full `review_url`. Poll
    `read_approval`, then `launch_approved_run`.
-7. `wait_for_run` and `inspect_run` read status and bounded diagnostics.
+7. `wait_for_run` and `inspect_run` read status and bounded diagnostics;
+   `read_run_sql` reads the SQL a run executed and `compare_run` compares its
+   node outcomes with the previous successful run.
    `read_schemas`, `preview_output`, `aggregate_output` and `explain_value` read
-   results and lineage.
+   results and lineage; `column_impact` lists what a column change affects and
+   `trace_row` explains why a row is missing from an output.
    `cancel_run` requests cancellation through the same service as the UI.
 
 For business questions, read the project overview with `read_documentation`
@@ -306,6 +320,12 @@ columns of the same rows. The `filter` can use any column of the output,
 whether or not the page returns it. `explain_value` accepts any column name,
 including one the preview did not return.
 
+`explain_value`, `trace_row`, `explain_column` and `column_impact` return the
+fields and closed vocabularies listed in
+[Lineage responses](LINEAGE.md#responses-and-vocabularies). A COUNT(DISTINCT ...)
+value first lists its distinct values in `groups`, counted by `group_total`: pass
+one `groups[].key` as `group` to read the rows holding it.
+
 ### Aggregate a materialized output
 
 Use `aggregate_output` to answer a numerical question in one call. For example,
@@ -329,7 +349,9 @@ With a column, the functions ignore null values. Measure names default to
 
 The optional `filter` accepts the same condition and project variables as
 `preview_output`. It applies to the full retained output before aggregation.
-Each entry in `rows` contains the group keys and named measures. `source_columns`
+Each entry in `rows` contains the group keys and named measures. As in
+`preview_output` and `explain_value`, integers beyond ±(2^53 − 1), such as
+large sums, are strings holding their exact digits. `source_columns`
 gives the types and available business definitions of the input columns used,
 including filter columns. `dataset` and `status` identify the retained generation.
 
@@ -352,8 +374,11 @@ duckpad validate WORKTREE_ID --server http://127.0.0.1:8765 --token-file /path/t
 ```
 
 The command prints JSON and exits 0 for valid definitions, 1 for validation errors,
-or 2 for authentication, transport or request failures. Structural validation does
-not execute code, prove external connectivity or guarantee runtime success.
+5 for invalid usage or a refused request, such as an authentication failure, and 7
+when the server is unreachable or failing; `duckpad mcp` exits 5 for invalid usage.
+These codes belong to the [exit code table](AUTOMATION.md#exit-codes) of every
+client command. Structural validation does not execute code, prove external
+connectivity or guarantee runtime success.
 
 ## Project instructions template
 

@@ -44,7 +44,7 @@ Aggregates initially show five contributing values and the full result. **Show t
 
 Only one contributing value is followed after an aggregate, initially the first. Selecting another value replaces that path. Mixed expressions such as `net_revenue / SUM(net_revenue) OVER ()` show the scalar operand and the complete window total separately, each with its own contributions. Other branches with at most three nodes open automatically; longer branches load on demand. Shared ancestors appear once with links back to them.
 
-The canvas highlights the path, dims unrelated nodes and shows captured values. Numbers are rounded for display; hover shows the exact value. **Copy** exports the explanation as text with exact values, run, commit and environment. The URL preserves the node, output, generation and selected cell, so it can be shared and navigated with browser Back. Reopening an invalidated generation asks for a new selection rather than explaining a different result row.
+The canvas highlights the path, dims unrelated nodes and shows captured values. Fractional numbers are rounded for display; hover shows the exact value. Integers show every digit, even beyond ±(2^53 − 1), where they [arrive as strings](RESULTS.md#data-and-samples). **Copy** exports the explanation as text with exact values, run, commit and environment. The URL preserves the node, output, generation and selected cell, so it can be shared and navigated with browser Back. Reopening an invalidated generation asks for a new selection rather than explaining a different result row.
 
 ![Northstar value lineage through nested components and a channel-fee branch](images/lineage.png)
 
@@ -741,6 +741,129 @@ These constructs remain executable when they satisfy the template contract, but 
 - Indistinguishable duplicate occurrences in a composed CTE/derived projection when no original row witness was captured. Rerunning a supported shape captures its witnesses.
 
 The response sets `complete: false` and identifies the unsupported step. The UI shows a coverage warning instead of presenting a partial search as complete. An unsupported construct does not modify the computed query values.
+
+## Responses and vocabularies
+
+Lineage and impact responses have declared models in
+`src/duckpad/lineage_models.py`. The panel, the assistant and the MCP tools read
+the same fields. Fields whose values are listed below take no other value: a
+client can switch on them. Cell values, contribution values and distinct values
+are JSON values, encoded like [result rows](RESULTS.md#data-and-samples).
+
+### Explained cells
+
+`POST /api/worktrees/{worktree}/lineage` explains one cell, one step upstream.
+`kind` names the SQL construct of that step. It is null when an incomplete
+explanation stopped before identifying the step.
+
+| `kind` | Step |
+| --- | --- |
+| `source` | Rows read from an external resource. Nothing is upstream. |
+| `python` | An opaque Python step. `parents` pages its captured parent results. |
+| `partition_origin` | A partitioned or assembled row, with the partition generation it comes from |
+| `projection` | Selected columns and scalar expressions |
+| `expression` | An expression over aggregate or window operands, each listed in `operands` |
+| `filter` | WHERE or QUALIFY |
+| `join`, `semi`, `anti` | A join, or a SEMI or ANTI join that returns one side |
+| `distinct` | SELECT DISTINCT |
+| `aggregate` | Grouping |
+| `window` | A window function |
+| `union`, `intersect`, `except` | A set operation |
+| `pivot`, `unpivot` | A reshape |
+
+`calculation.operation`, and the `operation` of each operand, says how the value
+is computed from its contributions:
+
+- `column`: an input column carried unchanged by a set operation, a reshape or an
+  expanding projection.
+- `literal`: a constant, such as an UNPIVOT label or the NULL of a column missing
+  from one UNION BY NAME branch.
+- An aggregate function name, when the function reads one input column, or
+  `count(*)`: the listed contributions are then its operands. The name is the
+  DuckDB function written, in lower case, such as `sum`, `count`, `min`,
+  `product`, `entropy`, `bool_and`, `string_agg`, `list` or `arg_max`.
+- `count_distinct`: COUNT(DISTINCT ...).
+- `aggregate`: an aggregate function Duckpad has no stable name for. A SQLGlot
+  upgrade that renames an aggregate class fails Duckpad's tests instead of
+  changing a name.
+- `expression`: any other calculation, including an aggregate over an
+  expression, such as `sum(amount * 2)`, a DISTINCT aggregate other than COUNT,
+  and functions Duckpad does not read as aggregates, such as `mean`.
+
+An alias reports the function DuckDB documents it as an alias of:
+`group_concat` and `listagg` report `string_agg`, `array_agg` reports `list`,
+`max_by` and `min_by` report `arg_max` and `arg_min`, `stddev` and `variance`
+report `stddev_samp` and `var_samp`, `quantile` reports `quantile_disc`,
+`arbitrary` reports `first`, `fsum` and `sumkahan` report `kahan_sum`,
+`geometric_mean` reports `geomean` and `wavg` reports `weighted_avg`. An ordered
+set aggregate reports its DuckDB function: `percentile_cont(0.5) WITHIN GROUP
+(ORDER BY v)` reports `quantile_cont`. `tests/test_lineage_models.py` pins the
+complete list.
+
+`contributions` pages the input cells of the value, and `total` counts them. A
+COUNT(DISTINCT ...) value, or operand, first lists its distinct values in
+`groups`, with how many rows hold each one, and `group_total` counts them. Its
+`total` is then 0 and `contributions` is empty. Pass one `groups[].key` as
+`group` to page the contributions of that value. The response echoes it in
+`group`.
+
+`POST /api/worktrees/{worktree}/lineage/rows` takes the same request with
+`input_dataset` and an optional `search`. It answers a page of the whole input
+rows contributing to the value: `dataset`, `node`, `port`, `columns`, `rows`
+with their `id`, `count` and `filtered_count`, the rows matching the search.
+
+### Row impact
+
+Each step of a row impact has a `state`: `kept`, `discarded`, `grouped`,
+`duplicated`, `written`, `unreached` or `unknown`. A discarded step gives its
+`reason`, and a kept step the `conditions` its row satisfied. `reason.kind` is one of:
+
+| `reason.kind` | The row is missing because |
+| --- | --- |
+| `where` | Its WHERE condition is false or NULL. |
+| `having` | Its group fails HAVING. |
+| `qualify` | It fails QUALIFY. |
+| `join` | Its join condition is false, or no row of the input named by `missing_node` and `missing_port` matches. |
+| `filtering_join` | A SEMI or ANTI join discards it. |
+| `selection` | It is outside the rows LIMIT, OFFSET, a sample, DISTINCT ON or a nested query retains. |
+| `expansion` | Its expansion produces no retained row. |
+| `reshape` | It reaches no retained PIVOT or UNPIVOT output. |
+| `set` | No occurrence reaches the result of a composed set operation. |
+| `intersect`, `except` | INTERSECT finds no partner for it in the other input, or EXCEPT removes it. |
+| `rejection` | A nested query or a LATERAL join rejects it. `cells` holds the cells that decided. |
+
+`condition` is the clause, `evaluated` the statement evaluated for the followed
+row, and `result` its value, null for NULL.
+
+### Columns and tables
+
+A column step has a `kind` (`source`, `carried` or `computed`) and a `status`
+(`complete`, `incomplete`, `needs_run` or `python`). Its `selection` lists the
+clauses that select its rows, by `kind`: `where`, `join`, `group`, `having`,
+`qualify`, `window`, `aggregate_filter`, `order`, `limit`, `offset`,
+`distinct`, `union`, `intersect`, `except`, `values` or `expansion`.
+
+An incomplete response gives its `coverage_category`: `not_covered`,
+`ambiguous`, `outside_cell_lineage` or `internal_error` (see
+[Free SQL coverage by construct](#free-sql-coverage-by-construct)).
+
+The `resource` of a table lineage node, a column source step, an export in
+Column Impact or Schema impact names what the node reads or writes. Its fields
+come from parameter types, whatever the parameters are named:
+
+| Field | Parameter type |
+| --- | --- |
+| `connection` | `connection` |
+| `file` | `file` or `file(connection)` |
+| `destination` | `destination` or `destination(connection)` |
+| `schema` | `schema_name(connection)` |
+| `table` | `table_name(schema)` |
+
+A PostgreSQL source has `connection`, `schema` and `table`; a CSV export has its
+`connection` and `destination`. When several parameters have one type, the
+first declared fills the field. Values are the node's parameter values, which
+table lineage resolves for project variables in the selected environment.
+Secrets and connection settings never appear.
 
 ## Recalculation and stale results
 

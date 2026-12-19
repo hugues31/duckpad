@@ -4,7 +4,11 @@ import { api, send } from "./api";
 import { TabStatus } from "./gitTabs";
 import type { MergeReview } from "./gitTypes";
 import { useT } from "./i18n";
-import type { LineageTarget } from "./lineageGraph";
+import {
+  resourceText,
+  type LineageTarget,
+  type Resource,
+} from "./lineageGraph";
 import { codeFileUrl } from "./navigation";
 import { displayNodeName } from "./nodeNames";
 import { useResource } from "./useApiResource";
@@ -32,7 +36,7 @@ type Entry = {
   existing?: boolean;
   direct?: boolean;
   reason?: string;
-  resource?: Record<string, unknown>;
+  resource?: Resource;
 };
 export interface SchemaReport {
   before?: string;
@@ -155,9 +159,7 @@ function SchemaResults({
           <article className="lineage-step impact-entry" key={i}>
             <header>{title(entry)}</header>
             {entry.resource && (
-              <code>
-                {Object.values(entry.resource).map(String).join(" · ")}
-              </code>
+              <code>{resourceText(entry.resource, snapshot.connections)}</code>
             )}
           </article>
         ))}

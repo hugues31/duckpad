@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import { withQuery } from "./api";
 import AskAssistant from "./AskAssistant";
 import CommitRow from "./CommitRow";
+import { RunNodeSql } from "./ExecutedSql";
 import ExecutionMessages, {
   WarningBadge,
   warningCount,
@@ -15,12 +16,14 @@ import { runApprovalUrl, worktreeUrl } from "./navigation";
 import NewTagModal from "./NewTagModal";
 import { displayNodeName } from "./nodeNames";
 import { PartitionHistory } from "./PartitionHistory";
-import { partitionMessage } from "./partitions";
+import { failureMessage } from "./problems";
 import { RunPreparation } from "./PythonEnvironmentStatus";
+import { clock } from "./results";
+import { RunConfiguration } from "./RunConfiguration";
 import RunRequester from "./RunRequester";
 import { EXTERNAL_OUTCOME_LABELS } from "./runSummary";
 import TagBadges from "./TagBadges";
-import type { Run } from "./types";
+import type { Run, RunSummary } from "./types";
 import { useApiResource } from "./useApiResource";
 import { useGitHistory } from "./useGitHistory";
 import { useRunHistory } from "./useRunHistory";
@@ -57,7 +60,7 @@ export default function HistoryPanel({
 }) {
   const t = useT();
   const [tab, setTab] = useState<"runs" | "git">("runs");
-  const [selected, setSelected] = useState<Run | null>(null);
+  const [selected, setSelected] = useState<RunSummary | Run | null>(null);
   const [tagCommit, setTagCommit] = useState<string | null>(null);
   const tags = useApiResource<GitTag[]>(`/worktrees/${worktree}/git/tags`);
   const runHistory = useRunHistory(
@@ -289,15 +292,16 @@ export default function HistoryPanel({
 
 /** The captured requester, configuration and node logs of a run. */
 export function RunDetails(props: {
-  run: Run;
+  /** A run from a list, whose details load here, or a run already loaded. */
+  run: RunSummary | Run;
   onUpdate?: (run: Run) => void;
   onClose: () => void;
   onPartitionRetry?: () => void;
 }) {
   const t = useT();
+  const loaded = "nodes" in props.run && props.run.nodes ? props.run : null;
   const detail = useApiResource<Run>(
-    !props.run.nodes ||
-      ["preparing", "running", "canceling"].includes(props.run.status)
+    !loaded || ["preparing", "running", "canceling"].includes(loaded.status)
       ? `/runs/${props.run.id}`
       : null,
     {
@@ -319,7 +323,7 @@ export function RunDetails(props: {
         {detail.error}
       </p>
     );
-  const run = detail.data || (props.run.nodes ? props.run : null);
+  const run = detail.data || loaded;
   return run ? (
     <RunDetailsContent {...props} run={run} />
   ) : (
@@ -360,9 +364,7 @@ function RunDetailsContent({
           )}
         </p>
       )}
-      {run.error && (
-        <p className="notice error">{partitionMessage(t, run.error)}</p>
-      )}
+      {run.error && <p className="notice error">{failureMessage(t, run)}</p>}
       {run.requester && (
         <p>
           {t("runRequester")}:{" "}
@@ -399,29 +401,7 @@ function RunDetailsContent({
       <PartitionHistory key={run.id} run={run} onRetry={onPartitionRetry} />
       <details className="run-step">
         <summary>{t("executionConfiguration")}</summary>
-        <pre className="expression">
-          {JSON.stringify(
-            {
-              commit: run.commit,
-              environment: run.environment,
-              scope: run.scope,
-              trigger: run.trigger,
-              job: run.job,
-              tag: run.tag,
-              entry_point: run.entry_point,
-              requester: run.requester,
-              approval: run.approval,
-              started: run.started,
-              finished: run.finished,
-              connections: run.connections,
-              definitions: run.definitions,
-              node_sql: run.node_sql,
-              components: run.components,
-            },
-            null,
-            2,
-          )}
-        </pre>
+        <RunConfiguration run={run} onClose={onClose} />
       </details>
       <RunPreparation run={run} />
       {Object.entries(run.nodes).map(([key, state]) => (
@@ -442,7 +422,7 @@ function RunDetailsContent({
           </summary>
           {state.error && (
             <div className="notice error">
-              <p>{partitionMessage(t, state.error)}</p>
+              <p>{failureMessage(t, state)}</p>
               <AskAssistant
                 onOpen={onClose}
                 node={key}
@@ -458,7 +438,13 @@ function RunDetailsContent({
               {t(EXTERNAL_OUTCOME_LABELS[state.external_outcome])}
             </p>
           )}
-          <pre className="expression">{JSON.stringify(state, null, 2)}</pre>
+          {state.started && (
+            <p className="muted small">
+              {new Date(state.started).toLocaleString()}
+              {state.finished && ` → ${clock(state.finished)}`}
+            </p>
+          )}
+          <RunNodeSql run={run.id} node={key} environment={run.environment} />
         </details>
       ))}
     </>

@@ -74,12 +74,28 @@ It is not a stored copy of every historical result table. Use an export when you
 result file to keep or share. Job results follow the same context lifetime;
 see [Jobs](JOBS.md#results-and-history).
 
+Opening a run in History shows its variables, partitions and **Execution
+configuration**: commit, tag, environment, scope, trigger, Job, external trigger,
+where it was launched from, who requested and approved it, its timings and the
+connections it used. Members see each connection by its name and family;
+instance administrators also see the non-secret settings the run used. Secrets
+are never recorded. **Executed definitions** loads the flow, templates, node
+code and components the run executed. Each node lists its outcome, messages and
+timings, and its **Executed SQL** loads when opened.
+
 ## Data and samples
 
 The **Data** tab pages through the retained result, 100 rows at a time. Select a
 value to [explain it](LINEAGE.md); filtered, sorted and random rows keep their
 identity, so lineage works on any cell of a valid result. **Search all columns**
 finds text in every column. Clicking a column header sorts by that column.
+
+Integers keep every digit. JavaScript reads JSON numbers as doubles, which
+round integers beyond ±(2^53 − 1): such an integer, a `UBIGINT` hash or a large
+`HUGEINT` sum for example, is sent as a JSON string of its digits, like a
+`DECIMAL`. Smaller integers stay JSON numbers. Lineage, row impact and the
+[agent tools](MCP.md) send integers the same way; column statistics give exact
+ranges as text.
 
 Wide outputs are never paged by column: **Data** scrolls through every column
 and **Columns** lists them all. Above 20 columns, **Filter column names** keeps
@@ -194,7 +210,7 @@ with its row count and computing time, each `-- @message` result, the tests and
 the publication, or the error that prevented it, with **Ask the assistant**. A
 filter shows all entries, messages, warnings or errors. **Executed SQL** shows
 the statements, bound values and variables of that run, with secrets masked.
-**Open the run in History** opens its full record.
+**Open the run in History** opens its details.
 
 ## Download exported data
 

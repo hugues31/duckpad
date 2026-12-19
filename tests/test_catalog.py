@@ -247,14 +247,27 @@ def test_runs_keep_retained_connection_fields_private_for_readers(tmp_path, isol
         assert run["connections"]["retained"]["settings"] == {"root": ""}
         assert secret not in json.dumps(run)
         assert services.engine.preview(tree["id"], "dev", "query")["rows"][0]["values"] == [42]
+        # Instance administrators read the non-secret settings each run used.
+        connection = {"name": "Retained settings", "family": "storage"}
+        response = client.get(f"/api/runs/{run['id']}")
+        assert response.json()["connections"] == {"retained": {**connection, "settings": {"root": ""}}}
+        assert secret not in response.text
         client.post("/api/logout").raise_for_status()
         client.post(
             "/api/login", json={"username": "reader", "password": "reader-test-password"}
         ).raise_for_status()
+        # Members see a connection by its name and family, as the project settings show it.
         response = client.get(f"/api/runs/{run['id']}")
         assert response.status_code == 200, response.text
-        assert response.json()["connections"]["retained"]["settings"] == {"root": ""}
+        assert response.json()["connections"] == {"retained": connection}
         assert secret not in response.text
+        definitions = client.get(f"/api/runs/{run['id']}/definitions")
+        assert definitions.status_code == 200, definitions.text
+        assert definitions.json()["templates"]["query"].startswith("-- @param connection")
+        assert '"settings"' not in definitions.text and secret not in definitions.text
+        node = client.get(f"/api/runs/{run['id']}/nodes/query")
+        assert node.status_code == 200, node.text
+        assert '"settings"' not in node.text and secret not in node.text
 
 
 def test_built_in_connectors_come_with_the_release_and_edits_are_overrides(services, monkeypatch):

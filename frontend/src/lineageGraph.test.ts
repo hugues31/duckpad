@@ -3,6 +3,7 @@ import {
   buildLineageGraph,
   cellId,
   readLineageTarget,
+  resourceText,
   writeLineageTarget,
   type Query,
   type Explanation,
@@ -237,4 +238,20 @@ it("round trips column exploration without a dataset or row", () => {
   expect(readLineageTarget(url)?.cell).toBeUndefined();
   expect(url.has("dataset")).toBe(false);
   expect(url.has("row")).toBe(false);
+});
+
+it("names a resource's connection and skips its empty fields", () => {
+  const connections = [{ id: "c1", name: "Warehouse" }];
+  expect(
+    resourceText(
+      { connection: "c1", schema: "public", table: "orders" },
+      connections,
+    ),
+  ).toBe("Warehouse · public · orders");
+  expect(
+    resourceText({ connection: "", destination: "report.csv" }, connections),
+  ).toBe("report.csv");
+  expect(resourceText({ connection: "gone", file: ["a.csv"] }, [])).toBe(
+    'gone · ["a.csv"]',
+  );
 });

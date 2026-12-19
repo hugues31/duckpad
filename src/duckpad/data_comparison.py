@@ -9,7 +9,7 @@ from .comparison import compare_files
 from .execution.results import schema_changes
 from .execution.samples import reading
 from .node_names import node_name
-from .util import Problem, clean, qi
+from .util import Problem, jsonable, qi
 
 MAX_ROWS = 50_000
 
@@ -125,4 +125,4 @@ def compare_result(results, review, environment, node, port, before, after, key=
 
 
 def encode(value):
-    return json.dumps(clean(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return json.dumps(jsonable(value), ensure_ascii=False, sort_keys=True, separators=(",", ":"))

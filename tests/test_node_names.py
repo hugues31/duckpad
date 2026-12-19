@@ -79,9 +79,9 @@ def test_ui_run_reports_missing_inputs_only_in_its_scope(named_bundle, services)
     for target in (None, "node_filter"):
         with pytest.raises(Problem) as rejected:
             engine.launch(worktree, "dev", target, entry_point="ui")
-        assert rejected.value.detail == validate(named_bundle)
-        assert rejected.value.detail[0]["code"] == "missing_input"
-        assert rejected.value.detail[0]["port"] == "source"
+        assert rejected.value.detail == {"code": "missing_inputs", "inputs": validate(named_bundle)}
+        assert rejected.value.detail["inputs"][0]["code"] == "missing_input"
+        assert rejected.value.detail["inputs"][0]["port"] == "source"
     named_bundle["flow"]["edges"] = [
         {
             "id": "input",

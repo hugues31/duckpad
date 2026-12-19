@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router";
 import type { ComponentProps } from "react";
 import { useExportDownload } from "./ExportDownload";
 import ResultsLog from "./ResultsLog";
-import type { NodeResult, Snapshot, Statuses } from "./types";
+import type { NodeResult, RunSummary, Snapshot, Statuses } from "./types";
 
 // Asking the assistant needs the application shell.
 vi.mock("./AskAssistant", () => ({ default: () => null }));
@@ -29,6 +29,33 @@ function Log({
   );
   return <ResultsLog {...props} download={download ? state : null} />;
 }
+/** The run behind the node logs below, as the run's node route serves it. */
+const run: RunSummary = {
+  id: "run",
+  project: "project",
+  worktree: "tree",
+  branch: "main",
+  environment: "dev",
+  commit: "abc123456",
+  tag: null,
+  scope: null,
+  scope_name: [],
+  ancestors: false,
+  trigger: "manual",
+  external_trigger: null,
+  entry_point: "ui",
+  status: "success",
+  started: "2026-01-01T00:00:00+00:00",
+  finished: "2026-01-01T00:00:02+00:00",
+  duration: 2,
+  error: null,
+  error_detail: null,
+  warning_count: 0,
+  kept_results: 0,
+  requester: null,
+  approval: null,
+  job: null,
+};
 const json = (value: unknown) =>
   new Response(JSON.stringify(value), {
     headers: { "content-type": "application/json" },
@@ -42,29 +69,26 @@ it("shows historical Python logs without durations and offers their artifacts", 
         url.includes("/exports/")
           ? { status: "available", filename: "report.txt", run: "run" }
           : {
-              id: "run",
-              commit: "abc123456",
-              status: "success",
-              environment: "dev",
-              nodes: {
-                python: {
-                  status: "success",
-                  artifact: {},
-                  results: [
-                    {
-                      level: "info",
-                      message: "Python output",
-                      origin: { kind: "message", block: "Python" },
-                    },
-                  ],
-                  outputs: {
-                    result: {
-                      count: 2,
-                      columns: [{ name: "x", type: "INTEGER" }],
-                      duration: null,
-                    },
+              run: { ...run, status: "success" },
+              node: {
+                label: "Python",
+                status: "success",
+                artifact: true,
+                results: [
+                  {
+                    level: "info",
+                    message: "Python output",
+                    origin: { kind: "message", block: "Python" },
+                  },
+                ],
+                outputs: {
+                  result: {
+                    count: 2,
+                    column_count: 1,
+                    created: "2026-01-01T00:00:01+00:00",
                   },
                 },
+                statements: [],
               },
             },
       ),
@@ -129,11 +153,15 @@ it("shows a Python traceback once, in a code block, and its summary in the timel
     "fetch",
     vi.fn(async () =>
       json({
-        id: "run",
-        commit: "abc123456",
-        status: "failed",
-        environment: "dev",
-        nodes: { python: { status: "failed", error: traceback } },
+        run: { ...run, status: "failed" },
+        node: {
+          label: "Python",
+          status: "failed",
+          error: traceback,
+          outputs: {},
+          statements: [],
+          artifact: false,
+        },
       }),
     ),
   );
@@ -161,32 +189,31 @@ it("names Python messages and captured output instead of a message block", async
     "fetch",
     vi.fn(async () =>
       json({
-        id: "run",
-        commit: "abc123456",
-        status: "success",
-        environment: "dev",
-        nodes: {
-          python: {
-            status: "success",
-            results: [
-              {
-                level: "info",
-                message: "split done",
-                origin: { kind: "message", block: "Python" },
-              },
-              {
-                level: "info",
-                message: "stdout line",
-                origin: { kind: "message", block: "Python stdout/stderr" },
-              },
-              {
-                level: "warning",
-                message: "Check the amounts",
-                origin: { kind: "message", block: 2 },
-                output: "result",
-              },
-            ],
-          },
+        run: { ...run, status: "success" },
+        node: {
+          label: "Python",
+          status: "success",
+          outputs: {},
+          statements: [],
+          artifact: false,
+          results: [
+            {
+              level: "info",
+              message: "split done",
+              origin: { kind: "message", block: "Python" },
+            },
+            {
+              level: "info",
+              message: "stdout line",
+              origin: { kind: "message", block: "Python stdout/stderr" },
+            },
+            {
+              level: "warning",
+              message: "Check the amounts",
+              origin: { kind: "message", block: 2 },
+              output: "result",
+            },
+          ],
         },
       }),
     ),
@@ -214,17 +241,14 @@ it("does not claim that a muted export wrote its destination", async () => {
     "fetch",
     vi.fn(async () =>
       json({
-        id: "run",
-        commit: "abc123456",
-        status: "success",
-        environment: "dev",
-        nodes: {
-          python: {
-            status: "success",
-            muted: true,
-            writes_external: false,
-            statements: [],
-          },
+        run: { ...run, status: "success" },
+        node: {
+          label: "Python",
+          status: "success",
+          muted: true,
+          outputs: {},
+          statements: [],
+          artifact: false,
         },
       }),
     ),

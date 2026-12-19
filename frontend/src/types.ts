@@ -202,6 +202,12 @@ export interface Conflict {
   /** Three-way merge with incoming conflict values and independent edits from both sides. */
   merged: Record<string, string>;
 }
+/**
+ * The stable code of an error with its parameters, as sibling fields: the
+ * `detail` of an API error, or the `error_detail` of a run, node or partition
+ * record. Codes and their parameters are listed in `errorCodes.json`.
+ */
+export type ErrorDetail = { code: string } & Record<string, unknown>;
 export interface Diagnostic {
   parameter?: string;
   file: string;
@@ -212,6 +218,8 @@ export interface Diagnostic {
   port?: string;
   variable?: string;
   node?: string;
+  /** The line of a `python_contract` problem in the node's code. */
+  line?: number;
 }
 type Capability = "read" | "write";
 /** Databases are read as tables; file storage is a location for file nodes. */
@@ -444,6 +452,7 @@ export interface PreviewPage extends Dataset {
   environment: string;
   /** The error of the node's latest run, if it failed after this result. */
   error: string | null;
+  error_detail?: ErrorDetail | null;
 }
 type RunStatus =
   | "preparing"
@@ -461,7 +470,9 @@ type NodeRunStatus =
   | "failed"
   | "blocked"
   | "canceled"
-  | "interrupted";
+  | "interrupted"
+  /** A partition key that a stopped or canceled run never admitted. */
+  | "not_started";
 /** A redacted result emitted by a message block or another execution check. */
 export interface ExecutionResult {
   level: "info" | "warning" | "error";
@@ -493,13 +504,13 @@ export interface SqlDiagnostic {
 export type ExternalOutcome =
   "completed" | "failed" | "partial_or_unknown" | "unknown";
 
-/** What a run did with one node. */
+/** What a run did with one node, as runs and the polled statuses show it. */
 export interface NodeRun {
-  diagnostic?: SqlDiagnostic | null;
-  artifact?: { name?: string };
-  partitioned?: boolean;
-  results?: ExecutionResult[];
+  label: string;
   status: NodeRunStatus;
+  /** The node ran as a passthrough, without its code. */
+  muted?: boolean;
+  partitioned?: boolean;
   /**
    * The run kept the node's valid result and did not run it: the earlier run that computed
    * it, or the number of keys of a partitioned node, each with its own result.
@@ -511,29 +522,49 @@ export interface NodeRun {
     /** The duration of the node, kept for estimates. */
     duration?: number;
   };
-  label: string;
-  writes_external: boolean;
-  /** The node ran as a passthrough, without its code. */
-  muted?: boolean;
-  /** Each output with the seconds its statement took. */
-  outputs?: Record<string, Dataset & { duration: number }>;
-  error?: string;
-  duration?: number;
   /** Previous successful duration in this worktree and environment, in seconds. */
   estimated_duration?: number;
-  external_outcome?: ExternalOutcome;
   started?: string;
   finished?: string;
-  statements?: (Statement & {
+  duration?: number;
+  error?: string;
+  error_detail?: ErrorDetail | null;
+  results?: ExecutionResult[];
+  external_outcome?: ExternalOutcome;
+  /** Parameter -> the variable bound to it. */
+  variables?: Record<string, string>;
+  /** Parameter -> the variables its expression references. */
+  references?: Record<string, string[]>;
+}
+/** Everything the Log tab shows of one node in one run. */
+export interface NodeRunDetail extends NodeRun {
+  /** The outputs the node read, with the rows they held then; absent in runs of earlier releases. */
+  inputs?: { node: string; port: string; count: number }[];
+  /** Each output with its row and column counts and the seconds its statement took. */
+  outputs: Record<
+    string,
+    { count: number; column_count: number; created: string; duration?: number }
+  >;
+  statements: (Statement & {
     test_name?: string;
     test_severity?: "warning" | "error";
     message_block?: number;
     message_output?: string | null;
   })[];
-  /** Parameter -> the variable bound to it. */
-  variables?: Record<string, string>;
-  /** Parameter -> the variables its expression references. */
-  references?: Record<string, string[]>;
+  /** The run kept a copy of a file the node wrote, to download. */
+  artifact: boolean;
+}
+/** One node of a run, with the run it belongs to. */
+export interface RunNode {
+  run: RunSummary;
+  node: NodeRunDetail;
+}
+/** The project definitions a run executed, named as in the project bundle. */
+export interface RunDefinitions {
+  flow: Bundle["flow"];
+  templates: Record<string, string>;
+  node_sql: Record<string, string>;
+  components: Record<string, ComponentDefinition>;
 }
 export interface PreparationStatus {
   state:
@@ -553,35 +584,35 @@ export interface PreparationStatus {
   log?: string;
   log_truncated?: boolean;
 }
-export interface Run {
-  preparation?: PreparationStatus[];
-  partitions?: {
-    started?: string;
-    manifest?: string;
-    total: number;
-    selected: number;
-    completed: number;
-    failed: number;
-    not_started: number;
-    active?: string[];
-    active_keys?: { type: string; value: string | number | boolean }[];
-    phase: string;
-    execution: { parallelism: number; on_error: string };
-  };
-  phase?: "values" | "consumers";
-  job?: {
-    slug: string;
-    name: string;
-    tag: string | null;
-    branch: string | null;
-    commit: string;
-    /** The scenario run that launched this Job run. */
-    scenario?: { slug: string; name: string; run: string };
-  };
-  /** Variable values set for this run only, by a scenario launch. */
-  launch_values?: Record<string, Json>;
-  tag?: string | null;
-  requester?: {
+/** A run as lists show it: who ran what, where and how it ended. */
+export interface RunSummary {
+  id: string;
+  project: string;
+  worktree: string;
+  branch: string;
+  environment: string;
+  commit: string;
+  tag: string | null;
+  /** The node whose subtree ran, or null for the whole project. */
+  scope: string | null;
+  scope_name: NodeName;
+  /** Only the upstream nodes of `scope` ran, for its preview. */
+  ancestors: boolean;
+  trigger: "manual" | "job";
+  /** What an API client or a scenario declared as the cause of a Job run. */
+  external_trigger: { source: string; reference: string | null } | null;
+  entry_point: "ui" | "api" | "assistant";
+  status: RunStatus;
+  started: string;
+  finished: string | null;
+  duration: number | null;
+  /** Why the run stopped before or between its nodes. */
+  error: string | null;
+  error_detail: ErrorDetail | null;
+  warning_count: number;
+  /** How many nodes kept their result. */
+  kept_results: number;
+  requester: {
     id: string;
     username: string;
     token_name: string | null;
@@ -589,38 +620,48 @@ export interface Run {
     service: boolean;
   } | null;
   /** The agent's request behind this run, and the person who approved it. */
-  approval?: { id: string; reviewer: { id: string; username: string } };
-  warning_count?: number;
-  id: string;
-  project: string;
-  worktree: string;
-  branch: string;
-  environment: string;
-  commit: string;
-  /** The node whose subtree ran, or null for the whole project. */
-  scope: string | null;
-  /** Only the upstream nodes of `scope` ran, for its preview. */
-  ancestors?: boolean;
-  /** The run kept the valid results in its scope and computed the other nodes. */
-  reuse?: boolean;
-  /** How many nodes kept their result. */
-  kept_results?: number;
-  scope_name: NodeName;
-  trigger: string;
-  entry_point: "ui" | "api" | "assistant";
-  status: RunStatus;
-  started: string;
-  finished?: string | null;
-  duration?: number | null;
-  /** Why the run stopped before running its nodes. */
-  error?: string;
+  approval: { id: string; reviewer: { id: string; username: string } } | null;
+  job: {
+    slug: string;
+    name: string;
+    tag: string | null;
+    branch: string | null;
+    commit: string;
+    /** The scenario run that launched this Job run. */
+    scenario?: { slug: string; name: string; run: string };
+  } | null;
+}
+/** A connection a run used; `settings`, its non-secret values, only for instance administrators. */
+export interface RunConnection {
+  name: string;
+  family: ConnectorFamily | null;
+  settings?: Record<string, Json>;
+}
+/** A run with its nodes, variables and the connections it used. */
+export interface Run extends RunSummary {
+  phase: "values" | "consumers" | null;
+  variables: Record<string, VariableValue & { type: string | null }>;
+  partitions: {
+    phase: "values" | "consumers" | "finished" | "failed";
+    manifest?: string;
+    started?: string;
+    total: number;
+    selected: number;
+    completed: number;
+    failed: number;
+    not_started: number;
+    active?: string[];
+    active_keys?: { type: string; value: string | number | boolean }[];
+    execution: { parallelism: number; on_error: "stop" | "continue" };
+  } | null;
+  /** The keys the launch selected; null when it selected none, so every key. */
+  partition_selection: {
+    mode: "all" | "failed" | "missing" | "selected";
+    keys?: { type: string; value: string | number | boolean }[];
+  } | null;
+  preparation: PreparationStatus[];
   nodes: Record<string, NodeRun>;
-  variables?: Record<string, VariableValue & { type: string | null }>;
-  /** The connections, templates and components the run used, without secrets. */
-  connections: Record<string, Json>;
-  node_sql?: Record<string, string>;
-  definitions: Record<string, string>;
-  components: Record<string, ComponentDefinition>;
+  connections: Record<string, RunConnection>;
 }
 /** The latest results of a node in an environment. */
 export interface NodeResult {
@@ -633,20 +674,11 @@ export interface NodeResult {
   error_run?: string;
   outputs: Record<string, Dataset>;
   error: string | null;
+  error_detail?: ErrorDetail | null;
   execution_status?: NodeRunStatus | null;
 }
-/**
- * The run in progress as the polled statuses carry it: without the definitions it
- * captured, the SQL of its nodes or the columns of their outputs, which the run itself holds.
- */
-export type ActiveRun = Omit<
-  Run,
-  "connections" | "definitions" | "node_sql" | "components" | "nodes"
-> & { nodes: Record<string, ActiveNodeRun> };
-/** A node of the active run, without its statements or the columns of its outputs. */
-export type ActiveNodeRun = Omit<NodeRun, "statements" | "outputs"> & {
-  outputs?: Record<string, Omit<Dataset, "columns"> & { duration: number }>;
-};
+/** The run in progress as the polled statuses carry it: its view without connections. */
+export type ActiveRun = Omit<Run, "connections">;
 export interface Statuses {
   nodes: Record<string, NodeResult>;
   /** The failures behind blocked nodes, each held once however many nodes it blocked. */

@@ -19,10 +19,11 @@ from fastapi.testclient import TestClient
 from mcp import Client, StdioServerParameters
 from mcp.client.streamable_http import streamable_http_client
 
-from duckpad import agent_api, run_approvals
+from duckpad import agent_api, mcp_server, run_approvals
 from duckpad.api.security import PUBLIC_API_PATHS
 from duckpad.app import create_app
 from duckpad.auth import AGENT_ONLY
+from duckpad.client_options import FAILED, REFUSED, UNREACHABLE
 from duckpad.util import from_now
 
 PASSWORD = "agent-test-password"
@@ -117,6 +118,38 @@ def test_edit_validation_revision_and_git_history(instance):
     assert saved["commit"] in json.dumps(history)
     snapshot = app.state.services.projects.snapshot(tree["id"])
     assert snapshot["bundle"]["flow"]["edges"] == []
+
+
+def test_documentation_variables_and_search_through_the_shared_registry(instance):
+    """Tools the assistant offers reach external agents with the same validators and Git writer."""
+    app, _, tree, _, _ = instance
+    saved = seed(instance)
+    documented = result(
+        instance,
+        "write_documentation",
+        revision=saved["revision"],
+        entry={"section": "nodes", "node": "answer", "text": "The answer to everything."},
+    )
+    assert documented["commit"] != saved["commit"]
+    stale = call(
+        instance,
+        "edit_variable",
+        revision=saved["revision"],
+        change={"operation": "create", "name": "region", "definition": {"type": "text"}},
+    )
+    assert stale["error"]["status"] == 409
+    declared = result(
+        instance,
+        "edit_variable",
+        revision=documented["revision"],
+        change={"operation": "create", "name": "region", "definition": {"type": "text"}},
+    )
+    bundle = app.state.services.projects.snapshot(tree["id"])["bundle"]
+    assert bundle["documentation"]["nodes"]["answer"] == "The answer to everything."
+    assert "region" in bundle["variables"]
+    assert declared["commit"] in json.dumps(result(instance, "read_history"))
+    found = result(instance, "search_project", query="everything")
+    assert found["items"], found
 
 
 def test_permissions_tokens_and_hidden_projects(instance):
@@ -603,6 +636,37 @@ def test_definitions_are_masked_before_pagination_and_truncation(instance):
         assert fragment not in text
 
 
+def test_search_and_executed_sql_mask_secrets_before_cutting_them(instance):
+    from helpers import wait_run
+
+    app, browser, tree, _, _ = instance
+    secret = "kq7vaultTOKENzz9"
+    # Copies of the value on one long line, offset so that excerpts (500 characters) and
+    # statements (2,000) are both cut inside one of them.
+    seed(instance, "-- @output result\nSELECT 'abcdef" + "-".join([secret] * 200) + "' AS value;")
+    run = browser.post(f"/api/worktrees/{tree['id']}/runs", json={"environment": "dev"}).json()
+    assert wait_run(app.state.services.store, run)["status"] == "success"
+    # The value becomes a secret after the run, so its recorded statements still hold it.
+    app.state.services.store.put(
+        "connection",
+        "private",
+        {
+            "id": "private",
+            "name": "Secret",
+            "connector": "local",
+            "secret_fields": ["password"],
+            "environments": {"dev": {"password": secret}},
+        },
+    )
+    found = result(instance, "search_project", query="SELECT 'abcdef")
+    statements = result(instance, "read_run_sql", run=run["id"], node="answer")
+    text = json.dumps([found, statements])
+    assert found["items"] and statements["items"] and "[redacted]" in text
+    assert "7vault" not in text and "TOKENzz" not in text
+    # Searching the masked files: matching a secret's prefix tells nothing about it.
+    assert result(instance, "search_project", query="kq7v")["items"] == []
+
+
 def test_northstar_region_definition_is_searchable_before_a_run(instance):
     app, browser, _, actor, _ = instance
     tree = browser.post("/api/example", json={}).json()
@@ -1017,3 +1081,76 @@ def test_real_stdio_workflow_and_cli(instance, tmp_path):
         )
         assert check.returncode == 0, check.stderr
         assert json.loads(check.stdout)["result"]["valid"]
+
+
+@pytest.mark.parametrize("command", ["mcp", "validate"])
+@pytest.mark.parametrize(
+    ("args", "token", "message"),
+    [
+        (["--server", "http://duckpad.example"], "dpk_valid", "unencrypted to duckpad.example"),
+        (["--server", "https://me:dpk_secret@duckpad.example"], "dpk_valid", "cannot contain credentials"),
+        (["--server", "https://duckpad.example/?token=dpk_secret"], "dpk_valid", "cannot contain"),
+        (["--server", "ftp://duckpad.example"], "dpk_valid", "must be an http:// or https:// address"),
+        ([], None, "set DUCKPAD_TOKEN or pass --token-file"),
+        ([], "dpk_secret and more", "the token must be a Duckpad API token"),
+        ([], "dpo_secret", "the token must be a Duckpad API token"),
+        (["--unknown"], "dpk_valid", "unrecognized arguments"),
+    ],
+)
+def test_mcp_and_validate_refuse_unsafe_servers_and_malformed_tokens(
+    monkeypatch, capsys, command, args, token, message
+):
+    monkeypatch.delenv("DUCKPAD_SERVER", raising=False)
+    monkeypatch.delenv("DUCKPAD_TOKEN", raising=False)
+    if token is not None:
+        monkeypatch.setenv("DUCKPAD_TOKEN", token)
+    worktree = ["worktree_1"] if command == "validate" else []
+    with pytest.raises(SystemExit) as exit:
+        mcp_server.main(command, [*worktree, *args])
+    assert exit.value.code == REFUSED
+    stderr = capsys.readouterr().err
+    assert message in stderr and "dpk_secret" not in stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "codes"), [("mcp", "0 the MCP client"), ("validate", "7 server unreachable")]
+)
+def test_help_lists_the_exit_codes(capsys, command, codes):
+    with pytest.raises(SystemExit) as exit:
+        mcp_server.main(command, ["--help"])
+    assert exit.value.code == 0
+    # The help wraps its lines at the terminal width.
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Exit codes: " in out and codes in out
+
+
+@pytest.mark.parametrize(
+    ("server", "insecure"), [("http://127.0.0.1:{port}", False), ("http://127.0.0.2:{port}", True)]
+)
+def test_validate_accepts_loopback_or_insecure_http_and_exits_7_when_unreachable(
+    monkeypatch, capsys, server, insecure
+):
+    monkeypatch.setenv("DUCKPAD_TOKEN", "dpk_test")
+    with socket.create_server(("127.0.0.1", 0)) as closed:
+        port = closed.getsockname()[1]
+    args = ["worktree_1", "--server", server.format(port=port), *(["--insecure"] if insecure else [])]
+    assert mcp_server.main("validate", args) == UNREACHABLE
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "transport_error"
+
+
+def test_validate_exits_1_for_invalid_definitions_and_5_when_refused(instance, tmp_path, capsys):
+    app, _, tree, _, token = instance
+    projects = app.state.services.projects
+    snapshot = projects.snapshot(tree["id"])
+    flow = json.loads(snapshot["files"]["flow.json"])
+    flow["nodes"].append({"id": "broken", "template": "missing", "params": {}})
+    projects.write(tree["id"], snapshot["revision"], {**snapshot["files"], "flow.json": json.dumps(flow)})
+    with served(app) as address:
+        arguments = [tree["id"], "--server", address]
+        token_file = tmp_path / "token"
+        token_file.write_text(token["token"])
+        assert mcp_server.main("validate", [*arguments, "--token-file", str(token_file)]) == FAILED
+        assert not json.loads(capsys.readouterr().out)["result"]["valid"]
+        token_file.write_text("dpk_unknown")
+        assert mcp_server.main("validate", [*arguments, "--token-file", str(token_file)]) == REFUSED
+        assert json.loads(capsys.readouterr().out)["error"]["status"] == 401

@@ -21,6 +21,18 @@ class Problem(Exception):
         self.status, self.detail = status, detail
 
 
+def error_detail(error: BaseException) -> dict[str, Any] | None:
+    """The stable code of an error with its parameters, which clients act on and translate."""
+    detail = error.detail if isinstance(error, Problem) else None
+    return detail if isinstance(detail, dict) and isinstance(detail.get("code"), str) else None
+
+
+def failure(message: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
+    """An error as run, node and partition records keep it: the English text, and its code with
+    parameters (`error_detail`, null without one), so that the interface can translate it."""
+    return {"error": message, "error_detail": detail}
+
+
 SECURE_COOKIES = "DUCKPAD_SECURE_COOKIES"
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 FALSE_VALUES = frozenset({"", "0", "false", "no", "off"})
@@ -72,29 +84,63 @@ def dumps(value: object) -> str:
     return json.dumps(value, default=json_default, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
 
 
-JSON_SCALARS = frozenset({str, int, bool, type(None)})
+JSON_SCALARS = frozenset({str, bool, type(None)})
+# JavaScript reads every JSON number as a double: beyond this magnitude, integers lose digits.
+MAX_SAFE_INTEGER = 2**53 - 1
 
 
 def clean(value: Any) -> Any:
-    """Convert a value to JSON-compatible data, keeping non-finite floats readable."""
+    """Convert a value to JSON data that every client reads back exactly.
+
+    Non-finite floats become readable text. Like DECIMAL values, integers beyond ±(2^53 - 1)
+    become their digits: a browser would round them to the nearest double.
+    """
+    return _converted(value, MAX_SAFE_INTEGER)
+
+
+def jsonable(value: Any) -> Any:
+    """Convert a value to JSON data, keeping integers of any size as numbers.
+
+    Python reads them back exactly: the messages between Duckpad's processes and the state it
+    stores keep a large integer's type, so that it still binds as one. Row values sent to clients
+    go through `clean`.
+    """
+    return _converted(value, None)
+
+
+def _converted(value: Any, limit: int | None) -> Any:
     kind = type(value)
     # A page of a wide result holds a hundred thousand scalars that JSON represents as they are.
     if kind in JSON_SCALARS or (kind is float and math.isfinite(value)):
         return value
+    if kind is int:
+        return value if limit is None or -limit <= value <= limit else str(value)
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     if isinstance(value, (list, tuple)):
-        return [clean(x) for x in value]
+        return [_converted(x, limit) for x in value]
     if isinstance(value, dict):
-        return {str(k): clean(v) for k, v in value.items()}
+        return {str(k): _converted(v, limit) for k, v in value.items()}
     if isinstance(value, (str, int, float)):
         # A subclass becomes the plain value JSON reads back.
-        return json.loads(json.dumps(value))
+        return _converted(json.loads(json.dumps(value)), limit)
     return json_default(value)
 
 
 def digest(value: object) -> str:
     return hashlib.sha256(dumps(value).encode()).hexdigest()
+
+
+def idempotency_key(key: str) -> str:
+    """How an idempotency key or webhook delivery identifier is stored: its hash, never itself."""
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def request_hash(body: object) -> str:
+    """What tells a retry with the same idempotency key from a different request; the order of
+    object properties does not count.
+    """
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def atomic_write(path: Path, content: str) -> None:

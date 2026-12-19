@@ -119,7 +119,7 @@ export default function NodeCodePanel({
   const blocked = readOnly
     ? "previewReadOnly"
     : python
-      ? "previewPython"
+      ? "error_python_preview"
       : statuses.active || starting
         ? "previewRunActive"
         : null;

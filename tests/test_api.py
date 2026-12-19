@@ -139,7 +139,7 @@ def test_run_list_is_bounded_and_cursors_preserve_detail(app, client, worktree):
     assert len(second.json()) == 3
     assert "X-Next-Cursor" not in second.headers
     assert len({run["id"] for run in response.json() + second.json()}) == 53
-    assert client.get("/api/runs/run_052").json()["definitions"] == {"source": "SELECT 1;"}
+    assert client.get("/api/runs/run_052/definitions").json()["templates"] == {"source": "SELECT 1;"}
     for params in ({"limit": 0}, {"limit": 101}, {"cursor": "invalid"}):
         assert client.get("/api/runs", params=params).status_code == 422
 
@@ -303,8 +303,10 @@ ENVIRONMENT_OPERATIONS = [
 ]
 
 
-@pytest.mark.parametrize("suffix", ["/lineage", "/lineage/rows"])
-def test_an_explanation_stops_when_its_client_disconnects(app, client, worktree, monkeypatch, suffix):
+@pytest.mark.parametrize(
+    ("suffix", "method"), [("/lineage", "explain"), ("/lineage/rows", "contributing_rows")]
+)
+def test_an_explanation_stops_when_its_client_disconnects(app, client, worktree, monkeypatch, suffix, method):
     started, stopped = threading.Event(), threading.Event()
 
     def explain(*args, canceled, **kwargs):
@@ -313,7 +315,7 @@ def test_an_explanation_stops_when_its_client_disconnects(app, client, worktree,
             stopped.set()
         raise Problem("Lineage interrupted", 409)
 
-    monkeypatch.setattr(app.state.services.lineage, "explain", explain)
+    monkeypatch.setattr(app.state.services.lineage, method, explain)
     body = {"environment": "dev", "dataset": "d", "row": 0, "column": "c", "input_dataset": "d"}
     messages = [{"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}]
 
@@ -921,7 +923,8 @@ def test_ui_runs_require_current_environment_confirmation_each_time(app, client,
         count = len(store.all("run"))
         response = client.post(path, json=body)
         assert response.status_code == 409
-        assert response.json()["detail"]["confirmation_required"]["id"] == "prod"
+        assert response.json()["detail"]["code"] == "confirmation_required"
+        assert [item["id"] for item in response.json()["detail"]["environments"]] == ["prod"]
         assert len(store.all("run")) == count
         assert not engine.active
         response = client.post(path, json={**body, "confirmed": True})

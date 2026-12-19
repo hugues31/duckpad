@@ -18,7 +18,7 @@ from .guided_parameters import GUIDED_TYPES
 from .node_code import code_path, find_node, template_path
 from .node_names import node_name
 from .project_format import files_version
-from .templates import IDENTIFIER, REFERENCE, VARIABLE_REFERENCE
+from .templates import IDENTIFIER, REFERENCE, VARIABLE_REFERENCE, resource_parameters
 from .types import Record
 from .util import Problem, digest, qi
 
@@ -387,11 +387,7 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
                     and not statement.get("test_name")
                     and not statement.get("message_block")
                 ) and (export_inputs(text, schema) & affected_refs):
-                    resource = {
-                        p["name"]: item.get("params", {}).get(p["name"], p.get("default"))
-                        for p in item["parsed"]["parameters"]
-                        if p["type"].split("(")[0] in {"destination", "table_name", "schema_name"}
-                    }
+                    resource = resource_parameters(item["parsed"], item.get("params", {}))
                     result["exports"].append({"node": key, "resource": resource})
                     touched.add(key)
             except (Incomplete, sqlglot.errors.SqlglotError, KeyError, IndexError):

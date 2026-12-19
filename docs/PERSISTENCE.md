@@ -10,7 +10,9 @@ partitions and explicit artifact storage locations. It seeds the `dev` and `prod
 environments, but no connector or connection. `0002_text_timestamps_passwords`
 drops the tables and columns that 0.30.0 no longer used, converts the
 timestamps it stored as seconds since the epoch to text and the password hashes
-to strings that name their parameters.
+to strings that name their parameters. `0003_scenario_idempotency` moves the
+webhook delivery identifiers of scenario runs to `scenario_idempotency`, so that
+webhooks and scenario launches follow the replay rule of Job idempotency keys.
 
 Startup upgrades the database of an earlier release to the current revision, in
 one transaction. Before that, it copies the database with SQLite's backup API to
@@ -41,10 +43,15 @@ a Job removes its keys while retaining its run history.
 `scenario`, keyed by its instance-wide slug, belongs to a project and stores its
 steps, launch values, schedules with their next occurrence, webhook switch and
 notification rules as JSON; steps name Jobs without foreign keys, and deleting a
-used Job is refused. `scenario_run` cascades from its scenario and keeps the
-accepted webhook delivery identifier in an indexed column for duplicate
-detection; its snapshot holds the trigger, requester, launch values, steps and
-notification deliveries. Each scenario keeps its 500 most recent runs.
+used Job is refused. `scenario_run` cascades from its scenario; its snapshot
+holds the trigger, requester, launch values, steps and notification deliveries.
+Each scenario keeps its 500 most recent runs, and the runs that unexpired keys
+admitted. `scenario_idempotency` follows `job_idempotency`: keyed by scenario,
+source (`api` for an `Idempotency-Key`, `webhook` for a `Webhook-Id`) and the hash
+of the key, it stores the request hash, the accepted run and the seven-day
+expiry, and cascades from both. A refused webhook delivery stores no key: its
+retries find the rejected run they update through the delivery identifier in its
+trigger.
 
 `oauth_client` holds the apps that registered dynamically, with their redirect
 URIs and the hash of their secret if they have one, and cached copies of client
@@ -103,6 +110,8 @@ erDiagram
     worktree ||--o{ run : executes
     project ||--o{ scenario : schedules
     scenario ||--o{ scenario_run : records
+    scenario ||--o{ scenario_idempotency : replays
+    scenario_run ||--o{ scenario_idempotency : admitted_by
     run ||--o{ artifact : captures
     run ||--o{ export_result : updates
     artifact |o--o{ export_result : downloadable
@@ -160,8 +169,15 @@ erDiagram
         string status
         string started
         string finished
-        string delivery
         json snapshot
+    }
+    scenario_idempotency {
+        string scenario PK, FK
+        string source PK
+        string key PK
+        string request_hash
+        string run FK
+        string expires
     }
     setting {
         string id PK
@@ -360,11 +376,20 @@ schema and partition definition are unchanged. Its IDs and original provenance
 remain immutable; each new run stores separate attempts against those IDs.
 Changed values or ordering create a new manifest.
 
-The internal `/api/runs` and `/api/jobs/{slug}/runs` lists return summaries without
-captured project definitions, connection settings or node logs. They default to
-50 records and accept `limit` from 1 to 100. When another page exists,
-`X-Next-Cursor` contains the opaque value to pass as `cursor` on the next request,
-with the same filters. Ordering uses start time and run ID, so equal timestamps
-and concurrent new runs do not duplicate records. `/api/runs/{id}` retains the
-complete record. The History and Jobs pages load older records explicitly and
-fetch details when a run is opened.
+The internal API serves views of a run, never its stored record:
+
+| Route | Content |
+| --- | --- |
+| `GET /api/runs`, `GET /api/jobs/{slug}/runs` | Summaries: who ran what, where, when and with which outcome |
+| `GET /api/runs/{id}` | The summary with phase, variables, partition progress and selection, Python preparation, the status, timings and results of each node, and the connections used |
+| `GET /api/runs/{id}/nodes/{node}` | The summary and one node's Log: the rows each input held, its outputs with row and column counts, executed statements with secrets masked, and whether a download copy exists |
+| `GET /api/runs/{id}/definitions` | The flow, templates, node code and components the run executed |
+
+Connections appear by name and family; only instance administrators also
+receive the non-secret settings the run used. Readers of a project can read
+every route. The lists default to 50 records and accept `limit` from 1 to 100.
+When another page exists, `X-Next-Cursor` contains the opaque value to pass as
+`cursor` on the next request, with the same filters. Ordering uses start time and
+run ID, so equal timestamps and concurrent new runs do not duplicate records.
+The History and Jobs pages load older records explicitly and fetch details when
+a run is opened.

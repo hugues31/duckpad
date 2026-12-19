@@ -60,6 +60,14 @@ CONNECTION_BOUND = {"file", "destination", "secret", "schema_name"}
 # A database object name, listed from the connection (schemas) or the schema parameter (tables).
 OBJECT_NAMES = {"schema_name": "schema", "table_name": "table"}
 RESOURCE_TYPES = ("file", "destination")
+# The parameter types naming what a node reads or writes, and the field of its resource each fills.
+RESOURCE_FIELDS = {
+    "connection": "connection",
+    "file": "file",
+    "destination": "destination",
+    "schema_name": "schema",
+    "table_name": "table",
+}
 # Directives that document or style a template without changing what it computes.
 DESCRIPTIVE = ("label", "description", "icon", "color")
 LIST_ITEM_TYPES = ("text", "number", "boolean", "column")
@@ -462,6 +470,21 @@ def executable_sql(sql):
 def is_descriptive(line):
     found = directive(line)
     return found is not None and (found[0] in DESCRIPTIVE or found[0].startswith(TOOL_DIRECTIVE))
+
+
+def resource_parameters(parsed, params):
+    """The resource a node reads or writes, by field: connection, file, destination, schema, table.
+
+    Fields come from parameter types, whatever the parameters are named, so a custom
+    `input: file(connection)` shows its file. When several parameters have one type, the
+    first declared fills its field. Secrets and the contents of connections never appear.
+    """
+    resource = {}
+    for parameter in parsed["parameters"]:
+        field = RESOURCE_FIELDS.get(base_type(parameter["type"]))
+        if field and field not in resource:
+            resource[field] = params.get(parameter["name"], parameter.get("default"))
+    return resource
 
 
 def downloadable_export(template):

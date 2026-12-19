@@ -81,13 +81,11 @@ export default function GitSyncTab({
         await action();
       } catch (e) {
         const detail = errorDetail(e);
-        const consentRequired = detail.consent_required as
-          { url: string } | undefined;
-        if (consentRequired) {
-          setConsent({ url: consentRequired.url, retry: action });
+        if (detail.code === "ssh_consent_required") {
+          setConsent({ url: detail.url as string, retry: action });
           return;
         }
-        if (detail.ssh_key_required) setKeyRequired(true);
+        if (detail.code === "ssh_key_required") setKeyRequired(true);
         throw e;
       }
     });

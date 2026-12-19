@@ -14,7 +14,8 @@ import { useNavigate } from "react-router";
 import {
   api,
   ApiError,
-  errorDetail,
+  confirmationRequired,
+  refusedInputs,
   retainedConflict,
   send,
   withQuery,
@@ -22,6 +23,7 @@ import {
 import { outputSource } from "./graph";
 import type { RemoteStatus } from "./gitTypes";
 import { useT } from "./i18n";
+import { translatedError } from "./problems";
 import { worktreeUrl } from "./navigation";
 import type {
   PartitionContext,
@@ -126,16 +128,6 @@ interface Saved {
 /** Whether two diagnostics report the same unconnected input. */
 export const sameInput = (a: Diagnostic, b: Diagnostic) =>
   a.code === b.code && a.node === b.node && a.port === b.port;
-
-/** Unconnected inputs that made the server refuse a run started from the UI. */
-const refusedInputs = (error: unknown): Diagnostic[] =>
-  error instanceof ApiError &&
-  error.status === 422 &&
-  Array.isArray(error.detail)
-    ? (error.detail as Diagnostic[]).filter(
-        (item) => item.code === "missing_input",
-      )
-    : [];
 
 export function WorktreeProvider({
   worktree: id,
@@ -558,7 +550,10 @@ export function WorktreeProvider({
             reuse: true,
             ...options,
           }),
-        );
+        ).catch((error: unknown) => {
+          // Refusals such as an active run or disabled Python are told in the interface language.
+          throw translatedError(t, error);
+        });
         setActive(id, run);
         trackRun(run);
         setValidation({ worktree: id, diagnostics: [] });
@@ -571,15 +566,6 @@ export function WorktreeProvider({
             worktreeUrl(id, "flow", environment, { node: missing[0].node! }),
           );
         }
-        if (
-          error instanceof ApiError &&
-          errorDetail(error).code === "python_disabled"
-        )
-          throw new ApiError(
-            t("pythonExecutionDisabled"),
-            error.status,
-            error.detail,
-          );
         throw error;
       } finally {
         launching.current = false;
@@ -659,8 +645,7 @@ export function WorktreeProvider({
         try {
           await launch(environment, node, false, options);
         } catch (e) {
-          const required = errorDetail(e).confirmation_required as
-            Environment | undefined;
+          const required = confirmationRequired(e)?.[0];
           if (required) confirmRun(required, node, options);
           else if (!refusedInputs(e).length) notify((e as Error).message, true);
         }

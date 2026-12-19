@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import data_comparison, schema_impact, schemas
+from .. import data_comparison, lineage_models, schema_impact, schemas
 from ..types import Record
 from ..util import Problem
 from .context import Context
+from .http import Encoded
 from .security import (
     no_api_token,
     worktree_role,
@@ -167,10 +168,10 @@ def router(ctx: Context) -> APIRouter:
 
     @api.post(
         "/api/worktrees/{worktree}/git/reviews/{review}/schema-impact",
-        response_model=None,
+        response_model=lineage_models.SchemaImpact,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def git_schema_impact(worktree: str, review: str, data: schemas.GitSchemaImpact) -> Record:
+    def git_schema_impact(worktree: str, review: str, data: schemas.GitSchemaImpact) -> Encoded:
         with projects.locked(worktree):
             current = projects.versioning.review(worktree, review)
             projects.versioning.verify_review(current)
@@ -180,8 +181,10 @@ def router(ctx: Context) -> APIRouter:
             if proposal["unresolved"] or proposal["diagnostics"]:
                 raise Problem("Resolve merge conflicts before inspecting schema impact.", 422)
         # Compiling reads only these file snapshots; other writes need not wait for it.
-        return schema_impact.review_impact(
-            engine, worktree, data.environment, current["current"], proposal["files"]
+        return Encoded(
+            schema_impact.review_impact(
+                engine, worktree, data.environment, current["current"], proposal["files"]
+            )
         )
 
     @api.put(

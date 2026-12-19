@@ -43,7 +43,7 @@ test("explains disabled Python for direct and confirmed pipeline runs", async ({
   const run = page.getByRole("button", { name: labels.runFlow, exact: true });
   await run.click();
   await expect(page.getByRole("alert")).toContainText(
-    labels.pythonExecutionDisabled,
+    labels.error_python_disabled,
   );
   await page
     .locator(".toast")
@@ -58,7 +58,7 @@ test("explains disabled Python for direct and confirmed pipeline runs", async ({
     .getByRole("button", { name: labels.confirmAndRun, exact: true })
     .click();
   await expect(dialog.getByRole("alert")).toHaveText(
-    labels.pythonExecutionDisabled,
+    labels.error_python_disabled,
   );
   expect(
     await (await page.request.get(`/api/runs?worktree=${tree.id}`)).json(),

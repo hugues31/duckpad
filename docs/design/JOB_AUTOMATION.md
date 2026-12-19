@@ -4,7 +4,8 @@ Single-instance Jobs are implemented: API tokens, service accounts, Operator
 access, annotated tags, pinned versions, reviewed promotion, read-only results,
 API v1 and `duckpad run`. Scenarios are implemented too: ordered Job steps with
 conditions, typed launch values, cron schedules in a time zone, an authenticated
-webhook trigger with duplicate detection, and email or webhook notifications.
+webhook trigger with duplicate detection, email or webhook notifications, and
+launches, waits and cancellations through API v1 and `duckpad run --scenario`.
 Use [Jobs and scenarios](../JOBS.md), [automation](../AUTOMATION.md) and
 [Git](../GIT.md) for those features.
 

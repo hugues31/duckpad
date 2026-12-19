@@ -1,5 +1,6 @@
 """`duckpad run` against a real HTTP server: exit codes, signals, timeouts and safe retries."""
 
+import json
 import os
 import signal
 import socket
@@ -16,6 +17,8 @@ from helpers import join_run
 
 from duckpad import client
 from duckpad.bundle import bundle_to_files
+from duckpad.client_options import server_address
+from duckpad.schemas import NewScenario
 
 instance = test_jobs.instance
 
@@ -193,13 +196,24 @@ def test_busy_job_exits_4_and_names_the_active_run(server, monkeypatch):
     [
         (("daily",), None, "set DUCKPAD_TOKEN or pass --token-file"),
         (("daily",), "dpk_unknown", "HTTP 401, unauthenticated"),
-        (("daily",), "dpk_secret\nsecond line", "the token must be a single line without spaces"),
+        (("daily",), "dpk_secret\nsecond line", "the token must be a Duckpad API token"),
+        (("daily",), "dpo_secret", "the token must be a Duckpad API token"),
         (("daily",), "reader", "HTTP 403, forbidden"),
         (("missing",), "operator", "HTTP 404, job_not_found"),
         (("daily", "--source", "x" * 129), "operator", "HTTP 422, invalid_request"),
         (("daily", "--timeout", "soon"), "operator", "invalid duration 'soon'"),
         (("daily", "--token-file", "/nonexistent/token"), None, "cannot read the token file"),
-        (("daily", "--server", "ftp://example.com"), "operator", "is not an http:// or https:// address"),
+        (("daily", "--server", "ftp://example.com"), "operator", "must be an http:// or https:// address"),
+        (("daily", "--server", "http://duckpad.example"), "operator", "unencrypted to duckpad.example"),
+        (("daily", "--server", "https://me:dpk_secret@duckpad.example"), "operator", "cannot contain"),
+        (("daily", "--server", "https://duckpad.example/?token=dpk_secret"), "operator", "cannot contain"),
+        ((), "operator", "name a Job, or a scenario with --scenario"),
+        (("daily", "--scenario", "nightly"), "operator", "name a Job, or a scenario with --scenario"),
+        (("daily", "--value", "amount=5"), "operator", "--value sets a launch value of a scenario"),
+        (("--scenario", "nightly", "--value", "amount"), "operator", "invalid value 'amount'"),
+        (("--scenario", "nightly", "--value", "a=1", "--value", "a=2"), "operator", "sets a more than once"),
+        (("--scenario", "nightly", "--partitions", "all"), "operator", "partition options apply to Job"),
+        (("--scenario", "missing"), "operator", "HTTP 404, scenario_not_found"),
     ],
 )
 def test_refused_requests_exit_5(server, args, token, message):
@@ -209,6 +223,23 @@ def test_refused_requests_exit_5(server, args, token, message):
     assert message in result.stderr
     assert "Traceback" not in result.stderr and "dpk_secret" not in result.stderr
     assert app.state.services.store.all("run") == []
+    assert app.state.services.store.all("scenario_run") == []
+
+
+@pytest.mark.parametrize(
+    ("server", "insecure"),
+    [
+        ("http://127.0.0.1:8765", False),
+        ("http://localhost:8765/", False),
+        ("http://[::1]:8765", False),
+        ("https://duckpad.example/base", False),
+        ("http://duckpad.internal:8765", True),
+    ],
+)
+def test_loopback_https_or_insecure_servers_are_accepted(server, insecure):
+    options = client.parser()
+    args = options.parse_args(["daily", "--server", server, *(["--insecure"] if insecure else [])])
+    assert server_address(options, args) == server.rstrip("/")
 
 
 def test_timeout_cancels_waits_for_the_stop_and_exits_6(server, monkeypatch):
@@ -236,7 +267,8 @@ def test_a_run_that_finished_before_the_cancellation_keeps_its_outcome(capsys):
             return "Outcome: success\n" if path.endswith("/log") else {"id": "run_1", "status": "success"}
 
     running = {"id": "run_1", "status": "running"}
-    assert client.stop(Finished(), running, client.TIMEOUT, "Timeout reached") == client.SUCCESS
+    job = client.Job("daily")
+    assert client.stop(Finished(), job, running, client.TIMEOUT, "Timeout reached") == client.SUCCESS
     assert "Outcome: success" in capsys.readouterr().out
 
 
@@ -321,6 +353,113 @@ def test_a_second_signal_during_the_launch_request_stops_waiting(server, monkeyp
     assert process.returncode == client.CANCELED, stdout + stderr
     assert "Received SIGINT before Duckpad confirmed the launch" in stderr
     assert "Traceback" not in stderr
+
+
+def scenario(instance, slug, steps, parameters=()):
+    app, tree, _, _, _ = instance
+    data = NewScenario(
+        slug=slug, name=slug.title(), steps=[{"job": job} for job in steps], parameters=parameters
+    )
+    return app.state.scenarios.create(tree["project"], data)
+
+
+def only_scenario_run(app):
+    runs = app.state.services.store.all("scenario_run")
+    assert len(runs) == 1, runs
+    return runs[0]
+
+
+def scenario_status(app):
+    runs = app.state.services.store.all("scenario_run")
+    return runs[0]["status"] if runs else None
+
+
+def test_a_scenario_runs_its_steps_with_launch_values_and_exits_with_its_outcome(server, instance):
+    app, url, tokens = server
+    _, tree, _, _, _ = instance
+    flow = {
+        "id": tree["project"],
+        "name": "Jobs",
+        "nodes": [{"id": "source", "template": "source", "params": {"amount": {"$var": "amount"}}}],
+        "edges": [],
+    }
+    tagged_job(
+        instance,
+        "measured",
+        {
+            "flow.json": json.dumps(flow),
+            "templates/source.sql": "-- @param amount: number = 0\n-- @output result\nSELECT {{ amount }} AS value;",
+            "variables.json": json.dumps({"amount": {"type": "number", "default": 1}}),
+        },
+    )
+    tagged_job(instance, "broken", {"templates/source.sql": source("SELECT error('Broken step') AS value;")})
+    scenario(instance, "nightly", ("measured", "daily"), parameters=["amount"])
+    scenario(instance, "failing", ("broken",))
+    options = ("--source", "airflow", "--reference", "nightly/1")
+    result = duckpad_run(
+        url, "--scenario", "nightly", "--value", "amount=5", *options, token=tokens["operator"]
+    )
+    assert result.returncode == client.SUCCESS, result.stdout + result.stderr
+    run = only_scenario_run(app)
+    assert run["status"] == "success" and run["parameters"] == {"amount": 5}
+    assert run["trigger"] == {"source": "api", "client": "airflow", "reference": "nightly/1"}
+    assert run["requester"]["username"] == "operator" and run["requester"]["token_name"] == "Tests"
+    lines = result.stdout.splitlines()
+    assert lines[0] == f"Scenario run {run['id']} accepted: scenario nightly, steps measured, daily"
+    measured, daily = (step["run"] for step in run["steps"])
+    assert (
+        f"Step measured: success (run {measured})" in lines and f"Step daily: success (run {daily})" in lines
+    )
+    assert "Node source (SQL template): success" in lines and lines[-1] == "Outcome: success"
+    assert app.state.services.store.get("run", measured)["variables"]["amount"]["value"] == 5
+    result = duckpad_run(url, "--scenario", "failing", token=tokens["operator"])
+    assert result.returncode == client.FAILED, result.stdout + result.stderr
+    assert "Broken step" in result.stdout and result.stdout.splitlines()[-1] == "Outcome: failed"
+    refused = duckpad_run(url, "--scenario", "nightly", "--value", 'amount="five"', token=tokens["operator"])
+    assert refused.returncode == client.REFUSED and "HTTP 422, invalid_request" in refused.stderr
+    reader = duckpad_run(url, "--scenario", "nightly", token=tokens["reader"])
+    assert reader.returncode == client.REFUSED and "HTTP 403, forbidden" in reader.stderr
+
+
+def test_a_busy_scenario_exits_4_and_a_signal_cancels_the_running_one(server, instance, monkeypatch):
+    app, url, tokens = server
+    scenario(instance, "nightly", ("daily",))
+    entered, release = test_automation.hold_execution(app, monkeypatch)
+    try:
+        process = start(url, "--scenario", "nightly", token=tokens["operator"])
+        assert process.stdout is not None
+        assert " accepted: scenario nightly" in process.stdout.readline()
+        assert entered.wait(10), "The step did not start"
+        busy = duckpad_run(url, "--scenario", "nightly", token=tokens["operator"])
+        assert busy.returncode == client.BUSY, busy.stdout + busy.stderr
+        run = only_scenario_run(app)
+        assert f"Scenario nightly is already running (run {run['id']})" in busy.stderr
+        process.send_signal(signal.SIGTERM)
+        wait_for(lambda: scenario_status(app) == "canceling", "Signal did not request cancellation")
+        assert process.poll() is None, "The command must wait for the scenario run to stop"
+        release.set()
+        stdout, stderr = process.communicate(timeout=60)
+    finally:
+        release.set()
+    assert process.returncode == client.CANCELED, stdout + stderr
+    assert f"Received SIGTERM: canceling run {run['id']}" in stderr
+    assert "Step daily: canceled" in stdout and "Outcome: canceled" in stdout
+    assert only_scenario_run(app)["status"] == "canceled"
+
+
+def test_a_scenario_timeout_cancels_it_and_exits_6(server, instance, monkeypatch):
+    app, url, tokens = server
+    scenario(instance, "nightly", ("daily",))
+    _, release = test_automation.hold_execution(app, monkeypatch)
+    try:
+        process = start(url, "--scenario", "nightly", "--timeout", "1s", token=tokens["operator"])
+        wait_for(lambda: scenario_status(app) == "canceling", "Timeout did not request cancellation")
+        release.set()
+        stdout, stderr = process.communicate(timeout=60)
+    finally:
+        release.set()
+    assert process.returncode == client.TIMEOUT, stdout + stderr
+    assert "Timeout of 0:00:01 reached: canceling run" in stderr and "Outcome: canceled" in stdout
 
 
 class Proxy:

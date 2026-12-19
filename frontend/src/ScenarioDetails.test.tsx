@@ -148,3 +148,30 @@ it("shows how many times a refused delivery was attempted", async () => {
     screen.getByText(`Last attempt: ${new Date(last).toLocaleString()}`),
   ).toBeTruthy();
 });
+
+it("shows the trigger that an API caller declared", async () => {
+  serve([
+    {
+      id: "scn_2",
+      scenario: "nightly",
+      status: "success",
+      started: "2026-12-01T10:00:00+00:00",
+      finished: "2026-12-01T10:01:00+00:00",
+      trigger: { source: "api", client: "airflow", reference: "sales/1" },
+      requester: {
+        id: "user_1",
+        username: "scheduler",
+        token_name: "Airflow",
+        service: true,
+      },
+      parameters: {},
+      steps: [],
+      notifications: [],
+    },
+  ]);
+  renderDetails();
+  const row = await screen.findByRole("button", { name: /API/ });
+  fireEvent.click(row);
+  expect(screen.getByText("airflow")).toBeTruthy();
+  expect(screen.getByText("sales/1")).toBeTruthy();
+});

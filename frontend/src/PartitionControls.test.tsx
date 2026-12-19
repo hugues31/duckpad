@@ -6,8 +6,6 @@ import {
   PartitionSettings,
   PartitionStrip,
 } from "./PartitionControls";
-import { partitionMessage } from "./partitions";
-import en from "./locales/en.json";
 
 const state = vi.hoisted(() => ({
   id: "w",
@@ -179,40 +177,4 @@ it("saves a dimension only once its value source names a node and a column", () 
   } finally {
     Object.assign(state, { snapshot });
   }
-});
-
-it("translates partition errors and keeps other messages as they are", () => {
-  const t = (key: keyof typeof en) => en[key];
-  expect(
-    partitionMessage(
-      t,
-      "partition_not_calculated: Partition values not calculated; run keys",
-    ),
-  ).toBe(en.partitionNotCalculatedHint);
-  expect(
-    partitionMessage(
-      t,
-      "partition_incomplete: transform.result lacks valid results for batch-012, batch-013",
-    ),
-  ).toBe(en.partitionIncompleteHint.replace("{keys}", "batch-012, batch-013"));
-  expect(
-    partitionMessage(t, "partition_column: order date is missing or ambiguous"),
-  ).toBe(en.partitionColumnMissing.replace("{column}", "order date"));
-  expect(
-    partitionMessage(
-      t,
-      "partition_column: batch cannot losslessly compare this key",
-    ),
-  ).toBe(en.partitionColumnLossy.replace("{column}", "batch"));
-  const retained = "partition_not_retained: no partition output is retained";
-  expect(partitionMessage(t, retained)).toBe(en.partitionNotRetainedHint);
-  expect(partitionMessage(t, retained, true)).toBe(
-    en.partitionNoneRetainedHint,
-  );
-  for (const raw of [
-    "Order conversion failed",
-    "partition_definition: partition values have no valid source",
-    "partition_incomplete: unexpected detail",
-  ])
-    expect(partitionMessage(t, raw)).toBe(raw);
 });

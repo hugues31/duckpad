@@ -93,7 +93,7 @@ def graph_for(bundle, component):
     return bundle["components"][component]
 
 
-@tool(needs="write", retries=2)
+@tool(needs="write", retries=2, mcp="edit")
 def edit_flow(
     ctx: RunContext[Dependencies],
     nodes: list[Annotated[AddNode | UpdateNode | RemoveNode, Field(discriminator="operation")]] | None = None,
@@ -172,7 +172,7 @@ def edit_flow(
     return save(ctx, snapshot, bundle)
 
 
-@tool(needs="write")
+@tool(needs="write", mcp="edit")
 def write_sql(ctx: RunContext[Dependencies], sql: str, node: str = "", template: str = "") -> dict:
     """Replace saved SQL or Python code for a normal node or a project template in one commit.
 
@@ -200,7 +200,7 @@ def write_sql(ctx: RunContext[Dependencies], sql: str, node: str = "", template:
     return save(ctx, snapshot, bundle, **details)
 
 
-@tool(needs="write", retries=2)
+@tool(needs="write", retries=2, mcp="edit")
 def write_documentation(
     ctx: RunContext[Dependencies],
     entry: Annotated[
@@ -238,7 +238,7 @@ def write_documentation(
     return save(ctx, snapshot, bundle)
 
 
-@tool(needs="write", retries=2)
+@tool(needs="write", retries=2, mcp="edit")
 def edit_variable(
     ctx: RunContext[Dependencies],
     change: Annotated[
@@ -294,7 +294,7 @@ def edit_variable(
     return save(ctx, snapshot, bundle)
 
 
-@tool(needs="write")
+@tool(needs="write", mcp="edit")
 def group_nodes(ctx: RunContext[Dependencies], nodes: list[str], name: str, component: str = "") -> dict:
     """Group selected nodes into a reusable component using the same service as the canvas."""
     snapshot = editable(ctx)
@@ -302,7 +302,7 @@ def group_nodes(ctx: RunContext[Dependencies], nodes: list[str], name: str, comp
     return save(ctx, snapshot, bundle, selected=selected)
 
 
-@tool(needs="write", retries=2)
+@tool(needs="write", retries=2, mcp="edit")
 def edit_chart(
     ctx: RunContext[Dependencies],
     change: Annotated[

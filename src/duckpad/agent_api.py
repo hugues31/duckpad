@@ -69,24 +69,7 @@ class AgentAPI:
         # Calls can wait (wait_for_run, repository locks): their own threads leave the shared
         # pool to the application's routes.
         self.executor = ThreadPoolExecutor(AGENT_THREADS, thread_name_prefix="duckpad-agent")
-
-        approvals = context.run_approvals
-
-        def request_run(ctx, node: str = ""):
-            """Request human approval for a run or node preview; returns a review path. Does not execute."""
-            return approvals.request(ctx.deps, node)
-
-        def read_approval(ctx, approval: str):
-            """Read a run request made by this token, including its human decision and expiry."""
-            return approvals.receipt(approvals.owned(ctx.deps, approval))
-
-        def launch_approved_run(ctx, approval: str):
-            """Consume a human-approved request and launch it once; repeat calls return the same run."""
-            return approvals.launch(ctx.deps, approval)
-
-        self.tools = dict(agent_tools.TOOLS)
-        for function in (request_run, read_approval, launch_approved_run):
-            self.tools[function.__name__] = agent_tools.Tool(function, write=function is not read_approval)
+        self.tools = agent_tools.TOOLS
 
     async def dispatch(self, token, name, arguments, base=None):
         """Run a tool call on the agent threads, a few at a time per token or app authorization.

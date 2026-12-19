@@ -15,6 +15,8 @@ def test_northstar_table_lineage_without_any_run(services):
         "customers",
         "fees",
     }
+    connection = origin["nodes"]["orders"]["resource"]["connection"]
+    assert origin["nodes"]["orders"]["resource"] == {"connection": connection, "file": "orders.csv"}
     assert "report::summary::metrics" in origin["nodes"]
     assert "report::summary::eligible" in origin["nodes"]
     internal = describe(bundle, "report::summary::metrics")

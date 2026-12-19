@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from helpers import join_run, wait_until
 
+from duckpad import run_view
 from duckpad.api.http import Encoded
 from duckpad.app import create_app
 from duckpad.bundle import bundle_to_files
@@ -652,7 +653,8 @@ def test_result_pages_are_serialized_outside_the_event_loop(served, monkeypatch)
     assert page.headers["cache-control"] == "no-store"
     assert page.json() == engine.preview(worktree["id"], "dev", "checked")
     assert client.get(base + "/status", params=environment).json() == engine.statuses(worktree["id"], "dev")
-    assert client.get(f"/api/runs/{run['id']}").json() == app.state.services.store.get("run", run["id"])
+    record = app.state.services.store.get("run", run["id"])
+    assert client.get(f"/api/runs/{run['id']}").json()["nodes"].keys() == record["nodes"].keys()
     columns = client.get(base + "/input-columns/checked", params=environment)
     assert columns.json() == engine.input_columns(worktree["id"], "dev", "checked", None)
     statistics = client.post(base + "/statistics/checked", params=environment)
@@ -704,24 +706,45 @@ def test_statuses_carry_the_active_run_without_its_captured_definitions(services
         active = engine.statuses(project, "dev")["active"]
     finally:
         engine.active.pop(project)
-    assert not {
-        "connections",
-        "definitions",
-        "node_sql",
-        "components",
-        "flow",
-        "variable_declarations",
-    } & set(active)
-    for node, state in record["nodes"].items():
-        summary = active["nodes"][node]
-        assert "statements" not in summary
-        assert summary["outputs"] == {
-            port: {key: value for key, value in output.items() if key != "columns"}
-            for port, output in state["outputs"].items()
-        }
-        assert {k: v for k, v in summary.items() if k != "outputs"} == {
-            k: v for k, v in state.items() if k not in ("statements", "outputs")
-        }
-    kept = {k: v for k, v in record.items() if k in active and k != "nodes"}
-    assert kept == {k: v for k, v in active.items() if k != "nodes"}
-    assert kept["status"] == "success" and kept["id"] == record["id"]
+    # The run's view, without its connections: the run's own routes serve what it leaves out.
+    assert active == run_view.progress_view(record)
+    assert not {"connections", "definitions", "node_sql", "components", "flow"} & set(active)
+    for node, state in active["nodes"].items():
+        assert not {"statements", "outputs", "inputs", "parameters", "fingerprint"} & set(state)
+        assert state["status"] == record["nodes"][node]["status"] == "success"
+    assert active["status"] == "success" and active["id"] == record["id"]
+
+
+def test_a_run_node_serves_the_results_header_and_log(served):
+    app, client, _, run = served
+    record = app.state.services.store.get("run", run["id"])
+    response = client.get(f"/api/runs/{run['id']}/nodes/checked")
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert view["run"]["id"] == run["id"] and view["run"]["commit"] == record["commit"]
+    assert view["run"]["requester"]["username"] == "admin"
+    assert "nodes" not in view["run"] and "connections" not in view["run"]
+    node = view["node"]
+    assert node["status"] == "success" and node["started"] <= node["finished"]
+    assert node["duration"] == record["nodes"]["checked"]["duration"]
+    assert node["inputs"] == [{"node": "source", "port": "result", "count": 30}]
+    assert node["outputs"]["result"]["count"] == 30 and node["outputs"]["result"]["column_count"] == 4
+    assert [item["origin"]["name"] for item in node["results"]] == ["large_amount", "positive"]
+    assert node["statements"][0]["sql"] and "table" not in node["statements"][0]
+    assert node["artifact"] is False
+    unknown = client.get(f"/api/runs/{run['id']}/nodes/missing")
+    assert unknown.status_code == 404 and unknown.json()["error"] == "This run did not include this node"
+    # The run's view leaves the statements and outputs of its nodes to this route.
+    detail = client.get(f"/api/runs/{run['id']}").json()
+    assert detail["nodes"]["checked"].keys() == {
+        "label",
+        "status",
+        "started",
+        "finished",
+        "duration",
+        "results",
+    }
+    definitions = client.get(f"/api/runs/{run['id']}/definitions").json()
+    assert definitions["node_sql"] == {"nodes/checked.sql": CODE}
+    assert definitions["flow"]["nodes"][1]["id"] == "checked"
+    assert set(definitions) == {"flow", "templates", "node_sql", "components"}

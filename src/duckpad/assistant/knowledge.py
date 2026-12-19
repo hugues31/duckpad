@@ -117,7 +117,7 @@ def guide_text(topic: str) -> str:
     return GUIDES[topic].read_text(encoding="utf-8")
 
 
-@tool
+@tool(mcp="read")
 def read_guide(ctx: RunContext[Dependencies], topic: str, offset: int = 0) -> dict:
     """Read the bundled Duckpad manual, not project documentation; no project needs to be open.
 

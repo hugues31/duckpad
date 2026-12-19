@@ -65,7 +65,7 @@ class PythonNodes:
         )
         policy = get_policy(self.store, execution.run["project"])
         if not policy.get("enabled"):
-            raise Problem("Python execution is disabled", 403)
+            raise Problem("Python execution is disabled", 403, {"code": "python_disabled"})
         workspace.mkdir(parents=True)
         staged = {}
         try:
@@ -162,7 +162,11 @@ class PythonNodes:
                 ),
             )
         if response.get("error"):
-            raise Problem(response["error"].replace(str(self.store.home), "<instance>"), 422)
+            raise Problem(
+                response["error"].replace(str(self.store.home), "<instance>"),
+                422,
+                response.get("error_detail"),
+            )
 
     def capture_artifacts(self, execution: Execution, key: str, response: Record, workspace: Path) -> None:
         state = execution.run["nodes"][key]

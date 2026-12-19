@@ -135,17 +135,12 @@ class Scenario(SQLModel, table=True):
 
 class ScenarioRun(SQLModel, table=True):
     __tablename__ = "scenario_run"
-    __table_args__ = (
-        Index("scenario_run_started", "scenario", "started"),
-        Index("scenario_run_delivery", "scenario", "delivery"),
-    )
+    __table_args__ = (Index("scenario_run_started", "scenario", "started"),)
     id: str = Field(primary_key=True)
     scenario: str = Field(foreign_key="scenario.id", ondelete="CASCADE")
     status: str = Field(index=True)
     started: str
     finished: str | None = None
-    # The webhook delivery identifier of a run, which a duplicate delivery returns once accepted.
-    delivery: str | None = None
     snapshot: dict = Field(sa_type=JSON)
 
 
@@ -165,6 +160,22 @@ class JobIdempotency(SQLModel, table=True):
     key: str = Field(primary_key=True)
     request_hash: str
     run: str = Field(foreign_key="run.id", ondelete="CASCADE")
+    expires: str = Field(index=True)
+
+
+class ScenarioIdempotency(SQLModel, table=True):
+    """The scenario run that a webhook `Webhook-Id` or an API `Idempotency-Key` admitted.
+
+    `source` is the trigger that used the key, `webhook` or `api`: each has its own keys.
+    """
+
+    __tablename__ = "scenario_idempotency"
+    __table_args__ = (CheckConstraint("source IN ('api', 'webhook')", name="scenario_idempotency_source"),)
+    scenario: str = Field(primary_key=True, foreign_key="scenario.id", ondelete="CASCADE")
+    source: str = Field(primary_key=True)
+    key: str = Field(primary_key=True)
+    request_hash: str
+    run: str = Field(foreign_key="scenario_run.id", ondelete="CASCADE")
     expires: str = Field(index=True)
 
 
