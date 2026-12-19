@@ -84,18 +84,39 @@ Project roles and permissions are listed in the
 
 ## Browser navigation
 
+Page addresses are part of the 1.0 contract: people paste them in tickets, chats
+and documentation, and agents receive review links. A 1.x release keeps the
+paths and query parameters below working; anything else in an address is
+internal and can change.
+
 | URL | Destination |
 | --- | --- |
 | `/projects` | Project dashboard |
-| `/instance-settings/:section` | Instance configuration |
-| `/user-settings/:section` | Account settings; `/user-settings` opens Preferences |
-| `/projects/:projectId/jobs` | Jobs |
-| `/projects/:projectId/settings` | Project settings |
-| `/worktrees/:worktreeId/:tab` | Flow, Code, Documentation, Variables or History |
+| `/projects/:projectId/jobs` | Jobs and scenarios |
+| `/projects/:projectId/settings/:section` | Project settings: `participants`, `connections`, `python`, `partitions`, `extensions` or `general`; `/projects/:projectId/settings` opens `participants` |
+| `/worktrees/:worktreeId/:tab` | A working branch: `flow`, `code`, `documentation`, `variables` or `history` |
+| `/instance-settings/:section` | Instance configuration: `users`, `sso`, `assistant`, `git-hosts`, `environments`, `notifications`, `connections`, `extensions`, `sql-resources` or `monitoring`; `/instance-settings` opens `users` |
+| `/user-settings/:section` | Account settings: `password`, `ssh-key`, `api-tokens` or `authorized-apps`; `/user-settings` opens Preferences |
+| `/run-approvals/:approvalId` | Review of a run an external agent requests ([MCP](MCP.md#the-human-decision)) |
+| `/oauth/authorize` | OAuth authorization of an app, with the OAuth query parameters ([MCP](MCP.md#protocol-reference)) |
 
-Worktree IDs avoid putting branch names or paths in URLs. The optional
-`?environment=dev` selects a configured environment. Unknown routes show a
-not-found screen; inaccessible resources show an unavailable screen.
+Worktree IDs avoid putting branch names or paths in URLs. Query parameters:
+
+| Parameter | Pages | Meaning |
+| --- | --- | --- |
+| `environment` | Branch tabs, project pages | A configured environment; an unknown one falls back to the first |
+| `worktree` | Project pages | The branch the page belongs to: its tabs, search and branch-level settings (`python`, `partitions`, `extensions`) use it; without it, the project's last opened branch, then its main branch |
+| `node` | `flow` | Selects and reveals a node; nodes inside component instances are written `instance::node` |
+| `lineage`, `output`, `column`, `direction` | `flow` | Opens lineage on a node (`lineage`, same path syntax as `node`), its output port, a column, and `direction=impact` for downstream impact instead of origin |
+| `dataset`, `row`, `partition` | `flow` | With `lineage`, `output` and `column`, explains one cell of a materialized result: the result's dataset ID, the row position and the JSON partition context. The link stops resolving once that result is recalculated |
+| `file` | `code` | Opens a project file by its path |
+| `variable` | `variables` | Selects a variable |
+| `run` | `history` | Opens a run |
+
+Other query parameters (returns from instance settings, extension prefills, sign-in
+errors) and the one-time `#setup=` link printed at first launch are internal.
+Unknown routes show a not-found screen; inaccessible resources show an
+unavailable screen.
 
 Sign-in preserves a validated internal destination, including across OIDC.
 Code drafts survive tab changes within a worktree. The flow's editors (Inspector,
