@@ -1,4 +1,4 @@
-"""Validate an immutable release tag and render its Conventional Commit notes."""
+"""Validate an immutable release tag, require CI on its commit and render its Conventional Commit notes."""
 
 import argparse
 import hashlib
