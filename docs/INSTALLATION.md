@@ -203,7 +203,7 @@ a downloaded wheel, use `pip install <wheel-file>`.
 
 ### Instance directory and options
 
-The default instance directory is `$XDG_DATA_HOME/duckpad`, or `~/.local/share/duckpad`. Authentication, connection settings and execution history are kept there, outside project repositories.
+The default instance directory depends on the operating system: `$XDG_DATA_HOME/duckpad`, or `~/.local/share/duckpad`, on Linux and other Unix systems; `~/Library/Application Support/Duckpad` on macOS; `%LOCALAPPDATA%\Duckpad` on Windows. `duckpad start --help` shows it. Authentication, connection settings and execution history are kept there, outside project repositories.
 
 ```sh
 duckpad start --home /path/to/my-instance --port 8765 --no-browser
