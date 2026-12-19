@@ -32,6 +32,21 @@ it("translates a known code with its parameters, lists joined", () => {
   ).toBe("Bloqué par load");
 });
 
+it("inserts parameters verbatim, even with replacement patterns or placeholders", () => {
+  const english: Translate = (key) => en[key];
+  expect(
+    problemMessage(english, "", {
+      code: "partition_column_missing",
+      column: "price$' {column}",
+    }),
+  ).toBe(
+    en.error_partition_column_missing.replace(
+      "{column}",
+      () => "price$' {column}",
+    ),
+  );
+});
+
 it("keeps the English message of unknown codes, untranslated codes and errors without one", () => {
   const message = "Something new happened";
   expect(problemMessage(french, message, { code: "something_new" })).toBe(

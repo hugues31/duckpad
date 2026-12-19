@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { ApiError } from "./api";
+import { I18n } from "./i18n";
+import fr from "./locales/fr.json";
 import { useAsyncAction } from "./useAsyncAction";
 
 function deferred<T = void>() {
@@ -43,6 +47,26 @@ describe("useAsyncAction", () => {
       pending: false,
       error: "Branch already exists",
     });
+  });
+
+  it("reports a coded refusal in the interface language", async () => {
+    const french = ({ children }: { children: ReactNode }) =>
+      createElement(
+        I18n.Provider,
+        { value: { language: "fr", setLanguage: () => {} } },
+        children,
+      );
+    const { result } = renderHook(() => useAsyncAction(), { wrapper: french });
+    await act(async () => {
+      await result.current.run(() =>
+        Promise.reject(
+          new ApiError("This Job is already running", 409, {
+            code: "job_busy",
+          }),
+        ),
+      );
+    });
+    expect(result.current.error).toBe(fr.error_job_busy);
   });
 
   it("clears the previous error when the action runs again", async () => {

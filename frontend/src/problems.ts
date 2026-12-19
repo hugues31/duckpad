@@ -2,6 +2,7 @@ import { ApiError, errorDetail } from "./api";
 import codes from "./errorCodes.json";
 import type { Translate, TranslationKey } from "./i18n";
 import type { ErrorDetail } from "./types";
+import { fill } from "./variables";
 
 /** A failure as records keep it: the English text and, when it has one, its code. */
 export interface Failure {
@@ -29,10 +30,13 @@ const parameter = (value: unknown) =>
 export function translatedProblem(t: Translate, detail: unknown) {
   const coded = codeOf(detail);
   if (!coded || !Object.hasOwn(codes.translated, coded.code)) return null;
-  let text: string = t(`error_${coded.code}` as TranslationKey);
-  for (const [name, value] of Object.entries(coded))
-    text = text.replaceAll(`{${name}}`, parameter(value));
-  return text;
+  // One pass: a parameter such as a column name may itself contain `$&` or `{name}`.
+  return fill(
+    t(`error_${coded.code}` as TranslationKey),
+    Object.fromEntries(
+      Object.entries(coded).map(([name, value]) => [name, parameter(value)]),
+    ),
+  );
 }
 
 /** An error in the interface language: translated from its code, or its English message. */
