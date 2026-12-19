@@ -108,7 +108,7 @@ def test_load_delta_reads_each_environments_table_under_a_folder_connection(delt
     worktree = instance.projects.create("Lake", bundle)
     if instance.engine.enforce_access:
         Auth(instance.store)
-        instance.engine.access.own(worktree, {"id": "admin"}, ["lake"])
+        instance.engine.access.own(worktree, instance.store.find_user("admin"), ["lake"])
     for environment, rows in (
         ("dev", [[1, "North", 12.5], [2, "South", 20.0]]),
         ("prod", [[3, "East", 100.0]]),

@@ -169,6 +169,7 @@ export function WorkspaceNotices({
 }) {
   const t = useT();
   const diagnostics = visibleDiagnostics(snapshot, runDiagnostics);
+  const warnings = snapshot.warnings ?? [];
   return (
     <>
       {(snapshot.worktree.read_only ||
@@ -222,6 +223,18 @@ export function WorkspaceNotices({
           </button>
         </div>
       )}
+      {!diagnostics.length && !!warnings.length && (
+        <div className="banner warning">
+          <AlertCircle size={16} />
+          <span>
+            {warnings.length} · {warnings[0].file}: {warnings[0].message}
+          </span>
+          <button onClick={() => onViewFiles(warnings[0])}>
+            {t("viewFiles")}
+            <ArrowRight size={14} />
+          </button>
+        </div>
+      )}
       {active && <RunProgress run={active} />}
     </>
   );
@@ -240,7 +253,10 @@ export const noticeCount = (
   attempted: Diagnostic[],
 ) =>
   Number(!!snapshot.conflicts.length) +
-  Number(!!visibleDiagnostics(snapshot, attempted).length) +
+  Number(
+    !!visibleDiagnostics(snapshot, attempted).length ||
+      !!snapshot.warnings?.length,
+  ) +
   Number(!!active) +
   Number(
     snapshot.worktree.read_only ||

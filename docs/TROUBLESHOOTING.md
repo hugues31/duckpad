@@ -15,7 +15,8 @@ SQL** shows the statements and values used by that run.
 | I lost my password | Ask an instance administrator to reset it in **Instance settings → Users and permissions**. If you are the administrator, run `duckpad reset-password` where Duckpad runs: see [reset a lost password](INSTALLATION.md#reset-a-lost-password). Single sign-on accounts change it with their identity provider. |
 | The first-launch setup link no longer works | The link works once and stops working when Duckpad restarts or the `admin` password changes. Sign in as `admin` with the generated password printed at the first launch, or run `duckpad reset-password`. |
 | Sign-in is temporarily blocked | Wait for the one-minute rate-limit window. If everyone behind a proxy is affected, ask the operator to check [forwarded client addresses](INSTALLATION.md#reverse-proxy). |
-| An upgrade rejects the storage schema | Keep the old instance directory and follow the [fresh-instance migration instructions](INSTALLATION.md#upgrades-and-backups). Do not delete the old database to get past the error. |
+| Startup says a newer release upgraded the instance | Install that release, or restore the backup taken before the upgrade with the release that created it. See [upgrades](INSTALLATION.md#upgrade). |
+| Startup rejects an unsupported schema | Keep the old instance directory and follow the [fresh-instance instructions](INSTALLATION.md#upgrade). Do not delete the old database to get past the error. |
 
 ## Find and read data
 

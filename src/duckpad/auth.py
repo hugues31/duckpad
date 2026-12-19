@@ -1,16 +1,16 @@
 """Accounts, expiring sessions and hashed API tokens, outside project repositories."""
 
+import base64
 import hashlib
 import hmac
-import math
 import re
 import secrets
-import time
+import threading
 from urllib.parse import urlsplit
 
 from .git.identity import account_identity
 from .throttle import Backoff, Throttle
-from .util import Problem, uid
+from .util import Problem, from_now, now, timestamp, uid
 
 SESSION_LIFETIME = 7 * 24 * 3600
 API_TOKEN_PREFIX = "dpk_"
@@ -34,16 +34,80 @@ SETUP_LINK_INVALID = (
 )
 
 
+# New password hashes use scrypt with N = 2**PASSWORD_COST, r = 8 and p = 1 (OWASP guidance). A
+# derivation then holds 128 MiB for a fraction of a second; the test suite lowers the cost.
+PASSWORD_COST = 17
+SCRYPT_BLOCK_SIZE = 8
+SCRYPT_PARALLELISM = 1
+# Hashes name their parameters (PHC string format), so that older ones still verify: salt and
+# key in base64 without padding.
+PASSWORD_HASH = re.compile(
+    r"\$scrypt\$ln=([1-9][0-9]?),r=([1-9][0-9]{0,2}),p=([1-9][0-9]{0,2})\$([A-Za-z0-9+/]+)\$([A-Za-z0-9+/]+)"
+)
+# Bounds the memory that concurrent sign-ins take.
+DERIVATIONS = threading.BoundedSemaphore(4)
+
+
 def session_key(token):
     """Sessions are stored by token hash, so the database never holds a usable token."""
     return hashlib.sha256((token or "").encode()).hexdigest()
 
 
+def scrypt(password, salt, cost, block_size, parallelism, length):
+    n = 2**cost
+    with DERIVATIONS:
+        return hashlib.scrypt(
+            password.encode(),
+            salt=salt,
+            n=n,
+            r=block_size,
+            p=parallelism,
+            # What OpenSSL allocates; hashlib refuses more than 32 MiB unless told.
+            maxmem=128 * block_size * (n + parallelism + 2),
+            dklen=length,
+        )
+
+
+def encoded_hash(cost, block_size, parallelism, salt, key):
+    def b64(data):
+        return base64.b64encode(data).decode().rstrip("=")
+
+    return f"$scrypt$ln={cost},r={block_size},p={parallelism}${b64(salt)}${b64(key)}"
+
+
+def hash_password(password):
+    """A new hash of a password, with the current parameters."""
+    salt = secrets.token_bytes(32)
+    parameters = (PASSWORD_COST, SCRYPT_BLOCK_SIZE, SCRYPT_PARALLELISM)
+    return encoded_hash(*parameters, salt, scrypt(password, salt, *parameters, 64))
+
+
+def password_parameters(encoded):
+    """The scrypt cost, block size, parallelism, salt and key of a stored hash."""
+    match = PASSWORD_HASH.fullmatch(encoded)
+    if not match:
+        raise ValueError("Unsupported password hash")
+    salt, key = (
+        base64.b64decode(value + "=" * (-len(value) % 4), validate=True) for value in match.groups()[3:]
+    )
+    return (*map(int, match.groups()[:3]), salt, key)
+
+
+def verify_password(password, encoded):
+    cost, block_size, parallelism, salt, key = password_parameters(encoded)
+    return hmac.compare_digest(scrypt(password, salt, cost, block_size, parallelism, len(key)), key)
+
+
+def outdated(encoded):
+    """Whether a hash was made with other parameters than new ones."""
+    return password_parameters(encoded)[:3] != (PASSWORD_COST, SCRYPT_BLOCK_SIZE, SCRYPT_PARALLELISM)
+
+
 def reset_password(store, username):
     """Give a local account a new generated password, from the server's command line.
 
-    This is the way back in for an administrator who lost every password. The new hash
-    signs out the account's sessions, including those of a server that is running.
+    This is the way back in for an administrator who lost every password. It signs out the
+    account's sessions, including those of a server that is running.
     """
     password = secrets.token_urlsafe(18)
     credentials = Auth.credentials(password)
@@ -60,7 +124,7 @@ def reset_password(store, username):
                 f"{user['username']} is deactivated. Reset an active administrator's password, "
                 "then reactivate it in Instance settings → Users and permissions"
             )
-        store.put("user", user["id"], {**user, **credentials})
+        store.put("user", user["id"], {**user, **credentials, "session_version": user["session_version"] + 1})
     return user["username"], password
 
 
@@ -71,17 +135,17 @@ class Auth:
         # The first launch also prints a link that lets its reader choose the administrator's
         # password instead. The token lives in memory only, so a restart revokes it.
         self.setup_token = None
-        self._initial_hash = None
+        self._initial_admin = self._initial_hash = None
         if not store.all("user"):
             self.initial_password = secrets.token_urlsafe(18)
             self.setup_token = secrets.token_urlsafe(32)
             credentials = self.credentials(self.initial_password)
-            self._initial_hash = credentials["hash"]
+            self._initial_admin, self._initial_hash = uid("user_"), credentials["password_hash"]
             store.put(
                 "user",
-                "admin",
+                self._initial_admin,
                 {
-                    "id": "admin",
+                    "id": self._initial_admin,
                     "username": "admin",
                     "role": "admin",
                     "active": True,
@@ -92,15 +156,15 @@ class Auth:
         self.accounts = Backoff()
 
     @staticmethod
-    def hash_password(password, salt):
-        return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
+    def credentials(password):
+        """The stored form of a new password.
 
-    @classmethod
-    def credentials(cls, password):
+        Changing an account's password also increments its `session_version`, which signs out
+        its sessions.
+        """
         if not isinstance(password, str) or not 12 <= len(password) <= 1024:
             raise Problem("Use a password between 12 and 1024 characters")
-        salt = secrets.token_hex(32)
-        return {"salt": salt, "hash": cls.hash_password(password, salt)}
+        return {"password_hash": hash_password(password)}
 
     @staticmethod
     def public(user):
@@ -173,17 +237,25 @@ class Auth:
             self.accounts.succeeded(account)
 
     def login(self, username, password, peer="local", device=None):
+        """Sign in with a password; a hash made with older parameters is replaced by a new one."""
         attempt = self.attempt(peer, username, device)
         user = self.store.find_user(username)
         valid = self.password_matches(user, password)
+        # Derived before the transaction, which other requests wait for, and even when the
+        # password is wrong: an older hash verifies faster, which would tell its account apart.
+        encoded = (user or {}).get("password_hash")
+        rehashed = hash_password(password) if encoded and outdated(encoded) else None
         if not user or user.get("oidc") or user.get("service") or not user["active"] or not valid:
             raise Problem("Invalid username or password", 401)
         with self.store.transaction():
             current = self.store.get("user", user["id"])
-            if not current["active"] or current["hash"] != user["hash"]:
+            # The password was changed, or the account deactivated, since it was checked.
+            if not current["active"] or current["session_version"] != user["session_version"]:
                 raise Problem("Invalid username or password", 401)
+            if rehashed and current["password_hash"] == user["password_hash"]:
+                self.store.put("user", user["id"], {**current, "password_hash": rehashed})
             self.succeeded(attempt, username)
-            return self.start_session(user, credential=user["hash"])
+            return self.start_session(current)
 
     def finish_setup(self, token, password, peer="local"):
         """Let the first launch's setup link choose the administrator's password, then sign in.
@@ -198,30 +270,28 @@ class Auth:
         credentials = self.credentials(password)
         with self.store.transaction():
             self._check_setup_token(token)
-            user = self.store.get("user", "admin")
-            if not user or not user["active"] or user.get("hash") != self._initial_hash:
+            user = self.store.get("user", self._initial_admin)
+            if not user or not user["active"] or user.get("password_hash") != self._initial_hash:
                 self.setup_token = None
                 raise Problem(SETUP_LINK_INVALID, 403)
-            user = {**user, **credentials}
-            self.store.put("user", "admin", user)
+            user = {**user, **credentials, "session_version": user["session_version"] + 1}
+            self.store.put("user", user["id"], user)
             self.setup_token = None
             self.succeeded(attempt)
-            return self.start_session(user, credential=user["hash"])
+            return self.start_session(user)
 
     def _check_setup_token(self, token):
         expected = self.setup_token
         if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
             raise Problem(SETUP_LINK_INVALID, 403)
 
-    def password_matches(self, user, password):
-        """Check a local password; accounts without passwords run the same derivation."""
-        record = (
-            user
-            if user and not user.get("oidc") and not user.get("service")
-            else {"salt": "00" * 32, "hash": "00" * 64}
+    @staticmethod
+    def password_matches(user, password):
+        """Check a local password; accounts without passwords run a derivation that never matches."""
+        encoded = (user or {}).get("password_hash") or encoded_hash(
+            PASSWORD_COST, SCRYPT_BLOCK_SIZE, SCRYPT_PARALLELISM, bytes(32), bytes(64)
         )
-        valid = hmac.compare_digest(self.hash_password(password[:1024], record["salt"]), record["hash"])
-        return valid and len(password) <= 1024
+        return verify_password(password[:1024], encoded) and len(password) <= 1024
 
     def confirm_password(self, identity, password, peer="local"):
         """Require an account's current password before it changes its own credentials.
@@ -242,22 +312,22 @@ class Auth:
     def start_session(self, user, **binding):
         """Store a session for a verified account and return its token.
 
-        The binding records what the session depends on: the password hash for local
-        accounts, or the SSO configuration revision for identity provider accounts.
+        A session ends when its account's `session_version` changes: deactivation, or a new
+        password. Sessions of identity provider accounts are also bound to the SSO
+        configuration revision (`oidc_revision`).
         """
         if user.get("service") or user.get("auth_method") == "service":
             raise Problem("Service accounts cannot sign in interactively", 403)
         token = secrets.token_urlsafe(32)
-        now = time.time()
         with self.store.transaction():
-            self.store.purge_expired("session", now)
+            self.store.purge_sessions(now())
             self.store.put(
                 "session",
                 session_key(token),
                 {
                     "user": user["id"],
                     "version": user.get("session_version", 0),
-                    "expires": now + SESSION_LIFETIME,
+                    "expires": from_now(SESSION_LIFETIME),
                     **binding,
                 },
             )
@@ -268,7 +338,7 @@ class Auth:
         user = self.store.get("user", session["user"]) if session else None
         if (
             not session
-            or session["expires"] < time.time()
+            or session["expires"] < now()
             or not user
             or not user["active"]
             or user.get("service")
@@ -279,8 +349,6 @@ class Auth:
             config = self.store.get("settings", "oidc", {})
             if not config.get("enabled") or session.get("oidc_revision") != config.get("revision"):
                 raise Problem("Authentication required", 401)
-        elif session.get("credential") != user["hash"]:
-            raise Problem("Authentication required", 401)
         return self.public(user)
 
     def logout(self, token):
@@ -307,12 +375,17 @@ class Auth:
         return [self.public_token(token) for token in self.store.api_tokens(identity)]
 
     def create_api_token(self, actor, identity, name, expires=None, scope="full"):
+        """Create a token; `expires`, an aware datetime, ends it."""
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 128:
             raise Problem("Use a token name of 1-128 characters")
         if scope not in API_TOKEN_SCOPES:
             raise Problem("Unknown token scope")
-        now = time.time()
-        if expires is not None and (not math.isfinite(expires) or expires <= now):
+        created = now()
+        try:
+            expires = timestamp(expires) if expires is not None else None
+        except OverflowError:
+            raise Problem("Token expiration is out of range") from None
+        if expires is not None and expires <= created:
             raise Problem("Token expiration must be in the future")
         with self.store.transaction():
             user = self.token_account(actor, identity, create=True)
@@ -325,7 +398,7 @@ class Auth:
                 "hash": session_key(secret),
                 "name": name.strip(),
                 "scope": scope,
-                "created": now,
+                "created": created,
                 "expires": expires,
                 "last_used": None,
             }
@@ -367,24 +440,24 @@ class Auth:
                 else None
             )
             user = self.store.get("user", token["user"]) if token else None
-            now = time.time()
+            current = now()
             if (
                 not token
                 or not user
                 or not user["active"]
-                or (token["expires"] is not None and token["expires"] <= now)
+                or (token["expires"] is not None and token["expires"] <= current)
                 or (user.get("oidc") and not self.store.get("settings", "oidc", {}).get("enabled"))
             ):
                 raise Problem("Authentication required", 401)
             if token["scope"] == "agent" and not agent:
                 raise Problem(AGENT_ONLY, 403)
-            if token["last_used"] is None or token["last_used"] <= now - 60:
-                token["last_used"] = now
+            if token["last_used"] is None or token["last_used"] <= from_now(-60):
+                token["last_used"] = current
                 self.store.put("api_token", token["id"], token)
             return self.public(user), token["name"]
 
     def check_oauth_token(self, secret, audience=None):
-        now = time.time()
+        current = now()
         with self.store.transaction():
             token = self.store.get("oauth_token", session_key(secret))
             grant = (
@@ -394,16 +467,16 @@ class Auth:
             client = self.store.get("oauth_client", grant["client"]) if grant else None
             if (
                 not token
-                or token["expires"] <= now
+                or token["expires"] <= current
                 or not grant
-                or grant["expires"] <= now
+                or grant["expires"] <= current
                 or not client
                 or not self.usable(user)
                 or (audience is not None and grant["resource"] != audience)
             ):
                 raise Problem("Authentication required", 401)
-            if grant["last_used"] is None or grant["last_used"] <= now - 60:
-                self.store.put("oauth_grant", grant["id"], {**grant, "last_used": now})
+            if grant["last_used"] is None or grant["last_used"] <= from_now(-60):
+                self.store.put("oauth_grant", grant["id"], {**grant, "last_used": current})
             name = (
                 client["name"]
                 or urlsplit(client["id"] if client["document"] else client["redirect_uris"][0]).netloc

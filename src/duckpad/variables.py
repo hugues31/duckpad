@@ -18,6 +18,7 @@ import json
 import re
 from collections.abc import Iterable
 
+from . import json_document
 from .node_code import template_path
 from .node_names import graph_names, name_text, node_name_parts
 from .project_files import VARIABLES as DOCUMENT
@@ -148,9 +149,6 @@ def declarations(bundle):
             )
         if not isinstance(declaration, dict):
             raise Problem(f"Variable {name} must be an object with a type", 422)
-        unknown = sorted(declaration.keys() - FIELDS)
-        if unknown and "from" not in declaration:
-            raise Problem(f"Variable {name} has unknown fields: {', '.join(unknown)}", 422)
         type_name = normalized_type(declaration.get("type"))
         if type_name is None:
             raise Problem(
@@ -162,7 +160,7 @@ def declarations(bundle):
         if not isinstance(description, str):
             raise Problem(f"Variable {name}: the description must be text", 422)
         if "from" in declaration:
-            errors = {"fields": f"Unknown fields: {', '.join(unknown)}"} if unknown else {}
+            errors = {}
             forbidden = declaration.keys() & {"default", "environments"}
             if forbidden:
                 errors["source"] = "Computed variables forbid default and environments, even empty or null"
@@ -196,6 +194,20 @@ def declarations(bundle):
         if name in result and "from" not in result[name]:
             result[name]["launch"] = value
     return result
+
+
+def field_warnings(bundle):
+    """Unknown fields of variable declarations, which saves keep as written and runs ignore."""
+    try:
+        raw = DOCUMENT.declarations(bundle.get("variables"))
+    except Problem:
+        return []
+    return [
+        json_document.unknown_field(FILE, f"variable {name}", field)
+        for name, declaration in sorted(raw.items())
+        if isinstance(declaration, dict)
+        for field in sorted(declaration.keys() - FIELDS)
+    ]
 
 
 def apply_launch_values(bundle, values):

@@ -217,6 +217,8 @@ def write_documentation(
     snapshot = editable(ctx)
     bundle = snapshot["bundle"]
     docs = bundle["documentation"]
+    if entry.section != "project" and not isinstance(docs.get(entry.section, {}), dict):
+        raise Problem(f"documentation.json: fix the {entry.section} section before describing an entry", 422)
     if isinstance(entry, ProjectDocumentation):
         docs["project"] = entry.text
     else:
@@ -229,7 +231,10 @@ def write_documentation(
             if isinstance(entry, DatasetDocumentation):
                 docs.setdefault("datasets", {})[key] = entry.text
             else:
-                docs.setdefault("columns", {}).setdefault(key, {})[entry.column] = entry.text
+                columns = docs.setdefault("columns", {}).setdefault(key, {})
+                if not isinstance(columns, dict):
+                    raise Problem(f"documentation.json: fix the columns of {key} before describing one", 422)
+                columns[entry.column] = entry.text
     return save(ctx, snapshot, bundle)
 
 

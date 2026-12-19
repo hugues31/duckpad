@@ -1,17 +1,18 @@
 """Impact and rename operate on definitions, preserving SQL and independent branches."""
 
+import json
 from types import SimpleNamespace
 
 import duckdb
 import pytest
 from helpers import join_run
 
-from duckpad import column_lineage
+from duckpad import column_lineage, project_format
 from duckpad.bundle import bundle_to_files
 from duckpad.column_impact import inspect, rename
 from duckpad.column_references import references, replace_spans
 from duckpad.example import create_example
-from duckpad.util import Problem
+from duckpad.util import Problem, dumps
 
 
 @pytest.mark.parametrize(
@@ -509,3 +510,26 @@ def test_a_rename_is_verified_when_a_downstream_node_cannot_be_described(service
     assert {(e["file"], e["after"].splitlines()[-1]) for e in plan["changes"]} >= {
         ("nodes/d.sql", "SELECT gross, 1 AS from_extension FROM {{ source }};")
     }
+
+
+def test_a_rename_in_an_earlier_format_writes_the_whole_migrated_project(services):
+    """The rename stamps the format in flow.json, so every file the migration changes is written too."""
+    _, projects, _, engine = services
+    worktree = literal_project(projects)
+    snapshot = projects.snapshot(worktree)
+    proposal = dict(snapshot["files"])
+    flow = json.loads(proposal["flow.json"])
+    flow.pop("format")
+    proposal["flow.json"] = dumps(flow)
+    # An earlier release read this default as text; format 1 writes it as JSON.
+    proposal["templates/legacy.sql"] = "-- @param label: text = hello world\nSELECT {{ label }} AS label\n"
+    projects.write(worktree, snapshot["revision"], proposal)
+    before = projects.snapshot(worktree)
+    assert not before["diagnostics"], before["diagnostics"]
+
+    plan, _ = inspect(engine, worktree, "dev", "a", "result", "amount", new_name="value")
+    rename(engine, worktree, "dev", "a", "result", "amount", "value", plan["revision"], plan["token"])
+    after = projects.snapshot(worktree)
+    assert json.loads(after["files"]["flow.json"])["format"] == project_format.FORMAT
+    assert after["files"]["templates/legacy.sql"].startswith('-- @param label: text = "hello world"\n')
+    assert not after["diagnostics"], after["diagnostics"]

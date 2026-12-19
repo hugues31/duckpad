@@ -1,6 +1,7 @@
 import type { Translate } from "./i18n";
 import { detachNode, nodeCode, nodeGraph, setNodeCode } from "./nodeCode";
 import type { Bundle, Json } from "./types";
+import { unknownFields } from "./unknownFields";
 import { fill } from "./variables";
 
 // The limits of MAX_SAMPLE_ROWS, MAX_SEED and MAX_FILTER_LENGTH in
@@ -273,6 +274,9 @@ export function outputViews(
     : [];
 }
 
+/** The fields of a view in views.json, as `views.py` knows them. */
+const VIEW_FIELDS = ["name", "rows", "method", "seed", "filter", "order"];
+
 /** A view as views.json stores it. */
 export function storedView(name: string, sample: Sample): Json {
   return { name, ...normalizedSample(sample) } as unknown as Json;
@@ -288,9 +292,14 @@ export function saveView(
 ) {
   if (typeof bundle.views === "string") throw new Error(t("invalidViewsFile"));
   const all = (bundle.views ||= {}) as Record<string, Json>;
+  const views = outputViews(all, key);
+  const previous = views.find((view) => view.name === name);
   all[key] = [
-    ...outputViews(all, key).filter((view) => view.name !== name),
-    storedView(name, sample),
+    ...views.filter((view) => view.name !== name),
+    {
+      ...unknownFields(previous, VIEW_FIELDS),
+      ...(storedView(name, sample) as Record<string, Json>),
+    },
   ] as unknown as Json;
 }
 export function deleteView(bundle: Bundle, key: string, name: string) {

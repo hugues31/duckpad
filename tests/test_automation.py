@@ -5,19 +5,20 @@ import hashlib
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import anyio
 import httpx
 import pytest
 import test_jobs
 from fastapi.testclient import TestClient
-from helpers import join_run
+from helpers import join_run, set_clock
 from sqlalchemy import text
 
 from duckpad.app import create_app
 from duckpad.jobs import Jobs
 from duckpad.store import Store
-from duckpad.util import Problem
+from duckpad.util import Problem, from_now
 
 instance = test_jobs.instance
 
@@ -151,7 +152,7 @@ def test_authentication_service_token_revocation_and_session(api):
     service = app.state.auth.create_user("scheduler", service=True)
     app.state.access.member(tree["project"], service["id"], "operator")
     token = app.state.auth.create_api_token(
-        app.state.services.store.get("user", "admin"), service["id"], "Schedule"
+        app.state.services.store.find_user("admin"), service["id"], "Schedule"
     )
     users["service"] = (service, {"Authorization": "Bearer " + token["token"]})
     run = launch(call, actor="service")
@@ -215,29 +216,29 @@ def test_busy_refusal_is_logged_not_recorded_and_key_can_retry(api, monkeypatch,
             Jobs(app.state.services).delete("daily")
         assert caplog.text.count("Job launch refused") == 1
         assert len(app.state.services.store.all("run")) == 1
-        assert (
-            app.state.services.store.job_launch("daily", hashlib.sha256(b"later").hexdigest(), time.time())
-            is None
-        )
+        assert app.state.services.store.job_launch("daily", hashlib.sha256(b"later").hexdigest()) is None
     finally:
         release.set()
     join_run(app.state.services.store, run["id"])
     assert launch(call, key="later")["id"] != run["id"]
 
 
-def test_idempotency_survives_reopen_and_expires_after_seven_days(api):
+def test_idempotency_survives_reopen_and_expires_after_seven_days(api, monkeypatch):
     app, call, _, _, _, users = api
     store = app.state.services.store
-    before = time.time()
+    week = 7 * 86400
+    before = from_now(week)
     run = launch(call, key="durable")
     join_run(store, run["id"])
     digest = hashlib.sha256(b"durable").hexdigest()
     reopened = Store(store.home)
     try:
-        saved = reopened.job_launch("daily", digest, before)
+        saved = reopened.job_launch("daily", digest)
         assert saved["run"] == run["id"]
-        assert before + 7 * 86400 <= saved["expires"] <= time.time() + 7 * 86400
-        assert reopened.job_launch("daily", digest, saved["expires"]) is None
+        assert before <= saved["expires"] <= from_now(week)
+        with monkeypatch.context() as patch:
+            set_clock(patch, "duckpad.store", datetime.fromisoformat(saved["expires"]))
+            assert reopened.job_launch("daily", digest) is None
     finally:
         reopened.close()
     restarted = create_app(store.home, watch=False)
@@ -249,7 +250,7 @@ def test_idempotency_survives_reopen_and_expires_after_seven_days(api):
         )
         assert replay.status_code == 202 and replay.json()["id"] == run["id"]
     with store.transaction() as session:
-        session.exec(text("UPDATE job_idempotency SET expires = 0"))
+        session.exec(text("UPDATE job_idempotency SET expires = '2026-01-01T00:00:00.000000+00:00'"))
     assert launch(call, key="durable")["id"] != run["id"]
 
 

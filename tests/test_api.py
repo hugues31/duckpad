@@ -1279,11 +1279,11 @@ def test_saved_flow_names_need_not_be_text(client, worktree):
     [
         ("post", "/api/users", {"username": "new"}),
         ("post", "/api/users", {"username": "new", "password": "long-enough-password", "role": "owner"}),
-        ("patch", "/api/users/admin", {"active": "no"}),
-        ("patch", "/api/users/admin", {"username": "renamed"}),
+        ("patch", "/api/users/{admin}", {"active": "no"}),
+        ("patch", "/api/users/{admin}", {"username": "renamed"}),
         ("post", "/api/password", {"password": "long-enough-password"}),
-        ("put", "/api/projects/{project}/members/admin", {}),
-        ("put", "/api/projects/{project}/members/admin", {"role": "owner"}),
+        ("put", "/api/projects/{project}/members/{admin}", {}),
+        ("put", "/api/projects/{project}/members/{admin}", {"role": "owner"}),
     ],
 )
 def test_malformed_account_and_access_bodies_are_rejected_without_changes(
@@ -1293,7 +1293,8 @@ def test_malformed_account_and_access_bodies_are_rejected_without_changes(
     project = store.get("worktree", worktree)["project"]
     users = store.all("user")
     access = app.state.access.record(project)
-    response = client.request(method, path.format(project=project), json=body)
+    admin = store.find_user("admin")["id"]
+    response = client.request(method, path.format(project=project, admin=admin), json=body)
     assert response.status_code == 422, response.text
     assert response.json()["error"].startswith("Invalid request: body")
     assert store.all("user") == users

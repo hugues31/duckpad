@@ -605,7 +605,7 @@ class LaunchPlanner:
 
         settings = get_policy(self.store, snapshot["worktree"]["project"])
         files = snapshot["files"]
-        locked = lock_files(
+        locked, adapted = lock_files(
             files,
             self.store.home,
             read_only=bool(snapshot["worktree"].get("read_only")),
@@ -613,7 +613,9 @@ class LaunchPlanner:
             allow_builds=settings.get("allow_builds", False),
         )
         self.check_canceled(token)
-        if locked != files.get("uv.lock"):
+        # A lock adapted to this server's runtime runs without changing the branch, as on a tag:
+        # projects move between servers without a commit at each move.
+        if locked != files.get("uv.lock") and not adapted:
             snapshot = self.projects.write(
                 worktree,
                 snapshot["revision"],

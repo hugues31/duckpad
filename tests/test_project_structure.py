@@ -1,10 +1,8 @@
 import copy
 import json
-import sys
 import tomllib
 from pathlib import Path
 
-import duckdb
 import pytest
 from helpers import example_bundle, wait_until
 
@@ -27,20 +25,22 @@ def test_new_project_has_a_dependency_manifest_and_separate_markdown(services, t
         "name": "duckpad-project-revenue-2026",
         "version": "0.1.0",
         "readme": "README.md",
-        "requires-python": f"=={sys.version_info.major}.{sys.version_info.minor}.*",
-        "dependencies": [f"duckdb=={duckdb.__version__}", "tzdata>=2025.2"],
+        "dependencies": ["tzdata>=2025.2"],
     }
-    assert manifest["tool"]["uv"]["package"] is False
+    # The server supplies Python and DuckDB: the manifest moves between servers unchanged.
+    assert manifest["tool"] == {"uv": {"package": False}, "duckpad": {"sdk-contract": 1}}
     assert snapshot["bundle"]["documentation"] == bundle["documentation"]
     assert not snapshot["diagnostics"]
     assert bundle_to_files(snapshot["bundle"]) == files
     assert projects.git(worktree["path"], "check-ignore", ".venv/lib/package.py")
 
 
-@pytest.mark.parametrize("readme", [None, "", "Current context"])
-def test_project_documentation_in_json_is_rejected(readme):
+@pytest.mark.parametrize(
+    ("marker", "readme"), [("", "Current context"), (', "format": 1', None), (', "format": 1', "")]
+)
+def test_project_documentation_in_json_is_rejected(marker, readme):
     files = {
-        "flow.json": '{"name":"Existing", "nodes":[], "edges":[]}',
+        "flow.json": '{"name":"Existing", "nodes":[], "edges":[]' + marker + "}",
         "documentation.json": '{"project":"Original context", "nodes":{"one":"Node context"}}',
     }
     if readme is not None:
@@ -49,6 +49,21 @@ def test_project_documentation_in_json_is_rejected(readme):
     with pytest.raises(Problem, match=r"Move project documentation.*README\.md"):
         files_to_bundle(files)
     assert files == original
+
+
+@pytest.mark.parametrize("readme", [None, ""])
+def test_project_documentation_of_unversioned_projects_moves_to_an_empty_readme(readme):
+    files = {
+        "flow.json": '{"name":"Existing", "nodes":[], "edges":[]}',
+        "documentation.json": '{"project":"Original context", "nodes":{"one":"Node context"}}',
+    }
+    if readme is not None:
+        files["README.md"] = readme
+    bundle = files_to_bundle(files)
+    assert bundle["documentation"] == {"project": "Original context", "nodes": {"one": "Node context"}}
+    saved = bundle_to_files(bundle)
+    assert saved["README.md"] == "Original context"
+    assert json.loads(saved["documentation.json"]) == {"nodes": {"one": "Node context"}}
 
 
 @pytest.mark.parametrize("readme", [None, "", "# Current context"])
@@ -65,9 +80,7 @@ def test_raw_manifest_survives_bundle_saves_and_documentation_reconciliation(ser
     worktree = projects.create("Dependencies", example_bundle(tmp_path / "input.csv"))
     snapshot = projects.snapshot(worktree["id"])
     manifest = (
-        snapshot["files"]["pyproject.toml"].replace(
-            f'"duckdb=={duckdb.__version__}"', f'"duckdb=={duckdb.__version__}", "pandas>=2"'
-        )
+        snapshot["files"]["pyproject.toml"].replace('"tzdata>=2025.2"', '"tzdata>=2025.2", "pandas>=2"')
         + '\n# Preserve custom configuration.\n[tool.custom]\nvalue = "custom"\n'
     )
     files = {**snapshot["files"], "pyproject.toml": manifest, "README.md": "# Context\n"}

@@ -13,7 +13,9 @@ from typing import Any, ClassVar, Literal, get_args, get_origin, get_type_hints
 from duckdb import DuckDBPyConnection
 from duckdb import DuckDBPyRelation as Relation
 
-# The SDK version a project manifest pins as `tool.duckpad.sdk-contract`; only the server reads it.
+# The SDK versions this server runs: a project manifest declares the one its code was written for
+# as `tool.duckpad.sdk-contract`, and new projects declare the newest. Only the server reads them.
+MIN_SDK_CONTRACT = 1
 SDK_CONTRACT = 1
 
 __all__ = [

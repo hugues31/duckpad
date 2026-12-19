@@ -487,12 +487,11 @@ def test_an_edit_after_a_read_elsewhere_waits_for_its_confirmation(instance):
     assert pending["status"] == "awaiting_approval"
 
 
-def test_reads_survive_reused_call_ids_and_conversations_started_on_a_branch(instance):
+def test_reads_survive_reused_call_ids(instance):
     app, client = instance
     configure(client)
-    store = app.state.services.store
     _, context = project(app, client, "Mine")
-    sales, elsewhere = project(app, client, "Sales")
+    sales, _ = project(app, client, "Sales")
     entry = {"section": "project", "text": "After the pause"}
     later = {"section": "project", "text": "Another change"}
     app.state.assistant.configuration.model_override = scripted(
@@ -512,21 +511,6 @@ def test_reads_survive_reused_call_ids_and_conversations_started_on_a_branch(ins
     assert "+Another change" in resumed["tools"][-1]["approval"]["diffs"][0]["diff"]
     assert decide(client, identity, resumed, True)["status"] == "complete"
     assert app.state.services.projects.snapshot(context["worktree"])["files"]["README.md"] == "Another change"
-    # A conversation started while tied to a branch recorded no read: it read that branch.
-    app.state.assistant.configuration.model_override = scripted(("read_flow", {"section": "nodes"}))
-    bound = conversation(client)
-    assert turn(client, bound, elsewhere)[-1]["turn"]["status"] == "complete"
-    record = store.get("assistant_conversation", bound)
-    for card in record["turns"][0]["tools"]:
-        card.pop("reads")
-    record.update(project=sales["project"], worktree=sales["id"], branch="main")
-    store.put("assistant_conversation", bound, record)
-    entry = {"section": "project", "text": "From an earlier conversation"}
-    app.state.assistant.configuration.model_override = scripted(("write_documentation", {"entry": entry}))
-    assert turn(client, bound, context)[-1]["turn"]["status"] == "awaiting_approval"
-    assert {"project", "worktree", "branch"}.isdisjoint(
-        client.get(f"/api/assistant/conversations/{bound}").json()
-    )
 
 
 def test_a_run_read_is_rechecked_under_the_grants_it_ran_with(instance):

@@ -13,10 +13,12 @@ import pytest
 from filelock import FileLock
 from helpers import example_bundle
 
-from duckpad import __version__, backup, sealing
+from duckpad import __version__, backup, migrations, sealing
 from duckpad.auth import Auth
 from duckpad.instance import instance_lease, print_info
 from duckpad.services import Services
+
+HEAD = migrations.scripts().get_current_head()
 
 
 def command(*args, env=None):
@@ -95,13 +97,21 @@ def test_info_report_external_keys_without_reading_or_printing_secrets(tmp_path,
     assert json.loads(capsys.readouterr().out)["master_key"]["path"] == str(tmp_path / "~" / "external.key")
 
 
+def database(home, revision=HEAD):
+    """A small instance database, marked with a schema revision as Duckpad's are."""
+    with closing(sqlite3.connect(home / "instance.sqlite")) as db, db:
+        db.execute("CREATE TABLE example(value TEXT)")
+        db.execute("INSERT INTO example VALUES ('preserved')")
+        if revision:
+            db.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)")
+            db.execute("INSERT INTO alembic_version VALUES (?)", (revision,))
+
+
 @pytest.fixture
 def instance(tmp_path):
     home = tmp_path / "instance"
     home.mkdir()
-    with closing(sqlite3.connect(home / "instance.sqlite")) as db, db:
-        db.execute("CREATE TABLE example(value TEXT)")
-        db.execute("INSERT INTO example VALUES ('preserved')")
+    database(home)
     return home
 
 
@@ -293,12 +303,16 @@ def test_backup_omits_rebuildable_cache_but_keeps_offline_extensions(instance, t
     (cached / "ready.json").write_text("{}")
     (instance / "extensions").mkdir()
     (instance / "extensions" / "offline.duckdb_extension").write_bytes(b"keep")
+    # Copies taken before upgrades only serve this machine's return to an earlier release.
+    (instance / "upgrade-copies").mkdir()
+    (instance / "upgrade-copies" / f"20261218T120000Z-{HEAD}.sqlite").write_bytes(b"earlier state")
     destination = backup.create_backup(
         instance, tmp_path / "backup.tar.gz", include_python_cache=include_cache
     )
     with tarfile.open(destination) as archive:
         names = archive.getnames()
         assert any(name.startswith("duckpad/python") for name in names) is include_cache
+        assert not any(name.startswith("duckpad/upgrade-copies") for name in names)
         assert "duckpad/extensions/offline.duckdb_extension" in names
     instance.rename(tmp_path / "old")
     backup.restore_backup(destination)
@@ -337,15 +351,40 @@ def rewrite_archive(source, destination, *, change_manifest=None, entries=(), co
             target.addfile(member, io.BytesIO(b"") if member.isfile() else None)
 
 
-def test_restore_checks_version_before_creating_a_destination(instance, tmp_path):
+def test_restore_accepts_backups_of_earlier_releases(instance, tmp_path):
+    # The database's revision decides, not the release number: the next start upgrades it.
     source = backup.create_backup(instance, tmp_path / "backup.tar.gz")
     changed = tmp_path / "changed.tar.gz"
     rewrite_archive(source, changed, change_manifest={"duckpad_version": "0.0.1"})
     instance.rename(tmp_path / "old")
     result = command("restore", changed)
+    assert result.returncode == 0, result.stderr
+    with closing(sqlite3.connect(instance / "instance.sqlite")) as db:
+        assert db.execute("SELECT value FROM example").fetchall() == [("preserved",)]
+
+
+@pytest.mark.parametrize(
+    ("revision", "message"),
+    [
+        ("0099_future", "created by a newer Duckpad release (9.9.9)"),
+        ("0001_v0_scenarios", "cannot upgrade the database of this backup, created by Duckpad 9.9.9"),
+        (None, "cannot upgrade the database of this backup"),
+    ],
+    ids=["newer", "retired", "unversioned"],
+)
+def test_restore_refuses_databases_this_release_cannot_open(tmp_path, revision, message):
+    home = tmp_path / "instance"
+    home.mkdir()
+    database(home, revision)
+    source = backup.create_backup(home, tmp_path / "backup.tar.gz")
+    changed = tmp_path / "changed.tar.gz"
+    rewrite_archive(source, changed, change_manifest={"duckpad_version": "9.9.9"})
+    home.rename(tmp_path / "old")
+    result = command("restore", changed)
     assert result.returncode == 1
-    assert "Backup requires Duckpad" in result.stderr
-    assert not instance.exists()
+    assert message in result.stderr and "Traceback" not in result.stderr
+    # Like any failed restore: only the lock it held remains, no partial instance.
+    assert {item.name for item in home.iterdir()} <= {"instance.lock"}
 
 
 @pytest.mark.parametrize(
@@ -446,8 +485,7 @@ def test_backup_restore_and_start_write_only_inside_the_home(tmp_path):
     parent = tmp_path / "state"
     home = parent / "duckpad"
     home.mkdir(parents=True)
-    with closing(sqlite3.connect(home / "instance.sqlite")) as db, db:
-        db.execute("CREATE TABLE example(value TEXT)")
+    database(home)
     parent.chmod(0o555)
     try:
         archive = backup.create_backup(home, tmp_path / "backups")

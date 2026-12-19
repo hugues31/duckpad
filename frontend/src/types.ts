@@ -207,6 +207,8 @@ export interface Diagnostic {
   file: string;
   message: string;
   code?: string;
+  /** Set on warnings: what this release reads past, such as a field it does not know. */
+  severity?: "warning";
   port?: string;
   variable?: string;
   node?: string;
@@ -234,6 +236,8 @@ export interface Snapshot {
   bundle: Bundle | null;
   files: Record<string, string>;
   diagnostics: Diagnostic[];
+  /** Fields this release does not know: kept as written, never read. */
+  warnings?: Diagnostic[];
   conflicts: Conflict[];
   /** The palette's templates: the release's built-ins, then the project's own ones. */
   parsed_templates: Record<string, ParsedTemplate>;
@@ -340,8 +344,8 @@ export interface WaitingRunApproval {
   worktree: string;
   branch: string;
   environment: string;
-  /** Seconds since the epoch. */
-  expires: number;
+  /** An ISO 8601 instant, like every time the API returns. */
+  expires: string;
   requester: RunApprovalRequester;
 }
 /** What a run would execute and change, as shown before it is approved. */
@@ -361,9 +365,9 @@ export interface RunApproval {
   worktree: string;
   branch: string;
   commit: string;
-  created: number;
-  expires: number;
-  decided: number | null;
+  created: string;
+  expires: string;
+  decided: string | null;
   plan: RunPlan;
   /** `used`: a launch was refused, or its run is no longer kept. */
   status: "pending" | "approved" | "declined" | "launched" | "used" | "expired";

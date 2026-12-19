@@ -17,7 +17,7 @@ from duckpad.comparison import commit_message, compare_files
 from duckpad.components import expand_for, group
 from duckpad.merge import merge_files
 from duckpad.templates import compile_template, parse_template
-from duckpad.util import Problem
+from duckpad.util import Problem, dumps
 from duckpad.validation import validate
 
 ORDERS = (
@@ -183,7 +183,6 @@ def test_declarations_accept_every_type_and_prefer_environment_values_to_default
         ({"rate": {"type": "decimal"}}, "unknown type 'decimal'"),
         ({"rate": {"type": "choice()"}}, "unknown type"),
         ({"rate": {"type": "list<boolean>"}}, "unknown type"),
-        ({"rate": {"type": "number", "enviroments": {"prod": 1}}}, "unknown fields: enviroments"),
         ({"rate": 3}, "must be an object with a type"),
         ({"rate": {"type": "number", "environments": [1]}}, "environments must be an object"),
         ({"rate": {"type": "number", "description": 1}}, "description must be text"),
@@ -195,6 +194,21 @@ def test_malformed_files_names_and_types_are_one_file_error(content, message):
         variables.declarations(bundle)
     assert raised.value.status == 422
     assert variables.problems(bundle) == [{"file": "variables.json", "message": str(raised.value)}]
+
+
+def test_unknown_fields_are_kept_with_a_warning():
+    bundle = {"variables": {"rate": {"type": "number", "default": 2, "enviroments": {"prod": 1}}}}
+    assert variables.declarations(bundle)["rate"]["errors"] == {}
+    assert variables.problems(bundle) == []
+    assert variables.field_warnings(bundle) == [
+        {
+            "file": "variables.json",
+            "code": "unknown_field",
+            "severity": "warning",
+            "message": "variable rate: unknown field 'enviroments', kept as written",
+        }
+    ]
+    assert variables.write(bundle["variables"]) == dumps(bundle["variables"])
 
 
 def test_values_that_do_not_match_their_type_are_errors_on_the_variable_and_environment():

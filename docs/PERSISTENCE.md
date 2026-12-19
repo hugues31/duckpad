@@ -2,22 +2,34 @@
 
 Duckpad stores instance metadata in SQLite through SQLModel. Alembic applies the
 packaged revisions in `src/duckpad/migrations/versions/` before the application
-starts serving requests. The single `0001_v0_run_approvals` revision creates the
-business tables, including assistant conversations, API tokens, the OAuth apps,
-authorizations, codes and tokens of agent connectors, the run requests of agents,
-Jobs, idempotency keys,
-scenarios and their runs, partitions and explicit artifact storage locations. It seeds
-the `dev` and `prod` environments, but no connector or connection.
+starts serving requests. The `0001_v0_run_approvals` revision, released with
+0.30.0, creates the business tables, including assistant conversations, API
+tokens, the OAuth apps, authorizations, codes and tokens of agent connectors, the
+run requests of agents, Jobs, idempotency keys, scenarios and their runs,
+partitions and explicit artifact storage locations. It seeds the `dev` and `prod`
+environments, but no connector or connection. `0002_text_timestamps_passwords`
+drops the tables and columns that 0.30.0 no longer used, converts the
+timestamps it stored as seconds since the epoch to text and the password hashes
+to strings that name their parameters.
 
-Duckpad is in v0: earlier instance schemas are not upgraded. Startup rejects a
-database with an unknown revision, or a nonempty one without a revision, without
-changing it; start a new instance as described in
-[Installation](INSTALLATION.md). Do not stamp an old database with the current
-revision: its schema and data were never converted.
+Startup upgrades the database of an earlier release to the current revision, in
+one transaction. Before that, it copies the database with SQLite's backup API to
+`upgrade-copies/<time>-<revision>.sqlite` in the instance directory, named after
+the revision the database was at, keeps the three newest copies and logs the new
+one's path. Nothing is copied for a new database or one already current.
+`duckpad backup` leaves the copies out of its archives.
 
-Private assistant conversations belong to their author and optionally a project.
-Foreign keys cascade on author or project deletion; the `setting` table retains
-write-only provider configuration. Neither is part of project export.
+Startup refuses a database whose revision this release does not know, without
+changing it: a newer release upgraded it. It also refuses a nonempty database
+without a revision, and one at a baseline of a 0.x release before 0.29.0: those
+baselines were rewritten in place, so no release upgrades them. Start a new
+instance for those, as described in [Installation](INSTALLATION.md#upgrade). Do
+not stamp an old database with the current revision: its schema and data were
+never converted.
+
+Private assistant conversations belong to their author and are deleted with the
+account; the `setting` table retains write-only provider configuration. Neither
+is part of project export.
 
 `job_idempotency`, keyed by Job and the hash of an idempotency key, stores a
 canonical request hash, the accepted run and its seven-day expiry. Admission
@@ -87,7 +99,6 @@ erDiagram
     connection ||--o{ project_connection : shared_with
     connection ||--o{ connection_environment : configures
     environment ||--o{ connection_environment : selects
-    worktree ||--o{ revision : snapshots
     worktree ||--o{ conflict : retains
     worktree ||--o{ run : executes
     project ||--o{ scenario : schedules
@@ -104,8 +115,7 @@ erDiagram
         boolean active
         string oidc_issuer
         string oidc_subject
-        string salt
-        string hash
+        string password_hash
         int session_version
         json commit_identity
     }
@@ -164,7 +174,7 @@ erDiagram
         string auth_method
         string secret_hash
         boolean document
-        float last_used
+        string last_used
     }
     oauth_grant {
         string id PK
@@ -172,22 +182,22 @@ erDiagram
         string client FK
         string scope
         string resource
-        float expires
+        string expires
     }
     oauth_token {
         string id PK
         string grant FK
         string kind
-        float expires
-        float used
+        string expires
+        string used
     }
     api_token {
         string id PK
         string user FK
         string name
         string scope
-        float expires
-        float last_used
+        string expires
+        string last_used
     }
     run_approval {
         string id PK
@@ -196,22 +206,19 @@ erDiagram
         string requester FK
         string token_name
         json plan
-        float expires
+        string expires
         boolean decision
         string reviewer FK
         boolean consumed
         string run FK
     }
-    oidc_transaction {
-        string id PK "unused, dropped with the next baseline"
-        string browser
-        string nonce
-        string verifier
-        string revision
-        json provider
-        float expires
-    }
 ```
+
+Timestamps are ISO 8601 text in UTC with microseconds, such as
+`2026-12-18T09:30:00.000000+00:00`: every value has the same width, so comparing
+the text compares the instants, and SQL filters, sorts and run cursors work on
+the column as is. The API returns stored timestamps as they are. Durations,
+such as `run.duration`, are seconds.
 
 The project `main` reference is a deferred composite foreign key to a worktree
 of that same project. Project and main worktree are inserted in one transaction.
@@ -222,9 +229,18 @@ Usernames have a unique case-folded key, and `(oidc_issuer, oidc_subject)` is
 unique. Local credentials and OIDC identities are mutually exclusive. Service
 accounts have neither and must have the member role.
 
-Project/worktree deletion cascades to owned metadata, including revisions,
-conflicts, runs, artifacts, latest export results and access links. Project
-deletion also removes its remote and consents. Shared connections and accounts
+A local password is stored as one scrypt hash that names its parameters, in the
+PHC string format: `$scrypt$ln=17,r=8,p=1$<salt>$<key>`, with salt and key in
+base64 without padding. New hashes follow the OWASP parameters (N = 2^17, r = 8,
+p = 1, so 128 MiB per derivation; at most four derivations run at once).
+Verification reads the parameters from the stored hash, so older hashes keep
+working, and a successful sign-in replaces a hash made with other parameters.
+Sessions record the account's `session_version`, which deactivating the account
+or setting a new password increments: every session of the account then ends.
+
+Project/worktree deletion cascades to owned metadata, including conflicts, runs,
+artifacts, latest export results and access links. Project deletion also removes
+its remote and consents. Shared connections and accounts
 survive. Deleting a user cascades to sessions, keys, tokens, memberships,
 consents, app authorizations and the run requests of its agents.
 Updating a row uses ORM updates rather than SQLite `INSERT OR REPLACE`, which
@@ -242,8 +258,7 @@ new run replaces it, the download copy of the previous run and its artifact reco
 are deleted.
 
 JSON columns hold variable connector definitions, connection parameters,
-revision files, conflict/run snapshots, Git mappings, provider metadata and
-settings. Secrets remain private instance configuration. `Store` encrypts them on
+conflict/run snapshots, Git mappings and settings. Secrets remain private instance configuration. `Store` encrypts them on
 write and decrypts them on read: secret connection parameters, the `oidc` client
 secret, `assistant` provider API keys, the `notifications` SMTP password and
 webhook destination URLs, and `ssh_key.private_key`. A sealed value
@@ -281,28 +296,52 @@ earlier indented values are read the same way.
 
 ## Evolving the schema
 
-Use a stopped, disposable development instance. During v0, keep a single baseline
-for the current schema instead of adding conversions for earlier releases. A
-schema change needs a new baseline revision identifier and a documented reset;
-never silently reuse a revision identifier for a different schema. Back up an
-instance's database and files while stopped before changing versions.
+A revision is frozen once a release ships it: never edit, reorder or remove it,
+not even to reformat it. Change the schema with a new revision after the last
+one; it may convert data as well as tables. JSON values stored in columns, such
+as run snapshots, settings and connection parameters, are converted by revisions
+too, so that the code only reads their current shape. Never reuse the identifier
+of a retired 0.x baseline (`RETIRED` in `duckpad.migrations`).
+
+`src/duckpad/migrations/released.json` records each released revision with the
+SHA-256 of its file. A test fails when a recorded file changes or disappears, or
+when a new revision does not come after every recorded one, and the release
+validation refuses a tag whose tree holds an unrecorded revision.
+
+Write revisions against a stopped, disposable development instance:
 
 ```sh
 uv run python -m duckpad.migrations current --home .duckpad-dev
 uv run python -m duckpad.migrations check --home .duckpad-dev
-# Generate operations to review while preparing the replacement baseline:
+# Generate the operations of a new revision, then review them:
 uv run python -m duckpad.migrations revision --home .duckpad-dev --message "Add metadata field"
 uv run python -m duckpad.migrations upgrade --home .duckpad-dev
 ```
 
-Fold the reviewed schema changes into the replacement baseline, remove the old
-revisions and verify initialization on an empty database. Do not retain data
-transformations for discarded schemas. SQLite batch rebuilds run inside an
-explicit transaction with foreign-key enforcement disabled on that migration
-connection before `BEGIN`; `foreign_key_check` must pass before commit, and
-enforcement is restored afterward. This prevents a parent-table
-rebuild from cascading into its children. Failed DDL and data changes roll back
-together. The migration runner serializes Alembic's process-global environment.
+SQLite batch rebuilds run inside an explicit transaction with foreign-key
+enforcement disabled on that migration connection before `BEGIN`;
+`foreign_key_check` must pass before commit, and enforcement is restored
+afterward. This prevents a parent-table rebuild from cascading into its
+children. Failed DDL and data changes roll back together. The migration runner
+serializes Alembic's process-global environment.
+
+Upgrade tests use one fixture per released schema: `tests/fixtures/instances/<version>/`
+holds an instance recorded by a release with that schema, archived by its own
+`duckpad backup`, and the passwords, tokens and identifiers it holds.
+`tests/test_instance_upgrades.py` starts the current code on it, directly and
+after `duckpad restore`, and checks that accounts, tokens, projects, runs, Jobs,
+scenarios, run approvals, app authorizations, secrets and conversations are all
+readable, and that the project opens without problems and runs. In the release pull request, freeze the revisions and, when `freeze`
+records a new one, add the fixture of that release:
+
+```sh
+uv run python -m duckpad.migrations freeze
+uv run python scripts/instance_fixture.py tests/fixtures/instances/<version>
+```
+
+`freeze` refuses a changed or missing released revision. The fixture script
+fills the instance through the API of the code it runs with; update it when that
+API changes, and read its docstring to record a release that is already tagged.
 
 Migration scripts and their template ship inside the wheel and sdist.
 

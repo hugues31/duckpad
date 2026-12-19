@@ -237,7 +237,9 @@ function ExtensionRequirements() {
                           try {
                             if (!item.enabled) await check(item);
                             await change((entries) => {
+                              // Fields of a later release stay as written.
                               entries[item.name] = {
+                                ...entries[item.name],
                                 source: item.source,
                                 enabled: !item.enabled,
                               };

@@ -24,6 +24,7 @@ from ..execution.samples import Sample
 from ..graph import connection_references, reachable
 from ..node_code import code_path, find_node, template_path
 from ..node_names import node_name
+from ..project_schema import documentation
 from ..search import node_entries
 from ..services import Services
 from ..util import Problem, clean
@@ -544,7 +545,6 @@ def read_documentation(
     branch = reading(ctx, worktree)
     snapshot = branch.snapshot()
     bundle = snapshot["bundle"] or {}
-    docs = bundle.get("documentation", {})
     if section == "files":
         items = [{"path": p} for p in snapshot["files"]]
     elif section == "variables":
@@ -575,23 +575,23 @@ def read_documentation(
                         "port": port,
                         "column": column,
                         **({"type": kind} if kind else {}),
-                        "dataset_description": docs.get("datasets", {}).get(output, ""),
+                        "dataset_description": documentation(bundle, "datasets").get(output, ""),
                         **entry,
                     }
                 )
     elif section == "nodes":
         items = [
             {"id": k, "node_name": node_name(bundle, k), "description": v}
-            for k, v in docs.get("nodes", {}).items()
+            for k, v in documentation(bundle, "nodes").items()
         ]
     elif section == "datasets":
         # An output is documented under node:port.
         items = [
             {"id": k, "node_name": node_name(bundle, k.rpartition(":")[0]), "description": v}
-            for k, v in docs.get("datasets", {}).items()
+            for k, v in documentation(bundle, "datasets").items()
         ]
     else:
-        items = [{"id": k, "description": v} for k, v in docs.get(section, {}).items()]
+        items = [{"id": k, "description": v} for k, v in documentation(bundle, section).items()]
     return page(searched(items, query) if query.strip() else items, offset, limit)
 
 
@@ -666,7 +666,7 @@ def read_schemas(
         ]
     snapshot = branch.snapshot()
     bundle = snapshot["bundle"]
-    datasets = bundle.get("documentation", {}).get("datasets", {})
+    datasets = documentation(bundle, "datasets")
     described = described_columns(engine, branch.worktree, branch.environment, snapshot)
     for item in items:
         output = f"{item['node']}:{item['port']}"

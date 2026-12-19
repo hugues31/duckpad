@@ -3,12 +3,14 @@
 import asyncio
 import threading
 import time
+from datetime import timedelta
 
 import httpx2
 
 from duckpad.execution.journal import UNFINISHED_RUN_STATUSES
 from duckpad.extensions import core_catalog
 from duckpad.lineage import Lineage
+from duckpad.util import timestamp
 
 
 def wait_until(predicate, timeout=10, message="Condition was not reached"):
@@ -20,6 +22,12 @@ def wait_until(predicate, timeout=10, message="Condition was not reached"):
             return result
         time.sleep(0.01)
     raise AssertionError(message)
+
+
+def set_clock(monkeypatch, module, instant):
+    """Make a module's `now` and `from_now` (see `duckpad.util`) count from `instant`."""
+    monkeypatch.setattr(module + ".now", lambda: timestamp(instant))
+    monkeypatch.setattr(module + ".from_now", lambda seconds: timestamp(instant + timedelta(seconds=seconds)))
 
 
 def wait_run(store, run, timeout=30):

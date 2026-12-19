@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -145,6 +146,29 @@ def test_headless_first_launch_prints_a_browsable_setup_link(tmp_path, monkeypat
 )
 def test_browser_addresses_are_openable(host, url):
     assert cli.browser_url(host, 8765) == url
+
+
+@pytest.mark.parametrize(
+    ("platform", "environment", "home"),
+    [
+        ("linux", {"XDG_DATA_HOME": "/srv/data"}, "/srv/data/duckpad"),
+        ("linux", {}, "~/.local/share/duckpad"),
+        ("linux", {"XDG_DATA_HOME": ""}, "~/.local/share/duckpad"),
+        ("linux", {"XDG_DATA_HOME": "relative/data"}, "~/.local/share/duckpad"),
+        ("freebsd14", {"XDG_DATA_HOME": "/srv/data"}, "/srv/data/duckpad"),
+        ("darwin", {"XDG_DATA_HOME": "/srv/data"}, "~/Library/Application Support/Duckpad"),
+        ("win32", {"LOCALAPPDATA": "/local-app-data"}, "/local-app-data/Duckpad"),
+        ("win32", {}, "~/AppData/Local/Duckpad"),
+    ],
+)
+def test_the_default_home_follows_the_operating_system(monkeypatch, tmp_path, platform, environment, home):
+    monkeypatch.setattr(cli.sys, "platform", platform)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in ("XDG_DATA_HOME", "LOCALAPPDATA"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+    assert cli.default_home() == Path(home.replace("~", str(tmp_path), 1))
 
 
 def test_the_reset_hint_omits_the_default_home(monkeypatch, tmp_path):

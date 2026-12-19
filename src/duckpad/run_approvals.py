@@ -5,10 +5,8 @@ application, and the agent launches an approved request once. Requests are store
 survive a restart and remain as evidence of who approved what.
 """
 
-import time
-
 from .assistant.runs import proposal, run_summary
-from .util import Problem, uid
+from .util import Problem, from_now, now, uid
 
 LIFETIME = 15 * 60
 # How long answered requests stay readable after they expire.
@@ -35,7 +33,7 @@ class RunApprovals:
             snapshot = self.services.projects.flush(worktree)
             plan = proposal(deps, deps.context["environment"], node, snapshot)
         _, token_name = self.auth.check_api_token(deps.token)
-        now = time.time()
+        created = now()
         record = {
             "id": uid("approval_"),
             "worktree": worktree,
@@ -46,8 +44,8 @@ class RunApprovals:
             "owner": self.auth.credential(deps.token),
             "token_name": token_name,
             "plan": plan,
-            "created": now,
-            "expires": now + LIFETIME,
+            "created": created,
+            "expires": from_now(LIFETIME),
             "decision": None,
             "reviewer": None,
             "decided": None,
@@ -55,8 +53,8 @@ class RunApprovals:
             "run": None,
         }
         with self.store.transaction():
-            self.store.purge_run_approvals(now, now - RETENTION)
-            if len(self.store.waiting_run_approvals(now, user["id"])) >= PENDING_PER_ACCOUNT:
+            self.store.purge_run_approvals(created, from_now(-RETENTION))
+            if len(self.store.waiting_run_approvals(created, user["id"])) >= PENDING_PER_ACCOUNT:
                 raise Problem(
                     "Too many run requests await a decision. Wait for answers or for their expiry.", 429
                 )
@@ -77,7 +75,7 @@ class RunApprovals:
     def current(self, identity):
         """A request an agent can still use: its owner reads and launches it until it expires."""
         record = self.store.get("run_approval", identity)
-        if not record or record["expires"] <= time.time():
+        if not record or record["expires"] <= now():
             raise Problem("Approval not found or expired. Request a new run.", 404)
         return record
 
@@ -161,7 +159,7 @@ class RunApprovals:
     def reviewable(self, identity):
         """A request a person can open: answered ones stay readable after their expiry."""
         record = self.store.get("run_approval", identity)
-        if not record or (record["decision"] is None and record["expires"] <= time.time()):
+        if not record or (record["decision"] is None and record["expires"] <= now()):
             raise Problem(NOT_FOUND, 404)
         return record
 
@@ -187,7 +185,7 @@ class RunApprovals:
             return "launched"
         if record["consumed"]:
             return "used"
-        return "expired" if record["expires"] <= time.time() else "approved"
+        return "expired" if record["expires"] <= now() else "approved"
 
     def review(self, identity):
         record = self.reviewable(identity)
@@ -213,14 +211,14 @@ class RunApprovals:
                 raise Problem("This request has already been answered", 409)
             if approve and self.moved(record):
                 raise Problem(MOVED, 409)
-            record.update(decision=approve, reviewer=user["id"], decided=time.time())
+            record.update(decision=approve, reviewer=user["id"], decided=now())
             self.store.put("run_approval", identity, record)
         return self.review(identity)
 
     def waiting(self, user):
         """The requests that await a decision this account can make, oldest first."""
         result = []
-        for record in self.store.waiting_run_approvals(time.time()):
+        for record in self.store.waiting_run_approvals(now()):
             try:
                 self.access.worktree(user, record["worktree"], "editor")
             except Problem:

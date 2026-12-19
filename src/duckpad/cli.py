@@ -16,7 +16,14 @@ WILDCARD_HOSTS = ("0.0.0.0", "::", "")
 
 
 def default_home():
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "duckpad"
+    """Each operating system's place for an application's data, so backups and cleanup find it."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "Duckpad"
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/Duckpad"
+    # The XDG Base Directory specification ignores empty and relative values.
+    data = os.environ.get("XDG_DATA_HOME", "")
+    return (Path(data) if Path(data).is_absolute() else Path.home() / ".local/share") / "duckpad"
 
 
 def browser_url(host, port):
@@ -117,7 +124,10 @@ def main():
 
 def home_option(parser):
     parser.add_argument(
-        "--home", type=Path, default=default_home(), help="Instance directory used by duckpad start"
+        "--home",
+        type=Path,
+        default=default_home(),
+        help="Instance directory used by duckpad start (default: %(default)s)",
     )
 
 

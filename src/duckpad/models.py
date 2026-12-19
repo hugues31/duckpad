@@ -1,4 +1,7 @@
-"""Relational instance metadata. Public API responses are assembled by services."""
+"""Relational instance metadata. Public API responses are assembled by services.
+
+Timestamps are text of one fixed width (see `util.timestamp`): SQL compares and sorts them.
+"""
 
 from typing import Any
 
@@ -12,9 +15,10 @@ class User(SQLModel, table=True):
         CheckConstraint("role IN ('admin', 'member')", name="user_role"),
         UniqueConstraint("oidc_issuer", "oidc_subject", name="user_oidc_identity"),
         CheckConstraint(
-            "(service = 0 AND ((oidc_issuer IS NULL AND oidc_subject IS NULL AND salt IS NOT NULL AND hash IS NOT NULL) "
-            "OR (oidc_issuer IS NOT NULL AND oidc_subject IS NOT NULL AND salt IS NULL AND hash IS NULL))) "
-            "OR (service = 1 AND role = 'member' AND oidc_issuer IS NULL AND oidc_subject IS NULL AND salt IS NULL AND hash IS NULL)",
+            "(service = 0 AND ((oidc_issuer IS NULL AND oidc_subject IS NULL AND password_hash IS NOT NULL) "
+            "OR (oidc_issuer IS NOT NULL AND oidc_subject IS NOT NULL AND password_hash IS NULL))) "
+            "OR (service = 1 AND role = 'member' AND oidc_issuer IS NULL AND oidc_subject IS NULL "
+            "AND password_hash IS NULL)",
             name="user_credentials",
         ),
     )
@@ -25,10 +29,11 @@ class User(SQLModel, table=True):
     active: bool
     service: bool = False
     description: str = ""
-    salt: str | None = None
-    hash: str | None = None
+    # A scrypt hash that names its parameters (see `auth.hash_password`).
+    password_hash: str | None = None
     oidc_issuer: str | None = None
     oidc_subject: str | None = None
+    # Incremented to sign out every session of the account: deactivation, a new password.
     session_version: int = 0
     commit_identity: dict | None = Field(default=None, sa_type=JSON)
 
@@ -37,9 +42,9 @@ class LoginSession(SQLModel, table=True):
     __tablename__ = "session"
     id: str = Field(primary_key=True)
     user: str = Field(foreign_key="user.id", ondelete="CASCADE", index=True)
-    expires: float = Field(index=True)
+    expires: str = Field(index=True)
+    # The account's `session_version` when the session started.
     version: int
-    credential: str | None = None
     oidc_revision: str | None = None
 
 
@@ -52,9 +57,9 @@ class APIToken(SQLModel, table=True):
     name: str
     # The whole API with the account's roles, or only the agent API.
     scope: str
-    created: float
-    expires: float | None = None
-    last_used: float | None = None
+    created: str
+    expires: str | None = None
+    last_used: str | None = None
 
 
 class Project(SQLModel, table=True):
@@ -160,7 +165,7 @@ class JobIdempotency(SQLModel, table=True):
     key: str = Field(primary_key=True)
     request_hash: str
     run: str = Field(foreign_key="run.id", ondelete="CASCADE")
-    expires: float = Field(index=True)
+    expires: str = Field(index=True)
 
 
 # A custom connector type, or an administrator's override of a built-in one.
@@ -199,13 +204,6 @@ class ProjectConnection(SQLModel, table=True):
     __tablename__ = "project_connection"
     project: str = Field(primary_key=True, foreign_key="project.id", ondelete="CASCADE")
     connection: str = Field(primary_key=True, foreign_key="connection.id", ondelete="CASCADE", index=True)
-
-
-class Revision(SQLModel, table=True):
-    __tablename__ = "revision"
-    worktree: str = Field(primary_key=True, foreign_key="worktree.id", ondelete="CASCADE")
-    revision: str = Field(primary_key=True)
-    files: dict[str, str] = Field(sa_type=JSON)
 
 
 class Conflict(SQLModel, table=True):
@@ -334,11 +332,6 @@ class AssistantConversation(SQLModel, table=True):
     __table_args__ = (Index("assistant_owner_updated", "user", "updated"),)
     id: str = Field(primary_key=True)
     user: str = Field(foreign_key="user.id", ondelete="CASCADE")
-    # Set by conversations started while they were tied to a branch; empty since. Removed with
-    # the next baseline.
-    project: str | None = Field(default=None, foreign_key="project.id", ondelete="CASCADE")
-    branch: str
-    worktree: str
     title: str
     updated: str
     allow_data: bool
@@ -374,20 +367,6 @@ class GitRemote(SQLModel, table=True):
     seen: list = Field(default_factory=list, sa_type=JSON)
 
 
-class OIDCTransaction(SQLModel, table=True):
-    """Unused: pending sign-ins now live in a sealed cookie. Dropped with the next schema baseline."""
-
-    __tablename__ = "oidc_transaction"
-    id: str = Field(primary_key=True)
-    browser: str
-    nonce: str
-    verifier: str
-    revision: str
-    # SQLAlchemy reserves the attribute name metadata.
-    provider: dict = Field(sa_type=JSON)
-    expires: float = Field(index=True)
-
-
 class OAuthClient(SQLModel, table=True):
     """An app that asks users for agent access: registered (RFC 7591) or a client metadata document."""
 
@@ -405,11 +384,11 @@ class OAuthClient(SQLModel, table=True):
     auth_method: str
     secret_hash: str | None = None
     document: bool = False
-    created: float
+    created: str
     # When a metadata document was last read from its publisher.
-    fetched: float | None = None
+    fetched: str | None = None
     # Registration, document fetch or latest authorization; idle apps without grants are deleted.
-    last_used: float = Field(index=True)
+    last_used: str = Field(index=True)
 
 
 class OAuthGrant(SQLModel, table=True):
@@ -421,9 +400,9 @@ class OAuthGrant(SQLModel, table=True):
     client: str = Field(foreign_key="oauth_client.id", ondelete="CASCADE", index=True)
     scope: str
     resource: str
-    created: float
-    last_used: float | None = None
-    expires: float = Field(index=True)
+    created: str
+    last_used: str | None = None
+    expires: str = Field(index=True)
 
 
 class OAuthToken(SQLModel, table=True):
@@ -434,8 +413,8 @@ class OAuthToken(SQLModel, table=True):
     id: str = Field(primary_key=True)
     grant: str = Field(foreign_key="oauth_grant.id", ondelete="CASCADE", index=True)
     kind: str
-    expires: float = Field(index=True)
-    used: float | None = None
+    expires: str = Field(index=True)
+    used: str | None = None
 
 
 class OAuthCode(SQLModel, table=True):
@@ -449,7 +428,7 @@ class OAuthCode(SQLModel, table=True):
     challenge: str
     scope: str
     resource: str
-    expires: float = Field(index=True)
+    expires: str = Field(index=True)
     # Set when the code is exchanged: replaying it revokes that grant.
     grant: str | None = None
 
@@ -468,11 +447,11 @@ class RunApproval(SQLModel, table=True):
     owner: str
     token_name: str
     plan: dict = Field(sa_type=JSON)
-    created: float
-    expires: float = Field(index=True)
+    created: str
+    expires: str = Field(index=True)
     decision: bool | None = None
     reviewer: str | None = Field(default=None, foreign_key="user.id", ondelete="SET NULL")
-    decided: float | None = None
+    decided: str | None = None
     # Set before the launch is admitted, so that a lost answer never makes an approval replayable.
     consumed: bool = False
     run: str | None = Field(default=None, foreign_key="run.id", ondelete="SET NULL")

@@ -332,8 +332,16 @@ def test_flow_json_keeps_only_the_python_signature(services):
     worktree = flow(services)
     snapshot = projects.snapshot(worktree["id"])
     assert python_node(snapshot["files"])["python_contract"] == SIGNATURE
-    # Earlier versions kept the whole contract: such a project loads, and its next save slims it.
+    # A field that a later release of the same format adds to the contract is kept.
     graph = json.loads(snapshot["files"]["flow.json"])
+    graph["nodes"][1]["python_contract"]["x-later"] = True
+    later = projects.write(
+        worktree["id"], snapshot["revision"], {**snapshot["files"], "flow.json": dumps(graph)}
+    )
+    assert python_node(later["files"])["python_contract"] == {**SIGNATURE, "x-later": True}
+    # Releases before project formats kept the whole contract: such a project loads, and its
+    # next save slims it.
+    del graph["format"]
     graph["nodes"][1]["python_contract"] = {**parse_python(SPLIT), "label": "Earlier label"}
     (Path(worktree["path"]) / "flow.json").write_text(dumps(graph))
     loaded = projects.snapshot(worktree["id"])
@@ -680,17 +688,18 @@ def test_lock_environment_reuse_runtime_constraints_and_archive(services):
         check=True,
     )
     assert probe.stdout.strip() == "1,000"
-    assert lock_files(archive, home, read_only=True) == archive["uv.lock"]
+    assert lock_files(archive, home, read_only=True) == (archive["uv.lock"], False)
     with pytest.raises(Problem, match=r"valid uv\.lock"):
         lock_files({**archive, "uv.lock": "<<<<<<< conflict"}, home, read_only=True)
-    assert "<<<<<<<" not in lock_files({**archive, "uv.lock": "<<<<<<< conflict"}, home)
+    assert "<<<<<<<" not in lock_files({**archive, "uv.lock": "<<<<<<< conflict"}, home)[0]
     changed = {
         **archive,
         "pyproject.toml": archive["pyproject.toml"].replace("humanize==4.13.0", "humanize==4.12.3"),
     }
+    # A tag holds the lock of its manifest when the runtime has not changed.
     with pytest.raises(Problem, match="preparation failed"):
         lock_files(changed, home, read_only=True)
-    changed["uv.lock"] = lock_files(changed, home)
+    changed["uv.lock"], _ = lock_files(changed, home)
     with ThreadPoolExecutor(max_workers=3) as executor:
         prepared = list(executor.map(lambda _: prepare(changed, home, worktree["project"]), range(3)))
     assert prepared[0] == prepared[1] == prepared[2]
@@ -698,8 +707,8 @@ def test_lock_environment_reuse_runtime_constraints_and_archive(services):
     assert prepare(archive, home, worktree["project"]) == first
     with pytest.raises(Problem, match="SDK contract"):
         validate_manifest(archive["pyproject.toml"].replace("sdk-contract = 1", "sdk-contract = 999"))
-    with pytest.raises(Problem, match="pin duckdb"):
-        validate_manifest(archive["pyproject.toml"].replace("duckdb==", "duckdb>="))
+    with pytest.raises(Problem, match="supplies DuckDB"):
+        validate_manifest(archive["pyproject.toml"].replace('"tzdata', '"duckdb==2.0.1", "tzdata'))
 
 
 ENVIRONMENT_PROBE = """

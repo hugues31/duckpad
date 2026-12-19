@@ -12,26 +12,50 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci:
+    name: Require a successful CI run on the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the CI run of the push that merged this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/release.py "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY" --check-ci --ci-timeout 60
+
+  # CI already ran the checks and the browser suite on this exact commit: the release builds,
+  # checks and smoke-tests the artifacts it publishes.
   build:
     name: Validate and build release
+    needs: ci
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
       prerelease: ${{ steps.release.outputs.prerelease }}
+      container_tags: ${{ steps.release.outputs.container_tags }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
       - run: uv sync --locked
       - name: Validate tag and generate release notes
         id: release
@@ -39,14 +63,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: uv run python scripts/release.py "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY" --output release-notes.md
-      - run: uv run ruff check src tests scripts
-      - run: uv run ruff format --check src tests scripts
-      - run: uv run pytest -q
       - run: npm ci --prefix frontend
-      - run: npm run test:unit --prefix frontend
       - run: npm run build --prefix frontend
-      - run: npm exec --prefix frontend -- playwright install --with-deps chromium
-      - run: npm run test:e2e --prefix frontend
       # uv builds the wheel from the sdist, checking that the source archive is complete.
       - run: uv build
       - run: uv tool run --from twine==7.0.0 twine check --strict dist/*
@@ -58,18 +76,13 @@ jobs:
       - name: Calculate distribution checksums
         working-directory: dist
         run: sha256sum *.whl *.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle
           path: |
             dist/
             release-notes.md
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: release-browser-diagnostics
-          path: frontend/test-results/
 
   containers:
     needs: build
@@ -97,7 +110,7 @@ jobs:
           mkdir packages
           cp dist/*.whl dist/*.tar.gz packages/
       - name: Publish with Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: packages/
 
@@ -116,7 +129,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          # The version, then for stable releases its line (X.Y, and X from 1.0) and latest.
+          TAGS: ${{ needs.build.outputs.container_tags }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -125,8 +139,8 @@ jobs:
             docker tag "duckpad-tested:$arch" "$image:$VERSION-$arch"
             docker push "$image:$VERSION-$arch"
           done
-          tags=(-t "$image:$VERSION")
-          if [[ "$PRERELEASE" == false ]]; then tags+=(-t "$image:latest"); fi
+          tags=()
+          for tag in $TAGS; do tags+=(-t "$image:$tag"); done
           docker buildx imagetools create "${tags[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
           docker logout ghcr.io
           docker buildx imagetools inspect "$image:$VERSION"

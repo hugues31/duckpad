@@ -8,7 +8,7 @@ Include the affected version, a description of the impact and the steps to repro
 
 ## Supported versions
 
-Security fixes are released for the latest published version.
+Security fixes are released for the latest published version. The [compatibility policy](docs/COMPATIBILITY.md) describes which upgrades keep projects and instances working.
 
 ## Deployment model
 

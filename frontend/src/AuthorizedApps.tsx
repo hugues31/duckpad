@@ -9,9 +9,9 @@ interface AuthorizedApp {
   id: string;
   client: AuthorizedClient;
   scope: string;
-  created: number;
-  last_used: number | null;
-  expires: number;
+  created: string;
+  last_used: string | null;
+  expires: string;
 }
 
 const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
@@ -34,7 +34,7 @@ export default function AuthorizedApps({ user }: { user?: string }) {
     window.location.protocol !== "https:" &&
     !LOOPBACK.includes(window.location.hostname);
   const error = action.error || resource.error;
-  const date = (value: number) => new Date(value * 1000).toLocaleString();
+  const date = (value: string) => new Date(value).toLocaleString();
   const copy = async () => {
     addressField.current?.select();
     // The clipboard API is unavailable on plain HTTP origins; the address stays selected.

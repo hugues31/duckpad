@@ -12,9 +12,9 @@ interface APIToken {
   name: string;
   /** The whole API with the account's roles, or only the agent API. */
   scope: Scope;
-  created: number;
-  expires: number | null;
-  last_used: number | null;
+  created: string;
+  expires: string | null;
+  last_used: string | null;
 }
 
 /** Secrets are kept only in this mounted view, never in the token list or preferences. */
@@ -55,7 +55,7 @@ export default function APITokenSettings({
     new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10),
   );
   const error = action.error || resource.error;
-  const date = (value: number) => new Date(value * 1000).toLocaleString();
+  const date = (value: string) => new Date(value).toLocaleString();
   return (
     <section
       className="settings-card api-token-settings"

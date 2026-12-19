@@ -38,6 +38,7 @@ import type {
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 import { usePartitionQuery } from "./worktree";
+import { readableDocumentation } from "./readableDocumentation";
 
 /**
  * The columns of a dataset with their type and description, shown at once, and
@@ -68,7 +69,7 @@ export default function ResultsColumns({
   const partition = usePartitionQuery(target.node, target.port);
   const worktree = snapshot.worktree.id;
   const key = outputKey(target);
-  const documentation = snapshot.bundle?.documentation;
+  const documentation = readableDocumentation(snapshot.bundle);
   const inherited = useInheritedColumns(snapshot, environment, statuses)?.[key];
   const descriptions = documentation?.columns?.[key] || {};
   const endpoint = withQuery(

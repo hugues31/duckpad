@@ -1,7 +1,6 @@
 """Search must filter before reading project files and never expose execution data."""
 
 import copy
-import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +8,7 @@ from fastapi.testclient import TestClient
 from duckpad.app import create_app
 from duckpad.auth import session_key
 from duckpad.bundle import bundle_to_files
-from duckpad.util import atomic_write
+from duckpad.util import atomic_write, from_now
 
 PASSWORD = "search-test-password"
 
@@ -63,7 +62,7 @@ def project(app, name):
         "documentation": {"project": "hidden-documentation"},
     }
     worktree = app.state.services.projects.create(name, bundle)
-    app.state.access.own(worktree, {"id": "admin"}, [])
+    app.state.access.own(worktree, app.state.services.store.find_user("admin"), [])
     return worktree
 
 
@@ -135,7 +134,7 @@ def test_expired_sessions_are_rejected(instance):
     assert client.get("/api/search?q=Private", headers=headers).status_code == 200
     token = headers["authorization"].removeprefix("Bearer ")
     session = app.state.auth.store.get("session", session_key(token))
-    session["expires"] = time.time() - 1
+    session["expires"] = from_now(-1)
     app.state.auth.store.put("session", session_key(token), session)
     assert client.get("/api/search?q=Private", headers=headers).status_code == 401
 

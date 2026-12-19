@@ -109,7 +109,6 @@ def test_comparison_freezes_working_files_without_saves_or_execution(project, mo
     data["nodes"][1]["params"]["minimum"] = 42
     Path(main["path"], "flow.json").write_text(json.dumps(data))
     before_status = projects.git(main["path"], "status", "--porcelain")
-    before_records = projects.store.items("revision")
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Comparison tried to mutate or execute")
@@ -130,7 +129,6 @@ def test_comparison_freezes_working_files_without_saves_or_execution(project, mo
     assert frozen["a"]["commit"] == result["a"]["commit"]
     assert projects.git(main["path"], "rev-parse", "HEAD") == head
     assert before_status and not projects.git(main["path"], "status", "--porcelain")
-    assert projects.store.items("revision") == before_records
     assert projects.store.all("run") == []
 
 

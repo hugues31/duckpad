@@ -61,7 +61,7 @@ def project(instance, bundle, connections=()):
     worktree = instance.projects.create("Spreadsheets", bundle)
     if instance.engine.enforce_access:
         Auth(instance.store)
-        instance.engine.access.own(worktree, {"id": "admin"}, list(connections))
+        instance.engine.access.own(worktree, instance.store.find_user("admin"), list(connections))
     return worktree["id"]
 
 

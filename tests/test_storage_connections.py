@@ -31,7 +31,7 @@ def granted_project(instance, nodes, connections):
     if not instance.engine.enforce_access:
         return instance.projects.create("Finance", bundle)
     Auth(instance.store)
-    owner = instance.store.get("user", "admin")
+    owner = instance.store.find_user("admin")
     worktree = instance.engine.access.create(
         owner, lambda grant: instance.projects.create("Finance", bundle, record=grant)
     )

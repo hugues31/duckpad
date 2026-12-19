@@ -59,7 +59,7 @@ Use it to:
 **Docker.** Start a local instance with its own persistent data volume:
 
 ```sh
-docker run -d --name duckpad -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:latest
+docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.30
 ```
 
 Open the one-time setup link from `docker logs duckpad` and choose your admin password.
@@ -216,8 +216,11 @@ Duckpad is probably not what you need for:
 - **Streaming.** Pipelines run as batches.
 - **Dashboards.** Charts illustrate a result; Duckpad is not a BI tool.
 
-Duckpad is young and moves fast. Releases are frequent, and a breaking one can
-require a fresh instance: read the
+From 1.0, Duckpad follows semantic versioning on its documented surfaces:
+project files, the SQL and Python node grammar, the CLI, the automation API and
+the instance directory. A minor or patch release keeps your projects working and
+upgrades the instance in place, and so does the move from 0.30 to 1.x. See the
+[compatibility policy](docs/COMPATIBILITY.md) and read the
 [release notes](https://github.com/hugues31/duckpad/releases) before upgrading.
 
 ## Free and open source
@@ -254,8 +257,8 @@ how other people find it.
 The [documentation index](https://hugues31.github.io/duckpad/docs/) also covers
 variables, the assistant and instance administration. Reference material
 includes [project files](docs/AUTHORING.md), [architecture](docs/ARCHITECTURE.md),
-[validation](docs/VALIDATION.md), [releases](docs/RELEASING.md) and
-[security](SECURITY.md).
+[validation](docs/VALIDATION.md), [compatibility](docs/COMPATIBILITY.md),
+[releases](docs/RELEASING.md) and [security](SECURITY.md).
 
 ## Contributing
 

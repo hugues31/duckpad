@@ -42,3 +42,13 @@ class Document:
         except Problem as error:
             return [{"file": self.file, "message": str(error)}]
         return []
+
+
+def unknown_field(file, subject, field):
+    """A warning about a field this release does not know: it stays in the file, unread."""
+    return {
+        "file": file,
+        "code": "unknown_field",
+        "severity": "warning",
+        "message": f"{subject}: unknown field {field!r}, kept as written",
+    }

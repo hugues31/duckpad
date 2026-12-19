@@ -2,7 +2,7 @@
 
 import tomllib
 
-from . import charts, partitions, project_extensions, variables, views
+from . import charts, partitions, project_extensions, project_schema, variables, views
 from .components import expand
 from .graph import topological
 from .node_code import node_sql, template_path
@@ -114,4 +114,18 @@ def validate(bundle):
         errors.append({"file": "flow.json", "message": str(error)})
     errors.extend(views.problems(bundle))
     errors.extend(charts.problems(bundle))
+    errors.extend(project_schema.documentation_problems(bundle))
     return errors
+
+
+def warnings(bundle):
+    """What this release reads past without refusing it: fields it does not know, kept as written."""
+    if not isinstance(bundle, dict):
+        return []
+    return [
+        *project_schema.field_warnings(bundle),
+        *variables.field_warnings(bundle),
+        *project_extensions.field_warnings(bundle),
+        *views.field_warnings(bundle),
+        *charts.field_warnings(bundle),
+    ]

@@ -121,12 +121,11 @@ def test_signed_in_bodies_have_a_default_limit_that_upload_and_save_routes_raise
 
 def test_credentials_are_bounded_before_any_password_check(uploads, monkeypatch):
     client, _ = uploads
-    from duckpad.auth import Auth
 
     def never(*args):
         raise AssertionError("Oversized credentials must not reach the password derivation")
 
-    monkeypatch.setattr(Auth, "hash_password", staticmethod(never))
+    monkeypatch.setattr("duckpad.auth.scrypt", never)
     for path, body in (
         ("/api/login", {"username": "admin", "password": "x" * 1025}),
         ("/api/login", {"username": "u" * 65, "password": "password"}),

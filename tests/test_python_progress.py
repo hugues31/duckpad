@@ -53,7 +53,7 @@ print('Installed package', flush=True)
 @pytest.mark.parametrize("timeout", [False, True])
 def test_command_failure_keeps_output_and_finishes_status(tmp_path, monkeypatch, timeout):
     monkeypatch.setattr(environment, "uv_executable", lambda: sys.executable)
-    monkeypatch.setattr(environment, "COMMAND_TIMEOUT", 0.4 if timeout else 5)
+    monkeypatch.setenv(environment.SETUP_TIMEOUT, "1" if timeout else "5")
 
     def prepare(*args, progress, **kwargs):
         environment.command(
@@ -68,7 +68,8 @@ def test_command_failure_keeps_output_and_finishes_status(tmp_path, monkeypatch,
         )
 
     monkeypatch.setattr(environment, "prepare_environment", prepare)
-    with pytest.raises(Problem, match="timed out" if timeout else "Dependency unavailable"):
+    expected = "timed out after 1 seconds.*DUCKPAD_PYTHON_SETUP_TIMEOUT_SECONDS"
+    with pytest.raises(Problem, match=expected if timeout else "Dependency unavailable"):
         environment.prepare({}, tmp_path, "project", worktree="worktree")
     status = environment_status(tmp_path, "worktree")
     assert status["state"] == "error" and status["finished_at"]
@@ -143,7 +144,7 @@ def test_real_preparation_and_cache_reuse_replace_previous_errors(services, monk
     with pytest.raises(Problem):
         environment.lock_files({"pyproject.toml": "invalid"}, store.home, worktree=tree["id"])
     assert environment_status(store.home, tree["id"])["state"] == "error"
-    assert environment.lock_files(files, store.home, worktree=tree["id"]) == files["uv.lock"]
+    assert environment.lock_files(files, store.home, worktree=tree["id"]) == (files["uv.lock"], False)
     status = environment_status(store.home, tree["id"])
     assert status["state"] == "locked" and status["error"] is None
     assert environment.prepare(files, store.home, project, worktree=tree["id"]) == first

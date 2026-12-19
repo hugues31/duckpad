@@ -1,8 +1,15 @@
 """Exercise release guards and notes against real Git histories."""
 
+import hashlib
 import importlib.util
+import io
+import json
+import re
 import subprocess
+import tomllib
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -47,7 +54,10 @@ def test_release_versions_and_github_outputs(repository, monkeypatch, tmp_path, 
     actual_version, prerelease = release.prepare_release("v" + version, "Example/Duckpad", notes)
     assert actual_version == version
     assert prerelease is (version != "1.2.3")
-    assert f"version={version}\nprerelease={str(prerelease).lower()}\n" == output.read_text()
+    tags = "1.2.3 1.2 1 latest" if version == "1.2.3" else version
+    assert f"version={version}\nprerelease={str(prerelease).lower()}\ncontainer_tags={tags}\n" == (
+        output.read_text()
+    )
     assert f"pip install duckpad=={version}" in notes.read_text()
     assert f"docker pull ghcr.io/example/duckpad:{version}" in notes.read_text().splitlines()
     assert ("**Pre-release:**" in notes.read_text()) is prerelease
@@ -78,6 +88,26 @@ def test_unmerged_commit_is_rejected(repository):
     git("update-ref", "refs/remotes/origin/main", merged)
     with pytest.raises(ValueError, match="already merged"):
         release.validate_tag("v0.2.0")
+
+
+def test_unrecorded_database_revisions_are_rejected(repository):
+    migrations = Path("src/duckpad/migrations")
+    (migrations / "versions").mkdir(parents=True)
+    (migrations / "versions" / "0001_first.py").write_text('revision = "0001_first"\n')
+    # Line endings of the checkout do not count.
+    (migrations / "versions" / "0002_second.py").write_bytes(b'revision = "0002_second"\r\n')
+    repository("feat: add the second revision", "0.2.0", "v0.2.0")
+    with pytest.raises(ValueError, match=r"not recorded as released: 0001_first\.py, 0002_second\.py"):
+        release.prepare_release("v0.2.0", "example/duckpad", Path("notes.md"))
+    record = {"0001_first": hashlib.sha256(b'revision = "0001_first"\n').hexdigest()}
+    (migrations / "released.json").write_text(json.dumps(record))
+    with pytest.raises(
+        ValueError, match=r"released: 0002_second\.py\. Run python -m duckpad\.migrations freeze"
+    ):
+        release.check_released_migrations()
+    record["0002_second"] = hashlib.sha256(b'revision = "0002_second"\n').hexdigest()
+    (migrations / "released.json").write_text(json.dumps(record))
+    release.check_released_migrations()
 
 
 def test_first_release_groups_changes_and_retains_breaking_details(repository, tmp_path):
@@ -220,3 +250,126 @@ def test_maintenance_only_release_has_explicit_empty_notes(repository, tmp_path)
     notes = tmp_path / "notes.md"
     release.prepare_release("v0.1.1", "example/duckpad", notes)
     assert "No user-facing changes in this release." in notes.read_text()
+
+
+@pytest.mark.parametrize(
+    ("version", "prerelease", "tags", "line"),
+    [
+        ("0.30.0", False, ["0.30.0", "0.30", "latest"], "0.30"),
+        ("0.30.1", False, ["0.30.1", "0.30", "latest"], "0.30"),
+        ("1.0.0", False, ["1.0.0", "1.0", "1", "latest"], "1"),
+        ("2.3.4", False, ["2.3.4", "2.3", "2", "latest"], "2"),
+        ("1.0.0rc1", True, ["1.0.0rc1"], "1"),
+        ("0.31.0b2", True, ["0.31.0b2"], "0.31"),
+    ],
+)
+def test_container_tags_follow_the_release_line(version, prerelease, tags, line):
+    assert release.container_tags(version, prerelease) == tags
+    assert release.release_line(version) == line
+
+
+def test_documented_images_follow_the_release_line():
+    """The release PR moves Compose and the documented commands to the new line."""
+    root = Path(__file__).parents[1]
+    version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    if release.RELEASE_TAG.fullmatch(f"v{version}")["pre"]:
+        pytest.skip("A pre-release keeps the line of the previous stable release.")
+    # compose.yaml is not in the source archive; the jobs that test the checkout read it.
+    files = [path for path in [root / "compose.yaml", root / "README.md"] if path.exists()]
+    files += sorted((root / "docs").glob("*.md"))
+    tags = {
+        (path.name, tag)
+        for path in files
+        for tag in re.findall(
+            r"ghcr\.io/hugues31/duckpad:(?:\$\{DUCKPAD_VERSION:-)?([\w.-]+)", path.read_text()
+        )
+        if not tag.isupper()
+    }
+    assert ("README.md", release.release_line(version)) in tags
+    assert {tag for _, tag in tags} == {release.release_line(version)}, sorted(tags)
+
+
+class GitHub:
+    """Answers workflow run listings in order and records the requests."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.requests = []
+
+    def __call__(self, request, timeout):
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(json.dumps({"workflow_runs": answer}).encode())
+
+
+def run(status, conclusion=None, number=1):
+    return {"status": status, "conclusion": conclusion, "html_url": f"https://github.example/runs/{number}"}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = SimpleNamespace(now=0.0, sleeps=[])
+
+    def sleep(seconds):
+        clock.sleeps.append(seconds)
+        clock.now += seconds
+
+    monkeypatch.setattr(release, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+    return clock
+
+
+def test_release_waits_for_the_ci_run_of_the_tagged_commit(repository, monkeypatch, clock, capsys):
+    commit = repository("feat: add canvas", "0.1.0", "v0.1.0", annotated=True)
+    github = GitHub(
+        [run("queued")],
+        HTTPError("https://api.github.example", 502, "Bad Gateway", {}, None),
+        URLError("timed out"),
+        [run("in_progress")],
+        [run("completed", "success")],
+    )
+    monkeypatch.setattr(release, "urlopen", github)
+    monkeypatch.setenv("GITHUB_TOKEN", "workflow-token")
+    release.check_ci("v0.1.0", "example/duckpad", 3600)
+    assert clock.sleeps == [30] * 4
+    assert f"CI passed on {commit}: https://github.example/runs/1" in capsys.readouterr().out
+    url = github.requests[0].full_url
+    assert url.startswith("https://api.github.com/repos/example/duckpad/actions/workflows/ci.yml/runs?")
+    assert f"head_sha={commit}" in url and "event=push" in url
+    assert github.requests[0].get_header("Authorization") == "Bearer workflow-token"
+
+
+@pytest.mark.parametrize(
+    ("runs", "message"),
+    [
+        ([], "No ci.yml run was started by a push of abc123"),
+        ([run("completed", "failure", 2)], "CI ended with failure on abc123: https://github.example/runs/2"),
+        ([run("completed", "cancelled", 3)], "CI ended with cancelled on abc123"),
+        # A run that failed earlier does not count once another run passed on the same commit.
+        ([run("completed", "failure", 4), run("completed", "success", 5)], None),
+    ],
+)
+def test_release_refuses_commits_that_ci_did_not_validate(monkeypatch, clock, runs, message):
+    monkeypatch.setattr(release, "urlopen", GitHub(runs))
+    if message is None:
+        assert release.require_ci_success("example/duckpad", "abc123", "token")["html_url"].endswith("/5")
+        return
+    with pytest.raises(ValueError, match=re.escape(message)):
+        release.require_ci_success("example/duckpad", "abc123", "token")
+    assert clock.sleeps == []
+
+
+def test_release_stops_waiting_for_ci_after_the_timeout(monkeypatch, clock):
+    monkeypatch.setattr(release, "urlopen", GitHub(*[[run("in_progress")]] * 4))
+    with pytest.raises(ValueError, match="CI did not succeed on abc123 within 1 minutes"):
+        release.require_ci_success("example/duckpad", "abc123", "token", timeout=60, interval=20)
+    assert clock.sleeps == [20, 20, 20]
+
+
+def test_release_reports_refused_github_requests_at_once(monkeypatch, clock):
+    forbidden = HTTPError("https://api.github.example", 403, "Forbidden", {}, None)
+    monkeypatch.setattr(release, "urlopen", GitHub(forbidden))
+    with pytest.raises(ValueError, match="GitHub refused to list CI runs: HTTP 403"):
+        release.require_ci_success("example/duckpad", "abc123", "token")
+    assert clock.sleeps == []

@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from . import __version__
 from .instance import instance_lease
+from .migrations import refusal
 from .paths import InstancePaths
 from .util import Problem
 
@@ -67,6 +68,8 @@ def _archive(paths, destination, *, include_python_cache):
     }
     if not include_python_cache:
         excluded.add(f"duckpad/{paths.python_cache.name}")
+    # Earlier states of the database, kept for this machine's upgrades; the archive holds the current one.
+    excluded.add(f"duckpad/{paths.upgrade_copies.name}")
 
     def include(member):
         if member.name in excluded:
@@ -229,16 +232,32 @@ def _require_empty(home):
         )
 
 
+def _check_schema(db, saved_version):
+    """Accept the databases this release can open: its own and those of earlier releases.
+
+    The first start of the restored instance upgrades an earlier one, after keeping a copy.
+    """
+    tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    revisions = []
+    if "alembic_version" in tables:
+        revisions = [row[0] for row in db.execute("SELECT version_num FROM alembic_version")]
+    reason = refusal(tables, revisions)
+    if reason == "newer":
+        raise BackupError(
+            f"This backup was created by a newer Duckpad release ({saved_version}): Duckpad {__version__} "
+            "cannot read its database. Install that release or a later one to restore it."
+        )
+    if reason:
+        raise BackupError(
+            f"Duckpad {__version__} cannot upgrade the database of this backup, created by Duckpad "
+            f"{saved_version}. Restore it with that release."
+        )
+
+
 def restore_backup(source, home=None):
     try:
         with tarfile.open(Path(source).expanduser(), mode="r:gz") as archive:
             manifest, members = _restore_plan(archive)
-            saved_version = manifest.get("duckpad_version")
-            if saved_version != __version__:
-                raise BackupError(
-                    f"Backup requires Duckpad {saved_version!r}; installed version is {__version__}. "
-                    "Restore with the version that created the backup."
-                )
             original = manifest.get("original_home")
             if not isinstance(original, str) or not Path(original).is_absolute():
                 raise BackupError("The backup manifest has no absolute original instance path.")
@@ -257,6 +276,7 @@ def restore_backup(source, home=None):
                     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                         if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                             raise BackupError("The archived database failed its integrity check.")
+                        _check_schema(db, manifest.get("duckpad_version"))
                     # The database moves last: a home without it holds no restored instance.
                     for item in sorted(restored.iterdir(), key=lambda item: item == database):
                         item.rename(home / item.name)

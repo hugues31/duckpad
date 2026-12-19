@@ -1,17 +1,23 @@
-"""Validate an immutable release tag and render its Conventional Commit notes."""
+"""Validate an immutable release tag, require CI on its commit and render its Conventional Commit notes."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
+import time
 import tomllib
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 NUMBER = r"(?:0|[1-9][0-9]*)"
 STABLE_TAG = re.compile(rf"v({NUMBER})\.({NUMBER})\.({NUMBER})")
 RELEASE_TAG = re.compile(rf"{STABLE_TAG.pattern}(?P<pre>(?:a|b|rc){NUMBER})?")
 CONFIG = Path(__file__).resolve().parents[1] / "cliff.toml"
+CI_WORKFLOW = "ci.yml"
 
 
 def git(*args):
@@ -35,8 +41,42 @@ def validate_tag(tag):
     return version, bool(match["pre"])
 
 
+def check_released_migrations(migrations=Path("src/duckpad/migrations")):
+    """Refuse a tree whose database revisions are not all recorded as released.
+
+    `python -m duckpad.migrations freeze` records them during release preparation: once
+    released, a revision never changes, so later releases can upgrade its databases.
+    """
+    record = migrations / "released.json"
+    recorded = set(json.loads(record.read_text()).values()) if record.is_file() else set()
+    unrecorded = [
+        path.name
+        for path in sorted((migrations / "versions").glob("*.py"))
+        if hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() not in recorded
+    ]
+    if unrecorded:
+        raise ValueError(
+            f"Database revisions not recorded as released: {', '.join(unrecorded)}. "
+            "Run python -m duckpad.migrations freeze in the release pull request."
+        )
+
+
 def stable_version(tag):
     return tuple(int(number) for number in STABLE_TAG.match(tag).groups())
+
+
+def release_line(version):
+    """The image tag that follows compatible releases: the major from 1.0, the minor before."""
+    major, minor, _ = stable_version(f"v{version}")
+    return str(major) if major else f"0.{minor}"
+
+
+def container_tags(version, prerelease):
+    """Image tags a release publishes; pre-releases never move a line or latest."""
+    if prerelease:
+        return [version]
+    major, minor, _ = stable_version(f"v{version}")
+    return [version, f"{major}.{minor}", *([str(major)] if major else []), "latest"]
 
 
 def previous_stable_tag(tag):
@@ -76,6 +116,7 @@ def omit_duplicate_breaking_merges(releases):
 
 def prepare_release(tag, repository, output):
     version, prerelease = validate_tag(tag)
+    check_released_migrations()
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("Repository must use the owner/name form.")
     cliff = ["git-cliff", "--config", str(CONFIG), "--offline", "--no-exec"]
@@ -110,8 +151,71 @@ def prepare_release(tag, repository, output):
     )
     if os.environ.get("GITHUB_OUTPUT"):
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
-            stream.write(f"version={version}\nprerelease={str(prerelease).lower()}\n")
+            stream.write(
+                f"version={version}\nprerelease={str(prerelease).lower()}\n"
+                f"container_tags={' '.join(container_tags(version, prerelease))}\n"
+            )
     return version, prerelease
+
+
+def github_get(url, token):
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    with urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def ci_runs(repository, commit, token):
+    """Runs of the CI workflow for pushes of this commit.
+
+    A push run tests the commit itself; a pull request run tests its merge with the base branch.
+    """
+    query = urlencode({"head_sha": commit, "event": "push", "per_page": 100})
+    url = f"https://api.github.com/repos/{repository}/actions/workflows/{CI_WORKFLOW}/runs?{query}"
+    return github_get(url, token)["workflow_runs"]
+
+
+def require_ci_success(repository, commit, token, timeout=3600, interval=30):
+    """Return the CI run that passed on this commit, waiting while one is unfinished.
+
+    The release publishes what CI validated: a commit without a successful run is refused.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            runs = ci_runs(repository, commit, token)
+        except HTTPError as error:
+            if error.code < 500:
+                raise ValueError(f"GitHub refused to list CI runs: HTTP {error.code}.") from error
+            runs = None
+        except URLError:
+            runs = None
+        if runs is not None:
+            if passed := next((run for run in runs if run["conclusion"] == "success"), None):
+                return passed
+            if not runs:
+                raise ValueError(f"No {CI_WORKFLOW} run was started by a push of {commit}.")
+            if all(run["status"] == "completed" for run in runs):
+                failed = runs[0]
+                raise ValueError(f"CI ended with {failed['conclusion']} on {commit}: {failed['html_url']}")
+        if time.monotonic() + interval > deadline:
+            raise ValueError(f"CI did not succeed on {commit} within {timeout // 60} minutes.")
+        time.sleep(interval)
+
+
+def check_ci(tag, repository, timeout):
+    commit = git("rev-parse", f"refs/tags/{tag}^{{commit}}")
+    token = os.environ.get("GITHUB_TOKEN")
+    if not token:
+        raise ValueError("Set GITHUB_TOKEN to a token that can read the repository's Actions runs.")
+    run = require_ci_success(repository, commit, token, timeout=timeout)
+    print(f"CI passed on {commit}: {run['html_url']}")
 
 
 def main():
@@ -119,8 +223,19 @@ def main():
     parser.add_argument("tag")
     parser.add_argument("--repository", default="hugues31/duckpad")
     parser.add_argument("--output", type=Path, default=Path("release-notes.md"))
+    parser.add_argument(
+        "--check-ci",
+        action="store_true",
+        help=f"Only require a successful {CI_WORKFLOW} run on the tagged commit, waiting while it runs",
+    )
+    parser.add_argument(
+        "--ci-timeout", type=int, default=60, help="Minutes to wait for CI to finish (default: 60)"
+    )
     args = parser.parse_args()
     try:
+        if args.check_ci:
+            check_ci(args.tag, args.repository, args.ci_timeout * 60)
+            return
         version, prerelease = prepare_release(args.tag, args.repository, args.output)
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release validation failed: {error}\n")

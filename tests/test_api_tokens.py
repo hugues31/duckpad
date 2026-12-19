@@ -1,18 +1,17 @@
 """Machine credentials, service account boundaries and immutable run attribution."""
 
 import json
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from helpers import wait_run
+from helpers import set_clock, wait_run
 
 from duckpad.api.http import SESSION_COOKIE
 from duckpad.app import create_app
 from duckpad.auth import session_key
-from duckpad.util import Problem
+from duckpad.util import Problem, timestamp
 
 PASSWORD = "api-token-test-password"
 
@@ -48,19 +47,19 @@ def test_token_lifecycle_storage_and_last_use_throttle(instance, monkeypatch):
     assert stored["hash"] == session_key(token["token"])
     assert token["token"] not in json.dumps(stored)
     assert "hash" not in token
-    instant = time.time()
-    monkeypatch.setattr("duckpad.auth.time.time", lambda: instant)
+    instant = datetime.now(UTC)
+    set_clock(monkeypatch, "duckpad.auth", instant)
     headers = bearer(token["token"])
-    assert client.get("/api/session", headers=headers).json()["id"] == "admin"
+    assert client.get("/api/session", headers=headers).json()["username"] == "admin"
     used = store.get("api_token", token["id"])["last_used"]
-    assert used == instant
-    monkeypatch.setattr("duckpad.auth.time.time", lambda: instant + 59)
+    assert used == timestamp(instant)
+    set_clock(monkeypatch, "duckpad.auth", instant + timedelta(seconds=59))
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(lambda _: app.state.auth.check_api_token(token["token"]), range(8)))
     assert store.get("api_token", token["id"])["last_used"] == used
-    monkeypatch.setattr("duckpad.auth.time.time", lambda: instant + 60)
+    set_clock(monkeypatch, "duckpad.auth", instant + timedelta(seconds=60))
     assert client.get("/api/session", headers=headers).status_code == 200
-    assert store.get("api_token", token["id"])["last_used"] == instant + 60
+    assert store.get("api_token", token["id"])["last_used"] == timestamp(instant + timedelta(seconds=60))
     listed = client.get("/api/api-tokens").json()
     assert "token" not in listed[0] and "hash" not in listed[0]
     assert client.delete(f"/api/api-tokens/{token['id']}").status_code == 200
@@ -72,7 +71,7 @@ def test_unknown_expired_cookie_and_git_credentials_are_refused(instance, monkey
     _app, client = instance
     expiry = datetime.now(UTC) + timedelta(days=1)
     token = issue_token(client, expires=expiry.isoformat())
-    assert token["expires"] == expiry.timestamp()
+    assert token["expires"] == timestamp(expiry)
     assert client.get("/api/session", headers=bearer("dpk_unknown")).status_code == 401
     assert client.get("/api/", headers=bearer(token["token"])).status_code == 404
     assert (
@@ -97,7 +96,7 @@ def test_unknown_expired_cookie_and_git_credentials_are_refused(instance, monkey
             ).status_code
             == 403
         )
-    monkeypatch.setattr("duckpad.auth.time.time", lambda: expiry.timestamp())
+    set_clock(monkeypatch, "duckpad.auth", expiry)
     assert client.get("/api/session", headers=bearer(token["token"])).status_code == 401
 
 
@@ -109,6 +108,7 @@ def test_unknown_expired_cookie_and_git_credentials_are_refused(instance, monkey
         {"name": "bad", "expires": "2000-01-01T00:00:00Z"},
         {"name": "bad", "expires": "tomorrow"},
         {"name": "bad", "expires": "2099-01-01T00:00:00"},
+        {"name": "bad", "expires": "9999-12-31T23:00:00-05:00"},
         {"name": "bad", "scope": "admin"},
         {"name": "bad", "scope": None},
     ],
@@ -195,8 +195,9 @@ def test_agent_scope_is_chosen_at_creation_and_limits_the_token(instance):
             response = client.request(method, url, headers=headers)
             assert response.status_code == 403
             assert response.json()["error"] == "This token only works with the agent API"
+    admin = app.state.auth.public(app.state.services.store.find_user("admin"))
     with pytest.raises(Problem, match="Unknown token scope"):
-        app.state.auth.create_api_token({"id": "admin", "role": "admin"}, "admin", "Scope", scope="read")
+        app.state.auth.create_api_token(admin, admin["id"], "Scope", scope="read")
 
 
 @pytest.mark.parametrize("role", ["admin", "member"])
@@ -204,10 +205,15 @@ def test_api_tokens_cannot_create_list_or_revoke_tokens(instance, role):
     app, client = instance
     auth = app.state.auth
     user = auth.create_user("token-owner", PASSWORD, role)
-    expiry = (datetime.now(UTC) + timedelta(days=90)).timestamp()
+    expiry = datetime.now(UTC) + timedelta(days=90)
     token = auth.create_api_token(user, user["id"], "Expiring", expires=expiry)
     before = app.state.services.store.all("api_token")
-    for root in ("/api/api-tokens", f"/api/users/{user['id']}/api-tokens", "/api/users/admin/api-tokens"):
+    admin = app.state.services.store.find_user("admin")
+    for root in (
+        "/api/api-tokens",
+        f"/api/users/{user['id']}/api-tokens",
+        f"/api/users/{admin['id']}/api-tokens",
+    ):
         for method, path in (("GET", root), ("POST", root), ("DELETE", root + "/" + token["id"])):
             response = client.request(
                 method, path, headers=bearer(token["token"]), json={"name": "Permanent"}
@@ -229,7 +235,7 @@ def test_service_accounts_are_reader_only_and_admin_managed(instance):
     assert user["role"] == "member" and user["auth_method"] == "service"
     assert user["description"] == "Nightly reports"
     stored = app.state.services.store.get("user", user["id"])
-    assert not {"salt", "hash", "oidc"} & stored.keys()
+    assert not {"password_hash", "oidc"} & stored.keys()
     assert (
         client.post("/api/login", json={"username": user["username"], "password": PASSWORD}).status_code
         == 401
@@ -306,6 +312,7 @@ def test_sso_tokens_follow_enabled_state_without_binding_to_session_revision(ins
 def test_run_requester_survives_revocation_and_ignores_caller_supplied_identity(instance):
     app, client = instance
     store = app.state.services.store
+    admin = store.find_user("admin")
     worktree = client.post("/api/projects", json={"name": "Attribution"}).json()
     token = issue_token(client, name="Scheduled reports")
     for headers, token_name in (({}, None), (bearer(token["token"]), "Scheduled reports")):
@@ -317,14 +324,14 @@ def test_run_requester_survives_revocation_and_ignores_caller_supplied_identity(
         assert response.status_code == 200
         run = wait_run(store, response.json())
         assert run["requester"] == {
-            "id": "admin",
+            "id": admin["id"],
             "username": "admin",
             "token_name": token_name,
             "service": False,
         }
     assert client.delete(f"/api/api-tokens/{token['id']}").status_code == 200
     assert store.get("run", run["id"])["requester"]["token_name"] == "Scheduled reports"
-    assert token["token"] not in json.dumps(store.runs({"id": "admin", "role": "admin"}))
+    assert token["token"] not in json.dumps(store.runs(admin))
 
 
 def test_api_tokens_and_service_accounts_survive_restart(tmp_path):
@@ -332,7 +339,7 @@ def test_api_tokens_and_service_accounts_survive_restart(tmp_path):
     app = create_app(home, watch=False)
     with TestClient(app):
         auth = app.state.auth
-        admin = auth.public(app.state.services.store.get("user", "admin"))
+        admin = auth.public(app.state.services.store.find_user("admin"))
         user = auth.create_user("durable-service", service=True)
         token = auth.create_api_token(admin, user["id"], "Durable")
     reopened = create_app(home, watch=False)

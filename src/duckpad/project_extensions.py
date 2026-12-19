@@ -13,6 +13,7 @@ from pathlib import Path
 import duckdb
 
 from .extensions import SOURCES, runtime
+from .json_document import unknown_field
 from .json_read import loads
 from .project_files import EXTENSIONS as DOCUMENT
 from .util import Problem, qi
@@ -38,7 +39,6 @@ def declarations(value):
             raise Problem("Extension names must contain lowercase letters, digits and underscores", 422)
         if (
             not isinstance(item, dict)
-            or set(item) != {"source", "enabled"}
             or not isinstance(item.get("source"), str)
             or item.get("source") not in SOURCES
             or type(item.get("enabled")) is not bool
@@ -59,6 +59,19 @@ def enabled(value):
 
 def problems(bundle):
     return DOCUMENT.problems(declarations, bundle.get("extensions"))
+
+
+def field_warnings(bundle):
+    """Unknown fields of extension requirements, which saves keep as written and runs ignore."""
+    try:
+        value = declarations(bundle.get("extensions"))
+    except Problem:
+        return []
+    return [
+        unknown_field(DOCUMENT.file, f"extension {name}", field)
+        for name, item in sorted(value.items())
+        for field in sorted(item.keys() - {"source", "enabled"})
+    ]
 
 
 def explain_missing(message: str) -> str:

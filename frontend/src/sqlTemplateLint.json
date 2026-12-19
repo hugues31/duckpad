@@ -15,6 +15,11 @@
     "errors": []
   },
   {
+    "name": "tool directives are ignored anywhere",
+    "sql": "-- @x-owner finance\n-- @label Paid orders\n-- @input source\n-- @x-review-by 2027-01-01\n-- @output orders\nSELECT * FROM {{ source }};",
+    "errors": []
+  },
+  {
     "name": "icon and color among the descriptive directives",
     "sql": "-- @label Paid orders\n-- @description Keep paid orders.\n-- @icon filter\n-- @color green\n-- @input source\n-- @output result\nSELECT * FROM {{ source }};",
     "errors": []

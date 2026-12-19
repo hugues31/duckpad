@@ -2,10 +2,17 @@ import duckdb
 import pytest
 from pydantic_ai import models
 
+from duckpad import auth
 from duckpad.services import Services
 
 # Unit tests must never contact paid model APIs.
 models.ALLOW_MODEL_REQUESTS = False
+
+
+@pytest.fixture(autouse=True)
+def fast_password_hashes(monkeypatch):
+    """Derive password hashes cheaply; `test_new_password_hashes_use_the_recommended_cost` checks the real cost."""
+    monkeypatch.setattr(auth, "PASSWORD_COST", 4)
 
 
 @pytest.fixture

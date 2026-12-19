@@ -4,6 +4,7 @@ import { retainedConflict } from "./api";
 import { useT } from "./i18n";
 import { useIdleSave, useRevisionDraft } from "./useRevisionDraft";
 import type { Documentation, Snapshot } from "./types";
+import { readableDocumentation } from "./readableDocumentation";
 
 /**
  * The node's own documentation. Its datasets and columns are documented in the
@@ -27,7 +28,8 @@ export default function NodeDocumentation({
   const editable =
     !snapshot.worktree.read_only &&
     (snapshot.role === "admin" || snapshot.role === "editor");
-  const current = snapshot.bundle?.documentation?.nodes?.[fullNode] || "";
+  const current =
+    readableDocumentation(snapshot.bundle).nodes?.[fullNode] || "";
   // Notes are saved after a pause in typing, on blur, and when the tab closes.
   const { draft, dirty, update, persist, rejected, rejection } =
     useRevisionDraft(

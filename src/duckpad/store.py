@@ -11,7 +11,7 @@ import json
 import math
 import threading
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy import URL, and_, delete, event, func, literal_column, or_
@@ -22,7 +22,7 @@ from . import models as m
 from .migrations import upgrade
 from .paths import InstancePaths
 from .sealing import MasterKeys, sealed_fields, sealed_with
-from .util import Problem, dumps, json_default
+from .util import Problem, dumps, from_now, json_default, now
 
 MODELS = {
     "assistant_conversation": m.AssistantConversation,
@@ -37,7 +37,6 @@ MODELS = {
     "connector": m.Connector,
     "connection": m.Connection,
     "environment": m.Environment,
-    "revision": m.Revision,
     "conflict": m.Conflict,
     "run": m.Run,
     "artifact": m.Artifact,
@@ -46,7 +45,6 @@ MODELS = {
     "ssh_key": m.SSHKey,
     "git_consent": m.GitConsent,
     "git_remote": m.GitRemote,
-    "oidc_transaction": m.OIDCTransaction,
     "oauth_client": m.OAuthClient,
     "oauth_grant": m.OAuthGrant,
     "oauth_token": m.OAuthToken,
@@ -125,7 +123,7 @@ class Store:
         path.chmod(0o600)
         self.engine = metadata_engine(path, lambda: getattr(self._local, "durable", True))
         try:
-            upgrade(self.engine)
+            upgrade(self.engine, self.paths.upgrade_copies)
             records = self._sealed_records()
             self.keys = MasterKeys.load(
                 self.home,
@@ -233,8 +231,6 @@ class Store:
 
     @staticmethod
     def _key(kind, key):
-        if kind == "revision":
-            return tuple(key.split(":", 1))
         if kind == "git_consent":
             return tuple(key.split("/", 1))
         return key
@@ -250,8 +246,6 @@ class Store:
 
     @staticmethod
     def _identity(kind, row):
-        if kind == "revision":
-            return f"{row.worktree}:{row.revision}"
         if kind == "git_consent":
             return f"{row.project}/{row.user}"
         if kind == "ssh_key":
@@ -281,17 +275,13 @@ class Store:
             data["environments"] = {item.environment: item.parameters for item in rows}
         elif kind == "settings":
             return data["value"]
-        elif kind == "revision":
-            return data["files"]
         elif kind == "ssh_key":
             data.pop("user")
         elif kind == "git_remote":
             data.pop("project")
-        elif kind in ("session", "oidc_transaction", "export_result"):
+        elif kind in ("session", "export_result"):
             data.pop("id")
-            if kind == "oidc_transaction":
-                data["metadata"] = data.pop("provider")
-            elif kind == "session":
+            if kind == "session":
                 data = {key: value for key, value in data.items() if value is not None}
         return data
 
@@ -311,17 +301,17 @@ class Store:
             )
             return [row.model_dump() for row in rows]
 
-    def job_launch(self, job, key, instant):
+    def job_launch(self, job, key):
         with self.session() as session:
             row = session.get(m.JobIdempotency, (job, key))
-            return row.model_dump() if row is not None and row.expires > instant else None
+            return row.model_dump() if row is not None and row.expires > now() else None
 
-    def remember_job_launch(self, data, run, instant):
+    def remember_job_launch(self, data, run):
         """Called in the transaction that first persists a run, before execution starts."""
         with self.session() as session:
-            session.exec(delete(m.JobIdempotency).where(m.JobIdempotency.expires <= instant))
+            session.exec(delete(m.JobIdempotency).where(m.JobIdempotency.expires <= now()))
             session.add(
-                m.JobIdempotency(**data, run=run, expires=instant + IDEMPOTENCY_RETENTION.total_seconds())
+                m.JobIdempotency(**data, run=run, expires=from_now(IDEMPOTENCY_RETENTION.total_seconds()))
             )
             session.flush()
 
@@ -435,9 +425,6 @@ class Store:
                 model = MODELS[kind]
                 if kind == "settings":
                     data = {"id": key, "value": stored}
-                elif kind == "revision":
-                    worktree, revision = self._key(kind, key)
-                    data = {"worktree": worktree, "revision": revision, "files": value}
                 elif kind == "ssh_key":
                     data = {**stored, "user": key}
                 elif kind == "git_remote":
@@ -455,8 +442,6 @@ class Store:
                     identity = data.pop("oidc", {})
                     reject_unknown_fields("OIDC identity", identity, {"issuer", "subject"})
                     data.update(oidc_issuer=identity.get("issuer"), oidc_subject=identity.get("subject"))
-                if kind == "oidc_transaction":
-                    data["provider"] = data.pop("metadata")
                 if kind == "connection":
                     environments = data.pop("environments")
                 reject_unknown_fields(kind, data, model.model_fields.keys())
@@ -497,10 +482,9 @@ class Store:
             ).first()
             return self._record("user", row, session) if row else None
 
-    def purge_expired(self, kind, now):
-        model = {"session": m.LoginSession, "oidc_transaction": m.OIDCTransaction}[kind]
+    def purge_sessions(self, now):
         with self.session() as session:
-            session.exec(delete(model).where(model.expires < now))
+            session.exec(delete(m.LoginSession).where(m.LoginSession.expires < now))
 
     def visible_projects(self, user):
         """Projects an account can open, with its project role, in one query and creation order."""
@@ -620,7 +604,7 @@ class Store:
 
     def prune_scenario_runs(self, scenario, keep=SCENARIO_RUN_RETENTION):
         # A delivery retried after its run left the most recent ones must still find it.
-        remembered = (datetime.now(UTC) - IDEMPOTENCY_RETENTION).isoformat()
+        remembered = from_now(-IDEMPOTENCY_RETENTION.total_seconds())
         with self.session() as session:
             old = (
                 select(m.ScenarioRun.id)

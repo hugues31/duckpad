@@ -1,16 +1,13 @@
 """Read and serialize the project file registry without changing authored text."""
 
 import re
-import sys
 from contextlib import suppress
 
-import duckdb
-
-from . import project_files
+from . import project_files, project_format
 from .json_read import loads
 from .node_names import Name, node_names
 from .project_schema import require_structure
-from .python_environment import manifest_settings
+from .python_sdk import SDK_CONTRACT
 from .types import Files, Record
 from .util import Problem, dumps
 
@@ -38,6 +35,9 @@ def files_to_bundle(files, *, check_structure=True):
             result[spec.section] = value
     if errors:
         raise Problem("Cannot read declarative project files", 422, errors)
+    project_format.migrate(result)
+    if result["documentation"] is None:
+        result["documentation"] = {}
     documentation = result["documentation"]
     if isinstance(documentation, dict) and "project" in documentation:
         raise Problem(
@@ -53,13 +53,17 @@ def files_to_bundle(files, *, check_structure=True):
 
 
 def default_pyproject(name):
-    """A dependency-only project, suitable for uv sync without packaging the flow."""
+    """A dependency-only project, suitable for uv sync without packaging the flow.
+
+    The server supplies Python and DuckDB, so the manifest holds no runtime and moves between servers.
+    """
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "untitled"
     return (
         f'[project]\nname = "duckpad-project-{slug}"\n'
-        f'version = "0.1.0"\nreadme = "README.md"\nrequires-python = "=={sys.version_info.major}.{sys.version_info.minor}.*"\n'
-        f'dependencies = ["duckdb=={duckdb.__version__}", "tzdata>=2025.2"]\n'
-        "\n[tool.uv]\npackage = false\n" + manifest_settings()
+        'version = "0.1.0"\nreadme = "README.md"\n'
+        'dependencies = ["tzdata>=2025.2"]\n'
+        "\n[tool.uv]\npackage = false\n"
+        f"\n[tool.duckpad]\nsdk-contract = {SDK_CONTRACT}\n"
     )
 
 
@@ -70,6 +74,10 @@ def bundle_to_files(bundle):
     for spec, path, _, value in project_files.entries(bundle):
         if spec.section == "documentation":
             value = {k: v for k, v in value.items() if k != "project"}
+        elif spec.section == "flow":
+            # A bundle holds the current format; its file says so for older and newer releases.
+            project_format.version(value)
+            value = {**value, "format": project_format.FORMAT}
         if spec.document:
             value = spec.document.write(value)
         elif spec.merge == "json":

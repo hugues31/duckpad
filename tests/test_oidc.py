@@ -1,7 +1,9 @@
 """OIDC protocol, privilege boundaries, durable accounts and recovery."""
 
 import logging
+import sqlite3
 import time
+from contextlib import closing
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
@@ -88,7 +90,7 @@ def test_real_signed_flow_creates_member_and_preserves_identity(instance):
     assert response.headers["location"] == "/"
     assert "HttpOnly" in response.headers["set-cookie"] and "Secure" in response.headers["set-cookie"]
     user = client.get("/api/session").json()
-    assert user["role"] == "member" and user["auth_method"] == "oidc" and user["id"] != "admin"
+    assert user["role"] == "member" and user["auth_method"] == "oidc" and user["username"] != "admin"
     assert client.get("/api/workspace").json()["projects"] == []
     assert client.get(f"/api/worktrees/{private['id']}").status_code == 404
     assert client.get("/api/sso").status_code == configure(client).status_code == 403
@@ -282,7 +284,8 @@ def test_deactivation_recovery_and_config_changes_revoke_sso(instance):
     assert complete(client, provider).headers["location"] == "/?sso_error=failed"
     client.post("/api/login", json={"username": "admin", "password": password})
     assert client.patch(f"/api/users/{user['id']}", json={"active": True, "role": "admin"}).status_code == 200
-    assert client.patch("/api/users/admin", json={"role": "member"}).status_code == 409
+    admin = app.state.auth.store.find_user("admin")
+    assert client.patch(f"/api/users/{admin['id']}", json={"role": "member"}).status_code == 409
     client.post("/api/logout")
     complete(client, provider)
     token = client.cookies.get("duckpad_session")
@@ -425,6 +428,11 @@ def test_settings_accounts_and_sessions_survive_service_restart(instance):
         with_store.close()
 
 
+def dump(store):
+    with closing(sqlite3.connect(store.paths.database)) as connection:
+        return list(connection.iterdump())
+
+
 def test_anonymous_sign_in_starts_store_nothing_and_never_block_a_real_one(instance, monkeypatch):
     app, client, provider, _ = instance
     configure(client)
@@ -439,9 +447,10 @@ def test_anonymous_sign_in_starts_store_nothing_and_never_block_a_real_one(insta
     monkeypatch.setattr(oidc, "get_json", counted)
     # Unrelated clients start sign-ins that they never finish.
     anonymous = TestClient(app, base_url="https://duckpad.example.com")
+    before = dump(store)
     for _ in range(1200):
         assert anonymous.get("/api/oidc/login", follow_redirects=False).status_code == 303
-    assert not store.items("oidc_transaction")
+    assert dump(store) == before
     assert [url.endswith("/.well-known/openid-configuration") for url in fetched] == [True]
     assert complete(client, provider).headers["location"] == "/"
     assert client.get("/api/session").json()["auth_method"] == "oidc"

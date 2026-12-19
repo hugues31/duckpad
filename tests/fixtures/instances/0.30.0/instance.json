@@ -1,0 +1,57 @@
+{
+  "duckpad_version": "0.30.0",
+  "accounts": {
+    "admin": {
+      "username": "admin",
+      "password": "upgrade-admin-password"
+    },
+    "member": {
+      "username": "member",
+      "password": "upgrade-member-password",
+      "id": "user_86a66a8b254042d8"
+    },
+    "service": {
+      "username": "robot",
+      "id": "user_54422cee50b74da9"
+    },
+    "sso": {
+      "username": "sso.person-sso-7a190b26",
+      "id": "user_ca3e21fed540457b"
+    }
+  },
+  "tokens": {
+    "full": "dpk_iFvDwjzl76KwexkNByFiD5XTJuPk-6FytZqeWvJa04Q",
+    "agent": "dpk_lphB72Y1e3GC1P7ieUuMBpV6Kj6VcCYk9eV6fybAjkY",
+    "service": "dpk_v8Gm28ixyoWRmsn_DyCXZsjBIPMFtzaGleBsOWrxqI0"
+  },
+  "project": {
+    "id": "project_41e3d55f52254444",
+    "worktree": "worktree_68d184bcc1694978",
+    "nodes": [
+      "orders",
+      "total"
+    ],
+    "branch": "worktree_1fcf803fbf414ddf"
+  },
+  "runs": {
+    "manual": "run_9b42b73c25184bb5",
+    "job": "run_8276bd0e75804413",
+    "approved": "run_ffadf5420a554b6c"
+  },
+  "job": "nightly",
+  "scenario": {
+    "slug": "daily",
+    "run": "scn_30b66aff06da4967"
+  },
+  "run_approval": "approval_6856296652c34284",
+  "oauth_app": "Upgrade agent",
+  "connection": {
+    "id": "warehouse",
+    "password": "upgrade-connection-password"
+  },
+  "ssh_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJurus/olkxi8uVh2w7cI7jgwWaDSpdSsyQKo69goYSa admin@duckpad",
+  "assistant": {
+    "conversation": "chat_a85f02ab58f742ff",
+    "api_key": "upgrade-assistant-key"
+  }
+}

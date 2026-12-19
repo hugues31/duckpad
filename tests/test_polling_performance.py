@@ -1,7 +1,6 @@
 """Polling caches must save work without hiding changes or weakening access checks."""
 
 import copy
-import time
 
 import pytest
 from helpers import join_run
@@ -236,12 +235,10 @@ def test_retention_waits_for_its_slack_and_keeps_idempotent_job_launches(service
                 "status": "success",
             },
         )
-    store.remember_job_launch(
-        {"job": "nightly", "key": "retry", "request_hash": "same"}, "run_0", time.time()
-    )
+    store.remember_job_launch({"job": "nightly", "key": "retry", "request_hash": "same"}, "run_0")
     assert store.prune_runs(tree["id"], "dev", keep=1, slack=3) == 0
     assert store.prune_runs(tree["id"], "dev", keep=1, slack=2) == 2
-    assert store.job_launch("nightly", "retry", time.time())["run"] == "run_0"
+    assert store.job_launch("nightly", "retry")["run"] == "run_0"
 
 
 def test_retention_keeps_the_run_that_explains_a_failed_node(services, monkeypatch):

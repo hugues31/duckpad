@@ -19,13 +19,15 @@ jobs:
       matrix:
         python: ['3.11', '3.12', '3.13']
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
       - run: uv sync --locked --python ${{ matrix.python }}
       - run: uv run ruff check src tests scripts
       - run: uv run ruff format --check src tests scripts
@@ -60,11 +62,35 @@ jobs:
           uv run python scripts/smoke_wheel.py --python /tmp/duckpad-smoke/bin/python
 
       - if: matrix.python == '3.12'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: container-wheel
           path: dist/*.whl
           if-no-files-found: error
+
+  # pip may install the oldest versions that pyproject.toml accepts, while the other jobs test uv.lock.
+  # It runs the whole suite, like the Python 3.11 and 3.13 jobs: a floor can break any module.
+  lowest-dependencies:
+    name: Python 3.12 with the lowest direct dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      UV_RESOLUTION: lowest-direct
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
+      # --upgrade ignores uv.lock: direct dependencies resolve to their floors, others to their newest versions.
+      - run: uv sync --upgrade --python 3.12
+      # Deprecations between an old direct dependency and a newer indirect one stay warnings here;
+      # the locked jobs still turn every warning into an error.
+      - run: uv run pytest -q -n 4 --dist worksteal -W default::DeprecationWarning -W default::PendingDeprecationWarning
 
   containers:
     needs: python
@@ -77,11 +103,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Compare typing exceptions with the base
@@ -94,17 +120,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
       - run: uv sync --locked --python 3.12 --group integration
       # Downloads the httpfs extension matching DuckDB's PyPI wheel.
       - run: uv run --group integration python scripts/integration.py s3 --output s3-validation.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: s3-validation
@@ -156,20 +184,22 @@ jobs:
       DUCKPAD_MYSQL_PASSWORD: duckpad-ci-password
       DUCKPAD_MYSQL_DATABASE: duckpad
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
       - run: uv sync --locked --python 3.12
       - run: PGPASSWORD=duckpad-ci-password psql -h 127.0.0.1 -U duckpad -d sales_dev -c 'CREATE DATABASE sales_prod'
       # Downloads the postgres, mysql and sqlite extensions matching DuckDB's PyPI wheel.
       - run: uv run python scripts/integration.py postgres --output database-validation/postgres.json
       - run: uv run python scripts/integration.py mysql --output database-validation/mysql.json
       - run: uv run python scripts/integration.py sqlite --output database-validation/sqlite.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: database-validation
@@ -181,13 +211,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
       - run: uv sync --locked --python 3.12
       - run: uv run pytest -q tests/test_project_paths.py tests/test_trusted_local.py tests/test_python_nodes.py tests/test_python_environment.py tests/test_python_worker.py
 
@@ -196,7 +228,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-frontend
@@ -215,17 +247,19 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - uses: ./.github/actions/setup-frontend
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
       - run: uv sync --locked --python 3.12
       - run: npm run build --prefix frontend
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json') }}
@@ -233,7 +267,7 @@ jobs:
       # Keep one worker and one disposable server per shard to isolate shared instance settings.
       - run: npm exec --prefix frontend -- playwright install --only-shell chromium
       - run: npm run test:e2e --prefix frontend -- --shard=${{ matrix.shard }}/6
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: browser-diagnostics-${{ matrix.shard }}

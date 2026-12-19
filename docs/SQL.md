@@ -95,7 +95,8 @@ Write each directive on its own line, starting with `-- @`:
 Inputs, parameters and outputs share one namespace: use unique identifiers made
 of letters, digits and underscores, starting with a letter or underscore.
 Unknown directives are errors; an unknown icon or color name only keeps the
-default look. Each output block contains exactly one query,
+default look. Directives starting with `-- @x-`, such as `-- @x-owner finance`,
+are reserved for other tools: Duckpad reads them as ordinary comments. Each output block contains exactly one query,
 ending with a semicolon. Every query reads only declared inputs, earlier outputs,
 resources and connections. A node with outputs cannot write; a node without
 outputs can write data, or only run tests and messages.

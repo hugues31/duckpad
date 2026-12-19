@@ -10,7 +10,7 @@ from helpers import example_bundle, files_connection, wait_run, wait_until
 
 from duckpad import projects as project_module
 from duckpad.auth import Auth
-from duckpad.bundle import bundle_to_files, files_to_bundle
+from duckpad.bundle import bundle_to_files
 from duckpad.components import expand, group, import_definition
 from duckpad.engine import Engine
 from duckpad.example import create_example
@@ -33,12 +33,7 @@ def test_authentication_password_survives_restart_without_plaintext(services):
     restarted = Auth(store)
     assert restarted.initial_password is None
     restarted.login("admin", password)
-    assert password not in json.dumps(store.get("user", "admin"))
-
-
-def test_project_files_require_documentation():
-    with pytest.raises(Problem, match=r"documentation\.json"):
-        files_to_bundle({"flow.json": '{"nodes": [], "edges": []}'})
+    assert password not in json.dumps(store.find_user("admin"))
 
 
 def test_rejected_save_writes_and_commits_nothing(services, tmp_path):
@@ -142,7 +137,10 @@ def test_merge_review_keeps_files_without_a_trailing_newline(services, tmp_path)
 def test_login_purges_expired_sessions(services):
     store, *_ = services
     auth = Auth(store)
-    store.put("session", "expired", {"user": "admin", "version": 0, "expires": 0})
+    admin = store.find_user("admin")["id"]
+    store.put(
+        "session", "expired", {"user": admin, "version": 0, "expires": "2026-01-01T00:00:00.000000+00:00"}
+    )
     auth.login("admin", auth.initial_password)
     assert store.get("session", "expired") is None
 
@@ -319,7 +317,7 @@ def test_refreshed_ui_conflict_includes_new_conflicting_fields(services):
     assert result["bundle"]["flow"]["description"] == "Proposal description"
 
 
-def test_snapshots_record_no_revision_and_a_restarted_save_finds_its_base(services, tmp_path):
+def test_a_restarted_save_finds_its_base(services, tmp_path):
     store, projects, _, _ = services
     worktree = projects.create("Revisions", example_bundle(tmp_path / "input.csv"))
     snapshot = projects.snapshot(worktree["id"], committed=True)
@@ -335,7 +333,6 @@ def test_snapshots_record_no_revision_and_a_restarted_save_finds_its_base(servic
     assert result["bundle"]["flow"]["nodes"][1]["label"] == "Renamed filter"
     with pytest.raises(Problem, match="unavailable"):
         restarted.write(worktree["id"], "unknown", bundle_to_files(snapshot["bundle"]))
-    assert store.items("revision") == []
 
 
 def test_watcher_observes_other_projects_while_a_repository_is_busy(services, tmp_path):

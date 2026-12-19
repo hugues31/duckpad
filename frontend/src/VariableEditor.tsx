@@ -8,6 +8,7 @@ import { displayNodeName } from "./nodeNames";
 import { typeParts } from "./parameterType";
 import Select from "./Select";
 import type { Environment, Json, Snapshot } from "./types";
+import { unknownFields } from "./unknownFields";
 import { useRevisionDraft } from "./useRevisionDraft";
 import { ValueSourceFields } from "./ValueSourceFields";
 import { VariableValueInput } from "./VariableFields";
@@ -41,6 +42,15 @@ const NEW_VARIABLE: Draft = {
   default: "",
   environments: {},
 };
+
+/** The fields of a declaration in variables.json, as `variables.py` knows them. */
+const VARIABLE_FIELDS = [
+  "type",
+  "description",
+  "default",
+  "environments",
+  "from",
+];
 
 /** A draft as variables.json stores it, without empty optional fields. */
 const stored = ({ name: _name, ...draft }: Draft): Declaration => ({
@@ -118,7 +128,10 @@ export function VariableEditor({
       const result = await onSave(base, (variables) => {
         if (!name && Object.hasOwn(variables, draft.name))
           throw new Error(t("variableExists"));
-        variables[draft.name] = stored(draft);
+        variables[draft.name] = {
+          ...unknownFields(variables[draft.name], VARIABLE_FIELDS),
+          ...stored(draft),
+        };
       });
       if (!name) onCreated(draft.name);
       return result;

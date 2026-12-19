@@ -23,6 +23,7 @@ import type {
   TemplateKind,
   VariableSummary,
 } from "./types";
+import { readableDocumentation } from "./readableDocumentation";
 
 export interface DocumentedColumn {
   name: string;
@@ -225,7 +226,7 @@ export function projectDocumentation(
 ): ProjectDocumentation | null {
   const bundle = snapshot.bundle;
   if (!bundle) return null;
-  const docs = bundle.documentation;
+  const docs = readableDocumentation(bundle);
   const connections = new Map(
     snapshot.connections.map((connection) => [connection.id, connection]),
   );

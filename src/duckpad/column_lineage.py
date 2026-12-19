@@ -13,6 +13,7 @@ from .column_analysis import Incomplete, analyze
 from .components import expand_for
 from .execution.statements import compile_node, statement_kind
 from .graph import connection_references, topological
+from .project_schema import documentation
 from .projection import generated_source
 from .reshape import identifier_key
 from .sql_groups import parse_query
@@ -356,7 +357,7 @@ class ColumnLineage:
                         status = "incomplete"
                     outside = status in {"needs_run", "python"} or (statement and metadata_rows(query))
                     category = OutsideCellLineage.category if outside else Coverage.category
-                    descriptions = bundle.get("documentation", {}).get("columns", {}).get(f"{key}:{port}", {})
+                    descriptions = documentation(bundle, "columns").get(f"{key}:{port}", {})
                     entries = []
 
                     def reference(ref, dependencies=dependencies):

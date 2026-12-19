@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import threading
-import time
 from contextlib import suppress
 
 from sqlalchemy.exc import IntegrityError
@@ -291,7 +290,7 @@ class Jobs:
                 request_hash = hashlib.sha256(
                     json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
                 ).hexdigest()
-                previous = self.store.job_launch(slug, key, time.time())
+                previous = self.store.job_launch(slug, key)
                 if previous:
                     if previous["request_hash"] != request_hash:
                         raise Problem(

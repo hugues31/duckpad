@@ -61,7 +61,38 @@ modules/**/*.py        Shared Python helper modules
 ```
 
 Project prose belongs in `README.md`; `documentation.json` rejects a `project`
-entry. A missing or empty README means no project overview.
+entry. A missing or empty README means no project overview. A shape problem in
+`documentation.json`, such as a description that is not text, is reported on
+the file without stopping runs: descriptions never change a result.
+
+### Project format
+
+`flow.json` records the format of the project's files, as `"format": 1`. Saves
+from the editor write the format of the running release. A project from an
+earlier release, without the marker or with a lower one, opens and runs
+normally: Duckpad migrates its files when it reads them, and the next save from
+the editor writes them in the current format. Read-only worktrees, such as tags,
+stay as they are and are migrated each time they are read. Projects written
+before format 1 get these changes:
+
+- `pyproject.toml` loses the DuckDB requirement, `requires-python` and the
+  runtime source, which the server now supplies;
+- a `project` entry in `documentation.json` moves to an empty `README.md`;
+- edges name their ports `source_handle` and `target_handle`;
+- a `-- @param` default that is not JSON, which they read as text, is written
+  as a JSON string: `= EU` becomes `= "EU"`;
+- a Python node's `python_contract` keeps only its signature.
+
+A project whose format is newer than the running release can read is refused
+when it is opened, imported, pulled or saved, with a message asking for a newer
+Duckpad: an older release never drops or misreads what a newer one wrote.
+
+Fields that a release does not know, in `flow.json`, components,
+`documentation.json`, `variables.json`, `extensions.json`, `views.json` or
+`charts.json`, are kept as written and reported as warnings above the canvas;
+they change nothing. SQL directives starting with `-- @x-` are reserved for
+other tools (see [SQL](SQL.md#declarations)). The
+[compatibility policy](COMPATIBILITY.md) says which surfaces each release keeps.
 
 ### IDs, ports and parameters
 
@@ -92,10 +123,10 @@ start with `duckpad_`, in any case, are kept for built-ins added by later
 releases: a project template cannot take one, so a new built-in never meets a
 project template of the same ID.
 
-New projects declare the server's Python ABI, DuckDB version and SDK contract
-in `pyproject.toml`. Edit `project.dependencies` to add business packages; comments and
-custom TOML tables survive UI saves. Malformed TOML remains editable with a
-diagnostic.
+New projects declare their SDK contract and business dependencies in
+`pyproject.toml`; the server supplies Python and DuckDB. Edit
+`project.dependencies` to add business packages; comments and custom TOML tables
+survive UI saves. Malformed TOML remains editable with a diagnostic.
 
 The manifest sets `tool.uv.package = false` because the project is a pipeline.
 See [Python nodes](PYTHON.md) for activation, locking, runtime compatibility and

@@ -173,7 +173,7 @@ def router(ctx: Context) -> APIRouter:
             request.state.user,
             identity,
             data.name,
-            data.expires.timestamp() if data.expires else None,
+            data.expires,
             data.scope,
         )
 

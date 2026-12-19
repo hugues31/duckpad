@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from typing import TYPE_CHECKING, Any
 
 from ..catalog import redactor
@@ -120,7 +119,7 @@ class RunJournal:
                 # Without a secret to mask, the store serializes the record as it is.
                 self.store.put("run", run["id"], sanitize(run) if mask else run)
                 if idempotency is not None:
-                    self.store.remember_job_launch(idempotency, run["id"], time.time())
+                    self.store.remember_job_launch(idempotency, run["id"])
                 replaced = self.exports.record(run)
         finally:
             if finished:

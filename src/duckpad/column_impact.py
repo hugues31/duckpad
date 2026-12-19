@@ -17,6 +17,7 @@ from .graph import connection_references, reachable, topological
 from .guided_parameters import GUIDED_TYPES
 from .node_code import code_path, find_node, template_path
 from .node_names import node_name
+from .project_format import files_version
 from .templates import IDENTIFIER, REFERENCE, VARIABLE_REFERENCE
 from .types import Record
 from .util import Problem, digest, qi
@@ -444,12 +445,19 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
     for key, names in all_renamed.items():
         if not names:
             continue
-        descriptions = (updated.get("documentation") or {}).get("columns", {}).get(":".join(key), {})
+        # The rename edits documentation.json in place; validation reports a malformed one.
+        documented = updated.get("documentation")
+        columns = documented.get("columns") if isinstance(documented, dict) else None
+        descriptions = columns.get(":".join(key)) if isinstance(columns, dict) else None
+        if not isinstance(descriptions, dict):
+            continue
         followers = {name.casefold() for name in names}
         for name in [n for n in descriptions if n.casefold() in followers]:
-            result["mentions"].append(
-                {"node": key[0], "port": key[1], "column": name, "excerpt": descriptions[name]}
-            )
+            excerpt = descriptions[name]
+            if isinstance(excerpt, str):
+                result["mentions"].append(
+                    {"node": key[0], "port": key[1], "column": name, "excerpt": excerpt}
+                )
             descriptions[replacement] = descriptions.pop(name)
     if new_name is not None and new_name != column:
         for key, output in outputs.items():
@@ -481,6 +489,9 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
         if new_name == column:
             updated = deepcopy(bundle)
         before, after = bundle_to_files(bundle), bundle_to_files(updated)
+        if files_version(snapshot["files"]) == 0:
+            # The rename stamps the format in flow.json: every file the migration rewrote goes with it.
+            before = {path: snapshot["files"].get(path) for path in before}
         result["changes"] = [
             {
                 "file": path,

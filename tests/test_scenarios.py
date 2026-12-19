@@ -105,7 +105,7 @@ def setup(app, client):
         token = auth.create_api_token(user, user["id"], "Tests")["token"]
         users[role] = (user, {"authorization": "Bearer " + token})
     token = auth.login("admin", auth.initial_password)
-    users["admin"] = ({"id": "admin"}, {"authorization": "Bearer " + token})
+    users["admin"] = (auth.check(token), {"authorization": "Bearer " + token})
     tree = client.post("/api/projects", headers=users["owner"][1], json={"name": "Scenarios"}).json()
     for role in ("reader", "operator", "editor"):
         app.state.access.member(tree["project"], users[role][0]["id"], role)

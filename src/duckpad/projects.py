@@ -18,7 +18,14 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import Literal, TypeVar, Unpack, cast, overload
 
-from . import builtin_templates, project_extensions, python_environment
+from . import (
+    builtin_templates,
+    project_extensions,
+    project_format,
+    project_schema,
+    python_environment,
+    validation,
+)
 from .artifacts import Artifacts, signature
 from .bundle import bundle_to_files, file_node_names, files_to_bundle, keep_exact_integers
 from .comparison import CommitContext, commit_message
@@ -576,7 +583,12 @@ class Projects:
         definitions = self.cached(self.snapshot_definitions, key)
         if definitions is None:
             bundle, errors = diagnose(files)
-            definitions = {"bundle": bundle, "node_names": node_names(bundle), "diagnostics": errors}
+            definitions = {
+                "bundle": bundle,
+                "node_names": node_names(bundle),
+                "diagnostics": errors,
+                "warnings": validation.warnings(bundle),
+            }
             self.cached(self.snapshot_definitions, key, definitions)
         return {
             "worktree": worktree,
@@ -656,6 +668,7 @@ class Projects:
         if not all(is_declarative(name) for name in proposal):
             raise Problem("Only declarative project files can be edited here")
         proposal = dict(proposal)
+        project_format.check_files(proposal)
         record = self.get(worktree_id)
         self.writable(record)
         if relock:
@@ -666,6 +679,7 @@ class Projects:
             # edit then joins the current files of another attempt instead of being overwritten.
             for _ in range(SAVE_ATTEMPTS):
                 current = self.read_files(worktree)
+                project_format.check_files(current)
                 merged = self._merged(
                     worktree, revision, proposal, current, validate=validate, assistant=assistant
                 )
@@ -852,15 +866,14 @@ class Projects:
             # Untouched dependencies keep their lock; a launch reports a manifest this server cannot use.
             return proposal
 
-        return {
-            **proposal,
-            "uv.lock": python_environment.lock_files(
-                proposal,
-                self.store.home,
-                allow_builds=policy.get("allow_builds", False),
-                worktree=record["id"],
-            ),
-        }
+        # The save commits the lock of this server's runtime, even one adapted from another's.
+        locked, _ = python_environment.lock_files(
+            proposal,
+            self.store.home,
+            allow_builds=policy.get("allow_builds", False),
+            worktree=record["id"],
+        )
+        return {**proposal, "uv.lock": locked}
 
     def prune_column_documentation(
         self,
@@ -884,9 +897,10 @@ class Projects:
                 return
             snapshot = self.snapshot(worktree_id)
             bundle = snapshot["bundle"]
-            if not bundle:
+            # Malformed column documentation is reported, never rewritten.
+            documentation = bundle.get("documentation", {}).get("columns", {}) if bundle else None
+            if not isinstance(documentation, dict):
                 return
-            documentation = bundle["documentation"].get("columns", {})
             pruned = self._pruned_documentation(bundle, node, columns)
             if pruned:
                 kept = elsewhere()
@@ -909,7 +923,7 @@ class Projects:
     def _pruned_documentation(bundle: Record, node: str, columns: dict[str, list[str]]) -> Record:
         """The column documentation of a node's outputs, and of component outputs exposing them,
         reduced to `columns`, for each output whose documentation that reduces."""
-        documentation = bundle["documentation"].get("columns", {})
+        documentation = project_schema.documentation(bundle, "columns")
         schemas = {f"{node}:{port}": set(names) for port, names in columns.items()}
         # Only an instance that contains the node can expose its ports.
         if any(node.startswith(key.rpartition(":")[0] + "::") for key in documentation):
@@ -921,12 +935,12 @@ class Projects:
                             schemas[f"{parent}:{port}"] = schemas[f"{node}:{target[1]}"]
             except Problem:
                 pass
+        written = bundle["documentation"]["columns"]
         pruned = {}
         for key, names in schemas.items():
-            if key in documentation:
-                kept = {name: text for name, text in documentation[key].items() if name in names}
-                if kept != documentation[key]:
-                    pruned[key] = kept
+            if key in documentation and set(documentation[key]) - names:
+                # Entries this release cannot read stay as written, unless their column is gone.
+                pruned[key] = {name: value for name, value in written[key].items() if name in names}
         return pruned
 
     def _write_files(self, worktree: Record, files: Files, previous: Files) -> None:

@@ -4,6 +4,7 @@ import { displayNodeName } from "./nodeNames";
 import { outputKey } from "./results";
 import type { Snapshot, Statuses } from "./types";
 import { useApiResource } from "./useApiResource";
+import { readableDocumentation } from "./readableDocumentation";
 
 type Origin = { node: string; port: string; column: string };
 export type InheritedColumns = Record<string, Record<string, Origin>>;
@@ -14,7 +15,8 @@ export function useInheritedColumns(
   statuses: Statuses,
 ) {
   const hasDescriptions =
-    Object.keys(snapshot.bundle?.documentation.columns || {}).length > 0;
+    Object.keys(readableDocumentation(snapshot.bundle).columns || {}).length >
+    0;
   const result = useApiResource<{
     revision: string;
     columns: InheritedColumns;
@@ -60,10 +62,9 @@ export function inheritedDescription(
   t: Translate,
 ): InheritedDescription | undefined {
   if (!origin) return;
-  const text =
-    snapshot.bundle?.documentation.columns?.[outputKey(origin)]?.[
-      origin.column
-    ];
+  const text = readableDocumentation(snapshot.bundle).columns?.[
+    outputKey(origin)
+  ]?.[origin.column];
   if (!text) return;
   const name = displayNodeName(
     snapshot.node_names?.[origin.node],

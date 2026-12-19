@@ -60,7 +60,7 @@ def create(instance, bundle):
     if not instance.engine.enforce_access:
         return instance.projects.create("Budget", bundle)
     Auth(instance.store)
-    owner = instance.store.get("user", "admin")
+    owner = instance.store.find_user("admin")
     return instance.engine.access.create(
         owner, lambda grant: instance.projects.create("Budget", bundle, record=grant)
     )

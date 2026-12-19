@@ -578,3 +578,22 @@ it("wraps diagram labels on two lines", () => {
     "customer_lifetime_…",
   ]);
 });
+
+it("renders documentation entries of another shape as undocumented", () => {
+  const bundle = snapshot.bundle!;
+  const written = {
+    ...snapshot,
+    bundle: {
+      ...bundle,
+      documentation: {
+        project: { text: "rich" },
+        nodes: { revenue: { text: "Written by a later release" } },
+        datasets: "not an object",
+        columns: { "revenue:result": { amount: { text: "rich" } } },
+      },
+    },
+  } as unknown as Snapshot;
+  render(panel({ snapshot: written, statuses: ran }));
+  expect(screen.getByRole("heading", { level: 1, name: "Sales" })).toBeTruthy();
+  expect(screen.queryByText("Written by a later release")).toBeNull();
+});
