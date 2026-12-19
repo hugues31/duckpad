@@ -17,6 +17,7 @@ from .graph import connection_references, reachable, topological
 from .guided_parameters import GUIDED_TYPES
 from .node_code import code_path, find_node, template_path
 from .node_names import node_name
+from .project_format import files_version
 from .templates import IDENTIFIER, REFERENCE, VARIABLE_REFERENCE
 from .types import Record
 from .util import Problem, digest, qi
@@ -488,6 +489,9 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
         if new_name == column:
             updated = deepcopy(bundle)
         before, after = bundle_to_files(bundle), bundle_to_files(updated)
+        if files_version(snapshot["files"]) == 0:
+            # The rename stamps the format in flow.json: every file the migration rewrote goes with it.
+            before = {path: snapshot["files"].get(path) for path in before}
         result["changes"] = [
             {
                 "file": path,
