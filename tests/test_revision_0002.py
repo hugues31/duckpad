@@ -335,8 +335,11 @@ def test_the_upgraded_schema_is_the_models_and_the_downgrade_restores_the_releas
     migrate(upgraded, "head")
     migrate(released, RELEASED)
     models = create_engine("sqlite://")
-    SQLModel.metadata.create_all(models)
-    assert described(upgraded) == schema(models)
+    try:
+        SQLModel.metadata.create_all(models)
+        assert described(upgraded) == schema(models)
+    finally:
+        models.dispose()  # Python 3.13 warns about a connection left to the garbage collector.
     engine = metadata_engine(upgraded)
     try:
         with migration_connection(engine) as connection:
