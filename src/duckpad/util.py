@@ -90,7 +90,8 @@ def jsonable(value: Any) -> Any:
     """Convert a value to JSON data, keeping integers of any size as numbers.
 
     Python reads them back exactly: the messages between Duckpad's processes and the state it
-    stores keep a large integer's type, so that it still binds as one. Responses use `clean`.
+    stores keep a large integer's type, so that it still binds as one. Row values sent to clients
+    go through `clean`.
     """
     return _converted(value, None)
 

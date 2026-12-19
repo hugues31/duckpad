@@ -81,6 +81,13 @@ value to [explain it](LINEAGE.md); filtered, sorted and random rows keep their
 identity, so lineage works on any cell of a valid result. **Search all columns**
 finds text in every column. Clicking a column header sorts by that column.
 
+Integers keep every digit. JavaScript reads JSON numbers as doubles, which
+round integers beyond ±(2^53 − 1): such an integer, a `UBIGINT` hash or a large
+`HUGEINT` sum for example, is sent as a JSON string of its digits, like a
+`DECIMAL`. Smaller integers stay JSON numbers. Lineage, row impact and the
+[agent tools](MCP.md) send integers the same way; column statistics give exact
+ranges as text.
+
 Wide outputs are never paged by column: **Data** scrolls through every column
 and **Columns** lists them all. Above 20 columns, **Filter column names** keeps
 the columns whose name contains each word you type, in either tab, so distant

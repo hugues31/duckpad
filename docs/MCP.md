@@ -343,7 +343,9 @@ With a column, the functions ignore null values. Measure names default to
 
 The optional `filter` accepts the same condition and project variables as
 `preview_output`. It applies to the full retained output before aggregation.
-Each entry in `rows` contains the group keys and named measures. `source_columns`
+Each entry in `rows` contains the group keys and named measures. As in
+`preview_output` and `explain_value`, integers beyond ±(2^53 − 1), such as
+large sums, are strings holding their exact digits. `source_columns`
 gives the types and available business definitions of the input columns used,
 including filter columns. `dataset` and `status` identify the retained generation.
 

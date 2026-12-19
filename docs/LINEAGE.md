@@ -44,7 +44,7 @@ Aggregates initially show five contributing values and the full result. **Show t
 
 Only one contributing value is followed after an aggregate, initially the first. Selecting another value replaces that path. Mixed expressions such as `net_revenue / SUM(net_revenue) OVER ()` show the scalar operand and the complete window total separately, each with its own contributions. Other branches with at most three nodes open automatically; longer branches load on demand. Shared ancestors appear once with links back to them.
 
-The canvas highlights the path, dims unrelated nodes and shows captured values. Numbers are rounded for display; hover shows the exact value. **Copy** exports the explanation as text with exact values, run, commit and environment. The URL preserves the node, output, generation and selected cell, so it can be shared and navigated with browser Back. Reopening an invalidated generation asks for a new selection rather than explaining a different result row.
+The canvas highlights the path, dims unrelated nodes and shows captured values. Fractional numbers are rounded for display; hover shows the exact value. Integers show every digit, even beyond ±(2^53 − 1), where they [arrive as strings](RESULTS.md#data-and-samples). **Copy** exports the explanation as text with exact values, run, commit and environment. The URL preserves the node, output, generation and selected cell, so it can be shared and navigated with browser Back. Reopening an invalidated generation asks for a new selection rather than explaining a different result row.
 
 ![Northstar value lineage through nested components and a channel-fee branch](images/lineage.png)
 
