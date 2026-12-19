@@ -10,7 +10,7 @@ from test_partitions import bundle
 from duckpad.builtin_templates import BUILTINS
 from duckpad.bundle import bundle_to_files
 from duckpad.partition_storage import PartitionStorage
-from duckpad.run_view import Run, run_view
+from duckpad.run_view import Run, RunNode, node_detail, run_view
 from duckpad.util import Problem
 
 
@@ -175,6 +175,14 @@ def test_stop_finishes_active_keys_and_marks_others_missing(services, monkeypatc
     assert set(calls) == {"a", "b"}
     assert run["partitions"]["completed"] == 1
     assert run["partitions"]["not_started"] == 1
+    # The key the stop left out still has a Log view: its status, without statements.
+    manifest = run["partitions"]["manifest"]
+    statuses = {}
+    for entry in engine.partitions.page(worktree, "dev", node="source", limit=10)["entries"]:
+        selected = {"manifest": manifest, "partition_id": entry["partition_id"]}
+        attempt = RunNode.model_validate(node_detail(*engine.partitions.attempt(worktree, "dev", "source", selected)))
+        statuses[entry["key"]["value"]] = attempt.node.status
+    assert statuses == {"a": "failed", "b": "success", "c": "not_started"}
     monkeypatch.setattr(engine.runs.nodes, "compute", compute)
     missing = join_run(store, engine.launch(worktree, "dev", partition_selection={"mode": "missing"})["id"])
     assert missing["status"] == "success", missing

@@ -23,7 +23,10 @@ from .types import Record
 RunStatus = Literal[
     "preparing", "running", "canceling", "success", "partial_failure", "failed", "canceled", "interrupted"
 ]
-NodeStatus = Literal["pending", "running", "success", "failed", "blocked", "canceled", "interrupted"]
+# `not_started` only describes a partition key that a stopped or canceled run never admitted.
+NodeStatus = Literal[
+    "pending", "running", "success", "failed", "blocked", "canceled", "interrupted", "not_started"
+]
 # What became of a node's write outside Duckpad, such as an export.
 ExternalOutcome = Literal["completed", "failed", "partial_or_unknown", "unknown"]
 

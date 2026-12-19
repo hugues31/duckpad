@@ -470,7 +470,9 @@ type NodeRunStatus =
   | "failed"
   | "blocked"
   | "canceled"
-  | "interrupted";
+  | "interrupted"
+  /** A partition key that a stopped or canceled run never admitted. */
+  | "not_started";
 /** A redacted result emitted by a message block or another execution check. */
 export interface ExecutionResult {
   level: "info" | "warning" | "error";

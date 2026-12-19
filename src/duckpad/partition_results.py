@@ -316,7 +316,9 @@ class PartitionResults:
         run = self.engine.store.get("run", state.get("run", ""))
         if not run:
             raise Problem("No attempt for this key", 404)
-        return run, state
+        # A key that never started, or was canceled before it did, records only its status.
+        label = (run.get("nodes", {}).get(node) or {}).get("label", node)
+        return run, {"label": label, **state}
 
     def authorize(self, worktree, node, *, snapshot=None):
         if self.engine.enforce_access:
