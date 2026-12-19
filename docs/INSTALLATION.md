@@ -363,11 +363,14 @@ See [Compose run](https://docs.docker.com/reference/cli/docker/compose/run/).
 ### Upgrade
 
 Read the [release notes](https://github.com/hugues31/duckpad/releases), stop
-Duckpad and [back it up](#upgrades-and-backups), then upgrade with
-`pip install --upgrade duckpad` and start it again. The first start upgrades the
-instance database. Before changing it, Duckpad copies it to the `upgrade-copies`
-folder of the instance directory, as `<time>-<revision>.sqlite`, keeps the three
-most recent copies and prints the new copy's path.
+Duckpad and [back it up](#upgrades-and-backups), then run
+`pip install --upgrade duckpad` and start it again. To stay on a release line,
+name it in the requirement: `pip install --upgrade "duckpad==0.30.*"`, or
+`"duckpad>=1,<2"` from 1.0. The [compatibility policy](COMPATIBILITY.md) lists
+the supported upgrades. The first start upgrades the instance database. Before
+changing it, Duckpad copies it to the `upgrade-copies` folder of the instance
+directory, as `<time>-<revision>.sqlite`, keeps the three most recent copies and
+prints the new copy's path.
 
 To return to the previous release, stop Duckpad, reinstall that release and
 restore the backup taken before the upgrade. Without that backup, put the newest

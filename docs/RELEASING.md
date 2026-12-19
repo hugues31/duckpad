@@ -1,9 +1,13 @@
 # Releasing Duckpad
 
-Pushing a version tag starts `.github/workflows/release.yml`. The workflow validates
-the tag, runs Python and browser checks, builds the frontend, and builds a source
-archive and a wheel from that archive. It checks package metadata and smoke-tests
-the installed wheel outside the checkout before publishing anything.
+Pushing a version tag starts `.github/workflows/release.yml`. The workflow first
+requires a successful run of `.github/workflows/ci.yml` on the tagged commit: the
+run that the push to `main` started. It waits up to an hour while that run is queued
+or in progress, and refuses a commit whose run failed, was cancelled or never
+started. CI already ran the Python, frontend and browser suites on that commit, so
+the release does not repeat them. It validates the tag, builds the frontend, and
+builds a source archive and a wheel from that archive. It checks package metadata
+and smoke-tests the installed wheel outside the checkout before publishing anything.
 
 The validated distributions are published to PyPI through Trusted Publishing.
 After PyPI succeeds, a GitHub release receives the same wheel and source archive,
@@ -79,6 +83,8 @@ upgrade from an earlier release, as CI does. The smoke test uses disposable volu
 ## Publish a version
 
 Replace `<version>` below with the package version from the approved commit.
+Choose it with the [compatibility policy](COMPATIBILITY.md): a breaking change to a
+stable surface needs a new major version from 1.0, and a new minor before.
 
 1. Update `[project].version` in `pyproject.toml` and run `uv lock`. Use a release
    PR with a Conventional Commit title such as `chore(release): prepare <version>`.
@@ -89,8 +95,8 @@ Replace `<version>` below with the package version from the approved commit.
    The 1.0 release PR also moves the `Development Status` classifier in
    `pyproject.toml` from `3 - Alpha` to `5 - Production/Stable`.
 2. Review and merge the PR into `main`, following the project's approval workflow.
-3. Wait for the CI run of the merge on `main`, then tag the approved commit and
-   push that specific tag:
+3. Tag the approved commit and push that specific tag. The release waits for the
+   CI run of the merge on `main` if it is still running:
 
    ```sh
    git fetch origin main --tags
@@ -102,8 +108,22 @@ Tags must exactly match `vMAJOR.MINOR.PATCH` and the package version. Pre-releas
 append Python's canonical `aN`, `bN` or `rcN` suffix to that version, where `N`
 is the prerelease number. They publish to PyPI and are
 marked as pre-releases on GitHub, without replacing its latest stable release.
-Other tag formats, mismatched versions, and commits outside `origin/main` fail
-before publishing. Both annotated and lightweight tags are supported.
+Other tag formats, mismatched versions, commits outside `origin/main` and commits
+without a successful CI run fail before publishing. Both annotated and lightweight
+tags are supported.
+
+## Pinned inputs
+
+The release build uses exact inputs, so that a rebuild of the same tag uses the
+same tools:
+
+- every GitHub Action, in all workflows and in `.github/actions`, is referenced by
+  full commit SHA with its release in a comment; Dependabot proposes updates;
+- `setup-uv` installs the uv version locked in `uv.lock`;
+- `[build-system]` pins the hatchling version, and `scripts/build_hook.py`
+  extends it;
+- git-cliff and twine have exact versions, and the image's base and uv images are
+  pinned by digest in `Dockerfile.release`.
 
 ## Database revisions
 
@@ -150,6 +170,9 @@ Generated notes are build artifacts, not committed changelog files.
 
 - If validation or tests fail, nothing is published. Correct the release through
   review before tagging the corrected version.
+- If the CI check refuses the commit, nothing is published. When CI was cancelled
+  or failed on a flaky test, re-run it on `main`, then use **Re-run failed jobs**
+  on the release run.
 - If PyPI rejects authentication, check the four Trusted Publisher fields and
   the GitHub environment. Re-run failed jobs after fixing the configuration.
 - If only the GitHub release job fails, use **Re-run failed jobs** on the original

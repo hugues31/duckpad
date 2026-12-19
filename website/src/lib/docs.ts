@@ -204,6 +204,12 @@ export const sections = [
           "Manage project files, imports and the code each node owns or shares.",
       },
       {
+        slug: "compatibility",
+        title: "Compatibility & upgrades",
+        description:
+          "What stays stable between releases, and how upgrades and deprecations work.",
+      },
+      {
         slug: "offline_extensions_admin",
         title: "Extension import details",
         description:
