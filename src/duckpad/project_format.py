@@ -5,9 +5,13 @@ save writes the current format. Tags and other read-only worktrees keep their fi
 and are migrated each time they are read, so every migration step must accept its own output.
 """
 
+import json
+import re
+
 from . import __version__
 from .json_read import loads
 from .python_nodes import SIGNATURE
+from .templates import directive, parse_parameter
 from .types import Files, Record
 from .util import Problem
 
@@ -64,6 +68,41 @@ def nodes(graph: Record) -> list[Record]:
     return [node for node in graph.get("nodes") or [] if isinstance(node, dict)]
 
 
+# How releases before format 1 read `-- @param name: type = default`: the default ran to the end
+# of the line, and one that was not JSON was text, without its quotes.
+EARLIER_PARAMETER = re.compile(r"(\w+)\s*:\s*([^=]+?)(?:\s*=\s*(.*))?")
+
+
+def json_default(line: str) -> str:
+    """A `-- @param` line whose default an earlier release read as text, with that text in JSON.
+
+    Only a line the current grammar refuses changes, and only when the new line declares the same
+    parameter with the same default; any other line stays for validation to report.
+    """
+    found = directive(line)
+    earlier = EARLIER_PARAMETER.fullmatch(found[1]) if found and found[0] == "param" else None
+    if not earlier or earlier[3] is None:
+        return line
+    try:
+        parse_parameter(earlier[0])
+        return line
+    except Problem:
+        pass
+    try:
+        json.loads(earlier[3])
+        return line  # A JSON default the grammar refuses for another reason.
+    except ValueError:
+        pass
+    text = earlier[3].strip("'\"")
+    start = line.rindex(earlier[3])
+    candidate = line[:start] + json.dumps(text, ensure_ascii=False) + line[start + len(earlier[3]) :]
+    try:
+        parameter = parse_parameter(directive(candidate)[1])
+    except Problem:
+        return line
+    return candidate if (parameter["name"], parameter.get("default")) == (earlier[1], text) else line
+
+
 def unversioned(bundle: Record) -> None:
     """Format 0, before any marker: the shapes 0.30.0 and earlier releases wrote."""
     from .python_environment import migrate_manifest
@@ -78,6 +117,11 @@ def unversioned(bundle: Record) -> None:
         and not (bundle.get("readme") or "").strip()
     ):
         bundle["readme"] = documentation.pop("project")
+    for section in ("node_sql", "templates"):
+        texts = bundle.get(section)
+        for key, text in texts.items() if isinstance(texts, dict) else ():
+            if isinstance(text, str) and not key.endswith(".py"):
+                texts[key] = "".join(map(json_default, text.splitlines(keepends=True)))
     for graph in graphs(bundle):
         for edge in graph.get("edges") or []:
             if isinstance(edge, dict):

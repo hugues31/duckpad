@@ -110,6 +110,37 @@ def test_pre_format_python_contracts_keep_only_the_signature():
     }
 
 
+@pytest.mark.parametrize(
+    ("line", "migrated"),
+    [
+        ("-- @param region: text = EU", '-- @param region: text = "EU"'),
+        ("-- @param region: text = 'EU west'", '-- @param region: text = "EU west"'),
+        ("-- @param mode: choice(fast|safe) = fast", '-- @param mode: choice(fast|safe) = "fast"'),
+        ("-- @param note: text = hello -- kept", '-- @param note: text = "hello -- kept"'),
+        # Not text the earlier grammar read: validation reports it.
+        ("-- @param limit: number = ten", "-- @param limit: number = ten"),
+        ('-- @param region: text = "EU"', '-- @param region: text = "EU"'),
+    ],
+)
+def test_pre_format_text_defaults_are_written_in_json(line, migrated):
+    """Releases before format 1 read a default that was not JSON as text."""
+    sql = f"{line}\r\n-- @output result\r\nSELECT 1 AS x\r\n"
+    files = {
+        "flow.json": dumps({"nodes": [{"id": "a"}, {"id": "b", "template": "shared"}], "edges": []}),
+        "documentation.json": "{}",
+        "nodes/a.sql": sql,
+        "templates/shared.sql": sql,
+    }
+    bundle = files_to_bundle(files)
+    expected = sql.replace(line, migrated)
+    assert (bundle["node_sql"]["nodes/a.sql"], bundle["templates"]["shared"]) == (expected, expected)
+    if line != "-- @param limit: number = ten":
+        require_valid(files, "Invalid")
+    # Files of format 1 are read as written.
+    current = files_to_bundle(with_format(files, project_format.FORMAT))
+    assert (current["node_sql"]["nodes/a.sql"], current["templates"]["shared"]) == (sql, sql)
+
+
 @pytest.mark.parametrize("value", [project_format.FORMAT + 1, 99])
 def test_a_project_in_a_newer_format_is_refused_with_a_clear_message(services, tmp_path, value):
     _, projects, _, _ = services

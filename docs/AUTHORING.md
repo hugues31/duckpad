@@ -79,6 +79,8 @@ before format 1 get these changes:
   runtime source, which the server now supplies;
 - a `project` entry in `documentation.json` moves to an empty `README.md`;
 - edges name their ports `source_handle` and `target_handle`;
+- a `-- @param` default that is not JSON, which they read as text, is written
+  as a JSON string: `= EU` becomes `= "EU"`;
 - a Python node's `python_contract` keeps only its signature.
 
 A project whose format is newer than the running release can read is refused
