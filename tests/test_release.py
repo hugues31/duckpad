@@ -2,9 +2,13 @@
 
 import hashlib
 import importlib.util
+import io
 import json
+import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -242,3 +246,89 @@ def test_maintenance_only_release_has_explicit_empty_notes(repository, tmp_path)
     notes = tmp_path / "notes.md"
     release.prepare_release("v0.1.1", "example/duckpad", notes)
     assert "No user-facing changes in this release." in notes.read_text()
+
+
+class GitHub:
+    """Answers workflow run listings in order and records the requests."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.requests = []
+
+    def __call__(self, request, timeout):
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return io.BytesIO(json.dumps({"workflow_runs": answer}).encode())
+
+
+def run(status, conclusion=None, number=1):
+    return {"status": status, "conclusion": conclusion, "html_url": f"https://github.example/runs/{number}"}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = SimpleNamespace(now=0.0, sleeps=[])
+
+    def sleep(seconds):
+        clock.sleeps.append(seconds)
+        clock.now += seconds
+
+    monkeypatch.setattr(release, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+    return clock
+
+
+def test_release_waits_for_the_ci_run_of_the_tagged_commit(repository, monkeypatch, clock, capsys):
+    commit = repository("feat: add canvas", "0.1.0", "v0.1.0", annotated=True)
+    github = GitHub(
+        [run("queued")],
+        HTTPError("https://api.github.example", 502, "Bad Gateway", {}, None),
+        URLError("timed out"),
+        [run("in_progress")],
+        [run("completed", "success")],
+    )
+    monkeypatch.setattr(release, "urlopen", github)
+    monkeypatch.setenv("GITHUB_TOKEN", "workflow-token")
+    release.check_ci("v0.1.0", "example/duckpad", 3600)
+    assert clock.sleeps == [30] * 4
+    assert f"CI passed on {commit}: https://github.example/runs/1" in capsys.readouterr().out
+    url = github.requests[0].full_url
+    assert url.startswith("https://api.github.com/repos/example/duckpad/actions/workflows/ci.yml/runs?")
+    assert f"head_sha={commit}" in url and "event=push" in url
+    assert github.requests[0].get_header("Authorization") == "Bearer workflow-token"
+
+
+@pytest.mark.parametrize(
+    ("runs", "message"),
+    [
+        ([], "No ci.yml run was started by a push of abc123"),
+        ([run("completed", "failure", 2)], "CI ended with failure on abc123: https://github.example/runs/2"),
+        ([run("completed", "cancelled", 3)], "CI ended with cancelled on abc123"),
+        # A run that failed earlier does not count once another run passed on the same commit.
+        ([run("completed", "failure", 4), run("completed", "success", 5)], None),
+    ],
+)
+def test_release_refuses_commits_that_ci_did_not_validate(monkeypatch, clock, runs, message):
+    monkeypatch.setattr(release, "urlopen", GitHub(runs))
+    if message is None:
+        assert release.require_ci_success("example/duckpad", "abc123", "token")["html_url"].endswith("/5")
+        return
+    with pytest.raises(ValueError, match=re.escape(message)):
+        release.require_ci_success("example/duckpad", "abc123", "token")
+    assert clock.sleeps == []
+
+
+def test_release_stops_waiting_for_ci_after_the_timeout(monkeypatch, clock):
+    monkeypatch.setattr(release, "urlopen", GitHub(*[[run("in_progress")]] * 4))
+    with pytest.raises(ValueError, match="CI did not succeed on abc123 within 1 minutes"):
+        release.require_ci_success("example/duckpad", "abc123", "token", timeout=60, interval=20)
+    assert clock.sleeps == [20, 20, 20]
+
+
+def test_release_reports_refused_github_requests_at_once(monkeypatch, clock):
+    forbidden = HTTPError("https://api.github.example", 403, "Forbidden", {}, None)
+    monkeypatch.setattr(release, "urlopen", GitHub(forbidden))
+    with pytest.raises(ValueError, match="GitHub refused to list CI runs: HTTP 403"):
+        release.require_ci_success("example/duckpad", "abc123", "token")
+    assert clock.sleeps == []

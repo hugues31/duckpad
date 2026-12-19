@@ -6,13 +6,18 @@ import json
 import os
 import re
 import subprocess
+import time
 import tomllib
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 NUMBER = r"(?:0|[1-9][0-9]*)"
 STABLE_TAG = re.compile(rf"v({NUMBER})\.({NUMBER})\.({NUMBER})")
 RELEASE_TAG = re.compile(rf"{STABLE_TAG.pattern}(?P<pre>(?:a|b|rc){NUMBER})?")
 CONFIG = Path(__file__).resolve().parents[1] / "cliff.toml"
+CI_WORKFLOW = "ci.yml"
 
 
 def git(*args):
@@ -136,13 +141,84 @@ def prepare_release(tag, repository, output):
     return version, prerelease
 
 
+def github_get(url, token):
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+    with urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def ci_runs(repository, commit, token):
+    """Runs of the CI workflow for pushes of this commit.
+
+    A push run tests the commit itself; a pull request run tests its merge with the base branch.
+    """
+    query = urlencode({"head_sha": commit, "event": "push", "per_page": 100})
+    url = f"https://api.github.com/repos/{repository}/actions/workflows/{CI_WORKFLOW}/runs?{query}"
+    return github_get(url, token)["workflow_runs"]
+
+
+def require_ci_success(repository, commit, token, timeout=3600, interval=30):
+    """Return the CI run that passed on this commit, waiting while one is unfinished.
+
+    The release publishes what CI validated: a commit without a successful run is refused.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            runs = ci_runs(repository, commit, token)
+        except HTTPError as error:
+            if error.code < 500:
+                raise ValueError(f"GitHub refused to list CI runs: HTTP {error.code}.") from error
+            runs = None
+        except URLError:
+            runs = None
+        if runs is not None:
+            if passed := next((run for run in runs if run["conclusion"] == "success"), None):
+                return passed
+            if not runs:
+                raise ValueError(f"No {CI_WORKFLOW} run was started by a push of {commit}.")
+            if all(run["status"] == "completed" for run in runs):
+                failed = runs[0]
+                raise ValueError(f"CI ended with {failed['conclusion']} on {commit}: {failed['html_url']}")
+        if time.monotonic() + interval > deadline:
+            raise ValueError(f"CI did not succeed on {commit} within {timeout // 60} minutes.")
+        time.sleep(interval)
+
+
+def check_ci(tag, repository, timeout):
+    commit = git("rev-parse", f"refs/tags/{tag}^{{commit}}")
+    token = os.environ.get("GITHUB_TOKEN")
+    if not token:
+        raise ValueError("Set GITHUB_TOKEN to a token that can read the repository's Actions runs.")
+    run = require_ci_success(repository, commit, token, timeout=timeout)
+    print(f"CI passed on {commit}: {run['html_url']}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
     parser.add_argument("--repository", default="hugues31/duckpad")
     parser.add_argument("--output", type=Path, default=Path("release-notes.md"))
+    parser.add_argument(
+        "--check-ci",
+        action="store_true",
+        help=f"Only require a successful {CI_WORKFLOW} run on the tagged commit, waiting while it runs",
+    )
+    parser.add_argument(
+        "--ci-timeout", type=int, default=60, help="Minutes to wait for CI to finish (default: 60)"
+    )
     args = parser.parse_args()
     try:
+        if args.check_ci:
+            check_ci(args.tag, args.repository, args.ci_timeout * 60)
+            return
         version, prerelease = prepare_release(args.tag, args.repository, args.output)
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release validation failed: {error}\n")

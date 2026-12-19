@@ -12,8 +12,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci:
+    name: Require a successful CI run on the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the CI run of the push that merged this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/release.py "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY" --check-ci --ci-timeout 60
+
+  # CI already ran the checks and the browser suite on this exact commit: the release builds,
+  # checks and smoke-tests the artifacts it publishes.
   build:
     name: Validate and build release
+    needs: ci
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}
@@ -41,14 +62,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: uv run python scripts/release.py "$RELEASE_TAG" --repository "$RELEASE_REPOSITORY" --output release-notes.md
-      - run: uv run ruff check src tests scripts
-      - run: uv run ruff format --check src tests scripts
-      - run: uv run pytest -q
       - run: npm ci --prefix frontend
-      - run: npm run test:unit --prefix frontend
       - run: npm run build --prefix frontend
-      - run: npm exec --prefix frontend -- playwright install --with-deps chromium
-      - run: npm run test:e2e --prefix frontend
       # uv builds the wheel from the sdist, checking that the source archive is complete.
       - run: uv build
       - run: uv tool run --from twine==7.0.0 twine check --strict dist/*
@@ -67,11 +82,6 @@ jobs:
             dist/
             release-notes.md
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: release-browser-diagnostics
-          path: frontend/test-results/
 
   containers:
     needs: build
