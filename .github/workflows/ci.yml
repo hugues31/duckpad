@@ -66,6 +66,28 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+  # pip may install the oldest versions that pyproject.toml accepts, while the other jobs test uv.lock.
+  # It runs the whole suite, like the Python 3.11 and 3.13 jobs: a floor can break any module.
+  lowest-dependencies:
+    name: Python 3.12 with the lowest direct dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      UV_RESOLUTION: lowest-direct
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+      # --upgrade ignores uv.lock: direct dependencies resolve to their floors, others to their newest versions.
+      - run: uv sync --upgrade --python 3.12
+      # Deprecations between an old direct dependency and a newer indirect one stay warnings here;
+      # the locked jobs still turn every warning into an error.
+      - run: uv run pytest -q -n 4 --dist worksteal -W default::DeprecationWarning -W default::PendingDeprecationWarning
+
   containers:
     needs: python
     uses: ./.github/workflows/container.yml
