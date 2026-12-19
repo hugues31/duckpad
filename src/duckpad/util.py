@@ -97,6 +97,18 @@ def digest(value: object) -> str:
     return hashlib.sha256(dumps(value).encode()).hexdigest()
 
 
+def idempotency_key(key: str) -> str:
+    """How an idempotency key or webhook delivery identifier is stored: its hash, never itself."""
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def request_hash(body: object) -> str:
+    """What tells a retry with the same idempotency key from a different request; the order of
+    object properties does not count.
+    """
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def atomic_write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp-" + uuid.uuid4().hex)

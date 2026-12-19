@@ -4,18 +4,25 @@ Only the running server owns DuckDB and project files. Both transports expose th
 endpoint calls the agent API in process, the bridge forwards each call to it over HTTPS.
 """
 
-import argparse
 import asyncio
 import json
-import os
 import re
-from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx2
 
 from . import __version__
-from .client import LOCAL_SERVER
+from .client_options import (
+    FAILED,
+    MCP_EXIT_CODES,
+    REFUSED,
+    SUCCESS,
+    UNREACHABLE,
+    VALIDATE_EXIT_CODES,
+    Parser,
+    add_server_options,
+    api_token,
+    server_address,
+)
 
 # Sent to the client when it connects; agents read it before choosing tools.
 INSTRUCTIONS = (
@@ -128,52 +135,27 @@ async def serve_stdio(remote):
 
 
 def main(command, argv=None):
-    parser = argparse.ArgumentParser(
+    parser = Parser(
         prog=f"duckpad {command}",
         description="Bridge an MCP client over stdio to a running Duckpad server"
         if command == "mcp"
         else "Validate a branch's definitions on a running Duckpad server, without executing them",
+        epilog=MCP_EXIT_CODES if command == "mcp" else VALIDATE_EXIT_CODES,
     )
-    parser.add_argument(
-        "--server",
-        default=os.environ.get("DUCKPAD_SERVER", LOCAL_SERVER),
-        help=f"Duckpad URL (default: DUCKPAD_SERVER, otherwise {LOCAL_SERVER})",
-    )
-    parser.add_argument(
-        "--token-file", type=Path, help="File holding a Duckpad API token (default: DUCKPAD_TOKEN)"
-    )
+    add_server_options(parser)
     if command == "validate":
         parser.add_argument(
             "worktree", help="Branch worktree ID: the worktree_... segment of its Duckpad page URL"
         )
     args = parser.parse_args(argv)
-    location = urlsplit(args.server)
-    if (
-        location.scheme not in ("http", "https")
-        or not location.hostname
-        or location.username
-        or location.password
-        or location.query
-        or location.fragment
-        or (location.scheme == "http" and location.hostname not in ("localhost", "127.0.0.1", "::1"))
-    ):
-        parser.error(
-            "Use HTTPS for remote servers, or HTTP on localhost, without URL credentials or query parameters"
-        )
-    try:
-        token = (
-            args.token_file.read_text(encoding="utf-8").strip()
-            if args.token_file
-            else os.environ.get("DUCKPAD_TOKEN", "").strip()
-        )
-    except (OSError, ValueError):
-        parser.error("Cannot read the API token file")
-    if not re.fullmatch(r"dpk_[A-Za-z0-9_-]+", token):
-        parser.error("Set DUCKPAD_TOKEN or --token-file to a Duckpad API token")
-    remote = Remote(args.server, token)
+    remote = Remote(server_address(parser, args), api_token(parser, args))
     if command == "mcp":
         asyncio.run(serve_stdio(remote))
-        return 0
+        return SUCCESS
     result = asyncio.run(remote.call("validate_project", {"worktree": args.worktree}))
     print(json.dumps(result))
-    return (0 if result["result"]["valid"] else 1) if result.get("ok") else 2
+    if result.get("ok"):
+        return SUCCESS if result["result"]["valid"] else FAILED
+    # Transport failures report 502; any server error means Duckpad could not answer.
+    status = (result.get("error") or {}).get("status")
+    return UNREACHABLE if isinstance(status, int) and status >= 500 else REFUSED

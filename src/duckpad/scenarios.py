@@ -17,7 +17,7 @@ import time
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 
-from . import variables
+from . import util, variables
 from .bundle import files_to_bundle
 from .execution.journal import UNFINISHED_RUN_STATUSES
 from .schedules import Schedule, iso, parse_instant
@@ -222,15 +222,36 @@ class Scenarios:
                 {"confirmation_required": list(protected.values())},
             )
 
-    def launch(self, slug, *, trigger, requester, values=None, confirmed=False, delivery=None):
-        """Admit a run and start its steps in a thread; return it with `duplicate` for a replayed delivery."""
+    def launch(
+        self, slug, *, trigger, requester, values=None, confirmed=False, idempotency_key=None, body=None
+    ):
+        """Admit a run and start its steps in a thread; return it with `duplicate` for a replayed key.
+
+        A webhook delivery identifier or an API idempotency key, with the request `body`, returns the
+        run it admitted for seven days. The same key with another body is refused.
+        """
         automatic = trigger["source"] in ("schedule", "webhook")
         with self.lock:
             if self.closing:
                 raise Problem("The execution service is shutting down", 503)
             scenario = self.get(slug)
-            if delivery is not None and (previous := self.store.scenario_delivery(slug, delivery)):
-                return {**previous, "duplicate": True}
+            idempotency = None
+            if idempotency_key is not None:
+                key, digest = util.idempotency_key(idempotency_key), util.request_hash(body)
+                if previous := self.store.scenario_launch(slug, trigger["source"], key):
+                    if previous["request_hash"] != digest:
+                        raise Problem(
+                            "Idempotency key was already used with a different body",
+                            422,
+                            {"code": "invalid_request"},
+                        )
+                    return {**self.store.get("scenario_run", previous["run"]), "duplicate": True}
+                idempotency = {
+                    "scenario": slug,
+                    "source": trigger["source"],
+                    "key": key,
+                    "request_hash": digest,
+                }
             if automatic and not scenario["enabled"]:
                 # Values that were never validated are not recorded.
                 values = {}
@@ -243,14 +264,18 @@ class Scenarios:
                 refusal = self.busy(scenario)
             if refusal:
                 if automatic:
-                    self.reject(scenario, trigger, requester, values or {}, refusal, delivery)
+                    self.reject(scenario, trigger, requester, values or {}, refusal)
                 raise refusal
-            if not automatic and not confirmed:
+            if trigger["source"] == "manual" and not confirmed:
                 self.confirm(scenario)
-            run = self.record(scenario, trigger, requester, values, delivery)
+            run = self.record(scenario, trigger, requester, values)
             token = {"id": run["id"], "cancel": threading.Event()}
             self.active[slug] = token
-            self.store.put("scenario_run", run["id"], run)
+            # The key is remembered with the run it admits, before any step starts.
+            with self.store.transaction():
+                self.store.put("scenario_run", run["id"], run)
+                if idempotency is not None:
+                    self.store.remember_scenario_launch(idempotency, run["id"])
             thread = threading.Thread(
                 target=self.execute, args=(scenario, run, token), name=run["id"], daemon=True
             )
@@ -261,7 +286,7 @@ class Scenarios:
         self.store.prune_scenario_runs(slug)
         return admitted
 
-    def record(self, scenario, trigger, requester, values, delivery=None, status="running"):
+    def record(self, scenario, trigger, requester, values, status="running"):
         steps = []
         for step in scenario["steps"]:
             job = self.store.get("job", step["job"])
@@ -279,7 +304,6 @@ class Scenarios:
             "status": status,
             "started": now(),
             "finished": None,
-            "delivery": delivery,
             "name": scenario["name"],
             "project": scenario["project"],
             "trigger": trigger,
@@ -290,10 +314,11 @@ class Scenarios:
             "notifications": [],
         }
 
-    def reject(self, scenario, trigger, requester, values, error, delivery=None):
+    def reject(self, scenario, trigger, requester, values, error):
         """Record a refused automatic trigger; its sender is not around to read the response.
 
-        Retries of a refused webhook delivery update its record and notify nobody again.
+        Retries of a refused webhook delivery update its record and notify nobody again. A refused
+        delivery admitted nothing: its identifier is not remembered, so a later retry can start a run.
         """
         logger.info(
             "Scenario trigger refused: scenario=%s source=%s code=%s",
@@ -301,8 +326,8 @@ class Scenarios:
             trigger["source"],
             (error.detail or {}).get("code"),
         )
-        if delivery is not None and (
-            run := self.store.scenario_delivery(scenario["id"], delivery, rejected=True)
+        if trigger.get("delivery") is not None and (
+            run := self.store.rejected_delivery(scenario["id"], trigger["delivery"])
         ):
             run.update(
                 attempts=run["attempts"] + 1,
@@ -312,7 +337,7 @@ class Scenarios:
             )
             self.store.put("scenario_run", run["id"], run)
             return run
-        run = self.record(scenario, trigger, requester, values, delivery, status="rejected")
+        run = self.record(scenario, trigger, requester, values, status="rejected")
         run.update(
             finished=run["started"],
             error=str(error),
@@ -329,7 +354,7 @@ class Scenarios:
     def cancel(self, run_id):
         run = self.store.get("scenario_run", run_id)
         if not run:
-            raise Problem("Scenario run not found", 404)
+            raise Problem("Scenario run not found", 404, {"code": "scenario_run_not_found"})
         with self.lock:
             token = self.active.get(run["scenario"])
             if not token or token["id"] != run_id:

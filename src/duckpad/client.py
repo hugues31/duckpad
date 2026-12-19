@@ -1,4 +1,5 @@
-"""`duckpad run`: launch a Job through the automation API v1 and exit with a code schedulers act on.
+"""`duckpad run`: launch a Job or a scenario through the automation API v1, wait for its outcome and
+exit with a code schedulers act on.
 
 The module uses only the standard library and imports neither DuckDB nor the server, so the command
 starts quickly and can later move to a separate lightweight package.
@@ -7,7 +8,6 @@ starts quickly and can later move to a separate lightweight package.
 import argparse
 import http.client
 import json
-import os
 import re
 import signal
 import ssl
@@ -21,22 +21,43 @@ from datetime import timedelta
 from pathlib import Path
 
 from . import __version__
+from .client_options import (
+    BUSY,
+    CANCELED,
+    FAILED,
+    PARTIAL_FAILURE,
+    REFUSED,
+    RUN_EXIT_CODES,
+    SUCCESS,
+    TIMEOUT,
+    UNREACHABLE,
+    Parser,
+    add_server_options,
+    api_token,
+    server_address,
+)
 
-LOCAL_SERVER = "http://127.0.0.1:8765"
-SUCCESS, FAILED, PARTIAL_FAILURE, CANCELED, BUSY, REFUSED, TIMEOUT, UNREACHABLE = range(8)
-OUTCOMES = {
+POLL_SECONDS = 10  # Server-side wait per request: progress appears at least this often.
+REQUEST_SECONDS = 30  # Socket timeout on top of the server-side wait.
+RETRY_SECONDS = 120  # How long an unreachable or unavailable server is retried.
+STOP_SECONDS = 120  # How long a canceled run is given to stop.
+DURATION = re.compile(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?")
+JOB_OUTCOMES = {
     "success": SUCCESS,
     "failed": FAILED,
     "partial_failure": PARTIAL_FAILURE,
     "canceled": CANCELED,
     "interrupted": CANCELED,
 }
-ACTIVE_STATUSES = ("preparing", "running", "canceling")
-POLL_SECONDS = 10  # Server-side wait per request: progress appears at least this often.
-REQUEST_SECONDS = 30  # Socket timeout on top of the server-side wait.
-RETRY_SECONDS = 120  # How long an unreachable or unavailable server is retried.
-STOP_SECONDS = 120  # How long a canceled run is given to stop.
-DURATION = re.compile(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?")
+# Scenarios have no partial failure: a failed step fails the run.
+SCENARIO_OUTCOMES = {
+    "success": SUCCESS,
+    "failed": FAILED,
+    "canceled": CANCELED,
+    "interrupted": CANCELED,
+    "rejected": FAILED,
+    "missed": FAILED,
+}
 
 
 class Exit(Exception):
@@ -77,13 +98,6 @@ class Refused(Exception):
         self.status, self.detail = status, detail
 
 
-class Parser(argparse.ArgumentParser):
-    def error(self, message):
-        # Exit code 2 means a partial failure to schedulers: usage errors are refused requests.
-        self.print_usage(sys.stderr)
-        self.exit(REFUSED, f"{self.prog}: error: {message}\n")
-
-
 class NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # Following a redirect would resend the bearer token, possibly to another host.
@@ -104,23 +118,37 @@ def duration(text):
     return seconds
 
 
+def launch_value(text):
+    """`NAME=JSON`: a scenario's launch value, typed like its variable."""
+    name, separator, value = text.partition("=")
+    try:
+        if not name or not separator:
+            raise ValueError
+        return name, json.loads(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid value {text!r}; use NAME=JSON, for example amount=5 or region='\"EU\"'"
+        ) from None
+
+
 def parser():
     parser = Parser(
         prog="duckpad run",
-        description="Launch a Duckpad Job, wait for its outcome and exit with a code schedulers act on.",
-        epilog="Exit codes: 0 success, 1 failed, 2 partial failure, 3 canceled or interrupted, "
-        "4 Job already running, 5 request refused, 6 timeout, 7 server unreachable.",
+        description="Launch a Duckpad Job or scenario, wait for its outcome and exit with a code "
+        "schedulers act on.",
+        epilog=RUN_EXIT_CODES,
     )
-    parser.add_argument("job", metavar="JOB", help="Job to launch")
+    parser.add_argument("job", metavar="JOB", nargs="?", help="Job to launch")
+    parser.add_argument("--scenario", metavar="SCENARIO", help="Scenario to launch instead of a Job")
     parser.add_argument(
-        "--server",
-        help=f"Duckpad URL (default: DUCKPAD_SERVER, otherwise the local instance at {LOCAL_SERVER})",
+        "--value",
+        type=launch_value,
+        action="append",
+        default=[],
+        metavar="NAME=JSON",
+        help="Launch value of the scenario, repeatable, such as amount=5 or region='\"EU\"'",
     )
-    parser.add_argument(
-        "--token-file",
-        type=Path,
-        help="File containing the API token (default: the DUCKPAD_TOKEN environment variable)",
-    )
+    add_server_options(parser)
     parser.add_argument(
         "--detach", action="store_true", help="Print the run ID once accepted, without waiting"
     )
@@ -149,6 +177,21 @@ def parser():
         "--partition-on-error", choices=("stop", "continue"), help="Override the partition failure policy"
     )
     return parser
+
+
+def checked(parser, args):
+    """Refuse option combinations that argparse cannot express."""
+    if (args.job is None) == (args.scenario is None):
+        parser.error("name a Job, or a scenario with --scenario")
+    if args.job is not None and args.value:
+        parser.error("--value sets a launch value of a scenario")
+    partitioned = (args.partitions, args.partition_keys, args.partition_parallelism, args.partition_on_error)
+    if args.scenario is not None and any(option is not None for option in partitioned):
+        parser.error("partition options apply to Job launches")
+    names = [name for name, _ in args.value]
+    if duplicate := next((name for name in names if names.count(name) > 1), None):
+        parser.error(f"--value sets {duplicate} more than once")
+    return args
 
 
 class Api:
@@ -223,52 +266,113 @@ class Api:
         return Refused(error.code, str(message), detail if isinstance(detail, dict) else {})
 
 
-def progress(run):
-    nodes = run["nodes"]
-    counts = [f"{nodes['success']}/{nodes['total']} nodes succeeded"]
-    counts += [
-        f"{nodes[status]} {status}"
-        for status in ("running", "failed", "blocked", "canceled", "interrupted")
-        if nodes.get(status)
-    ]
-    if partitions := run.get("partitions"):
-        counts.append(
-            f"{partitions['phase']}: {partitions['completed']}/{partitions['selected']} partitions complete, {partitions['failed']} failed"
+class Job:
+    """A Job launch, followed through `/runs`."""
+
+    label = "Job"
+    runs = "/runs/"
+    active = ("preparing", "running", "canceling")
+    outcomes = JOB_OUTCOMES
+
+    def __init__(self, slug):
+        self.name, self.launch = slug, f"/jobs/{urllib.parse.quote(slug, safe='')}/runs"
+
+    @staticmethod
+    def accepted(run):
+        version = (
+            f"tag {run['tag']} ({run['commit'][:7]})" if run.get("tag") else f"commit {run['commit'][:7]}"
         )
-        if partitions.get("reason"):
-            counts.append(partitions["reason"])
-    return f"{run['status']}: " + ", ".join(counts)
+        return f"Run {run['id']} accepted: Job {run['job']}, {version}, environment {run['environment']}"
+
+    @staticmethod
+    def progress(run):
+        nodes = run["nodes"]
+        counts = [f"{nodes['success']}/{nodes['total']} nodes succeeded"]
+        counts += [
+            f"{nodes[status]} {status}"
+            for status in ("running", "failed", "blocked", "canceled", "interrupted")
+            if nodes.get(status)
+        ]
+        if partitions := run.get("partitions"):
+            counts.append(
+                f"{partitions['phase']}: {partitions['completed']}/{partitions['selected']} partitions "
+                f"complete, {partitions['failed']} failed"
+            )
+            if partitions.get("reason"):
+                counts.append(partitions["reason"])
+        return f"{run['status']}: " + ", ".join(counts)
+
+    @staticmethod
+    def finish(api, run):
+        """Print the run's text log, whose failure must not hide the outcome."""
+        log(api, run["id"])
 
 
-def finish(api, run):
-    """Print the run's text log, whose failure must not hide the outcome."""
+class Scenario:
+    """A scenario launch, followed through `/scenario-runs`; each step is a Job run."""
+
+    label = "Scenario"
+    runs = "/scenario-runs/"
+    active = ("running", "canceling")
+    outcomes = SCENARIO_OUTCOMES
+
+    def __init__(self, slug):
+        self.name, self.launch = slug, f"/scenarios/{urllib.parse.quote(slug, safe='')}/runs"
+
+    @staticmethod
+    def accepted(run):
+        jobs = ", ".join(step["job"] for step in run["steps"])
+        return f"Scenario run {run['id']} accepted: scenario {run['scenario']}, steps {jobs}"
+
+    @staticmethod
+    def progress(run):
+        return f"{run['status']}: " + ", ".join(f"{step['job']} {step['status']}" for step in run["steps"])
+
+    @staticmethod
+    def finish(api, run):
+        """Print the log of each step's Job run, then each step's outcome."""
+        for step in run["steps"]:
+            if step["run"]:
+                log(api, step["run"])
+        for step in run["steps"]:
+            run_id = f" (run {step['run']})" if step["run"] else ""
+            error = f": {step['error']}" if step["error"] else ""
+            print(f"Step {step['job']}: {step['status']}{run_id}{error}", flush=True)
+        if run["error"]:
+            print(f"Error: {run['error']}", flush=True)
+        print(f"Outcome: {run['status']}", flush=True)
+
+
+def log(api, run_id):
+    """Print a Job run's text log; failing to read it must not hide the outcome."""
     try:
-        print(api.call("GET", f"/runs/{run['id']}/log", text=True), end="", flush=True)
+        print(api.call("GET", f"/runs/{run_id}/log", text=True), end="", flush=True)
     except (Unreachable, Refused, Stop) as error:
-        print(f"Cannot read the log of run {run['id']}: {error}", file=sys.stderr, flush=True)
+        print(f"Cannot read the log of run {run_id}: {error}", file=sys.stderr, flush=True)
 
 
-def stop(api, run, code, reason):
+def stop(api, target, run, code, reason):
     """Request cancellation and wait for the run to stop; a second signal stops waiting."""
     print(f"{reason}: canceling run {run['id']}", file=sys.stderr, flush=True)
     api.deadline = time.monotonic() + STOP_SECONDS
+    path = target.runs + run["id"]
     try:
-        run = api.call("POST", f"/runs/{run['id']}/cancel")
-        while run["status"] in ACTIVE_STATUSES and (remaining := api.deadline - time.monotonic()) > 0:
+        run = api.call("POST", path + "/cancel")
+        while run["status"] in target.active and (remaining := api.deadline - time.monotonic()) > 0:
             wait = round(min(POLL_SECONDS, remaining), 1)
-            run = api.call("GET", f"/runs/{run['id']}?wait={wait}", wait=wait)
+            run = api.call("GET", f"{path}?wait={wait}", wait=wait)
     except (Unreachable, Refused) as error:
         raise Exit(code, f"Cannot confirm the cancellation of run {run['id']}: {error}") from None
     except Stop:
         raise Exit(code, f"Stopped waiting; run {run['id']} is still {run['status']}") from None
-    if run["status"] in ACTIVE_STATUSES:
+    if run["status"] in target.active:
         raise Exit(code, f"Run {run['id']} is still {run['status']} after {STOP_SECONDS} s")
-    finish(api, run)
+    target.finish(api, run)
     # A run that finished before the cancellation reached it keeps its own outcome.
-    return code if run["status"] in ("canceled", "interrupted") else OUTCOMES[run["status"]]
+    return code if run["status"] in ("canceled", "interrupted") else target.outcomes[run["status"]]
 
 
-def accepted(api, path, body, key, signal_name):
+def accepted(api, target, body, key, signal_name):
     """The run of a launch stopped before its answer: Duckpad returns it to the same idempotency key."""
     if not api.delivered:
         raise Exit(CANCELED, f"Received {signal_name} before Duckpad received the launch; no run started")
@@ -279,7 +383,7 @@ def accepted(api, path, body, key, signal_name):
     )
     api.deadline = time.monotonic() + STOP_SECONDS
     try:
-        return api.call("POST", path, body, {"Idempotency-Key": key})
+        return api.call("POST", target.launch, body, {"Idempotency-Key": key})
     except (Unreachable, Refused, Stop) as error:
         raise Exit(
             CANCELED,
@@ -288,15 +392,14 @@ def accepted(api, path, body, key, signal_name):
         ) from None
 
 
-def launch(args, server, token, interrupts=None):
-    started = time.monotonic()
-    deadline = started + args.timeout if args.timeout else float("inf")
-    api = Api(server, token, deadline, interrupts)
-    key = args.idempotency_key or f"duckpad-run-{uuid.uuid4()}"
+def launch_body(args):
     trigger = {"source": args.source}
     if args.reference is not None:
         trigger["reference"] = args.reference
     body = {"trigger": trigger}
+    if args.scenario is not None:
+        body["parameters"] = dict(args.value)
+        return body
     if args.partitions:
         body["partitions"] = {"mode": args.partitions}
     elif args.partition_keys:
@@ -314,10 +417,19 @@ def launch(args, server, token, interrupts=None):
     }
     if policy:
         body["partition_execution"] = policy
-    path = f"/jobs/{urllib.parse.quote(args.job, safe='')}/runs"
+    return body
+
+
+def launch(args, server, token, interrupts=None):
+    started = time.monotonic()
+    deadline = started + args.timeout if args.timeout else float("inf")
+    api = Api(server, token, deadline, interrupts)
+    target = Scenario(args.scenario) if args.scenario is not None else Job(args.job)
+    key = args.idempotency_key or f"duckpad-run-{uuid.uuid4()}"
+    body = launch_body(args)
     try:
         # A signal meanwhile waits for Duckpad's answer, so that an accepted run can be canceled.
-        run = api.call("POST", path, body, {"Idempotency-Key": key}, hold=True)
+        run = api.call("POST", target.launch, body, {"Idempotency-Key": key}, hold=True)
     except Stop as signal_name:
         if api.interrupts.received not in (None, signal_name):
             # A second signal stops waiting for Duckpad's answer.
@@ -326,30 +438,28 @@ def launch(args, server, token, interrupts=None):
                 f"Received {signal_name} before Duckpad confirmed the launch. If it was accepted, the run "
                 f"continues; its idempotency key is {key}",
             ) from None
-        return stop(api, accepted(api, path, body, key, signal_name), CANCELED, f"Received {signal_name}")
+        run = accepted(api, target, body, key, signal_name)
+        return stop(api, target, run, CANCELED, f"Received {signal_name}")
     if api.interrupts.received:
-        return stop(api, run, CANCELED, f"Received {api.interrupts.received}")
+        return stop(api, target, run, CANCELED, f"Received {api.interrupts.received}")
     if args.detach:
         print(run["id"], flush=True)
         return SUCCESS
-    version = f"tag {run['tag']} ({run['commit'][:7]})" if run.get("tag") else f"commit {run['commit'][:7]}"
     shown = None
     try:
-        print(
-            f"Run {run['id']} accepted: Job {run['job']}, {version}, environment {run['environment']}",
-            flush=True,
-        )
+        print(target.accepted(run), flush=True)
         while True:
-            if (line := progress(run)) != shown:
+            if (line := target.progress(run)) != shown:
                 print(f"[{timedelta(seconds=round(time.monotonic() - started))}] {line}", flush=True)
                 shown = line
-            if run["status"] not in ACTIVE_STATUSES:
+            if run["status"] not in target.active:
                 break
             if (remaining := deadline - time.monotonic()) <= 0:
-                return stop(api, run, TIMEOUT, f"Timeout of {timedelta(seconds=args.timeout)} reached")
+                timeout = timedelta(seconds=args.timeout)
+                return stop(api, target, run, TIMEOUT, f"Timeout of {timeout} reached")
             wait = round(min(POLL_SECONDS, remaining), 1)
             try:
-                run = api.call("GET", f"/runs/{run['id']}?wait={wait}", wait=wait)
+                run = api.call("GET", f"{target.runs}{run['id']}?wait={wait}", wait=wait)
             except Unreachable as error:
                 if time.monotonic() < deadline:
                     raise Exit(
@@ -357,35 +467,25 @@ def launch(args, server, token, interrupts=None):
                         f"Lost contact with Duckpad ({error}); run {run['id']} may still be running",
                     ) from None
     except Stop as signal_name:
-        return stop(api, run, CANCELED, f"Received {signal_name}")
-    finish(api, run)
-    return OUTCOMES[run["status"]]
+        return stop(api, target, run, CANCELED, f"Received {signal_name}")
+    target.finish(api, run)
+    return target.outcomes[run["status"]]
+
+
+def busy(args, detail):
+    """Why a launch is refused while something runs: the scenario itself, or one of its Jobs."""
+    if detail.get("code") == "scenario_busy":
+        return f"Scenario {args.scenario} is already running (run {detail.get('run')}); retry later"
+    if args.scenario is not None:
+        return f"A Job of scenario {args.scenario} is already running (run {detail.get('run')}); retry later"
+    return f"Job {args.job} is already running (run {detail.get('run')}); retry later"
 
 
 def main(argv=None):
-    args = parser().parse_args(argv)
-    server = (args.server or os.environ.get("DUCKPAD_SERVER") or LOCAL_SERVER).rstrip("/")
-    location = urllib.parse.urlsplit(server)
-    if location.scheme not in ("http", "https") or not location.hostname:
-        print(f"duckpad run: error: {server} is not an http:// or https:// address", file=sys.stderr)
-        return REFUSED
-    if args.token_file:
-        try:
-            token = args.token_file.read_text(encoding="utf-8").strip()
-        except (OSError, ValueError) as error:
-            print(f"duckpad run: error: cannot read the token file: {error}", file=sys.stderr)
-            return REFUSED
-    else:
-        token = os.environ.get("DUCKPAD_TOKEN", "").strip()
-    if not token:
-        print("duckpad run: error: set DUCKPAD_TOKEN or pass --token-file", file=sys.stderr)
-        return REFUSED
-    if not re.fullmatch(r"[!-~]+", token):
-        # http.client would reject the header with an error that quotes the token into scheduler logs.
-        print("duckpad run: error: the token must be a single line without spaces", file=sys.stderr)
-        return REFUSED
-    if location.scheme == "http" and location.hostname not in ("127.0.0.1", "::1", "localhost"):
-        print(f"Warning: the API token is sent unencrypted to {location.hostname}", file=sys.stderr)
+    options = parser()
+    args = checked(options, options.parse_args(argv))
+    server = server_address(options, args)
+    token = api_token(options, args)
     interrupts = Interrupts()
     handlers = {name: signal.signal(name, interrupts) for name in (signal.SIGINT, signal.SIGTERM)}
     try:
@@ -400,11 +500,8 @@ def main(argv=None):
         print(f"Cannot reach Duckpad at {server}: {error}", file=sys.stderr, flush=True)
         return UNREACHABLE
     except Refused as error:
-        if error.detail.get("code") == "job_busy":
-            print(
-                f"Job {args.job} is already running (run {error.detail.get('run')}); retry later",
-                file=sys.stderr,
-            )
+        if error.detail.get("code") in ("job_busy", "scenario_busy"):
+            print(busy(args, error.detail), file=sys.stderr)
             return BUSY
         code = error.detail.get("code", "error")
         print(f"Duckpad refused the request (HTTP {error.status}, {code}): {error}", file=sys.stderr)

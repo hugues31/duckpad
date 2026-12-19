@@ -58,8 +58,35 @@ SEALED_KINDS = ("connection", "settings", "ssh_key")
 RUN_RETENTION = 1000
 # Scenario runs kept per scenario, rejected and missed triggers included.
 SCENARIO_RUN_RETENTION = 500
-# How long a Job `Idempotency-Key` and the webhook delivery of an accepted scenario run are remembered.
+# How long a Job or scenario `Idempotency-Key`, or a scenario `Webhook-Id`, returns the run it admitted.
 IDEMPOTENCY_RETENTION = timedelta(days=7)
+
+
+# Run snapshot fields that summaries leave out: captured definitions, connection settings and node logs.
+SUMMARY_OMITTED = (
+    "connections",
+    "definitions",
+    "node_sql",
+    "components",
+    "flow",
+    "variable_declarations",
+    "extensions",
+    "nodes",
+    "variables",
+    "preparation",
+)
+
+
+def summary_columns():
+    """The columns of a run summary; SQLite drops captured definitions before Python reads the JSON."""
+    return [
+        *(col(getattr(m.Run, name)) for name in m.Run.model_fields if name != "snapshot"),
+        func.json_remove(m.Run.snapshot, *["$." + k for k in SUMMARY_OMITTED]).label("summary"),
+    ]
+
+
+def run_summary(row):
+    return {**json.loads(row["summary"]), **{k: row[k] for k in m.Run.model_fields if k != "snapshot"}}
 
 
 def reject_unknown_fields(kind, data, fields):
@@ -315,6 +342,23 @@ class Store:
             )
             session.flush()
 
+    def scenario_launch(self, scenario, source, key):
+        """The unexpired admission of a scenario run by a key that `source` sent, or None."""
+        with self.session() as session:
+            row = session.get(m.ScenarioIdempotency, (scenario, source, key))
+            return row.model_dump() if row is not None and row.expires > now() else None
+
+    def remember_scenario_launch(self, data, run):
+        """Called in the transaction that first persists a scenario run, before its steps start."""
+        with self.session() as session:
+            session.exec(delete(m.ScenarioIdempotency).where(m.ScenarioIdempotency.expires <= now()))
+            session.add(
+                m.ScenarioIdempotency(
+                    **data, run=run, expires=from_now(IDEMPOTENCY_RETENTION.total_seconds())
+                )
+            )
+            session.flush()
+
     def find_api_token(self, token_hash):
         with self.session() as session:
             row = session.exec(select(m.APIToken).where(m.APIToken.hash == token_hash)).first()
@@ -505,6 +549,11 @@ class Store:
         with self.session() as session:
             return session.exec(select(m.Run.status).where(m.Run.id == run_id)).first()
 
+    def scenario_run_status(self, run_id):
+        """A scenario run's status without loading its snapshot, or None when it no longer exists."""
+        with self.session() as session:
+            return session.exec(select(m.ScenarioRun.status).where(m.ScenarioRun.id == run_id)).first()
+
     def runs_with_statuses(self, statuses):
         with self.session() as session:
             rows = session.exec(select(m.Run).where(m.Run.status.in_(statuses)))
@@ -591,20 +640,22 @@ class Store:
             rows = session.exec(select(m.ScenarioRun).where(m.ScenarioRun.status.in_(statuses)))
             return [self._record("scenario_run", row, session) for row in rows]
 
-    def scenario_delivery(self, scenario, delivery, rejected=False):
-        """The accepted run of a webhook delivery, or with `rejected`, the record of its refusals."""
-        status = m.ScenarioRun.status == "rejected" if rejected else m.ScenarioRun.status != "rejected"
+    def rejected_delivery(self, scenario, delivery):
+        """The record of a webhook delivery's refusals, which its retries update."""
+        trigger = m.ScenarioRun.snapshot["trigger"]
         with self.session() as session:
             row = session.exec(
                 select(m.ScenarioRun).where(
-                    m.ScenarioRun.scenario == scenario, m.ScenarioRun.delivery == delivery, status
+                    m.ScenarioRun.scenario == scenario,
+                    m.ScenarioRun.status == "rejected",
+                    trigger["source"].as_string() == "webhook",
+                    trigger["delivery"].as_string() == delivery,
                 )
             ).first()
             return self._record("scenario_run", row, session) if row else None
 
     def prune_scenario_runs(self, scenario, keep=SCENARIO_RUN_RETENTION):
-        # A delivery retried after its run left the most recent ones must still find it.
-        remembered = from_now(-IDEMPOTENCY_RETENTION.total_seconds())
+        # A key retried after its run left the most recent ones must still find it.
         with self.session() as session:
             old = (
                 select(m.ScenarioRun.id)
@@ -616,10 +667,8 @@ class Store:
                 delete(m.ScenarioRun).where(
                     col(m.ScenarioRun.id).in_(old),
                     m.ScenarioRun.status.not_in(("running", "canceling")),
-                    or_(
-                        col(m.ScenarioRun.delivery).is_(None),
-                        m.ScenarioRun.status == "rejected",
-                        m.ScenarioRun.started < remembered,
+                    col(m.ScenarioRun.id).not_in(
+                        select(m.ScenarioIdempotency.run).where(m.ScenarioIdempotency.expires > now())
                     ),
                 )
             )
@@ -662,27 +711,7 @@ class Store:
 
     def runs(self, user, worktree=None, include_jobs=False, limit=None, *, cursor=None, summary=False):
         with self.session() as session:
-            # SQLite drops captured definitions before materializing JSON in Python.
-            omitted = (
-                "connections",
-                "definitions",
-                "node_sql",
-                "components",
-                "flow",
-                "variable_declarations",
-                "extensions",
-                "nodes",
-                "variables",
-                "preparation",
-            )
-            columns = [col(getattr(m.Run, name)) for name in m.Run.model_fields if name != "snapshot"]
-            statement = (
-                sql_select(
-                    *columns, func.json_remove(m.Run.snapshot, *["$." + k for k in omitted]).label("summary")
-                )
-                if summary
-                else select(m.Run)
-            )
+            statement = sql_select(*summary_columns()) if summary else select(m.Run)
             if cursor:
                 started, identity = self.decode_cursor(cursor)
                 statement = statement.where(
@@ -708,15 +737,51 @@ class Store:
             if limit is not None:
                 statement = statement.limit(limit)
             if summary:
-                return [
-                    {
-                        **json.loads(row["summary"]),
-                        **{k: row[k] for k in m.Run.model_fields if k != "snapshot"},
-                    }
-                    for row in session.execute(statement).mappings()
-                ]
+                return [run_summary(row) for row in session.execute(statement).mappings()]
             rows = session.exec(statement)
             return [self._record("run", row, session) for row in rows]
+
+    def latest_runs(self, worktrees):
+        """The latest run of each worktree, as `runs(summary=True)` returns it, with its variables
+        and the status of each node: one bounded query that never reads node logs or captured
+        definitions, whatever the number of worktrees.
+        """
+        if not worktrees:
+            return {}
+        ranked = (
+            sql_select(
+                col(m.Run.id),
+                func.row_number()
+                .over(
+                    partition_by=col(m.Run.worktree),
+                    order_by=[col(m.Run.started).desc(), col(m.Run.id).desc()],
+                )
+                .label("rank"),
+            )
+            .where(col(m.Run.worktree).in_(worktrees))
+            .subquery()
+        )
+        nodes = func.json_each(m.Run.snapshot, "$.nodes").table_valued("value").alias("nodes")
+        statuses = (
+            sql_select(func.json_group_array(func.json_extract(nodes.c.value, "$.status")))
+            .select_from(nodes)
+            .correlate(m.Run)
+            .scalar_subquery()
+        )
+        statement = sql_select(
+            *summary_columns(),
+            statuses.label("node_statuses"),
+            func.json_extract(m.Run.snapshot, "$.variables").label("variables"),
+        ).where(col(m.Run.id).in_(sql_select(ranked.c.id).where(ranked.c.rank == 1)))
+        with self.session() as session:
+            return {
+                row["worktree"]: {
+                    **run_summary(row),
+                    "node_statuses": json.loads(row["node_statuses"]),
+                    "variables": json.loads(row["variables"] or "{}"),
+                }
+                for row in session.execute(statement).mappings()
+            }
 
     @staticmethod
     def decode_cursor(cursor):

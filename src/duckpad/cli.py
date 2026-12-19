@@ -9,9 +9,9 @@ import webbrowser
 from pathlib import Path
 
 from . import __version__, client
+from .client_options import LOOPBACK_HOSTS
 from .paths import InstancePaths
 
-LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost")
 WILDCARD_HOSTS = ("0.0.0.0", "::", "")
 
 
@@ -48,7 +48,7 @@ def main():
     server_options(start)
     start.add_argument("--no-browser", action="store_true")
     commands.add_parser(
-        "run", help="Launch a Job, wait for its outcome and exit with its code", add_help=False
+        "run", help="Launch a Job or scenario, wait for its outcome and exit with its code", add_help=False
     )
     commands.add_parser(
         "validate", help="Validate a branch through a running server without executing it", add_help=False
