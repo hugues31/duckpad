@@ -30,6 +30,9 @@ ROUTE_ACCESS = {
     ],
     SESSION: [
         "GET /api/v1/jobs",
+        "GET /api/assistant/options",
+        "GET /api/assistant/conversations",
+        "POST /api/assistant/conversations",
         "GET /api/schedule-preview",
         "GET /api/notification-destinations",
         "GET /api/v1/openapi.json",
@@ -200,8 +203,15 @@ ROUTE_ACCESS = {
         "PUT /api/projects/{project}/python",
         "GET /api/git-hosts",
         "PUT /api/git-hosts",
+        "GET /api/assistant/settings",
+        "PUT /api/assistant/settings",
+        "POST /api/assistant/test",
+        "POST /api/assistant/models",
     ],
 }
+# Routes outside the level model: a conversation is visible to its author only
+# (test_assistant.py), and agent tools accept agent tokens only (test_mcp.py).
+UNLEVELED_ROUTES = ("/api/assistant/conversations/{identity}", "/api/agent/")
 AUTHORIZATION_ERRORS = {
     "Authentication required",
     "Project not found",
@@ -395,19 +405,21 @@ def test_project_role_matrix_and_cross_project_import(instance, role):
     assert response.status_code == 404
 
 
+def api_routes(routes):
+    """Every API route, whether FastAPI flattens included routers (before 0.137) or retains them."""
+    for route in routes:
+        if (included := getattr(route, "original_router", None)) is not None:
+            yield from api_routes(included.routes)
+        elif isinstance(route, APIRoute):
+            yield route
+
+
 def test_every_api_route_requires_its_classified_access_level(instance):
     app, client = instance
-    # Newer FastAPI versions retain included routers instead of flattening their routes.
-    automation_routes = [
-        child
-        for route in app.routes
-        if (included := getattr(route, "original_router", None)) is not None and included.prefix == "/api/v1"
-        for child in included.routes
-    ]
     routes = {
         (method, route.path)
-        for route in [*app.routes, *automation_routes]
-        if isinstance(route, APIRoute) and route.path.startswith("/api/")
+        for route in api_routes(app.routes)
+        if route.path.startswith("/api/") and not route.path.startswith(UNLEVELED_ROUTES)
         for method in route.methods
     }
     levels = {tuple(entry.split()): level for level, entries in ROUTE_ACCESS.items() for entry in entries}
