@@ -52,7 +52,8 @@ function dateValue(text: string, zoned: boolean): Date | null {
 
 /**
  * A preview value as a chart plots it, by column type. Preview values are
- * JSON-safe: DECIMAL arrives as a string, non-finite floats as `"inf"` or
+ * JSON-safe: DECIMAL and integers beyond ±(2^53 − 1) arrive as strings, which
+ * a chart rounds to the nearest double, non-finite floats as `"inf"` or
  * `"nan"`, dates and timestamps as ISO text.
  */
 function chartValue(value: Json, type: string): ChartValue {

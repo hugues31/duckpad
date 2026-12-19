@@ -400,3 +400,44 @@ it("shows the missing EXCEPT ALL pairing beside the stored value", async () => {
   );
   expect(document.querySelector(".root .lineage-contributions")).toBeNull();
 });
+
+it("shows integers beyond exact doubles with every digit the server sent", async () => {
+  const account = {
+    dataset: "accounts",
+    node: "accounts",
+    port: "result",
+    row: 0,
+    column: "account",
+    value: "9007199254740993",
+    source: true,
+  };
+  serve({
+    "total:0": {
+      dataset: "total",
+      node: "total",
+      port: "result",
+      row: 0,
+      column: "amount",
+      value: "9007199254740994",
+      kind: "projection",
+      calculation: {
+        operation: "expression",
+        formula: "account + 1",
+        evaluated: "9007199254740993 + 1",
+        passthrough: false,
+      },
+      complete: true,
+      warnings: [],
+      total: 1,
+      page_size: 5,
+      contributions: [account],
+      context_total: 0,
+    },
+  });
+  open("total", 0);
+  await screen.findByText("account + 1");
+  const text = document.querySelector(".lineage-panel")?.textContent;
+  // As numbers, the input would read 9007199254740992 beside an exact calculation.
+  expect(text).toContain("9007199254740993 + 1 = 9007199254740994");
+  expect(text).toContain("account = 9007199254740993");
+});
