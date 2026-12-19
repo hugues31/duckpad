@@ -306,6 +306,45 @@ Export downloads also require `run={run}`. Missing environments return 422;
 unknown ones return 404. The initial `dev` and `prod` entries are editable catalog
 values, not API defaults.
 
+## Error codes
+
+Clients act on a stable code, never on the English text. An error response is
+`{"error": "<English message>", "detail": {"code": "<snake_case_code>", ...}}`:
+the parameters sit beside `code`, and the message stays readable on its own.
+Server code raises it as `Problem(message, status, {"code": ..., ...})`.
+
+Failed runs, nodes and partition attempts keep the same pair in their records:
+`error` holds the English text and `error_detail` its code with parameters, or
+null when the error has none. Records written before codes existed have no
+`error_detail`, so the interface shows their text as is. Validation problems
+carry `code` and, for Python contract problems, `line` beside `file` and `message`.
+
+DuckDB catalog errors are classified once, when the node fails:
+`missing_extension` names the `extension` and the missing `name`, and
+`unknown_function` names the `function` that no loaded extension provides.
+
+`frontend/src/errorCodes.json` lists every code the server emits with its
+parameters, and `tests/test_error_codes.py` checks the list against the server
+source. Translated codes show the `error_<code>` locale key, with `{parameter}`
+placeholders filled from the detail. The interface keeps the English message of
+untranslated codes, because it carries a DuckDB, Python, worker or validation
+cause that no translation could restate; the interface still acts on their code.
+`frontend/src/problems.ts` maps codes to text and falls back to the English
+message for unknown codes. A new code goes into that list, with a key in every
+locale when it is translated.
+
+| Area | Translated codes | Untranslated codes |
+| --- | --- | --- |
+| Runs | `run_active` (`run`), `run_not_found`, `upstream_failed` (`nodes`), `confirmation_required` (`environments`, `variables`), `python_disabled`, `missing_extension` (`extension`, `name`) | `missing_inputs` (`inputs`), `project_extensions_failed` (`extensions`), `unknown_function` (`function`) |
+| Previews | `python_preview`, `partitioned_preview` | `inputs_not_materialized` (`missing`), `preview_failed` (`diagnostic`) |
+| Partitions | `partition_not_calculated` (`node`), `partition_not_retained`, `partition_none_retained`, `partition_incomplete` (`node`, `port`, `keys`), `partition_column_missing` (`column`), `partition_column_lossy` (`column`) | `partition_definition`, `partition_destination`, `partition_duplicate`, `partition_execution`, `partition_null`, `partition_schema`, `partition_selection`, `partition_storage`, `partition_type`, `invalid_value_source` |
+| Saves and Git | `edit_conflict` (`id`), `revision_unavailable`, `branch_exists`, `invalid_branch_name`, `ssh_key_required`, `ssh_consent_required` (`url`) | `python_contract` (`line`) |
+| Catalog | `connection_exists`, `connection_missing`, `connector_exists` | |
+| Jobs and scenarios | `job_busy` (`run`), `job_in_use` (`scenarios`), `job_not_found`, `target_unavailable`, `scenario_busy` (`run`), `scenario_disabled`, `scenario_not_found`, `webhook_disabled` | `invalid_project` (`errors`), `invalid_request` |
+
+The automation API reuses these codes; see [error handling](AUTOMATION.md#handle-errors)
+for the codes it documents.
+
 ## Authorization and execution isolation
 
 The API checks the account and project role on every request. Invisible projects,
