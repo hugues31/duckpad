@@ -43,7 +43,6 @@ const NEW_VARIABLE: Draft = {
   environments: {},
 };
 
-/** A draft as variables.json stores it, without empty optional fields. */
 /** The fields of a declaration in variables.json, as `variables.py` knows them. */
 const VARIABLE_FIELDS = [
   "type",
@@ -53,6 +52,7 @@ const VARIABLE_FIELDS = [
   "from",
 ];
 
+/** A draft as variables.json stores it, without empty optional fields. */
 const stored = ({ name: _name, ...draft }: Draft): Declaration => ({
   type: draft.type,
   ...(draft.description ? { description: draft.description } : {}),

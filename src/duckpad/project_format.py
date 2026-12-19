@@ -119,7 +119,9 @@ def unversioned(bundle: Record) -> None:
         bundle["readme"] = documentation.pop("project")
     for section in ("node_sql", "templates"):
         texts = bundle.get(section)
-        for key, text in texts.items() if isinstance(texts, dict) else ():
+        if not isinstance(texts, dict):
+            continue
+        for key, text in texts.items():
             if isinstance(text, str) and not key.endswith(".py"):
                 texts[key] = "".join(map(json_default, text.splitlines(keepends=True)))
     for graph in graphs(bundle):
