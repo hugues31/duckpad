@@ -374,8 +374,9 @@ prints the new copy's path.
 
 To return to the previous release, stop Duckpad, reinstall that release and
 restore the backup taken before the upgrade. Without that backup, put the newest
-copy in place of `instance.sqlite`: it holds the database only, not the project
-files.
+copy in place of `instance.sqlite` and delete `instance.sqlite-wal` and
+`instance.sqlite-shm` if they exist: the copy holds the database only, not the
+project files.
 
 Startup refuses a database that a newer release upgraded, without changing it:
 install that release, or restore a backup taken before the upgrade. Instances of

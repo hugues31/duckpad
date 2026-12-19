@@ -108,6 +108,7 @@ def test_unknown_expired_cookie_and_git_credentials_are_refused(instance, monkey
         {"name": "bad", "expires": "2000-01-01T00:00:00Z"},
         {"name": "bad", "expires": "tomorrow"},
         {"name": "bad", "expires": "2099-01-01T00:00:00"},
+        {"name": "bad", "expires": "9999-12-31T23:00:00-05:00"},
         {"name": "bad", "scope": "admin"},
         {"name": "bad", "scope": None},
     ],

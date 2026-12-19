@@ -381,7 +381,10 @@ class Auth:
         if scope not in API_TOKEN_SCOPES:
             raise Problem("Unknown token scope")
         created = now()
-        expires = timestamp(expires) if expires is not None else None
+        try:
+            expires = timestamp(expires) if expires is not None else None
+        except OverflowError:
+            raise Problem("Token expiration is out of range") from None
         if expires is not None and expires <= created:
             raise Problem("Token expiration must be in the future")
         with self.store.transaction():

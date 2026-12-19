@@ -108,8 +108,9 @@ def keep_copy(connection, directory, revision):
     """Copy the database as it is before an upgrade, keeping the newest KEPT_COPIES copies.
 
     An upgrade changes data that the previous release cannot read back. With a copy, an
-    administrator can return to that release: stop Duckpad, then put the copy in place of
-    instance.sqlite. The copy is taken inside the upgrade's transaction, so nothing else
+    administrator can return to that release: stop Duckpad, put the copy in place of
+    instance.sqlite and delete instance.sqlite-wal and -shm, which would replay the upgrade
+    onto it. The copy is taken inside the upgrade's transaction, so nothing else
     writes between the copy and the upgrade.
     """
     directory.mkdir(mode=0o700, exist_ok=True)

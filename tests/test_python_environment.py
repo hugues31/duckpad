@@ -416,7 +416,7 @@ def test_a_python_project_of_an_earlier_release_from_another_server_runs_without
     }
     path = Path(tree["path"])
     for name, text in earlier.items():
-        (path / name).write_text(text)
+        (path / name).write_text(text, newline="")  # The bytes Duckpad wrote, on Windows too.
     projects.git(path, "commit", "-qam", "Saved by Duckpad 0.30.0 on another server")
     snapshot = projects.snapshot(tree["id"])
     assert snapshot["files"] == earlier
