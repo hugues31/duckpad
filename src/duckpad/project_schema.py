@@ -146,7 +146,11 @@ class Graph(Definition):
     name: Any = None
     description: Any = None
     partitions: Any = None
-    documentation: Documentation = Field(default_factory=Documentation)
+    # Descriptions a component definition seeds its instances with: documentation_problems
+    # reports their shape, which leaves the project runnable.
+    documentation: Any = None
+    # The project and component an imported definition came from.
+    origin: Any = None
     nodes: list[Node] = Field(default_factory=list)
     edges: list[Edge] = Field(default_factory=list)
     parameters: dict[Port, Parameter] = Field(default_factory=dict)
@@ -272,11 +276,24 @@ def problems(bundle):
     return errors
 
 
+def documented(bundle):
+    """documentation.json and the documentation of each component definition, with their file."""
+    yield "documentation.json", (), bundle.get("documentation", {})
+    for key, definition in sorted((bundle.get("components") or {}).items()):
+        if isinstance(definition, dict) and definition.get("documentation") is not None:
+            yield f"components/{key}.json", ("documentation",), definition["documentation"]
+
+
 def documentation_problems(bundle):
-    """Errors in the shape of documentation.json, which leave the project runnable."""
+    """Errors in the shape of documentation, which leave the project runnable."""
     return [
-        {**error, "code": "documentation"}
-        for error in check(DOCUMENTATION, bundle.get("documentation", {}), "documentation.json")
+        {
+            **error,
+            "code": "documentation",
+            "message": ".".join([*location, error["message"]]) if location else error["message"],
+        }
+        for file, location, value in documented(bundle)
+        for error in check(DOCUMENTATION, value, file)
     ]
 
 
@@ -327,14 +344,14 @@ def field_warnings(bundle):
             (f"components/{key}.json", GRAPH, value)
             for key, value in sorted((bundle.get("components") or {}).items())
         ),
-        ("documentation.json", DOCUMENTATION, bundle.get("documentation")),
+        *((file, DOCUMENTATION, value, location) for file, location, value in documented(bundle)),
     ]
-    for file, adapter, value in documents:
+    for file, adapter, value, *prefix in documents:
         try:
             model = adapter.validate_python(value, strict=True)
         except ValidationError:
             continue
-        for location in unknown_fields(model):
+        for location in unknown_fields(model, *prefix):
             subject = ".".join(map(str, location[:-1])) or "document"
             found.append(unknown_field(file, subject, location[-1]))
     return found

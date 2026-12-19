@@ -11,6 +11,7 @@ from helpers import example_bundle
 from duckpad import project_format
 from duckpad.archive import archive_bundle, read_archive
 from duckpad.bundle import bundle_to_files, files_to_bundle
+from duckpad.components import group
 from duckpad.git.workspace import require_valid
 from duckpad.templates import parse_template
 from duckpad.util import Problem, dumps
@@ -35,7 +36,7 @@ def write(path, files):
     for name, text in files.items():
         target = Path(path) / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
+        target.write_text(text, newline="")
 
 
 def test_saved_files_declare_the_format_and_bundles_do_not(tmp_path):
@@ -240,6 +241,50 @@ def test_documentation_shape_errors_leave_the_project_runnable(services, tmp_pat
     assert json.loads(saved["documentation.json"]) == documentation
     without = {name: text for name, text in saved.items() if name != "documentation.json"}
     assert files_to_bundle(without)["documentation"] == {}
+
+
+def test_component_documentation_errors_and_origins_leave_the_project_runnable(services, tmp_path):
+    _, projects, _, _ = services
+    grouped, instance = group(example_bundle(tmp_path / "input.csv"), ["filter"], "Qualifying orders")
+    component = grouped["flow"]["nodes"][-1]["component"]
+    assert grouped["flow"]["nodes"][-1]["id"] == instance
+    worktree = projects.create("Grouped", grouped)
+    files = projects.snapshot(worktree["id"])["files"]
+    definition = json.loads(files[f"components/{component}.json"])
+    # Imported definitions record where they came from; a later release may describe richer values.
+    definition["origin"] = {"project": "elsewhere", "component": "shared"}
+    definition["documentation"] = {"nodes": {"filter": {"text": "rich"}}, "unknown": True}
+    write(worktree["path"], {f"components/{component}.json": dumps(definition)})
+
+    snapshot = projects.snapshot(worktree["id"])
+    assert snapshot["bundle"] is not None, snapshot["diagnostics"]
+    assert [(d["file"], d["code"]) for d in snapshot["diagnostics"]] == [
+        (f"components/{component}.json", "documentation")
+    ]
+    assert snapshot["diagnostics"][0]["message"].startswith("documentation.nodes.filter:")
+    assert [w["message"] for w in snapshot["warnings"]] == []
+
+    # A documentation section of the wrong shape is reported, never carried into a new group.
+    bundle = snapshot["bundle"]
+    bundle["documentation"]["nodes"] = "not an object"
+    regrouped, _ = group(bundle, ["source"], "Sources")
+    assert regrouped["documentation"]["nodes"] == "not an object"
+
+
+def test_pruned_column_documentation_keeps_entries_this_release_cannot_read(services, tmp_path):
+    _, projects, _, _ = services
+    bundle = example_bundle(tmp_path / "input.csv")
+    bundle["documentation"]["columns"] = {
+        "filter:result": {"amount": "Gross", "region": {"text": "rich"}, "gone": "x"}
+    }
+    worktree = projects.create("Pruned", bundle)["id"]
+    projects.prune_column_documentation(
+        worktree, "filter", {"result": ["id", "region", "amount"]}, lambda _: True
+    )
+    columns = json.loads(projects.snapshot(worktree, committed=True)["files"]["documentation.json"])[
+        "columns"
+    ]
+    assert columns == {"filter:result": {"amount": "Gross", "region": {"text": "rich"}}}
 
 
 def test_tool_directives_are_comments():

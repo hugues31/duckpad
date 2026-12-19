@@ -935,12 +935,12 @@ class Projects:
                             schemas[f"{parent}:{port}"] = schemas[f"{node}:{target[1]}"]
             except Problem:
                 pass
+        written = bundle["documentation"]["columns"]
         pruned = {}
         for key, names in schemas.items():
-            if key in documentation:
-                kept = {name: text for name, text in documentation[key].items() if name in names}
-                if kept != documentation[key]:
-                    pruned[key] = kept
+            if key in documentation and set(documentation[key]) - names:
+                # Entries this release cannot read stay as written, unless their column is gone.
+                pruned[key] = {name: value for name, value in written[key].items() if name in names}
         return pruned
 
     def _write_files(self, worktree: Record, files: Files, previous: Files) -> None:

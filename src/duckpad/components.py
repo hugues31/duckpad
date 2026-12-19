@@ -244,7 +244,9 @@ def group(bundle, selection, label, exposed=None, parent=None):
     }
     prefixes = component_paths(bundle).get(parent, []) if parent else [""]
     for section in DOCUMENTATION_SECTIONS:
-        values = bundle.get("documentation", {}).get(section, {})
+        values = bundle.get("documentation", {}).get(section)
+        if not isinstance(values, dict):
+            continue  # documentation_problems reports it; nothing to carry.
         for prefix in prefixes:
             for key in list(values):
                 local = key[len(prefix) :] if key.startswith(prefix) else ""
@@ -440,7 +442,7 @@ def import_definition(destination, source, kind, identity, origin):
             if prefixes:
                 prefix = prefixes[0]
                 for section in DOCUMENTATION_SECTIONS:
-                    for path, text in source.get("documentation", {}).get(section, {}).items():
+                    for path, text in project_schema.documentation(source, section).items():
                         if path.startswith(prefix):
                             value.setdefault("documentation", {}).setdefault(section, {})[
                                 path[len(prefix) :]

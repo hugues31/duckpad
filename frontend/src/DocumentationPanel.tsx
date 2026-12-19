@@ -23,6 +23,7 @@ import {
 import type { SaveDocumentation } from "./OutputDescriptions";
 import type { Environment, Snapshot, Statuses } from "./types";
 import { useRevisionDraft } from "./useRevisionDraft";
+import { readableDocumentation } from "./readableDocumentation";
 
 /** An entry of the page outline, with the nodes of its section. */
 interface OutlineEntry {
@@ -211,7 +212,7 @@ function Overview({
   const [message, setMessage] = useState("");
   const [editing, setEditing] = useState(false);
   const { draft, update, persist, pending, dirty } = useRevisionDraft(
-    snapshot.bundle?.documentation.project || "",
+    readableDocumentation(snapshot.bundle).project || "",
     snapshot,
     onSave,
   );
