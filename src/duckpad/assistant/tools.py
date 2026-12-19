@@ -1007,8 +1007,9 @@ def explain_value(
         row: Stable rows[].id from preview_output or row ID from a contribution, not a page offset.
         column: Exact output column name to explain.
         offset: Contribution page offset, starting at zero.
-        group: Only an exact groups[].key returned by an earlier distinct_groups explanation.
-            Leave unset for the first call and for ordinary aggregates such as SUM.
+        group: Only an exact groups[].key returned by an earlier explanation of a COUNT(DISTINCT ...)
+            value, whose groups list its distinct values. Leave unset for the first call and for
+            ordinary aggregates such as SUM.
         context_values: Include values that influenced row selection when available.
         worktree: The worktree passed to the preview_output call that returned the dataset.
     """

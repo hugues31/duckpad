@@ -8,6 +8,7 @@ from .projection import dataset_projection, expanding, generated_source, lineage
 from .reshape import dedup_window, filtering_join, reshape_input, set_inputs
 from .reshape_columns import UnpivotColumns, UnsupportedReshape, resolve_layout
 from .sql_groups import mask_bit, parse_query
+from .sql_operations import set_operation
 from .sqlast import explained, has_expanding_macro, has_filtering_join, is_volatile, nested_reads, sql
 from .trace import Coverage
 from .trace import builders as b
@@ -256,7 +257,7 @@ class Matcher:
                 if not self.cursor.execute(probe + " LIMIT 1", params).fetchone():
                     return meta.get("reason") or inner.rejection()
             condition = "The input occurrence reaches a retained row of the nested query"
-            return {"kind": "where", "condition": condition, "evaluated": condition, "result": False}
+            return {"kind": "selection", "condition": condition, "evaluated": condition, "result": False}
         if self.composed or (
             isinstance(self.tree, exp.SetOperation)
             and any(self.tree.args.get(k) for k in ("limit", "offset"))
@@ -284,9 +285,10 @@ class Matcher:
                 )
             else:
                 condition = "The row comes from the left input of EXCEPT"
+            operator = set_operation(self.tree)
             return {
-                "kind": self.tree.key,
-                "condition": self.tree.key.upper(),
+                "kind": operator,
+                "condition": operator.upper(),
                 "evaluated": condition,
                 "result": False,
             }
@@ -300,7 +302,8 @@ class Matcher:
             # An empty expansion drops the row before the page or the sample.
             and not has_expanding_macro(self.tree)
         ):
-            reason = "The input row is outside the retained " + (
+            # Like every selection reason, a statement that is false for the followed row.
+            reason = "The input row belongs to the retained " + (
                 "sample" if sample and not page else "output rows"
             )
             return {"kind": "selection", "condition": reason, "evaluated": reason, "result": False}

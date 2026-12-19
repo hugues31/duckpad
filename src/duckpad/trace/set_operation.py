@@ -3,6 +3,7 @@
 from sqlglot import exp
 
 from ..reshape import identifier_key, set_branches, set_inputs
+from ..sql_operations import set_operation
 from ..sqlast import sql
 from ..util import qi
 from . import builders as b
@@ -154,18 +155,17 @@ def check_text_representative(tracer, rows, data, source, output):
 class SetOperationVisitor(Visitor):
     def visit(self, tree, index, all_context=False):
         tracer = self.tracer
-        tracer.kind = tree.key
-        tracer.expression = tree.key.upper() + " · " + tracer.dataset.columns[index]["name"]
+        tracer.kind = set_operation(tree)
+        keyword = tracer.kind.upper()
+        tracer.expression = keyword + " · " + tracer.dataset.columns[index]["name"]
         bag = tree.args.get("distinct") is False
         append = bag and isinstance(tree, exp.Union)
-        operator = (
-            tree.key.upper() + (" ALL" if bag else "") + (" BY NAME" if tree.args.get("by_name") else "")
-        )
+        operator = keyword + (" ALL" if bag else "") + (" BY NAME" if tree.args.get("by_name") else "")
         tracer.calculation = {"operation": "column", **({} if append else {"selection": [operator]})}
         inputs = set_inputs(tree, tracer.context.datasets)
         boundary = tracer.dataset.append_boundary
         if bag and not append and not inputs:
-            raise Coverage(f"{tree.key.upper()} ALL lineage requires two complete materialized inputs.")
+            raise Coverage(f"{keyword} ALL lineage requires two complete materialized inputs.")
         if append and (not inputs or (boundary is None and not tracer.dataset.witnesses)):
             raise OutsideCellLineage(
                 "Set operations with ALL need a captured append boundary or input row identities. This generation has neither."
@@ -191,7 +191,7 @@ class SetOperationVisitor(Visitor):
             elif pairing and not compared:
                 row = pairing.input_row(tracer.cursor, side, tracer.row)
                 if row is None:
-                    raise Coverage(f"No stored input occurrence pairs with this {tree.key.upper()} ALL row.")
+                    raise Coverage(f"No stored input occurrence pairs with this {keyword} ALL row.")
             tracer.sources[side] = data
             names = aligned_names(data, tracer.dataset, tree.args.get("by_name"))
             rows = exp.select(b.rowid("d")).from_(b.table(data.relation, "d"))

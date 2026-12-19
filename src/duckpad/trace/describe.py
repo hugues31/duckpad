@@ -3,6 +3,7 @@
 from sqlglot import exp
 
 from ..reshape import filtering_join
+from ..sql_operations import aggregate_operation
 from ..sqlast import explained, is_volatile, sql, volatile_call
 from ..util import Problem, qi
 from ..volatile import draw_comparison
@@ -10,13 +11,13 @@ from . import builders as b
 from .filtering_join import verdict
 from .step import captured_keys
 
-OPERATIONS = (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)
-
 
 def describe(tracer, response):
     step = tracer.step
     if step is None:
-        calculation = {"operation": tracer.kind, "formula": tracer.expression, "passthrough": False}
+        # Steps without a SELECT to analyze name their operation, except nested proofs: their
+        # formula is the nested expression.
+        calculation = {"operation": "expression", "formula": tracer.expression, "passthrough": False}
         calculation.update(tracer.calculation)
         if calculation["operation"] == "column":
             calculation.update(carried_column(tracer, response))
@@ -169,18 +170,6 @@ def selected_value(expression, value):
         return []
     comparison = exp.Is if value is None else exp.EQ
     return [sql(comparison(this=expression, expression=right))]
-
-
-def aggregate_operation(target):
-    aggregate = target.this if isinstance(target, exp.Filter) else target
-    if not isinstance(aggregate, OPERATIONS):
-        return None
-    argument = aggregate.this
-    if isinstance(argument, (exp.Column, exp.Star)):
-        return aggregate.key
-    if isinstance(aggregate, exp.Count) and isinstance(argument, exp.Distinct):
-        return "count_distinct"
-    return None
 
 
 def evaluate(tracer, step, response):

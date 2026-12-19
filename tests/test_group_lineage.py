@@ -107,7 +107,7 @@ def test_distinct_tuple_drilldown(services):
     )
     lineage = Lineage(engine)
     result = lineage.explain(worktree, "dev", out.id, 0, "n")
-    assert result["complete"] and result["total"] == result["value"] == 3
+    assert result["complete"] and result["group_total"] == result["value"] == 3
     assert column_refs(engine, worktree, "n") == ({"amount", "weight"}, set())
     for item in result["groups"]:
         amount, weight = item["value"]

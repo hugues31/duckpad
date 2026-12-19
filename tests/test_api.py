@@ -303,8 +303,10 @@ ENVIRONMENT_OPERATIONS = [
 ]
 
 
-@pytest.mark.parametrize("suffix", ["/lineage", "/lineage/rows"])
-def test_an_explanation_stops_when_its_client_disconnects(app, client, worktree, monkeypatch, suffix):
+@pytest.mark.parametrize(
+    ("suffix", "method"), [("/lineage", "explain"), ("/lineage/rows", "contributing_rows")]
+)
+def test_an_explanation_stops_when_its_client_disconnects(app, client, worktree, monkeypatch, suffix, method):
     started, stopped = threading.Event(), threading.Event()
 
     def explain(*args, canceled, **kwargs):
@@ -313,7 +315,7 @@ def test_an_explanation_stops_when_its_client_disconnects(app, client, worktree,
             stopped.set()
         raise Problem("Lineage interrupted", 409)
 
-    monkeypatch.setattr(app.state.services.lineage, "explain", explain)
+    monkeypatch.setattr(app.state.services.lineage, method, explain)
     body = {"environment": "dev", "dataset": "d", "row": 0, "column": "c", "input_dataset": "d"}
     messages = [{"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}]
 

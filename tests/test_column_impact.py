@@ -69,7 +69,11 @@ def test_northstar_impact_and_atomic_rename(services):
     }
     assert {e["column"] for e in impact["derived"]} >= {"net_amount", "net_revenue", "net_share"}
     assert "period" in {e["node"] for e in impact["unaffected"]}
-    assert impact["exports"]
+    # An export's resource includes the connection it writes through.
+    assert {e["node"]: e["resource"] for e in impact["exports"]}["export"] == {
+        "connection": "",
+        "destination": "regional-revenue-{{ var.report_month }}.csv",
+    }
     assert not impact["manual"], impact["manual"]
     before = projects.snapshot(worktree)
     head = projects.git(before["worktree"]["path"], "rev-parse", "HEAD")

@@ -11,6 +11,7 @@ from .projection import expanding, resolve_projection
 from .reshape import identifier_key, set_inputs
 from .reshape_columns import UnsupportedReshape
 from .sql_groups import parse_query, selection_key
+from .sql_operations import set_operation
 from .sql_subqueries import Unsupported, inline_lateral, static_recursion
 from .sql_windows import NAVIGATION, qualify_query
 from .sqlast import expand_group_by_all, sql, volatile_call
@@ -376,7 +377,8 @@ def analyze(query, schema, labels=None, bindings=None, *, output_names=None, piv
                         for ref in projection(child, name)[0]
                     ]
                 )
-                conditions.append({"kind": query.key, "expression": query.key.upper(), "refs": refs})
+                operator = set_operation(query)
+                conditions.append({"kind": operator, "expression": operator.upper(), "refs": refs})
             if order := query.args.get("order"):
                 refs = []
                 for item in order.expressions:

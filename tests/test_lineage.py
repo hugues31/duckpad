@@ -55,16 +55,11 @@ def test_aggregate_pagination_is_independent_of_preview_limit(services, tmp_path
     assert not {c["row"] for c in first["contributions"]} & {c["row"] for c in second["contributions"]}
     larger = lineage.explain(worktree, "dev", preview["id"], 0, "total", page_size=100)
     assert len(larger["contributions"]) == 9
-    rows = lineage.explain(
-        worktree,
-        "dev",
-        preview["id"],
-        0,
-        "total",
-        rows_dataset=first["contributions"][0]["dataset"],
-        page_size=100,
+    rows = lineage.contributing_rows(
+        worktree, "dev", preview["id"], 0, "total", first["contributions"][0]["dataset"], page_size=100
     )
-    assert len(rows["rows"]) == rows["count"] == 9
+    assert rows["dataset"] == first["contributions"][0]["dataset"]
+    assert len(rows["rows"]) == rows["count"] == rows["filtered_count"] == 9
     assert [c["name"] for c in rows["columns"]] == ["id", "grp", "value", "category"]
 
 
@@ -152,7 +147,8 @@ def test_a_distinct_group_narrows_only_its_own_operand(services, tmp_path):
     )
     result = lineage.explain(worktree, "dev", preview["id"], 0, "d")
     distinct, total = result["operands"]
-    assert distinct["kind"] == "distinct_groups" and distinct["total"] == 7
+    assert distinct["operation"] == "count_distinct" and distinct["group_total"] == 7
+    assert "kind" not in distinct and distinct["contributions"] == []
     assert total["total"] == 9
     group = distinct["groups"][0]["key"]
     page = lineage.explain(worktree, "dev", preview["id"], 0, "d", group=group, operand=distinct["id"])
@@ -188,8 +184,9 @@ def test_distinct_window_groups_retain_duplicate_cell_identity(services, tmp_pat
         "SELECT id, COUNT(DISTINCT category) OVER (PARTITION BY grp) AS n FROM {{ source }} ORDER BY id;",
     )
     result = lineage.explain(worktree, "dev", preview["id"], 0, "n")
-    assert result["complete"] and result["kind"] == "distinct_groups", result
-    assert result["total"] == 2 and result["groups"][0]["rows"] == 2
+    # The step keeps its construct; its distinct values have their own fields.
+    assert result["complete"] and result["kind"] == "window", result
+    assert result["group_total"] == 2 and result["groups"][0]["rows"] == 2
     group = lineage.explain(worktree, "dev", preview["id"], 0, "n", group=result["groups"][0]["key"])
     assert group["total"] == 2, group
     assert {c["row"] for c in group["contributions"]} == {0, 1}
@@ -209,12 +206,16 @@ def test_distinct_count_pages_more_than_five_groups_and_duplicate_rows(services,
     preview = engine.preview(worktree, "dev", "query")
     first = lineage.explain(worktree, "dev", preview["id"], 0, "n")
     next_groups = lineage.explain(worktree, "dev", preview["id"], 0, "n", offset=5)
-    assert first["total"] == next_groups["total"] == 8
+    # The step stays an aggregate; its distinct values come first, without contributions.
+    assert first["kind"] == "aggregate" and first["calculation"]["operation"] == "count_distinct"
+    assert first["total"] == 0 and first["contributions"] == []
+    assert first["group_total"] == next_groups["group_total"] == 8
     assert len(first["groups"]) == 5 and len(next_groups["groups"]) == 3
     group = first["groups"][0]
     assert group["rows"] == 7
     cells = lineage.explain(worktree, "dev", preview["id"], 0, "n", group=group["key"])
     next_cells = lineage.explain(worktree, "dev", preview["id"], 0, "n", group=group["key"], offset=5)
+    assert cells["kind"] == "aggregate" and cells["group"] == "A" and "groups" not in cells
     assert cells["total"] == next_cells["total"] == 7
     assert len(cells["contributions"]) == 5 and len(next_cells["contributions"]) == 2
     assert {c["row"] for c in cells["contributions"]}.isdisjoint(

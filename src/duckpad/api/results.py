@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
-from .. import column_impact, row_impact, schema_impact, schemas, table_lineage
+from .. import column_impact, lineage_models, row_impact, schema_impact, schemas, table_lineage
 from ..artifacts import CHUNK_SIZE
 from ..column_documentation import inherited_columns
 from ..execution.launch import launch_worktree
@@ -81,7 +81,7 @@ def router(ctx: Context) -> APIRouter:
 
     @api.get(
         "/api/worktrees/{worktree}/lineage/tables",
-        response_model=None,
+        response_model=lineage_models.TableLineage,
         dependencies=[Depends(worktree_role("reader"))],
     )
     def tables(
@@ -90,16 +90,18 @@ def router(ctx: Context) -> APIRouter:
         port: str | None = None,
         direction: str = "origin",
         environment: str = "dev",
-    ) -> Record:
+    ) -> Encoded:
         if direction not in {"origin", "impact"}:
             raise Problem("Unknown lineage direction", 422)
-        return table_lineage.describe(
-            services.projects.snapshot(worktree)["bundle"], node, port, direction, environment
+        return Encoded(
+            table_lineage.describe(
+                services.projects.snapshot(worktree)["bundle"], node, port, direction, environment
+            )
         )
 
     @api.get(
         "/api/worktrees/{worktree}/lineage/columns",
-        response_model=None,
+        response_model=lineage_models.ColumnLineage,
         dependencies=[Depends(worktree_role("reader"))],
     )
     def columns(
@@ -113,7 +115,7 @@ def router(ctx: Context) -> APIRouter:
 
     @api.get(
         "/api/worktrees/{worktree}/lineage/impact",
-        response_model=None,
+        response_model=lineage_models.ColumnImpact,
         dependencies=[Depends(worktree_role("reader"))],
     )
     def column_impact_plan(
@@ -123,16 +125,18 @@ def router(ctx: Context) -> APIRouter:
         column: str,
         environment: str = "dev",
         name: str | None = None,
-    ) -> Record:
-        return column_impact.inspect(engine, worktree, environment, node, port, column, new_name=name)[0]
+    ) -> Encoded:
+        return Encoded(
+            column_impact.inspect(engine, worktree, environment, node, port, column, new_name=name)[0]
+        )
 
     @api.post(
         "/api/worktrees/{worktree}/lineage/simulate-type",
-        response_model=None,
+        response_model=lineage_models.TypeChangeImpact,
         dependencies=[Depends(worktree_role("reader"))],
     )
-    def simulate_type(worktree: str, data: schemas.TypeSimulation) -> Record:
-        return schema_impact.simulate(engine, worktree, **data.model_dump())
+    def simulate_type(worktree: str, data: schemas.TypeSimulation) -> Encoded:
+        return Encoded(schema_impact.simulate(engine, worktree, **data.model_dump()))
 
     @api.post(
         "/api/worktrees/{worktree}/lineage/rename",
@@ -154,7 +158,7 @@ def router(ctx: Context) -> APIRouter:
 
     @api.post(
         "/api/worktrees/{worktree}/lineage/row-impact",
-        response_model=None,
+        response_model=lineage_models.RowImpactResult,
         dependencies=[Depends(worktree_role("reader"))],
     )
     def row_impact_trace(worktree: str, data: schemas.RowImpact) -> Encoded:
@@ -162,31 +166,29 @@ def router(ctx: Context) -> APIRouter:
 
     @api.post(
         "/api/worktrees/{worktree}/lineage/rows",
-        response_model=None,
+        response_model=lineage_models.ContributingRows,
         dependencies=[Depends(worktree_role("reader"))],
     )
     async def lineage_rows(worktree: str, data: schemas.LineageRows, request: Request) -> Encoded:
         def rows(canceled):
-            result = services.lineage.explain(
-                worktree,
-                data.environment,
-                data.dataset,
-                data.row,
-                data.column,
-                data.offset,
-                data.group,
-                data.context,
-                page_size=data.page_size,
-                partition_context=data.partition_context,
-                operand=data.operand,
-                rows_dataset=data.input_dataset,
-                search=data.search,
-                canceled=canceled,
+            return Encoded(
+                services.lineage.contributing_rows(
+                    worktree,
+                    data.environment,
+                    data.dataset,
+                    data.row,
+                    data.column,
+                    data.input_dataset,
+                    data.offset,
+                    data.group,
+                    data.context,
+                    page_size=data.page_size,
+                    partition_context=data.partition_context,
+                    operand=data.operand,
+                    search=data.search,
+                    canceled=canceled,
+                )
             )
-            # Sources, Python steps and retained partition origins have no contributing rows.
-            if "rows" not in result:
-                raise Problem("This value has no contributing rows to open", 422)
-            return Encoded(result)
 
         return await unless_abandoned(request, rows, abandon(worktree, data.environment))
 
@@ -532,7 +534,7 @@ def router(ctx: Context) -> APIRouter:
 
     @api.post(
         "/api/worktrees/{worktree}/lineage",
-        response_model=None,
+        response_model=lineage_models.CellExplanation,
         dependencies=[Depends(worktree_role("reader"))],
     )
     async def explain(worktree: str, data: schemas.Explain, request: Request) -> Encoded:
