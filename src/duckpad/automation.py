@@ -504,7 +504,18 @@ def router(jobs, scenarios, access):
     api = APIRouter(
         prefix="/api/v1",
         tags=["Automation"],
-        responses={status: {"model": Error} for status in (401, 403, 404, 409, 422)},
+        # Explicit descriptions: FastAPI's defaults come from Python's status phrases, and 3.13
+        # renamed 422, which would make the published contract depend on the Python version.
+        responses={
+            status: {"model": Error, "description": description}
+            for status, description in (
+                (401, "Unauthorized"),
+                (403, "Forbidden"),
+                (404, "Not Found"),
+                (409, "Conflict"),
+                (422, "Unprocessable Content"),
+            )
+        },
     )
     store = jobs.store
 
