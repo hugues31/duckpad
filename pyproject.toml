@@ -34,7 +34,7 @@ dependencies = [
     # uv bumps its minor version for breaking changes; Python nodes lock and sync with it.
     "uv>=0.11,<0.14",
     # Lineage extends sqlglot's DuckDB parser through private methods.
-    "sqlglot>=30.27,<31",
+    "sqlglot>=30.34,<31",
     "pydantic>=2.10,<3",
     "python-multipart>=0.0.20,<0.1",
     "filelock>=3.18,<5",
@@ -49,7 +49,7 @@ dependencies = [
     "sqlmodel>=0.0.48,<0.1",
     "alembic>=1.20,<2",
     "sqlalchemy>=2.0,<3",
-    "pydantic-ai-slim[anthropic,google,mistral,openai]>=2.64,<3",
+    "pydantic-ai-slim[anthropic,google,mistral,openai]>=2.75,<3",
     "mcp>=2.3,<3",
     # ZoneInfo fallback for schedules and DuckDB timestamps on systems without an IANA database.
     "tzdata>=2025.2",
