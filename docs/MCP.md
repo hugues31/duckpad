@@ -320,6 +320,12 @@ columns of the same rows. The `filter` can use any column of the output,
 whether or not the page returns it. `explain_value` accepts any column name,
 including one the preview did not return.
 
+`explain_value`, `trace_row`, `explain_column` and `column_impact` return the
+fields and closed vocabularies listed in
+[Lineage responses](LINEAGE.md#responses-and-vocabularies). A COUNT(DISTINCT ...)
+value first lists its distinct values in `groups`, counted by `group_total`: pass
+one `groups[].key` as `group` to read the rows holding it.
+
 ### Aggregate a materialized output
 
 Use `aggregate_output` to answer a numerical question in one call. For example,
