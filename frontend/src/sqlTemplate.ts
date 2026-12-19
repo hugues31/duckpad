@@ -18,9 +18,11 @@ import {
 import { RESERVED_KEYWORDS } from "./samples";
 
 const DIRECTIVE = new RegExp(
-  String.raw`^(\s*--\s*@)(${WORD}+)\s*(.*?)\s*$`,
+  String.raw`^(\s*--\s*@)(${WORD}[\p{L}\p{N}_-]*)\s*(.*?)\s*$`,
   "u",
 );
+/** `-- @x-name ...` is reserved for other tools, which Duckpad ignores. */
+const TOOL_DIRECTIVE = "x-";
 const REFERENCE = new RegExp(String.raw`\{\{\s*(${WORD}+)\s*\}\}`, "gu");
 const IDENTIFIER = new RegExp(String.raw`^[A-Za-z_]${WORD}*$`, "u");
 
@@ -233,6 +235,7 @@ export function lintTemplate(text: string): TemplateProblem[] {
       return;
     }
     const { key, value, keyColumn, valueColumn } = found;
+    if (key.startsWith(TOOL_DIRECTIVE)) return;
     if (!(DIRECTIVES as readonly string[]).includes(key))
       return at("unknownDirective", key, number, keyColumn);
     if (key === "icon" || key === "color") {

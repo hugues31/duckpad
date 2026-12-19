@@ -10,7 +10,7 @@ from helpers import example_bundle, files_connection, wait_run, wait_until
 
 from duckpad import projects as project_module
 from duckpad.auth import Auth
-from duckpad.bundle import bundle_to_files, files_to_bundle
+from duckpad.bundle import bundle_to_files
 from duckpad.components import expand, group, import_definition
 from duckpad.engine import Engine
 from duckpad.example import create_example
@@ -34,11 +34,6 @@ def test_authentication_password_survives_restart_without_plaintext(services):
     assert restarted.initial_password is None
     restarted.login("admin", password)
     assert password not in json.dumps(store.get("user", "admin"))
-
-
-def test_project_files_require_documentation():
-    with pytest.raises(Problem, match=r"documentation\.json"):
-        files_to_bundle({"flow.json": '{"nodes": [], "edges": []}'})
 
 
 def test_rejected_save_writes_and_commits_nothing(services, tmp_path):

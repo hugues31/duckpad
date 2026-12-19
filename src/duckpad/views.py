@@ -57,3 +57,7 @@ def declarations(bundle):
 
 def problems(bundle):
     return DOCUMENT.problems(declarations, bundle)
+
+
+def field_warnings(bundle):
+    return named_documents.warnings(DOCUMENT, bundle.get("views"), FIELDS, "view")

@@ -256,6 +256,14 @@ it("updates shared views and appends tests without changing linked peers when de
   expect((value.views as Record<string, unknown>)["node:result"]).toEqual([
     { name: "Large", method: "first", rows: 10 },
   ]);
+  // A field written by a later release survives an edit of its view.
+  (value.views as Record<string, Record<string, unknown>[]>)[
+    "node:result"
+  ][0].pinned = true;
+  saveView(value, "node:result", "Large", { method: "first", rows: 20 }, t);
+  expect((value.views as Record<string, unknown>)["node:result"]).toEqual([
+    { name: "Large", method: "first", rows: 20, pinned: true },
+  ]);
   deleteView(value, "node:result", "Large");
   expect(value.views).toBeNull();
   value.templates.shared = "SELECT 1;";

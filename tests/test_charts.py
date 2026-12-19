@@ -5,6 +5,7 @@ import json
 import pytest
 from helpers import example_bundle
 
+from duckpad import charts
 from duckpad.bundle import bundle_to_files
 from duckpad.comparison import compare_files
 from duckpad.merge import merge_files
@@ -64,7 +65,6 @@ def test_charts_of_nested_nodes_are_valid(tmp_path):
         ({"filter:result": ["x"]}, "must be an object"),
         ({"filter:result": [{"spec": BARS["spec"]}]}, "needs a name"),
         ({"filter:result": [{**BARS, "name": "x" * 101}]}, "needs a name"),
-        ({"filter:result": [{**BARS, "color": "red"}]}, "unknown fields: color"),
         ({"filter:result": [{"name": "Bars"}]}, "needs a Vega-Lite spec"),
         ({"filter:result": [{"name": "Bars", "spec": "bar"}]}, "needs a Vega-Lite spec"),
         ({"filter:result": [BARS, BARS]}, "distinct names"),
@@ -73,6 +73,14 @@ def test_charts_of_nested_nodes_are_valid(tmp_path):
 def test_invalid_charts_are_reported_on_the_file(tmp_path, charts, message):
     [problem] = problems(project(tmp_path, charts))
     assert message in problem
+
+
+def test_unknown_chart_fields_are_kept_with_a_warning(tmp_path):
+    bundle = project(tmp_path, {"filter:result": [{**BARS, "color": "red"}]})
+    assert problems(bundle) == []
+    assert [warning["message"] for warning in charts.field_warnings(bundle)] == [
+        f"chart {BARS['name']!r} of filter:result: unknown field 'color', kept as written"
+    ]
 
 
 def chart(spec):

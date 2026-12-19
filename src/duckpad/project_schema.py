@@ -16,6 +16,7 @@ from pydantic_core import PydanticCustomError
 
 from . import identifiers, project_files
 from .builtin_templates import BUILTINS
+from .json_document import unknown_field
 from .util import Problem
 
 ID_RULE = "use 1 to 100 ASCII letters, digits, _ or -, not starting with -"
@@ -56,6 +57,11 @@ def case_clashes(names, file_name=str):
 
 
 class Definition(BaseModel):
+    """A project file object. Unknown fields stay as written: field_warnings reports them.
+
+    Fields typed Any are known to this release and checked where they are read.
+    """
+
     model_config = ConfigDict(extra="allow", strict=True)
 
 
@@ -72,6 +78,9 @@ class PortTarget(Definition):
 class Parameter(Definition):
     targets: list[ParameterTarget] = Field(default_factory=list)
     type: str | None = None
+    default: Any = None
+    label: Any = None
+    description: Any = None
 
 
 class Documentation(Definition):
@@ -89,8 +98,8 @@ class ContractParameter(Definition):
 class PythonContract(Definition):
     """The last valid signature of a Python node, which its edges and parameter values rely on.
 
-    Saves keep only these fields. Other fields, as older versions stored, still load: the next
-    save drops them.
+    Saves write these fields and keep the fields of a later release. Releases before project
+    formats stored the whole contract: the format 1 migration drops the rest.
     """
 
     inputs: list[str]
@@ -108,6 +117,14 @@ class Node(Definition):
     python_contract: PythonContract = Field(
         default_factory=lambda: PythonContract(inputs=[], outputs=[], parameters=[])
     )
+    label: Any = None
+    position: Any = None
+    # The built-in a linked template came from, and the palette entry a node was added from.
+    origin: Any = None
+    preset: Any = None
+    # Partition declarations: see partitions.py.
+    partitions: Any = None
+    outputs: Any = None
 
     @model_validator(mode="after")
     def source(self):
@@ -125,6 +142,10 @@ class Edge(Definition):
 
 
 class Graph(Definition):
+    id: Any = None
+    name: Any = None
+    description: Any = None
+    partitions: Any = None
     documentation: Documentation = Field(default_factory=Documentation)
     nodes: list[Node] = Field(default_factory=list)
     edges: list[Edge] = Field(default_factory=list)
@@ -244,10 +265,79 @@ def problems(bundle):
         elif spec.entity == "graph":
             errors.extend(check(GRAPH, value, spec.path))
         elif spec.section == "documentation":
-            errors.extend(check(DOCUMENTATION, bundle.get("documentation", {}), spec.path))
+            # Descriptions never change a computation: documentation_problems reports their shape.
+            errors.extend(check(OBJECT, bundle.get("documentation", {}), spec.path))
         elif value is not None:
             errors.extend(check(TEXT, value, spec.path))
     return errors
+
+
+def documentation_problems(bundle):
+    """Errors in the shape of documentation.json, which leave the project runnable."""
+    return [
+        {**error, "code": "documentation"}
+        for error in check(DOCUMENTATION, bundle.get("documentation", {}), "documentation.json")
+    ]
+
+
+def documentation(bundle, section):
+    """The entries of a documentation section that have their documented shape.
+
+    The bundle keeps documentation.json as written, so that a save never loses what a reader
+    skips; documentation_problems reports the rest.
+    """
+    documented = (bundle or {}).get("documentation")
+    values = documented.get(section) if isinstance(documented, dict) else None
+    if not isinstance(values, dict):
+        return {}
+    if section != "columns":
+        return {key: value for key, value in values.items() if isinstance(value, str)}
+    return {
+        key: {name: text for name, text in columns.items() if isinstance(text, str)}
+        for key, columns in values.items()
+        if isinstance(columns, dict)
+    }
+
+
+def unknown_fields(model, location=()):
+    """The locations of fields a validated definition kept without knowing them."""
+    for key in model.model_extra or {}:
+        yield (*location, key)
+    for name in type(model).model_fields:
+        yield from _unknown_in(getattr(model, name), (*location, name))
+
+
+def _unknown_in(value, location):
+    if isinstance(value, BaseModel):
+        yield from unknown_fields(value, location)
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _unknown_in(item, (*location, index))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _unknown_in(item, (*location, key))
+
+
+def field_warnings(bundle):
+    """Unknown fields of the graphs and documentation; this release keeps them and reads past them."""
+    found = []
+    documents = [
+        ("flow.json", GRAPH, bundle.get("flow")),
+        *(
+            (f"components/{key}.json", GRAPH, value)
+            for key, value in sorted((bundle.get("components") or {}).items())
+        ),
+        ("documentation.json", DOCUMENTATION, bundle.get("documentation")),
+    ]
+    for file, adapter, value in documents:
+        try:
+            model = adapter.validate_python(value, strict=True)
+        except ValidationError:
+            continue
+        for location in unknown_fields(model):
+            subject = ".".join(map(str, location[:-1])) or "document"
+            found.append(unknown_field(file, subject, location[-1]))
+    return found
 
 
 def require_structure(bundle):

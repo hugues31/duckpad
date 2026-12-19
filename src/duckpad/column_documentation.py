@@ -6,6 +6,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from .components import component_paths
+from .project_schema import documentation
 from .types import Record
 from .util import Problem
 
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 def inherited_columns(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
     """Map each inherited definition to the column where its nearest override was written."""
     bundle = snapshot["bundle"]
-    authored = (bundle or {}).get("documentation", {}).get("columns", {})
+    authored = documentation(bundle, "columns")
     if not any(authored.values()):
         return {}
     outputs, steps, boundaries = engine.column_lineage.analysis(worktree, environment, snapshot=snapshot)
@@ -92,7 +93,7 @@ def inherited_columns(engine: Engine, worktree: str, environment: str, snapshot:
 
 def described_columns(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
     """Output -> column -> its definition as readers see it, with the origin of an inherited one."""
-    authored = (snapshot["bundle"] or {}).get("documentation", {}).get("columns", {})
+    authored = documentation(snapshot["bundle"], "columns")
     try:
         inherited = inherited_columns(engine, worktree, environment, snapshot)
     except Problem:

@@ -332,8 +332,16 @@ def test_flow_json_keeps_only_the_python_signature(services):
     worktree = flow(services)
     snapshot = projects.snapshot(worktree["id"])
     assert python_node(snapshot["files"])["python_contract"] == SIGNATURE
-    # Earlier versions kept the whole contract: such a project loads, and its next save slims it.
+    # A field that a later release of the same format adds to the contract is kept.
     graph = json.loads(snapshot["files"]["flow.json"])
+    graph["nodes"][1]["python_contract"]["x-later"] = True
+    later = projects.write(
+        worktree["id"], snapshot["revision"], {**snapshot["files"], "flow.json": dumps(graph)}
+    )
+    assert python_node(later["files"])["python_contract"] == {**SIGNATURE, "x-later": True}
+    # Releases before project formats kept the whole contract: such a project loads, and its
+    # next save slims it.
+    del graph["format"]
     graph["nodes"][1]["python_contract"] = {**parse_python(SPLIT), "label": "Earlier label"}
     (Path(worktree["path"]) / "flow.json").write_text(dumps(graph))
     loaded = projects.snapshot(worktree["id"])

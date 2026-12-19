@@ -207,6 +207,8 @@ export interface Diagnostic {
   file: string;
   message: string;
   code?: string;
+  /** Set on warnings: what this release reads past, such as a field it does not know. */
+  severity?: "warning";
   port?: string;
   variable?: string;
   node?: string;
@@ -234,6 +236,8 @@ export interface Snapshot {
   bundle: Bundle | null;
   files: Record<string, string>;
   diagnostics: Diagnostic[];
+  /** Fields this release does not know: kept as written, never read. */
+  warnings?: Diagnostic[];
   conflicts: Conflict[];
   /** The palette's templates: the release's built-ins, then the project's own ones. */
   parsed_templates: Record<string, ParsedTemplate>;

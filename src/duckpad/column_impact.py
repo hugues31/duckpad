@@ -444,12 +444,19 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
     for key, names in all_renamed.items():
         if not names:
             continue
-        descriptions = (updated.get("documentation") or {}).get("columns", {}).get(":".join(key), {})
+        # The rename edits documentation.json in place; validation reports a malformed one.
+        documented = updated.get("documentation")
+        columns = documented.get("columns") if isinstance(documented, dict) else None
+        descriptions = columns.get(":".join(key)) if isinstance(columns, dict) else None
+        if not isinstance(descriptions, dict):
+            continue
         followers = {name.casefold() for name in names}
         for name in [n for n in descriptions if n.casefold() in followers]:
-            result["mentions"].append(
-                {"node": key[0], "port": key[1], "column": name, "excerpt": descriptions[name]}
-            )
+            excerpt = descriptions[name]
+            if isinstance(excerpt, str):
+                result["mentions"].append(
+                    {"node": key[0], "port": key[1], "column": name, "excerpt": excerpt}
+                )
             descriptions[replacement] = descriptions.pop(name)
     if new_name is not None and new_name != column:
         for key, output in outputs.items():

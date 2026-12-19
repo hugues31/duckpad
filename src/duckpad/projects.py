@@ -18,7 +18,14 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import Literal, TypeVar, Unpack, cast, overload
 
-from . import builtin_templates, project_extensions, python_environment
+from . import (
+    builtin_templates,
+    project_extensions,
+    project_format,
+    project_schema,
+    python_environment,
+    validation,
+)
 from .artifacts import Artifacts, signature
 from .bundle import bundle_to_files, file_node_names, files_to_bundle, keep_exact_integers
 from .comparison import CommitContext, commit_message
@@ -576,7 +583,12 @@ class Projects:
         definitions = self.cached(self.snapshot_definitions, key)
         if definitions is None:
             bundle, errors = diagnose(files)
-            definitions = {"bundle": bundle, "node_names": node_names(bundle), "diagnostics": errors}
+            definitions = {
+                "bundle": bundle,
+                "node_names": node_names(bundle),
+                "diagnostics": errors,
+                "warnings": validation.warnings(bundle),
+            }
             self.cached(self.snapshot_definitions, key, definitions)
         return {
             "worktree": worktree,
@@ -656,6 +668,7 @@ class Projects:
         if not all(is_declarative(name) for name in proposal):
             raise Problem("Only declarative project files can be edited here")
         proposal = dict(proposal)
+        project_format.check_files(proposal)
         record = self.get(worktree_id)
         self.writable(record)
         if relock:
@@ -666,6 +679,7 @@ class Projects:
             # edit then joins the current files of another attempt instead of being overwritten.
             for _ in range(SAVE_ATTEMPTS):
                 current = self.read_files(worktree)
+                project_format.check_files(current)
                 merged = self._merged(
                     worktree, revision, proposal, current, validate=validate, assistant=assistant
                 )
@@ -884,9 +898,10 @@ class Projects:
                 return
             snapshot = self.snapshot(worktree_id)
             bundle = snapshot["bundle"]
-            if not bundle:
+            # Malformed column documentation is reported, never rewritten.
+            documentation = bundle.get("documentation", {}).get("columns", {}) if bundle else None
+            if not isinstance(documentation, dict):
                 return
-            documentation = bundle["documentation"].get("columns", {})
             pruned = self._pruned_documentation(bundle, node, columns)
             if pruned:
                 kept = elsewhere()
@@ -909,7 +924,7 @@ class Projects:
     def _pruned_documentation(bundle: Record, node: str, columns: dict[str, list[str]]) -> Record:
         """The column documentation of a node's outputs, and of component outputs exposing them,
         reduced to `columns`, for each output whose documentation that reduces."""
-        documentation = bundle["documentation"].get("columns", {})
+        documentation = project_schema.documentation(bundle, "columns")
         schemas = {f"{node}:{port}": set(names) for port, names in columns.items()}
         # Only an instance that contains the node can expose its ports.
         if any(node.startswith(key.rpartition(":")[0] + "::") for key in documentation):

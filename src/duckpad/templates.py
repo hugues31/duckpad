@@ -25,7 +25,9 @@ REFERENCE = re.compile(r"{{\s*(\w+)\s*}}")
 # A project variable referenced inside an expression parameter value.
 VARIABLE_REFERENCE = re.compile(r"{{\s*var\.(\w+)\s*}}")
 IDENTIFIER = re.compile(PORT)
-DIRECTIVE = re.compile(r"^\s*--\s*@([\w]+)\s*(.*?)\s*$")
+DIRECTIVE = re.compile(r"^\s*--\s*@(\w[\w-]*)\s*(.*?)\s*$")
+# `-- @x-name ...`: reserved for other tools, which Duckpad ignores like a comment.
+TOOL_DIRECTIVE = "x-"
 # `name: type`, then an optional `= default` and options; see parse_parameter.
 DECLARATION = re.compile(r"(\w+)\s*:\s*")
 TYPE = re.compile(r"(\w+)(?:\s*\(([^()]*)\)|\s*<([^<>]*)>)?")
@@ -92,8 +94,12 @@ def directive(line):
 
 
 def directives(sql):
-    """Every directive of a template, in order, without validating the template."""
-    return [found for found in map(directive, (sql or "").splitlines()) if found]
+    """Every Duckpad directive of a template, in order, without validating the template."""
+    return [
+        found
+        for found in map(directive, (sql or "").splitlines())
+        if found and not found[0].startswith(TOOL_DIRECTIVE)
+    ]
 
 
 def parse_template(sql, language="sql"):
@@ -139,6 +145,8 @@ def parse_template(sql, language="sql"):
             buffer_lines.append(line_number)
             continue
         key, value = found
+        if key.startswith(TOOL_DIRECTIVE):
+            continue
         if key in APPEARANCE:
             # Names are case-insensitive; the interface knows which ones it can draw.
             template[key] = value.lower()
@@ -447,13 +455,13 @@ def execution_blocks(template):
 
 
 def executable_sql(sql):
-    """Template text without descriptive directives, so relabeling never invalidates results."""
+    """Template text without descriptive and tool directives, so relabeling never invalidates results."""
     return "\n".join(line for line in (sql or "").splitlines() if not is_descriptive(line))
 
 
 def is_descriptive(line):
     found = directive(line)
-    return found is not None and found[0] in DESCRIPTIVE
+    return found is not None and (found[0] in DESCRIPTIVE or found[0].startswith(TOOL_DIRECTIVE))
 
 
 def downloadable_export(template):

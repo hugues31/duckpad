@@ -45,6 +45,9 @@ def retained_contract(node, parsed, edges, code):
     }
 
 
+SIGNATURE = ("inputs", "outputs", "parameters")
+
+
 def signature(contract):
     """What flow.json keeps of a contract: the ports edges connect and the parameters values set."""
     return {
@@ -60,6 +63,13 @@ def remember_contracts(files):
     from .python_contract import parse_python
 
     result = dict(files)
+    try:
+        flow = loads(files.get("flow.json", "{}"))
+    except ValueError:
+        flow = None
+    # Fields of a later release stay, like every unknown field of a project file. Files without a
+    # format marker stored the whole contract, which the next save slims to the signature.
+    versioned = isinstance(flow, dict) and "format" in flow
     for name, source in files.items():
         if name != "flow.json" and not (name.startswith("components/") and name.endswith(".json")):
             continue
@@ -80,7 +90,13 @@ def remember_contracts(files):
                 except Problem:
                     continue
                 if not port_error(node, contract, graph.get("edges", [])):
-                    node["python_contract"] = signature(contract)
+                    previous = node.get("python_contract")
+                    kept = (
+                        {k: v for k, v in previous.items() if k not in SIGNATURE}
+                        if versioned and isinstance(previous, dict)
+                        else {}
+                    )
+                    node["python_contract"] = {**kept, **signature(contract)}
             if loads(source) != graph:
                 result[name] = dumps(graph)
         except (ValueError, TypeError, KeyError):

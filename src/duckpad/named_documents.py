@@ -6,6 +6,7 @@ component instance. Entries merge, compare and move with their nodes by name.
 
 import re
 
+from . import json_document
 from .identifiers import ID, PORT
 from .types import Record
 from .util import Problem
@@ -25,11 +26,6 @@ def declarations(document, value, fields, check, noun):
         for entry in entries:
             if not isinstance(entry, dict):
                 raise Problem(f"{document.file}: each {noun} of {key} must be an object", 422)
-            unknown = sorted(entry.keys() - fields)
-            if unknown:
-                raise Problem(
-                    f"{document.file}: a {noun} of {key} has unknown fields: {', '.join(unknown)}", 422
-                )
             name = entry.get("name")
             if not isinstance(name, str) or not name.strip() or len(name) > MAX_NAME_LENGTH:
                 raise Problem(
@@ -40,6 +36,22 @@ def declarations(document, value, fields, check, noun):
         if len({entry["name"] for entry in entries}) != len(entries):
             raise Problem(f"{document.file}: the {noun}s of {key} need distinct names", 422)
     return raw
+
+
+def warnings(document, value, fields, noun):
+    """Unknown fields of the entries, which saves keep as written and this release ignores."""
+    try:
+        raw = document.declarations(value)
+    except Problem:
+        return []
+    return [
+        json_document.unknown_field(document.file, f"{noun} {entry.get('name')!r} of {key}", field)
+        for key, entries in sorted(raw.items())
+        if isinstance(entries, list)
+        for entry in entries
+        if isinstance(entry, dict)
+        for field in sorted(entry.keys() - fields)
+    ]
 
 
 def by_name(value):

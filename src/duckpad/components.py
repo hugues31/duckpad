@@ -4,7 +4,7 @@ import copy
 import tomllib
 from typing import Any
 
-from . import named_documents, partitions, project_files, value_sources, variables
+from . import named_documents, partitions, project_files, project_schema, value_sources, variables
 from .graph import output_ports
 from .muting import passthrough
 from .node_code import code_path, node_sql
@@ -514,16 +514,25 @@ def reconcile_documentation(previous, current):
     deleted there stays so. Descriptions of nodes the definition no longer has are not copied.
     """
     documentation = current.setdefault("documentation", {})
+    # Malformed sections are reported by validation and left as written.
+    if not isinstance(documentation, dict):
+        return
     old_paths = component_paths(previous) if previous else {}
     for identity, prefixes in component_paths(current).items():
         definition = current["components"][identity]
         created = [prefix for prefix in prefixes if prefix not in old_paths.get(identity, [])]
         nodes = {node.get("id") for node in definition.get("nodes", [])}
         for section in DOCUMENTATION_SECTIONS:
-            for key, value in definition.get("documentation", {}).get(section, {}).items():
-                if key.partition(":")[0] in nodes:
-                    for prefix in created:
-                        documentation.setdefault(section, {}).setdefault(prefix + key, copy.deepcopy(value))
+            seeds = {
+                prefix + key: value
+                for key, value in project_schema.documentation(definition, section).items()
+                if key.partition(":")[0] in nodes
+                for prefix in created
+            }
+            values = documentation.setdefault(section, {}) if seeds else None
+            if isinstance(values, dict):
+                for key, value in seeds.items():
+                    values.setdefault(key, copy.deepcopy(value))
     if not previous:
         return
     pairs = [(previous["flow"], current["flow"], [""])]
@@ -539,6 +548,8 @@ def reconcile_documentation(previous, current):
             named_documents.prune(current.get(spec.section), owners)
         for section in DOCUMENTATION_SECTIONS:
             values = documentation.get(section, {})
+            if not isinstance(values, dict):
+                continue
             for key in list(values):
                 if any(key == owner or key.startswith(owner + ":") for owner in owners):
                     del values[key]

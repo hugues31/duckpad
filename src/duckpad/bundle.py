@@ -6,7 +6,7 @@ from contextlib import suppress
 
 import duckdb
 
-from . import project_files
+from . import project_files, project_format
 from .json_read import loads
 from .node_names import Name, node_names
 from .project_schema import require_structure
@@ -38,6 +38,9 @@ def files_to_bundle(files, *, check_structure=True):
             result[spec.section] = value
     if errors:
         raise Problem("Cannot read declarative project files", 422, errors)
+    project_format.migrate(result)
+    if result["documentation"] is None:
+        result["documentation"] = {}
     documentation = result["documentation"]
     if isinstance(documentation, dict) and "project" in documentation:
         raise Problem(
@@ -70,6 +73,10 @@ def bundle_to_files(bundle):
     for spec, path, _, value in project_files.entries(bundle):
         if spec.section == "documentation":
             value = {k: v for k, v in value.items() if k != "project"}
+        elif spec.section == "flow":
+            # A bundle holds the current format; its file says so for older and newer releases.
+            project_format.version(value)
+            value = {**value, "format": project_format.FORMAT}
         if spec.document:
             value = spec.document.write(value)
         elif spec.merge == "json":
