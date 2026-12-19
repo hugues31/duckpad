@@ -954,7 +954,8 @@ def test_confirmation_scope_compiled_sql_and_run_details_show_the_values_used(ap
     assert compiled[0]["bindings"] == {"threshold": 900}
     bound = [{"parameter": "threshold", "name": "threshold", **threshold}]
     assert compiled[0]["variables"] == bound
-    assert details["nodes"]["large"]["statements"][0]["variables"] == bound
+    executed = client.get(f"/api/runs/{run['id']}/nodes/large").json()["node"]
+    assert executed["statements"][0]["variables"] == bound
     # Result pages leave the executed statements to the run record, which the Log tab reads.
     preview = client.get(path + "/preview/large", params={"environment": "prod"}).json()
     assert "executed_sql" not in preview

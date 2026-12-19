@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request
 
 from .. import schemas
+from ..run_view import Run, RunSummary
 from ..types import Record
 from .context import Context
 from .deps import requester
+from .http import Encoded, typed
+from .runs import run_page, visible_run
 from .security import (
     job_role,
     project_role,
@@ -69,26 +72,21 @@ def router(ctx: Context) -> APIRouter:
     def promote_job(slug: str, data: schemas.JobPromotion, request: Request) -> Record:
         return jobs.promote(slug, data, request.state.user)
 
-    @api.get("/api/jobs/{slug}/runs", response_model=None, dependencies=[Depends(job_role("reader"))])
-    def job_runs(
-        slug: str, response: Response, limit: int = Query(50, ge=1, le=100), cursor: str | None = None
-    ) -> list[Record]:
-        rows = jobs.runs(jobs.get(slug), limit=limit + 1, cursor=cursor)
-        if len(rows) > limit:
-            response.headers["X-Next-Cursor"] = store.run_cursor(rows[limit - 1])
-        return rows[:limit]
+    @api.get(
+        "/api/jobs/{slug}/runs", response_model=list[RunSummary], dependencies=[Depends(job_role("reader"))]
+    )
+    def job_runs(slug: str, limit: int = Query(50, ge=1, le=100), cursor: str | None = None) -> Encoded:
+        return run_page(store, jobs.runs(jobs.get(slug), limit=limit + 1, cursor=cursor), limit)
 
     @api.post(
         "/api/jobs/{slug}/runs",
-        response_model=None,
+        response_model=Run,
         status_code=202,
         dependencies=[Depends(job_role("operator"))],
     )
-    def launch_job(slug: str, data: schemas.JobLaunch, request: Request) -> Record:
-        return jobs.launch(
-            slug,
-            data,
-            requester(request),
-        )
+    def launch_job(slug: str, data: schemas.JobLaunch, request: Request) -> Encoded:
+        launched = typed(Run, visible_run(jobs.launch(slug, data, requester(request)), request))
+        launched.status_code = 202
+        return launched
 
     return api

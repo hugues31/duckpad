@@ -308,6 +308,7 @@ class PartitionResults:
         return storage.attempts(dataset.run, dataset.partition["partition_id"]).get(dataset.node, {})
 
     def attempt(self, worktree, environment, node, selection):
+        """The run of a key's latest attempt at a node, and the node's state in that attempt."""
         storage, _, entry = self.selected(worktree, environment, selection)
         if entry is None:
             raise Problem("Choose one key to inspect its executed statements", 422)
@@ -315,7 +316,7 @@ class PartitionResults:
         run = self.engine.store.get("run", state.get("run", ""))
         if not run:
             raise Problem("No attempt for this key", 404)
-        return {**run, "nodes": {node: state}, "partition": entry}
+        return run, state
 
     def authorize(self, worktree, node, *, snapshot=None):
         if self.engine.enforce_access:

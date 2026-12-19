@@ -117,6 +117,8 @@ ROUTE_ACCESS = {
         "GET /api/worktrees/{worktree}/git/reviews/{review}/data",
         "POST /api/worktrees/{worktree}/git/reviews/{review}/data",
         "GET /api/runs/{run}",
+        "GET /api/runs/{run}/nodes/{node}",
+        "GET /api/runs/{run}/definitions",
     ],
     OPERATOR: [
         "POST /api/jobs/{slug}/runs",
@@ -359,6 +361,8 @@ def test_private_discovery_and_all_direct_resource_routes(instance):
         ("GET", f"/worktrees/{worktree['id']}/generations/private"),
         ("GET", f"/projects/{worktree['project']}/settings"),
         ("GET", f"/runs/{run['id']}"),
+        ("GET", f"/runs/{run['id']}/nodes/source"),
+        ("GET", f"/runs/{run['id']}/definitions"),
         ("GET", f"/runs?worktree={worktree['id']}"),
         ("POST", f"/runs/{run['id']}/cancel"),
         ("POST", "/conflicts/private-conflict/resolve"),

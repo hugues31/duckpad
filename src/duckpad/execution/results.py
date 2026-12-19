@@ -23,6 +23,7 @@ from ..partition_filters import filter_statements
 from ..partition_lineage import PartitionLineage
 from ..partition_results import PartitionResults
 from ..projects import Projects
+from ..run_view import progress_view
 from ..sqlast import sql
 from ..store import Store
 from ..templates import VARIABLE_REFERENCE
@@ -63,39 +64,13 @@ NESTED_TYPE = re.compile(r"(STRUCT|MAP|UNION)\(.*|.*\[\d*\]")
 UNIQUE_ESTIMATE = 0.95
 
 
-# What a run record captured for its Log tab and history, which its progress does not need.
-CAPTURED_RUN_FIELDS = (
-    "connections",
-    "definitions",
-    "node_sql",
-    "components",
-    "flow",
-    "variable_declarations",
-)
-
-
 def active_run(run: Record | None) -> Record | None:
-    """The run in progress as the polled statuses carry it.
+    """The run in progress as the polled statuses carry it: its view without connections.
 
-    Captured definitions, the statements of each node and the columns of its outputs grow
-    with wide schemas; the run record keeps them for the Log tab and history.
+    The view leaves out the captured definitions, the statements of each node and its outputs,
+    which grow with wide schemas; the run's node route serves them to the Log tab.
     """
-    if run is None:
-        return None
-    summary = {key: value for key, value in run.items() if key not in CAPTURED_RUN_FIELDS}
-    if "nodes" in run:
-        summary["nodes"] = {node: active_node(state) for node, state in run["nodes"].items()}
-    return summary
-
-
-def active_node(state: Record) -> Record:
-    summary = {key: value for key, value in state.items() if key != "statements"}
-    if "outputs" in state:
-        summary["outputs"] = {
-            port: {key: value for key, value in output.items() if key != "columns"}
-            for port, output in state["outputs"].items()
-        }
-    return summary
+    return None if run is None else progress_view(run)
 
 
 def root_failures(states: Record, node: str, known: dict[str, list[str]]) -> list[str]:

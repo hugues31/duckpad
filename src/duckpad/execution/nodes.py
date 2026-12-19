@@ -226,11 +226,19 @@ class NodeExecutor:
         assert cursor is not None
         node, state = execution.nodes[key], run["nodes"][key]
         self.prepare_connections(execution, node)
+        sources = [e for e in execution.edges if e["target"] == key]
         input_datasets = {
-            e["target_handle"]: execution.published[e["source"]][e["source_handle"]]
-            for e in execution.edges
-            if e["target"] == key
+            e["target_handle"]: execution.published[e["source"]][e["source_handle"]] for e in sources
         }
+        # The rows each input held when the node read it, for its Log.
+        state["inputs"] = [
+            {
+                "node": e["source"],
+                "port": e["source_handle"],
+                "count": input_datasets[e["target_handle"]].count,
+            }
+            for e in sources
+        ]
         physical = {port: uid("data_") for port in node["parsed"]["outputs"]}
         project_files = self.store.paths.project_files(run["project"], context.worktree, context.environment)
         project_files["destination"].mkdir(parents=True, exist_ok=True)

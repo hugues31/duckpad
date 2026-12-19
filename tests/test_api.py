@@ -139,7 +139,7 @@ def test_run_list_is_bounded_and_cursors_preserve_detail(app, client, worktree):
     assert len(second.json()) == 3
     assert "X-Next-Cursor" not in second.headers
     assert len({run["id"] for run in response.json() + second.json()}) == 53
-    assert client.get("/api/runs/run_052").json()["definitions"] == {"source": "SELECT 1;"}
+    assert client.get("/api/runs/run_052/definitions").json()["templates"] == {"source": "SELECT 1;"}
     for params in ({"limit": 0}, {"limit": 101}, {"cursor": "invalid"}):
         assert client.get("/api/runs", params=params).status_code == 422
 

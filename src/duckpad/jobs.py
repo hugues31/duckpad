@@ -14,6 +14,7 @@ from .execution.launches import launch_scope
 from .git.command import check_branch_name
 from .git.workspace import require_valid
 from .node_names import node_names
+from .run_view import run_summary
 from .util import Problem, now, uid
 
 logger = logging.getLogger("duckpad.execution")
@@ -174,7 +175,7 @@ class Jobs:
             "slug": job["id"],
             "warning": warning,
             "resolved_commit": resolved,
-            "last_run": runs[0] if runs else None,
+            "last_run": run_summary(runs[0]) if runs else None,
         }
 
     def runs(self, job, limit=50, cursor=None, *, summary=True):

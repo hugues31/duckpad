@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import gzip
 import hashlib
 import json
@@ -20,6 +21,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
+from pydantic import TypeAdapter
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.middleware.base import RequestResponseEndpoint
@@ -63,6 +65,21 @@ class Encoded(JSONResponse):
         return json.dumps(
             content, ensure_ascii=False, allow_nan=False, separators=(",", ":"), default=jsonable_encoder
         ).encode()
+
+
+@functools.cache
+def adapter(schema: Any) -> TypeAdapter:
+    return TypeAdapter(schema)
+
+
+def typed(schema: Any, value: Any) -> Encoded:
+    """A view checked against its response model, then serialized, in the endpoint's own thread.
+
+    Only the fields the model declares are sent. Fields that the view leaves out stay absent, so
+    optional details of a record appear only when they apply.
+    """
+    shape = adapter(schema)
+    return Encoded(shape.dump_python(shape.validate_python(value), mode="json", exclude_unset=True))
 
 
 def unless_unchanged(request: Request, response: Response) -> Response:

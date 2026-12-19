@@ -19,6 +19,14 @@ from ..column_documentation import inherited_columns
 from ..execution.launch import launch_worktree
 from ..execution.samples import Sample
 from ..partition_storage import run_manifest
+from ..run_view import (
+    Run,
+    RunDefinitions,
+    RunNode,
+    RunSummary,
+    node_detail,
+    run_definitions,
+)
 from ..types import Record
 from ..util import Problem
 from .context import Context
@@ -26,9 +34,11 @@ from .deps import PartitionQuery, requester
 from .http import (
     Encoded,
     same_origin_download,
+    typed,
     unless_abandoned,
     unless_unchanged,
 )
+from .runs import run_page, visible_run
 from .security import (
     run_role,
     signed_in,
@@ -181,10 +191,10 @@ def router(ctx: Context) -> APIRouter:
         return await unless_abandoned(request, rows, abandon(worktree, data.environment))
 
     @api.post(
-        "/api/worktrees/{worktree}/runs", response_model=None, dependencies=[Depends(worktree_role("editor"))]
+        "/api/worktrees/{worktree}/runs", response_model=Run, dependencies=[Depends(worktree_role("editor"))]
     )
-    def launch(worktree: str, data: schemas.Launch, request: Request) -> Record:
-        return launch_worktree(services, worktree, data, requester(request))
+    def launch(worktree: str, data: schemas.Launch, request: Request) -> Encoded:
+        return typed(Run, visible_run(launch_worktree(services, worktree, data, requester(request)), request))
 
     @api.post(
         "/api/worktrees/{worktree}/draft-preview/{node}",
@@ -209,23 +219,20 @@ def router(ctx: Context) -> APIRouter:
     ) -> Encoded:
         return Encoded(engine.input_columns(worktree, environment, node, partition.context))
 
-    @api.get("/api/runs", response_model=None, dependencies=[Depends(signed_in)])
+    @api.get("/api/runs", response_model=list[RunSummary], dependencies=[Depends(signed_in)])
     def runs(
         request: Request,
-        response: Response,
         worktree: str | None = None,
         include_jobs: bool = False,
         limit: int = Query(50, ge=1, le=100),
         cursor: str | None = None,
-    ) -> list[Record]:
+    ) -> Encoded:
         if worktree:
             access.worktree(request.state.user, worktree)
         rows = store.runs(
             request.state.user, worktree, include_jobs, limit=limit + 1, cursor=cursor, summary=True
         )
-        if len(rows) > limit:
-            response.headers["X-Next-Cursor"] = store.run_cursor(rows[limit - 1])
-        return rows[:limit]
+        return run_page(store, rows, limit)
 
     @api.get(
         "/api/worktrees/{worktree}/test-history/{node}",
@@ -235,16 +242,38 @@ def router(ctx: Context) -> APIRouter:
     def test_history(worktree: str, node: str, environment: str, limit: int = 10) -> list[Record]:
         return store.test_history(worktree, environment, node, limit)
 
-    @api.get("/api/runs/{run}", response_model=None, dependencies=[Depends(run_role("reader"))])
-    def get_run(run: str) -> Encoded:
+    def run_record(run: str) -> Record:
         record = store.get("run", run)
         if not record:
             raise Problem("Execution not found", 404)
-        return Encoded(record)
+        return record
 
-    @api.post("/api/runs/{run}/cancel", response_model=None, dependencies=[Depends(run_role("operator"))])
-    def cancel(run: str) -> Record:
-        return engine.cancel(run)
+    @api.get("/api/runs/{run}", response_model=Run, dependencies=[Depends(run_role("reader"))])
+    def get_run(run: str, request: Request) -> Encoded:
+        return typed(Run, visible_run(run_record(run), request))
+
+    @api.get(
+        "/api/runs/{run}/nodes/{node}", response_model=RunNode, dependencies=[Depends(run_role("reader"))]
+    )
+    def get_run_node(run: str, node: str) -> Encoded:
+        """One node's Log: the results header and Log tab read it instead of the whole run."""
+        record = run_record(run)
+        if node not in record.get("nodes", {}):
+            raise Problem("This run did not include this node", 404)
+        return typed(RunNode, node_detail(record, record["nodes"][node]))
+
+    @api.get(
+        "/api/runs/{run}/definitions",
+        response_model=RunDefinitions,
+        dependencies=[Depends(run_role("reader"))],
+    )
+    def get_run_definitions(run: str) -> Encoded:
+        """The project definitions the run executed, which readers can also read in the Code tab."""
+        return typed(RunDefinitions, run_definitions(run_record(run)))
+
+    @api.post("/api/runs/{run}/cancel", response_model=Run, dependencies=[Depends(run_role("operator"))])
+    def cancel(run: str, request: Request) -> Encoded:
+        return typed(Run, visible_run(engine.cancel(run), request))
 
     @api.get(
         "/api/worktrees/{worktree}/partitions",
@@ -287,15 +316,17 @@ def router(ctx: Context) -> APIRouter:
 
     @api.get(
         "/api/worktrees/{worktree}/partition-attempts/{node}",
-        response_model=None,
+        response_model=RunNode,
         dependencies=[Depends(worktree_role("reader"))],
     )
     def partition_attempt(
         worktree: str, node: str, environment: str, manifest: str, partition_id: str
-    ) -> Record:
-        return engine.partitions.attempt(
+    ) -> Encoded:
+        """One key's latest attempt at a node, as the per-node view of its run."""
+        record, state = engine.partitions.attempt(
             worktree, environment, node, {"manifest": manifest, "partition_id": partition_id}
         )
+        return typed(RunNode, node_detail(record, state))
 
     @api.get(
         "/api/worktrees/{worktree}/compile/{node}",
