@@ -4,15 +4,11 @@ Set DUCKPAD_UPDATE_CONTRACTS=1 to rewrite the snapshot after an intended change,
 diff: renaming a tool or an argument, or making an argument required, breaks MCP clients.
 """
 
-import json
-import os
-from pathlib import Path
+from helpers import assert_contract
 
 from duckpad import agent_tools
 from duckpad.assistant.registry import TOOLS as REGISTRY
 from duckpad.assistant.registry import offered
-
-SNAPSHOT = Path(__file__).parent / "fixtures" / "contracts" / "mcp_tools.json"
 
 
 def published():
@@ -23,12 +19,11 @@ def published():
 
 
 def test_published_tool_names_and_schemas_match_the_snapshot():
-    current = json.dumps(published(), indent=2, sort_keys=True) + "\n"
-    if os.environ.get("DUCKPAD_UPDATE_CONTRACTS") == "1":
-        SNAPSHOT.write_text(current, encoding="utf-8")
-    assert current == SNAPSHOT.read_text(encoding="utf-8"), (
-        "The published MCP tools changed. If intended, rerun with DUCKPAD_UPDATE_CONTRACTS=1 and "
-        "review the snapshot diff."
+    assert_contract(
+        "mcp_tools",
+        published(),
+        "published MCP tools",
+        "The published MCP tools changed: renaming a tool or an argument breaks MCP clients.",
     )
 
 

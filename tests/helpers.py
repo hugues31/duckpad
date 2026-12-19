@@ -1,9 +1,13 @@
 """Shared builders and deterministic waits for the test suite."""
 
 import asyncio
+import difflib
+import json
+import os
 import threading
 import time
 from datetime import timedelta
+from pathlib import Path
 
 import httpx2
 
@@ -11,6 +15,28 @@ from duckpad.execution.journal import UNFINISHED_RUN_STATUSES
 from duckpad.extensions import core_catalog
 from duckpad.lineage import Lineage
 from duckpad.util import timestamp
+
+CONTRACTS = Path(__file__).parent / "fixtures" / "contracts"
+
+
+def assert_contract(name, value, label, hint):
+    """Compare a public contract with its snapshot in `fixtures/contracts/<name>.json`.
+
+    `DUCKPAD_UPDATE_CONTRACTS=1` rewrites the snapshot after a deliberate change; its diff is then
+    reviewed like code, since clients depend on it.
+    """
+    path = CONTRACTS / f"{name}.json"
+    text = json.dumps(value, indent=2, sort_keys=True) + "\n"
+    if os.environ.get("DUCKPAD_UPDATE_CONTRACTS") == "1":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    frozen = path.read_text(encoding="utf-8")
+    diff = "".join(
+        difflib.unified_diff(
+            frozen.splitlines(keepends=True), text.splitlines(keepends=True), str(path), label
+        )
+    )
+    assert not diff, f"{hint} If the change is deliberate, rerun with DUCKPAD_UPDATE_CONTRACTS=1.\n{diff}"
 
 
 def wait_until(predicate, timeout=10, message="Condition was not reached"):

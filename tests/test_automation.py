@@ -1,22 +1,18 @@
 """Public v1 contracts, safe retries, waiting and automation permissions."""
 
 import asyncio
-import difflib
 import hashlib
-import json
-import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from pathlib import Path
 
 import anyio
 import httpx
 import pytest
 import test_jobs
 from fastapi.testclient import TestClient
-from helpers import join_run, set_clock
+from helpers import assert_contract, join_run, set_clock
 from sqlalchemy import text
 
 from duckpad.app import create_app
@@ -27,8 +23,6 @@ from duckpad.util import Problem, from_now
 
 instance = test_jobs.instance
 # The frozen OpenAPI description of /api/v1. Regenerate it after a deliberate contract change with
-# DUCKPAD_UPDATE_CONTRACTS=1 pytest tests/test_automation.py -k openapi
-CONTRACT = Path(__file__).parent / "fixtures" / "contracts" / "automation_openapi.json"
 
 
 @pytest.fixture
@@ -460,22 +454,11 @@ def test_openapi_only_documents_public_routes_and_error_contract(api):
     log = schema["paths"]["/api/v1/runs/{run_id}/log"]["get"]["responses"]["200"]["content"]
     assert log == {"text/plain": {"schema": {"type": "string"}}}
     assert free_objects(schema) == []
-    text = json.dumps(schema, indent=2, sort_keys=True) + "\n"
-    if os.environ.get("DUCKPAD_UPDATE_CONTRACTS") == "1":
-        CONTRACT.parent.mkdir(parents=True, exist_ok=True)
-        CONTRACT.write_text(text)
-    frozen = CONTRACT.read_text()
-    diff = "".join(
-        difflib.unified_diff(
-            frozen.splitlines(keepends=True),
-            text.splitlines(keepends=True),
-            str(CONTRACT),
-            "/api/v1/openapi.json",
-        )
-    )
-    assert not diff, (
-        "The /api/v1 contract changed. If the change is deliberate, regenerate the snapshot with "
-        "DUCKPAD_UPDATE_CONTRACTS=1 and document it in docs/AUTOMATION.md:\n" + diff
+    assert_contract(
+        "automation_openapi",
+        schema,
+        "/api/v1/openapi.json",
+        "The /api/v1 contract changed: document the change in docs/AUTOMATION.md.",
     )
 
 
