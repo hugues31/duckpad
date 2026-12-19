@@ -1,7 +1,8 @@
 import { Boxes } from "lucide-react";
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { api, errorDetail, importProjectArchive, send, withQuery } from "./api";
+import { api, importProjectArchive, send, withQuery } from "./api";
+import { translatedError } from "./problems";
 import { CombinedResolutionDialog, ConflictDialog } from "./ConflictDialog";
 import ConvertNodeDialog from "./ConvertNodeDialog";
 import DuckMark from "./DuckMark";
@@ -204,9 +205,7 @@ function ConnectorDialog({
         send(definition, "PUT"),
       );
     } catch (error) {
-      if (errorDetail(error).code === "connector_exists")
-        throw new Error(t("connectorAlreadyExists"), { cause: error });
-      throw error;
+      throw translatedError(t, error);
     }
     await refreshWorkspace();
     // A new definition is listed at the end of its family, often out of view.
@@ -426,9 +425,7 @@ function NewBranchDialog({
       `/worktrees/${worktree}/branches`,
       send({ name, revision: startingRevision }),
     ).catch((error) => {
-      if (errorDetail(error).code === "invalid_branch_name")
-        throw new Error(t("invalidBranchName"));
-      throw error;
+      throw translatedError(t, error);
     });
     await refreshWorkspace();
     openWorktree(next.id, tab);

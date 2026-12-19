@@ -202,6 +202,12 @@ export interface Conflict {
   /** Three-way merge with incoming conflict values and independent edits from both sides. */
   merged: Record<string, string>;
 }
+/**
+ * The stable code of an error with its parameters, as sibling fields: the
+ * `detail` of an API error, or the `error_detail` of a run, node or partition
+ * record. Codes and their parameters are listed in `errorCodes.json`.
+ */
+export type ErrorDetail = { code: string } & Record<string, unknown>;
 export interface Diagnostic {
   parameter?: string;
   file: string;
@@ -212,6 +218,8 @@ export interface Diagnostic {
   port?: string;
   variable?: string;
   node?: string;
+  /** The line of a `python_contract` problem in the node's code. */
+  line?: number;
 }
 type Capability = "read" | "write";
 /** Databases are read as tables; file storage is a location for file nodes. */
@@ -444,6 +452,7 @@ export interface PreviewPage extends Dataset {
   environment: string;
   /** The error of the node's latest run, if it failed after this result. */
   error: string | null;
+  error_detail?: ErrorDetail | null;
 }
 type RunStatus =
   | "preparing"
@@ -518,6 +527,7 @@ export interface NodeRun {
   /** Each output with the seconds its statement took. */
   outputs?: Record<string, Dataset & { duration: number }>;
   error?: string;
+  error_detail?: ErrorDetail | null;
   duration?: number;
   /** Previous successful duration in this worktree and environment, in seconds. */
   estimated_duration?: number;
@@ -614,6 +624,7 @@ export interface Run {
   duration?: number | null;
   /** Why the run stopped before running its nodes. */
   error?: string;
+  error_detail?: ErrorDetail | null;
   nodes: Record<string, NodeRun>;
   variables?: Record<string, VariableValue & { type: string | null }>;
   /** The connections, templates and components the run used, without secrets. */
@@ -633,6 +644,7 @@ export interface NodeResult {
   error_run?: string;
   outputs: Record<string, Dataset>;
   error: string | null;
+  error_detail?: ErrorDetail | null;
   execution_status?: NodeRunStatus | null;
 }
 /**

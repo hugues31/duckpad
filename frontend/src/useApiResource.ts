@@ -1,5 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api";
+import { api, errorDetail } from "./api";
+import { useT } from "./i18n";
+import { codeOf, problemMessage } from "./problems";
 import { usePolling, type PollingOptions } from "./usePolling";
 
 export interface ResourceOptions<T = unknown> extends PollingOptions {
@@ -17,6 +19,8 @@ interface Settled<T> {
   request: object;
   data: T | null;
   error: string;
+  /** The rejection's detail, whose code translates the error. */
+  detail: unknown;
 }
 
 /**
@@ -52,12 +56,13 @@ export function useResource<T>(
   usePolling(
     useCallback(
       async (signal: AbortSignal) => {
-        const done = (data: T | null, error: string) => {
+        const done = (data: T | null, error: string, detail?: unknown) => {
           if (!signal.aborted)
             setSettled((old) => ({
               key: key!,
               request: request!,
               error,
+              detail,
               data:
                 error && keepDataOnError && old?.key === key ? old.data : data,
             }));
@@ -67,7 +72,7 @@ export function useResource<T>(
           done(data, "");
           return cadence.current?.(data);
         } catch (e) {
-          done(null, (e as Error).message);
+          done(null, (e as Error).message, errorDetail(e));
           throw e;
         }
       },
@@ -75,10 +80,16 @@ export function useResource<T>(
     ),
     { ...polling, enabled: enabled && request !== null },
   );
+  const t = useT();
   const current = settled?.key === key ? settled : null;
   return {
     data: current?.data ?? null,
-    error: current?.error ?? "",
+    /** The error of the last load, in the interface language when its code has a translation. */
+    error: current?.error
+      ? problemMessage(t, current.error, current.detail)
+      : "",
+    /** The code and parameters of that error, if it has some. */
+    errorDetail: codeOf(current?.detail),
     /** True until the first answer of the current key, reload or refresh. */
     pending: enabled && request !== null && settled?.request !== request,
     reload: useCallback(() => setAttempt((value) => value + 1), []),

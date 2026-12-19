@@ -72,7 +72,7 @@ export const savedProblems = (
   snapshot: Snapshot,
   path: string,
   text: string,
-): Pick<Diagnostic, "message">[] =>
+): Pick<Diagnostic, "message" | "line">[] =>
   snapshot.files[path] === text
     ? snapshot.diagnostics.filter(
         // A Python contract error names its node, but is about the file.

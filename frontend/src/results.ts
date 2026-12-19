@@ -1,3 +1,4 @@
+import type { Failure } from "./problems";
 import type { Snapshot, Statuses } from "./types";
 
 export const RESULT_TABS = [
@@ -41,7 +42,7 @@ export interface RunState {
   /** What the run brings, when it is not this node's own result. */
   hint?: string;
   /** Why the node has no result, such as the inputs a blocked collector waits for. */
-  reason?: string;
+  reason?: Failure;
   /** The panel already shows the node's last run error above the tab. */
   failureShown?: boolean;
 }

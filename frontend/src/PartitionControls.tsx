@@ -7,7 +7,7 @@ import { projectPageUrl, worktreeUrl } from "./navigation";
 import { PageLoading, RouteError } from "./pages/PageStates";
 import { DimensionEditor } from "./PartitionDimensionEditor";
 import type { PartitionEntry, PartitionPage } from "./partitions";
-import { partitionMessage } from "./partitions";
+import { failureMessage } from "./problems";
 import Select from "./Select";
 import type { FlowNode } from "./types";
 import { useApiResource } from "./useApiResource";
@@ -208,7 +208,7 @@ export function PartitionStrip({
                     ...Object.entries(entry.attributes).map(
                       ([key, value]) => `${key}: ${String(value.value)}`,
                     ),
-                    state?.error && partitionMessage(t, state.error),
+                    state?.error && failureMessage(t, state),
                   ]
                     .filter(Boolean)
                     .join(" · ")}

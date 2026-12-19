@@ -112,12 +112,12 @@ it.each([["fr", fr]] as const)(
       await worktree.run();
     });
     expect(mocks.notify).toHaveBeenCalledWith(
-      labels.pythonExecutionDisabled,
+      labels.error_python_disabled,
       true,
     );
     await act(async () => {
       await expect(worktree.runConfirmed("dev")).rejects.toMatchObject({
-        message: labels.pythonExecutionDisabled,
+        message: labels.error_python_disabled,
         status: 403,
         detail,
       });
@@ -149,7 +149,10 @@ it("asks to resolve the conflict that holds a draft before running, undoing or c
     }),
   );
   mocks.persist.mockRejectedValue(
-    new ApiError("Concurrent edits conflict", 409, { id: "retained" }),
+    new ApiError("Concurrent edits conflict", 409, {
+      code: "edit_conflict",
+      id: "retained",
+    }),
   );
   mount();
   const pointed = { message: en.resolveConflictFirst, status: 409 };

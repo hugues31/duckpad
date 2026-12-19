@@ -17,7 +17,7 @@ import { messageOrigin, WarningBadge } from "./ExecutionMessages";
 import ExportDownload, { type ExportDownloadState } from "./ExportDownload";
 import { countLabel, useT } from "./i18n";
 import { worktreeUrl } from "./navigation";
-import { partitionMessage } from "./partitions";
+import { failureMessage } from "./problems";
 import { clock, seconds } from "./results";
 import type {
   ExecutionResult,
@@ -142,7 +142,7 @@ export default function ResultsLog({
     ) : (
       <p className="muted small results-note">{t("loading")}</p>
     );
-  const error = state.error && partitionMessage(t, state.error);
+  const error = state.error && failureMessage(t, state);
   const results = state.results || [];
   const messages = results.filter((item) => item.origin.kind !== "test");
   const tests = results.filter((item) => item.origin.kind === "test");

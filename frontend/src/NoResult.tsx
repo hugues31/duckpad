@@ -1,7 +1,7 @@
 import { Loader2, Play, type LucideIcon } from "lucide-react";
 import type { AriaRole, ReactNode } from "react";
 import { useT } from "./i18n";
-import { partitionMessage } from "./partitions";
+import { failureMessage, translatedProblem } from "./problems";
 import type { RunState } from "./results";
 
 /** A results tab with nothing to show: an icon, a title, a hint and an action. */
@@ -37,26 +37,29 @@ export function EmptyState({
 export default function NoResult({
   icon,
   error,
-  all,
+  errorDetail,
   run: { canEdit, active, starting = false, onRun, runLabel, hint, reason },
 }: {
   icon: LucideIcon;
-  /** The preview error, if any. */
+  /** The preview error, if any, in the interface language. */
   error?: string;
-  /** No single partition key is selected. */
-  all: boolean;
+  /** The code of the preview error, with its parameters. */
+  errorDetail?: unknown;
   run: RunState;
 }) {
   const t = useT();
-  const message = error || reason || "";
-  const explained = partitionMessage(t, message, all);
+  const message = error || (reason && failureMessage(t, reason));
+  // A translated message, such as a partition's, already says what to run.
+  const explained = !!translatedProblem(
+    t,
+    error ? errorDetail : reason?.error_detail,
+  );
   return (
     <EmptyState
       icon={icon}
-      title={explained || t("noResult")}
-      // A translated partition message already says what to run.
+      title={message || t("noResult")}
       hint={
-        !canEdit || explained === message
+        !canEdit || !explained
           ? canEdit
             ? hint || t("noResultHint")
             : t("readerNoResult")

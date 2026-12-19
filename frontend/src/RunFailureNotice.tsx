@@ -1,9 +1,8 @@
 import { AlertCircle, X } from "lucide-react";
 import { Link } from "react-router";
-import { projectExtensionsFailed } from "./extensions";
 import { useT } from "./i18n";
 import { projectPageUrl, worktreeUrl } from "./navigation";
-import { partitionMessage } from "./partitions";
+import { codeOf, failureMessage } from "./problems";
 import { useLoadedWorktree } from "./worktree";
 
 /** The error of a run that failed as a whole, which no node result shows. */
@@ -11,7 +10,9 @@ export default function RunFailureNotice() {
   const t = useT();
   const { runFailure: run, dismissRunFailure, canEdit } = useLoadedWorktree();
   if (!run) return null;
-  const error = run.error || "";
+  // A worker that cannot start with the project's extensions names them.
+  const extensions =
+    codeOf(run.error_detail)?.code === "project_extensions_failed";
   return (
     <section
       className="execution-error run-failure-notice"
@@ -30,11 +31,9 @@ export default function RunFailureNotice() {
           <X size={15} aria-hidden="true" />
         </button>
       </div>
-      <pre className="execution-error-message">
-        {partitionMessage(t, error)}
-      </pre>
+      <pre className="execution-error-message">{failureMessage(t, run)}</pre>
       <div className="row gap">
-        {canEdit && projectExtensionsFailed(error) && (
+        {canEdit && extensions && (
           <Link
             to={projectPageUrl(
               run.project,

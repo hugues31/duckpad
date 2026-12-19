@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { withQuery } from "./api";
 import { useT, useTranslateValue } from "./i18n";
-import { partitionMessage, type PartitionPage } from "./partitions";
+import type { PartitionPage } from "./partitions";
+import { failureMessage } from "./problems";
 import { EXTERNAL_OUTCOME_LABELS } from "./runSummary";
 import type { Run } from "./types";
 import Select from "./Select";
@@ -128,7 +129,7 @@ export function PartitionHistory({
                     : `${state.duration.toFixed(2)} s`}
                 </td>
                 <td>
-                  {(state?.error && partitionMessage(t, state.error)) || (
+                  {(state?.error && failureMessage(t, state)) || (
                     <details>
                       <summary>{t("executedSqlTitle")}</summary>
                       {state?.attempt?.statements?.map((statement, index) => (

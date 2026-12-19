@@ -291,11 +291,12 @@ publish when the saved origin is no longer allowed.
 **Consent bound to the URL.** Before the first use of their key for a project's
 origin, and again after every origin change, a user confirms the exact URL that
 Duckpad displays. The consent records the account, the project and the URL.
-Without it, fetch and push are refused with a 409 response whose
-`detail.consent_required.url` lets the interface ask for confirmation. Changing
-the origin forgets every consent of the project, even when an earlier URL comes
-back. A project administrator therefore cannot point origin to an editor's private
-repository and read it through the editor's key without the editor seeing the URL.
+Without it, fetch and push are refused with a 409 response whose detail,
+`{"code": "ssh_consent_required", "url": "..."}`, lets the interface ask for
+confirmation. Changing the origin forgets every consent of the project, even when
+an earlier URL comes back. A project administrator therefore cannot point origin
+to an editor's private repository and read it through the editor's key without
+the editor seeing the URL.
 
 Keys, trusted hosts and consents are instance metadata, outside project files.
 Per-project read-only deploy keys for automation and per-user HTTPS tokens are

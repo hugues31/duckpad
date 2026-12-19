@@ -29,7 +29,8 @@ import type { ContributingRows, Cell } from "./lineageGraph";
 import { localDefinitions, nodeCode, nodeLocation } from "./nodeCode";
 import { displayNodeName } from "./nodeNames";
 import { PartitionStrip } from "./PartitionControls";
-import { partitionMessage, type PartitionPage } from "./partitions";
+import type { PartitionPage } from "./partitions";
+import { failureMessage } from "./problems";
 import type { FailingRows } from "./results";
 import ResultsChart from "./ResultsChart";
 import ResultsColumns from "./ResultsColumns";
@@ -255,7 +256,7 @@ export default function ResultsPanel({
     downloadable ? producer : null,
   );
   // A blocked collector waits for keys: retry those that failed rather than every key.
-  const blocked = collector ? baseResult?.error || undefined : undefined;
+  const blocked = collector && baseResult?.error ? baseResult : undefined;
   const failedKeys = useApiResource<PartitionPage>(
     blocked
       ? withQuery(`/worktrees/${snapshot.worktree.id}/partitions`, {
@@ -264,7 +265,7 @@ export default function ResultsPanel({
           limit: 1,
         })
       : null,
-    { refresh: JSON.stringify([statuses.active?.id, blocked]) },
+    { refresh: JSON.stringify([statuses.active?.id, blocked?.error]) },
   );
   const retryFailed = !!failedKeys.data?.entries.length;
   const runLabel = t(
@@ -298,6 +299,7 @@ export default function ResultsPanel({
           outputs: dataset ? { [target.port]: dataset } : {},
           results: partitionPreview.data?.results || [],
           error: partitionPreview.data?.error || null,
+          error_detail: partitionPreview.data?.error_detail,
           result_run: dataset?.run,
         }
       : baseResult;
@@ -477,10 +479,7 @@ export default function ResultsPanel({
             )
           )}
           {result?.error && dataset && (
-            <span
-              className="results-failure"
-              title={partitionMessage(t, result.error)}
-            >
+            <span className="results-failure" title={failureMessage(t, result)}>
               {t("lastRunFailed")}
             </span>
           )}

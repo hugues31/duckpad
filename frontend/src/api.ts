@@ -1,3 +1,5 @@
+import type { Diagnostic, Environment } from "./types";
+
 /** Errors returned by the Duckpad API, or by a proxy in front of it. */
 export class ApiError extends Error {
   constructor(
@@ -18,10 +20,26 @@ export function errorDetail(error: unknown): Record<string, unknown> {
 }
 
 /** The conflict that retained a rejected save, if any. */
-export const retainedConflict = (error: unknown) =>
-  error instanceof ApiError && error.status === 409
-    ? (errorDetail(error).id as string | undefined)
+export const retainedConflict = (error: unknown) => {
+  const detail = errorDetail(error);
+  return detail.code === "edit_conflict" ? (detail.id as string) : undefined;
+};
+
+/** The environments a refused run asks to confirm, if that is why it was refused. */
+export const confirmationRequired = (error: unknown) => {
+  const detail = errorDetail(error);
+  return detail.code === "confirmation_required"
+    ? (detail.environments as Environment[])
     : undefined;
+};
+
+/** The unconnected inputs that made the server refuse a run started from the UI. */
+export const refusedInputs = (error: unknown) => {
+  const detail = errorDetail(error);
+  return detail.code === "missing_inputs"
+    ? (detail.inputs as Diagnostic[])
+    : [];
+};
 
 /** Whether the API refused a request because the session ended. */
 export const sessionExpired = (error: unknown) =>

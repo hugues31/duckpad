@@ -3,13 +3,17 @@ import AskAssistant from "./AskAssistant";
 import { useT } from "./i18n";
 import type { NodeResult } from "./types";
 import { Link } from "react-router";
-import { missingFunctionExtension } from "./extensions";
 import { useOptionalWorktree } from "./worktree";
 import { projectPageUrl } from "./navigation";
-import { partitionMessage } from "./partitions";
+import { codeOf, translatedProblem } from "./problems";
 
-/** Node errors carry no code: a run whose Python policy was disabled mid-run fails with this. */
-const PYTHON_DISABLED = "Python execution is disabled";
+/** The extension a DuckDB catalog error names, or "" for an unknown function that
+ * a community or custom extension may provide; null for other errors. */
+function missingExtension(detail: unknown) {
+  const coded = codeOf(detail);
+  if (coded?.code === "missing_extension") return String(coded.extension);
+  return coded?.code === "unknown_function" ? "" : null;
+}
 
 export default function ExecutionError({
   failure,
@@ -37,9 +41,7 @@ export default function ExecutionError({
   const diagnostic = failure.diagnostic;
   const current = diagnostic?.source === currentSource;
   const worktree = useOptionalWorktree();
-  const extension = missingFunctionExtension(
-    diagnostic?.message || failure.error || "",
-  );
+  const extension = missingExtension(failure.error_detail);
   // A blocked node names its culprit in the title; a component names its failed inner node.
   const title = !blocked
     ? t("lastRunFailed")
@@ -59,15 +61,14 @@ export default function ExecutionError({
       </div>
       {label && !blocked && <p>{label}</p>}
       <pre className="execution-error-message">
-        {diagnostic?.message ||
-          (failure.error === PYTHON_DISABLED
-            ? t("pythonExecutionDisabled")
-            : partitionMessage(t, failure.error || ""))}
+        {translatedProblem(t, failure.error_detail) ||
+          diagnostic?.message ||
+          failure.error}
       </pre>
-      {extension && worktree?.canEdit && worktree.snapshot && (
+      {extension !== null && worktree?.canEdit && worktree.snapshot && (
         <p>
-          {/* A named extension is already explained by the server message. */}
-          {!extension.name && <>{t("missingFunctionExtensionHint")} </>}
+          {/* A named extension is already explained by the message above. */}
+          {!extension && <>{t("missingFunctionExtensionHint")} </>}
           <Link
             to={
               projectPageUrl(
@@ -76,9 +77,7 @@ export default function ExecutionError({
                 worktree.id,
                 environment,
               ) +
-              (extension.name
-                ? `&extension=${encodeURIComponent(extension.name)}`
-                : "")
+              (extension ? `&extension=${encodeURIComponent(extension)}` : "")
             }
           >
             {t("openExtensionSettings")}

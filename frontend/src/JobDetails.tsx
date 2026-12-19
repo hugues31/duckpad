@@ -1,7 +1,7 @@
 import { Play, Square } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { api, errorDetail, send, withQuery } from "./api";
+import { api, confirmationRequired, send, withQuery } from "./api";
 import { RunDetails } from "./HistoryPanel";
 import { useT } from "./i18n";
 import { jobCron, jobInvocation } from "./jobs";
@@ -81,8 +81,7 @@ export function JobDetails({
       runs.reload();
       await onChanged();
     } catch (error) {
-      const settings = errorDetail(error).confirmation_required as
-        Environment | undefined;
+      const settings = confirmationRequired(error)?.[0];
       if (settings)
         setConfirmation({
           ...settings,

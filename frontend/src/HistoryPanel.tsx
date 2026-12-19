@@ -15,7 +15,7 @@ import { runApprovalUrl, worktreeUrl } from "./navigation";
 import NewTagModal from "./NewTagModal";
 import { displayNodeName } from "./nodeNames";
 import { PartitionHistory } from "./PartitionHistory";
-import { partitionMessage } from "./partitions";
+import { failureMessage } from "./problems";
 import { RunPreparation } from "./PythonEnvironmentStatus";
 import RunRequester from "./RunRequester";
 import { EXTERNAL_OUTCOME_LABELS } from "./runSummary";
@@ -360,9 +360,7 @@ function RunDetailsContent({
           )}
         </p>
       )}
-      {run.error && (
-        <p className="notice error">{partitionMessage(t, run.error)}</p>
-      )}
+      {run.error && <p className="notice error">{failureMessage(t, run)}</p>}
       {run.requester && (
         <p>
           {t("runRequester")}:{" "}
@@ -442,7 +440,7 @@ function RunDetailsContent({
           </summary>
           {state.error && (
             <div className="notice error">
-              <p>{partitionMessage(t, state.error)}</p>
+              <p>{failureMessage(t, state)}</p>
               <AskAssistant
                 onOpen={onClose}
                 node={key}
