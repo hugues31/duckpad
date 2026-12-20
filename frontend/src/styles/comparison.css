@@ -1,0 +1,1037 @@
+/*
+ * Comparison mode of the Flow tab: two versions, or a merge, drawn as one
+ * annotated flow between the list of changes and the selected change.
+ */
+.comparison-layout {
+  --changes-width: 300px;
+  --details-width: 340px;
+  --stage-top: calc(
+    var(--menu-height) + var(--toolbar-height) + var(--notice-height, 0px)
+  );
+  position: absolute;
+  inset: 0;
+  padding-top: var(--stage-top);
+  display: grid;
+  grid-template-columns:
+    var(--changes-width) minmax(0, 1fr)
+    var(--details-width);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "bar bar bar"
+    "changes stage details";
+  overflow: hidden;
+}
+@media (min-width: 1700px) {
+  .comparison-layout {
+    --changes-width: 330px;
+    --details-width: 380px;
+  }
+}
+@media (max-width: 1200px) {
+  .comparison-layout {
+    --changes-width: 260px;
+    --details-width: 300px;
+  }
+}
+/* Narrow windows keep the flow on top, the list and the details under it. */
+@media (max-width: 900px) {
+  .comparison-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) minmax(0, 45%);
+    grid-template-areas:
+      "bar bar"
+      "stage stage"
+      "changes details";
+  }
+  .comparison-changes,
+  .comparison-details {
+    border-top: 1px solid var(--border);
+  }
+}
+
+/* The bar under the toolbar: what is compared, and how to leave or merge. */
+.comparison-bar {
+  grid-area: bar;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-height: 52px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.comparison-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.comparison-bar-spacer {
+  flex: 1;
+}
+.comparison-bar-hint {
+  font-size: 12px;
+}
+.comparison-bar .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.comparison-branches,
+.comparison-versions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.branch-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.comparison-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success);
+  font-weight: 650;
+}
+
+/* Version pickers: a branch, a tag or a saved version, found by search. */
+.version-picker {
+  position: relative;
+  min-width: 0;
+}
+.version-picker-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 340px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.version-picker-button:hover,
+.version-picker-button[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+.version-picker-side {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.version-picker-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.version-picker-popover {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  max-height: min(500px, 70vh);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.version-picker-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.version-picker-list h4 {
+  margin: 10px 8px 4px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.version-picker-list > .button {
+  margin: 6px 8px;
+}
+.version-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 6px;
+  text-align: left;
+}
+.version-choice:hover {
+  background: var(--surface-alt);
+}
+.version-choice.active {
+  background: var(--accent-soft);
+}
+.version-choice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.version-choice > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.version-choice strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+.version-choice small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.version-picker-reference {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px 4px 2px;
+  border-top: 1px solid var(--border);
+}
+.version-picker-reference label {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* The side panels: the changes in words, and the selected change. */
+.comparison-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+}
+.comparison-changes {
+  grid-area: changes;
+  border-right: 1px solid var(--border);
+}
+.comparison-details {
+  grid-area: details;
+  border-left: 1px solid var(--border);
+}
+.comparison-panel-title {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.comparison-panel-title.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.comparison-panel-title h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.comparison-panel-title p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.comparison-panel-title .panel-heading > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.comparison-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 16px 24px;
+}
+.comparison-empty {
+  margin: 24px 0;
+  text-align: center;
+}
+
+/* A change's status: a sign and a word, readable without its color. */
+.change-chip {
+  --chip-color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--chip-color) 40%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chip-color) 10%, var(--surface));
+  color: var(--chip-color);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.change-chip.added {
+  --chip-color: var(--success);
+}
+.change-chip.removed,
+.change-chip.conflict {
+  --chip-color: var(--danger);
+}
+.change-chip.modified {
+  --chip-color: var(--warning);
+}
+.change-chip.conflict {
+  border-color: var(--danger);
+}
+
+/* The list of changes, grouped by what they change. */
+.change-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 16px 0 6px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.change-group ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.change-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  text-align: left;
+}
+.change-item:hover {
+  background: var(--surface-alt);
+}
+.change-item.active {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+}
+.change-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+.change-item.active .change-item-icon {
+  background: var(--surface);
+  color: var(--accent);
+}
+.comparison-panel-title .change-item-icon {
+  width: 36px;
+  height: 36px;
+}
+.change-item-text {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.change-item-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.change-item-title strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.change-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.change-line-label {
+  font-weight: 600;
+}
+.change-line-values {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.change-line-values del,
+.change-line-values ins {
+  padding: 0 4px;
+  border-radius: 4px;
+  text-decoration: none;
+}
+.change-line-values del {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.change-line-values ins {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+.change-moves {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 18px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.change-group.layout summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  list-style: none;
+}
+.change-group.layout summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Merge conflicts: one choice per element both branches changed. */
+.merge-conflicts {
+  margin: 12px 0 4px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 5%, var(--surface));
+}
+.merge-conflicts:not(:has(.merge-conflict:not(.resolved))) {
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+  background: color-mix(in srgb, var(--success) 5%, var(--surface));
+}
+.merge-conflicts h3 {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+}
+.merge-conflicts > p {
+  margin: 0;
+  font-size: 11.5px;
+}
+.merge-conflict {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 10px 0 0;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.merge-conflict.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.merge-conflict legend {
+  padding: 0 4px;
+  max-width: 100%;
+}
+.merge-conflict legend .text-button {
+  color: var(--text);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.conflict-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.conflict-option:hover {
+  background: var(--surface-alt);
+}
+.conflict-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.conflict-option input {
+  margin-top: 2px;
+}
+.conflict-option > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.conflict-option .conflict-value {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.merge-conflict > .button {
+  justify-self: start;
+}
+
+/* The canvas: the flow of one version, changes drawn on its nodes and links. */
+.comparison-stage {
+  grid-area: stage;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.comparison-stage-header {
+  position: absolute;
+  z-index: 5;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  pointer-events: none;
+}
+.comparison-stage-header > * {
+  pointer-events: auto;
+}
+.comparison-breadcrumb,
+.comparison-legend {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  background: var(--glass);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(10px);
+}
+.comparison-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px;
+}
+.comparison-breadcrumb button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.comparison-breadcrumb button:not(:disabled):hover {
+  background: var(--surface-alt);
+}
+.comparison-breadcrumb button:disabled {
+  color: var(--text);
+  font-weight: 650;
+  cursor: default;
+  opacity: 1;
+}
+.comparison-stage-header .segmented {
+  flex-shrink: 0;
+  background: var(--glass);
+  backdrop-filter: blur(10px);
+}
+.comparison-stage-header .segmented button {
+  font-size: 11px;
+  padding: 6px 14px;
+}
+.comparison-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.comparison-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+}
+.comparison-error {
+  position: absolute;
+  z-index: 6;
+  top: 64px;
+  left: 16px;
+  right: 16px;
+}
+.comparison-legend {
+  position: absolute;
+  z-index: 5;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  list-style: none;
+}
+.comparison-legend .added {
+  color: var(--success);
+}
+.comparison-legend .modified {
+  color: var(--warning);
+}
+.comparison-legend .removed {
+  color: var(--danger);
+}
+.comparison-legend .impacted {
+  color: var(--accent);
+}
+.comparison-legend .impacted::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border: 1.5px dashed currentcolor;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+
+/* A compared node: the canvas node, ringed and labelled with its change. */
+.compared-node {
+  --change-color: var(--edge);
+  position: relative;
+}
+.compared-node.tone-added {
+  --change-color: var(--success);
+}
+.compared-node:is(.tone-removed, .tone-conflict) {
+  --change-color: var(--danger);
+}
+.compared-node.tone-modified {
+  --change-color: var(--warning);
+}
+.compared-node.tone-impacted {
+  --change-color: var(--accent);
+}
+.compared-node:is(.tone-added, .tone-removed, .tone-modified, .tone-conflict)
+  .pipeline-node:not(.component)
+  .node-shape {
+  border: 2.5px solid var(--change-color);
+  box-shadow:
+    0 0 0 5px color-mix(in srgb, var(--change-color) 18%, transparent),
+    var(--shadow);
+}
+.compared-node:is(.tone-added, .tone-removed, .tone-modified, .tone-conflict)
+  .node-hexagon-body {
+  stroke: var(--change-color);
+  stroke-width: 2.5;
+}
+.compared-node:is(.tone-added, .tone-removed, .tone-modified, .tone-conflict)
+  .node-hexagon-ring {
+  stroke: var(--change-color);
+  stroke-width: 10;
+  opacity: 0.2;
+}
+/* An unchanged step whose results an upstream change may change. */
+.compared-node.tone-impacted .pipeline-node:not(.component) .node-shape {
+  outline: 1.5px dashed var(--change-color);
+  outline-offset: 5px;
+}
+.compared-node.tone-impacted .node-hexagon-ring {
+  stroke: var(--change-color);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  opacity: 0.8;
+  transform: scale(1.12);
+  transform-origin: center;
+}
+/* Unchanged steps step back, so that the changes stand out. */
+.compared-node:is(.tone-unchanged, .tone-moved) .pipeline-node {
+  opacity: 0.55;
+}
+.compared-node:is(.tone-unchanged, .tone-moved):hover .pipeline-node,
+.react-flow__node.selected .compared-node .pipeline-node {
+  opacity: 1;
+}
+/* An element of the other version only: drawn where it was, dashed and faded. */
+.compared-node.is-ghost .pipeline-node {
+  opacity: 0.6;
+}
+.compared-node.is-ghost .pipeline-node:not(.component) .node-shape {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+  box-shadow: none;
+}
+.compared-node.is-ghost .node-hexagon-body {
+  stroke-dasharray: 6 4;
+  fill: color-mix(in srgb, var(--surface) 50%, transparent);
+}
+.compared-node .pipeline-node.is-selected:not(.component) .node-shape {
+  box-shadow:
+    0 0 0 4px var(--surface),
+    0 0 0 7px var(--accent),
+    var(--shadow);
+}
+.compared-node .pipeline-node.is-selected .node-hexagon-ring {
+  stroke: var(--accent);
+  opacity: 0.45;
+}
+.change-badge {
+  --chip-color: var(--change-color);
+  position: absolute;
+  z-index: 2;
+  top: -26px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 2px 9px;
+  border: 1px solid color-mix(in srgb, var(--chip-color) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chip-color) 12%, var(--surface));
+  box-shadow: var(--glass-shadow);
+  color: var(--chip-color);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.change-badge.moved {
+  --chip-color: var(--muted);
+}
+.change-badge.conflict {
+  border-color: var(--danger);
+}
+.react-flow__edge.compared-edge:is(.tone-unchanged, .tone-moved) path {
+  opacity: 0.5;
+}
+.react-flow__edge.compared-edge.highlighted path {
+  opacity: 1;
+}
+.react-flow__edge.compared-edge.is-ghost path {
+  opacity: 0.45;
+}
+
+/* The selected change: what changed, in words, then its code and raw values. */
+.comparison-lines {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.comparison-lines li {
+  display: grid;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  font-size: 12px;
+}
+.comparison-lines .change-line-values {
+  font-size: 12px;
+}
+.element-values {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 12px;
+}
+.element-values > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.element-values dt {
+  color: var(--muted);
+}
+.element-values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.element-values .element-values-title {
+  color: var(--text);
+  font-weight: 650;
+}
+.comparison-code {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+.comparison-code .button,
+.comparison-details .comparison-panel-body > a.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.comparison-code > .row {
+  flex-wrap: wrap;
+}
+.comparison-code > div:last-child:not(.row) {
+  height: 320px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.comparison-technical {
+  margin-top: 20px;
+  font-size: 11px;
+}
+.comparison-technical summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.comparison-technical code {
+  overflow-wrap: anywhere;
+}
+.comparison-technical .git-wiring {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.comparison-technical h4 {
+  margin: 8px 0 4px;
+}
+.comparison-technical pre {
+  max-height: 240px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  font-size: 10.5px;
+}
+
+/* The summary shown while no change is selected. */
+.comparison-sentence {
+  margin: 12px 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.version-cards {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+.version-card {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.version-card strong {
+  font-size: 13px;
+}
+.comparison-section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.comparison-section h3 {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.comparison-section > p {
+  margin: 4px 0 8px;
+  font-size: 11.5px;
+}
+.comparison-section > summary {
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.impacted-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.impacted-list li {
+  padding: 2px 9px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 11.5px;
+}
+
+/* Data impact of a merge: counts from the kept results, rows on request. */
+.data-outputs {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.data-output {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.data-output-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.data-output-rows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.data-delta {
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.data-delta.up {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+.data-delta.down {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.data-columns,
+.data-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+}
+.data-compute {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.data-compute label {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+}
+.data-examples {
+  display: grid;
+  gap: 4px;
+}
+.data-examples-scroll {
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.data-examples table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.data-examples th,
+.data-examples td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+.data-examples th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-alt);
+  font-weight: 650;
+}
+.data-examples .example-sign {
+  width: 1px;
+  font-weight: 800;
+}
+.example-added td {
+  background: color-mix(in srgb, var(--success) 7%, transparent);
+}
+.example-added .example-sign {
+  color: var(--success);
+}
+.example-removed td {
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+}
+.example-removed .example-sign {
+  color: var(--danger);
+}
+.example-modified .example-sign {
+  color: var(--warning);
+}
+.data-examples td.changed {
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  font-weight: 650;
+}
+.data-examples td.changed del {
+  margin-right: 6px;
+  color: var(--danger);
+  font-weight: 400;
+}
+
+/* The history of one element, reached from the inspector or a change. */
+.history-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-weight: 600;
+}
+.history-filter .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

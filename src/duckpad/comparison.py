@@ -6,6 +6,7 @@ from enum import Enum
 from . import named_documents, partitions, processing, project_files, variables
 from .bundle import files_to_bundle
 from .components import expand
+from .editor_definitions import definitions
 from .graph import reachable
 from .node_code import code_path
 from .node_names import graph_names, name_text, node_name
@@ -244,7 +245,20 @@ def potential_impact(before, after):
     }
 
 
-def compare_files(before_files, after_files, impact=True):
+def definition_view(bundle):
+    """A version as the canvas draws it: its definitions, with the parsed code of its nodes."""
+    graphs = [bundle.get("flow") or {}, *(bundle.get("components") or {}).values()]
+    used = {node["template"] for graph in graphs for node in graph.get("nodes", []) if node.get("template")}
+    derived = definitions({"bundle": bundle, "diagnostics": []}, used)
+    return {
+        "bundle": bundle,
+        "parsed_templates": derived["parsed_templates"],
+        "parsed_nodes": derived["parsed_nodes"],
+    }
+
+
+def compare_files(before_files, after_files, impact=True, views=False):
+    """Compare two versions' files. `views` adds each version's definitions, to draw both graphs."""
     diagnostics = []
     bundles = []
     for side, files in (("before", before_files), ("after", after_files)):
@@ -317,6 +331,10 @@ def compare_files(before_files, after_files, impact=True):
         },
         "diagnostics": diagnostics,
     }
+    if views:
+        result["sides"] = {
+            side: definition_view(bundle) for side, bundle in zip(("before", "after"), bundles, strict=True)
+        }
     if impact:
         result["impact"] = potential_impact(*bundles)
         if diagnostics:

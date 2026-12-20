@@ -631,11 +631,6 @@
 .comparison-usages {
   font-size: 12px;
 }
-.git-conflict legend code {
-  margin-left: 8px;
-  font-size: 10px;
-}
-
 /* Variables referenced inside expressions and the guided filter value. */
 .expression-input {
   position: relative;

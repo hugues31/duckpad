@@ -178,7 +178,7 @@ test("history entry preselects its version with French labels, keyboard access a
   });
   await page.evaluate(() => localStorage.setItem("duckpad-language", "fr"));
   await page.goto(`/worktrees/${tree.id}/history`);
-  await page.getByRole("button", { name: fr.gitHistory, exact: true }).click();
+  await page.getByRole("tab", { name: fr.gitHistory, exact: true }).click();
   const row = page
     .locator(".history-row")
     .filter({ hasText: first.commit.slice(0, 8) });

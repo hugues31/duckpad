@@ -18,7 +18,9 @@ import {
 import BranchResultsNotice from "../BranchResultsNotice";
 import Canvas from "../Canvas";
 import CanvasHeader from "../CanvasHeader";
-import { noticeCount } from "../FlowToolbar";
+import ComparisonMode from "../ComparisonMode";
+import { readComparison } from "../comparisonRoute";
+import { noticeHeight } from "../FlowToolbar";
 import LineagePanel from "../LineagePanel";
 import { type CodeReveal } from "../NodeCodePanel";
 import NodePalette from "../NodePalette";
@@ -64,10 +66,24 @@ import FlowInspector from "../FlowInspector";
 import type { FlowView } from "../useFlowView";
 import { InvalidProject } from "./PageStates";
 
-/** Height of each banner stacked under the toolbar, in pixels. */
-const NOTICE_HEIGHT = 36;
-
+/** The flow, or the comparison of two versions of it when the URL names one. */
 export default function FlowPage() {
+  const [params] = useSearchParams();
+  const route = useMemo(() => readComparison(params), [params]);
+  if (!route) return <FlowEditor />;
+  return (
+    <ComparisonMode
+      key={
+        route.kind === "review"
+          ? `review:${route.into}:${route.id}`
+          : `compare:${route.from}:${route.to}`
+      }
+      route={route}
+    />
+  );
+}
+
+function FlowEditor() {
   const t = useT();
   const {
     openModal,
@@ -469,7 +485,11 @@ export default function FlowPage() {
       className={`flow-layout ${shown.palette ? "palette-open" : ""} ${shown.inspector || shown.code || shown.lineage ? "inspector-open" : ""} ${shown.preview ? "preview-open" : ""} ${path.length ? "nested-flow" : ""} ${maximized ? "results-maximized" : ""}`}
       style={
         {
-          "--notice-height": `${NOTICE_HEIGHT * noticeCount(snapshot, statuses.active, runDiagnostics)}px`,
+          "--notice-height": noticeHeight(
+            snapshot,
+            statuses.active,
+            runDiagnostics,
+          ),
           "--palette-width": `${sizes.sizes.palette}px`,
           "--inspector-width": `${lineageTarget ? sizes.sizes.lineage : codeShown ? sizes.sizes.code : sizes.sizes.inspector}px`,
           "--preview-height": `${sizes.sizes.preview}px`,
@@ -786,7 +806,6 @@ export default function FlowPage() {
           updateGraph={updateGraph}
           run={run}
           actionsFor={actionsFor}
-          openModal={openModal}
           showResults={showResults}
         />
       )}

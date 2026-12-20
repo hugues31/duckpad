@@ -1051,28 +1051,27 @@ test("capture branch creation and a real parameter comparison", async ({
       ).params.status;
     })
     .toBe("refunded");
-  // Keep both revision selectors and the before/after values in the image.
-  await page.setViewportSize({ width: 1440, height: 1200 });
+  // The flow with its changed step, the list of changes and the values before and after.
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "History", exact: true }).click();
   await page
     .getByRole("button", { name: "Compare versions", exact: true })
     .click();
-  const git = page.getByRole("dialog", { name: "Project Git workspace" });
-  await git
-    .getByRole("button", { name: "Compare versions", exact: true })
-    .first()
+  const comparison = page.locator(".comparison-layout");
+  await comparison
+    .locator(".comparison-changes .change-item")
+    .filter({ hasText: "Paid orders" })
     .click();
-  await git.getByLabel("A: reference").fill("main");
-  await git.getByLabel("B: target").fill("experiment/refunded-orders");
-  await expect(git.locator(".change-list")).toContainText("Paid orders");
-  await git.locator(".change-row").filter({ hasText: "Paid orders" }).click();
-  await expect(git.locator(".comparison-values")).toContainText("refunded");
-  await expect(git.locator(".comparison-values")).toContainText("paid");
-  await expect(
-    git.locator(".comparison-values tr").filter({ hasText: "refunded" }),
-  ).toBeInViewport({ ratio: 1 });
-  await capture(page, "git-comparison", git);
-  await captureForReadme(page, "readme-git-comparison", git);
+  const details = comparison.locator(".comparison-details");
+  await expect(details.locator(".comparison-lines")).toContainText("refunded");
+  await expect(details.locator(".comparison-lines")).toContainText("paid");
+  const changed = comparison.locator(
+    '.react-flow__node[data-id="validated"] .change-badge',
+  );
+  await expect(changed).toHaveText("~ Modified");
+  await expect(changed).toBeInViewport({ ratio: 0.95 });
+  await capture(page, "git-comparison");
+  await captureForReadme(page, "readme-git-comparison");
 });
 
 test("capture account roles, project access and personal preferences", async ({

@@ -14,7 +14,6 @@ export default function GitBranchesTab({
   base,
   canEdit,
   active,
-  preferMain,
   repository,
   onCompare,
   onReview,
@@ -27,8 +26,6 @@ export default function GitBranchesTab({
   canEdit: boolean;
   /** Whether the tab is shown: deletion checks run again each time it is. */
   active: boolean;
-  /** Propose the main branch as the merge destination. */
-  preferMain: boolean;
   repository: Repository;
   onCompare: (a: string, b: string) => void;
   onReview: (review: MergeReview) => void;
@@ -43,9 +40,10 @@ export default function GitBranchesTab({
   const [destination, setDestination] = useState("");
   const [removing, setRemoving] = useState<Branch | null>(null);
   const sourceRef = source || branches.find((v) => v.current)?.ref || "";
+  // The current branch is proposed for a merge into main.
   const destinationId =
     destination ||
-    (preferMain && branches.find((v) => v.name === "main")?.worktree) ||
+    branches.find((v) => v.name === "main")?.worktree ||
     worktree;
   const sourceBranch = branches.find((v) => v.ref === sourceRef);
   const destinationBranch = branches.find((v) => v.worktree === destinationId);

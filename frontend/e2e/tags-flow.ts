@@ -64,7 +64,7 @@ export async function historyTags(page: Page, paginate = false) {
     );
   }
   await page.goto(`/worktrees/${tree.id}/history`);
-  await page.getByRole("button", { name: "Git history", exact: true }).click();
+  await page.getByRole("tab", { name: "Git history", exact: true }).click();
   if (paginate)
     await page.getByRole("button", { name: "Load more", exact: true }).click();
   const row = page
@@ -113,24 +113,30 @@ export async function historyTags(page: Page, paginate = false) {
   await page
     .getByRole("button", { name: "Compare versions", exact: true })
     .click();
-  const compare = page.getByRole("dialog", { name: "Project Git workspace" });
-  await expect(
-    compare.locator('datalist option[value="refs/tags/sales/2026.10.31"]'),
-  ).toHaveCount(1);
-  await compare.getByLabel("A: reference").fill("refs/tags/sales/2026.10.31");
-  await compare.getByLabel("B: target").fill(latest.commit);
-  await expect(compare.locator(".git-revisions")).toContainText(
-    first.commit.slice(0, 12),
+  // The tag is one of the versions offered for comparison.
+  const bar = page.getByRole("toolbar", { name: "Comparison actions" });
+  await bar.getByRole("button", { name: "Before", exact: true }).click();
+  const before = page.getByRole("dialog", { name: "Before" });
+  await before.getByLabel("Search a branch, tag or version").fill("sales");
+  await before.getByRole("button", { name: /^sales\/2026\.10\.31/ }).click();
+  await bar.getByRole("button", { name: "After", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "After" })
+    .getByRole("button", { name: new RegExp(latest.commit.slice(0, 8)) })
+    .click();
+  await expect(page).toHaveURL(
+    /compareFrom=refs%2Ftags%2Fsales%2F2026\.10\.31/,
   );
-  await expect(compare.locator(".change-list")).toContainText("Documentation");
-  await compare.getByRole("button", { name: "Swap A/B", exact: true }).click();
-  await expect(compare.getByLabel("B: target")).toHaveValue(
-    "refs/tags/sales/2026.10.31",
+  await expect(page).toHaveURL(new RegExp(`compareTo=${latest.commit}`));
+  const cards = page.locator(".version-card");
+  await expect(cards.first()).toContainText("sales/2026.10.31");
+  await expect(page.locator(".comparison-changes .change-item")).toHaveText(
+    /project/,
   );
-  await expect(compare.locator(".git-revisions")).toContainText(
-    first.commit.slice(0, 12),
-  );
-  await compare.getByTitle("Close", { exact: true }).click();
+  await bar.getByRole("button", { name: "Swap A/B", exact: true }).click();
+  await expect(page).toHaveURL(/compareTo=refs%2Ftags%2Fsales%2F2026\.10\.31/);
+  await expect(cards.last()).toContainText("sales/2026.10.31");
+  await bar.getByRole("button", { name: "Close comparison" }).click();
 
   await page.getByTitle("New working branch", { exact: true }).click();
   const branch = page.getByRole("dialog", {
@@ -199,7 +205,7 @@ export async function runTags(page: Page) {
     "tested/v1",
   );
   await execution.getByTitle("Close", { exact: true }).click();
-  await page.getByRole("button", { name: "Git history", exact: true }).click();
+  await page.getByRole("tab", { name: "Git history", exact: true }).click();
   await expect(
     page
       .locator(".history-row")

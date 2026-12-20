@@ -13,7 +13,7 @@ import BranchResultsNotice from "./BranchResultsNotice";
 import ComparisonView from "./ComparisonView";
 import GitSyncButton from "./GitSyncButton";
 import GitSyncTab from "./GitSyncTab";
-import GitDataImpact from "./GitDataImpact";
+import MergeDataImpact from "./MergeDataImpact";
 import type { ComparisonReport, MergeReview, RemoteStatus } from "./gitTypes";
 
 const worktree = vi.hoisted(() => ({
@@ -240,7 +240,23 @@ it("calculates data impact only on request and sends the selected result generat
   const fetch = vi.fn(async (_url: string, options?: RequestInit) =>
     json(
       options?.method === "POST"
-        ? { added: 1, removed: 2, modified: 3 }
+        ? {
+            added: 1,
+            removed: 2,
+            modified: 3,
+            examples: {
+              columns: ["id", "status"],
+              added: [[7, "paid"]],
+              removed: [],
+              modified: [
+                {
+                  before: [3, "open"],
+                  after: [3, "refunded"],
+                  changed: ["status"],
+                },
+              ],
+            },
+          }
         : [
             {
               node: "filter",
@@ -256,7 +272,7 @@ it("calculates data impact only on request and sends the selected result generat
   );
   vi.stubGlobal("fetch", fetch);
   render(
-    <GitDataImpact
+    <MergeDataImpact
       review={
         {
           id: "review",
@@ -276,7 +292,13 @@ it("calculates data impact only on request and sends the selected result generat
     target: { value: "id" },
   });
   fireEvent.click(button);
-  await screen.findByText("Rows added: 1 · Rows removed: 2 · Rows modified: 3");
+  await screen.findByText("+ 1 row added");
+  expect(screen.getByText("− 2 rows removed")).toBeTruthy();
+  expect(screen.getByText("~ 3 rows changed")).toBeTruthy();
+  // A few changed rows show what the counts stand for, old values struck out.
+  const examples = screen.getByRole("table");
+  expect(within(examples).getByText("open").tagName).toBe("DEL");
+  expect(within(examples).getByText("paid")).toBeTruthy();
   expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({
     environment: "dev",
     node: "filter",
@@ -285,4 +307,44 @@ it("calculates data impact only on request and sends the selected result generat
     after: "after",
     key: "id",
   });
+});
+
+it("says when the compared results hold the same rows, without zero counts", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, options?: RequestInit) =>
+      json(
+        options?.method === "POST"
+          ? {
+              added: 0,
+              removed: 0,
+              modified: null,
+              examples: { columns: [], added: [], removed: [], modified: [] },
+            }
+          : [
+              {
+                node: "filter",
+                name: "Filter",
+                port: "result",
+                before: { id: "before", count: 4 },
+                after: { id: "after", count: 4 },
+                columns: { added: [], removed: [], retyped: [] },
+                keys: [],
+              },
+            ],
+      ),
+    ),
+  );
+  render(
+    <MergeDataImpact
+      review={{ id: "review", worktree: "main" } as MergeReview}
+      environment="dev"
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Calculate row changes" }),
+  );
+  expect(await screen.findByText("= Same rows")).toBeTruthy();
+  expect(screen.queryByText(/0 rows/)).toBeNull();
+  expect(screen.queryByRole("table")).toBeNull();
 });

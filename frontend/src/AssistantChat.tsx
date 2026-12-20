@@ -8,10 +8,12 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { api, send } from "./api";
 import { DEBUG_ASSISTANT_EVENT, type DebugRequest } from "./AskAssistant";
 import AssistantComposer from "./AssistantComposer";
 import { assistantContext } from "./assistantContext";
+import { compareUrl } from "./comparisonRoute";
 import { useAssistantError } from "./assistantErrors";
 import {
   AssistantLauncher,
@@ -44,6 +46,7 @@ export default function AssistantChat() {
   const providerName = useProviderName();
   const explainError = useAssistantError();
   const { workspace, environment, openModal } = useShell();
+  const navigate = useNavigate();
   const worktree = useWorktree();
   const route = usePageRoute();
   const options = workspace?.assistant;
@@ -213,11 +216,9 @@ export default function AssistantChat() {
     onUndo: (action) => void undo(turn, action),
     onCompare: here(turn)
       ? (action) =>
-          openModal({
-            kind: "git",
-            worktree: context.worktree,
-            commit: action.commit,
-          })
+          void navigate(
+            compareUrl(context.worktree, { to: action.commit }, environment),
+          )
       : undefined,
     onConflict:
       here(turn) && !busy && !undoing

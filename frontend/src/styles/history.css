@@ -465,9 +465,9 @@
   cursor: pointer;
 }
 .schedule-field .segmented label.active {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 4px #0000000a;
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .schedule-field .segmented label:has(input:focus-visible) {
   outline: 2px solid var(--accent);
@@ -576,4 +576,11 @@
   .value-grid-day {
     grid-template-columns: repeat(8, minmax(0, 1fr));
   }
+}
+.page-heading:has(+ .history-tabs) {
+  margin-bottom: 8px;
+}
+.history-tabs {
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--border);
 }

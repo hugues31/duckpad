@@ -325,7 +325,7 @@ def python_node(files):
 
 
 def test_flow_json_keeps_only_the_python_signature(services):
-    from duckpad.project_view import definitions
+    from duckpad.editor_definitions import definitions
     from duckpad.util import dumps
 
     _, projects, _, _ = services
@@ -353,8 +353,8 @@ def test_flow_json_keeps_only_the_python_signature(services):
 
 
 def test_code_that_does_not_parse_shows_its_last_signature_and_its_header(services):
+    from duckpad.editor_definitions import definitions
     from duckpad.node_names import node_name
-    from duckpad.project_view import definitions
 
     _, projects, _, _ = services
     worktree = flow(services)

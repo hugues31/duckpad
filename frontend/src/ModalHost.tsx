@@ -13,6 +13,7 @@ import { usePageRoute } from "./navigation";
 import NewBranchModal from "./NewBranchModal";
 import NewProjectModal from "./NewProjectModal";
 import { nodeCodeContext, savedProblems } from "./codeContext";
+import { compareUrl, reviewUrl } from "./comparisonRoute";
 import { resolveNodePath } from "./graph";
 import {
   nodeCode,
@@ -84,10 +85,7 @@ type WorktreeModal = { worktree: string } & (
   | { kind: "newBranch"; revision?: string }
   | {
       kind: "git";
-      mode?: "compare" | "branches" | "sync" | "review";
-      commit?: string;
-      reference?: string;
-      entity?: string;
+      mode?: "branches" | "sync";
     }
   | {
       kind: "runConfirmation";
@@ -240,7 +238,8 @@ function WorktreeDialog({
   const t = useT();
   const { openModal, openWorktree } = useShell();
   const { tab } = usePageRoute();
-  const { canEdit, gitChanged, runConfirmed } = useWorktree();
+  const { canEdit, environment, gitChanged, runConfirmed } = useWorktree();
+  const navigate = useNavigate();
   switch (modal.kind) {
     case "newBranch":
       return (
@@ -257,14 +256,17 @@ function WorktreeDialog({
           worktree={modal.worktree}
           role={snapshot.worktree.read_only ? "reader" : snapshot.role}
           mode={modal.mode}
-          commit={modal.commit}
-          reference={modal.reference}
-          entity={modal.entity}
           onClose={onClose}
           onChanged={gitChanged}
           onOpen={(id) => openWorktree(id, tab)}
           onNewBranch={() =>
             openModal({ kind: "newBranch", worktree: modal.worktree })
+          }
+          onCompare={(from, to) =>
+            void navigate(compareUrl(modal.worktree, { from, to }, environment))
+          }
+          onReview={(review) =>
+            void navigate(reviewUrl(modal.worktree, review, environment))
           }
         />
       );
