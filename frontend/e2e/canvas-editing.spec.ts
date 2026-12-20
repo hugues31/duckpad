@@ -243,6 +243,8 @@ test("mute shortcuts and menu preserve the graph and bypass execution", async ({
             .status,
       )
       .toBe("success");
+    // The page that launched the run reports how it ended.
+    await expect(toast(page, "Run finished")).toBeVisible();
     const preview = await (
       await page.request.get(`${endpoint}/preview/doubled?environment=dev`)
     ).json();

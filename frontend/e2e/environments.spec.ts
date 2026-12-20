@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openInstanceSettings, signIn } from "./helpers";
+import { openInstanceSettings, signIn, toast } from "./helpers";
 
 async function project(page: Page) {
   const result = await (
@@ -255,6 +255,9 @@ test("manage environment labels, colors, confirmation and selected-environment d
       .getByRole("button", { name: "Delete", exact: true })
       .click();
     await expect(card).toHaveCount(0);
+    await expect(
+      toast(page, "Environment Release candidate deleted"),
+    ).toBeVisible();
     await page.getByRole("link", { name: "Pipelines", exact: true }).click();
     await expect(page.getByLabel("Environment", { exact: true })).toHaveValue(
       "dev",
