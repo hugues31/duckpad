@@ -5,6 +5,7 @@ import {
   editCode,
   openInstanceSettings,
   signIn,
+  toast,
 } from "./helpers";
 
 test("connection IDs stay fixed and duplicate creation preserves the original", async ({
@@ -263,9 +264,9 @@ test("connector definitions are grouped by family, customized built-ins reset an
     await editor.getByRole("button", { name: "Save changes" }).click();
     await expect(editor).toHaveCount(0);
     // The copy is listed at the end of its family, so saving confirms it.
-    await expect(page.locator(".toast")).toContainText(
-      "Connector definition Server folder (copy) created",
-    );
+    await expect(
+      toast(page, "Connector definition Server folder (copy) created"),
+    ).toBeVisible();
     await expect(
       storage.filter({ hasText: "Server folder (copy)" }),
     ).not.toContainText("Built-in");

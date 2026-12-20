@@ -36,6 +36,7 @@ export default function VariablesPanel({
   onViewFiles,
   onRunSource,
   onImported,
+  onDeleted,
 }: {
   readOnly: boolean;
   snapshot: Snapshot;
@@ -55,6 +56,8 @@ export default function VariablesPanel({
   onRunSource?: (node: string) => void;
   /** Report a completed import. */
   onImported: (message: string) => void;
+  /** Report a deleted variable, with the saved change that undoes it. */
+  onDeleted: (name: string, change?: string | null) => void;
 }) {
   const t = useT();
   const [params, setParams] = useSearchParams();
@@ -287,6 +290,7 @@ export default function VariablesPanel({
             onRunSource={onRunSource}
             onDirty={setDirty}
             onCreated={(name) => open(name, null, true)}
+            onDeleted={onDeleted}
             onClose={() => open(null)}
           />
         )}

@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { editOverview, signIn } from "./helpers";
+import { editOverview, signIn, toast } from "./helpers";
 
 async function createProject(page: Page, name: string) {
   const response = await page.request.post("/api/projects", {
@@ -128,9 +128,7 @@ test("the library imports a single copy into the branch it was opened on", async
   await item
     .getByRole("button", { name: "Import independent copy" })
     .dblclick();
-  await expect(page.locator(".toast")).toContainText(
-    "Independent copy imported",
-  );
+  await expect(toast(page, "Independent copy imported")).toBeVisible();
   await page.waitForTimeout(500);
   expect(imports).toEqual([`/api/worktrees/${branch.id}/import`]);
   expect(await templatesLabeled(page, branch.id, label)).toBe(1);

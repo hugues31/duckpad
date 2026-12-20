@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import {
   api,
   ApiError,
@@ -32,7 +32,8 @@ import type {
   PartitionPage,
 } from "./partitions";
 import { useShell } from "./shell";
-import { keptSummary } from "./runSummary";
+import { runOutcome } from "./runSummary";
+import { toast } from "./toasts";
 import type {
   Bundle,
   Diagnostic,
@@ -146,7 +147,6 @@ export function WorktreeProvider({
     workspace,
     environment,
     refreshWorkspace,
-    notify,
     openModal,
     closeModal,
     drafts,
@@ -647,7 +647,7 @@ export function WorktreeProvider({
         } catch (e) {
           const required = confirmationRequired(e)?.[0];
           if (required) confirmRun(required, node, options);
-          else if (!refusedInputs(e).length) notify((e as Error).message, true);
+          else if (!refusedInputs(e).length) toast.error(e);
         }
       },
       runConfirmed: (environment, node, options) =>
@@ -661,7 +661,7 @@ export function WorktreeProvider({
           );
           setActive(id, run);
         } catch (e) {
-          notify((e as Error).message, true);
+          toast.error(e);
         }
       },
       gitChanged,
@@ -677,7 +677,6 @@ export function WorktreeProvider({
     setActive,
     workspace,
     starting,
-    notify,
     openModal,
     partitionEntry,
     partitionScope,
@@ -699,19 +698,41 @@ export function WorktreeProvider({
     gitChanged,
     partition,
   ]);
-  // A run of the flow that kept results says so once, with the way to compute them again.
+  // A run launched here says once how it ended, wherever the user went meanwhile.
   const reported = useRef("");
   const runEverything = value?.run;
+  const { pathname } = useLocation();
+  const onFlow = pathname === worktreeUrl(id, "flow");
   useEffect(() => {
     if (!finishedRun || reported.current === finishedRun.id) return;
     reported.current = finishedRun.id;
-    const summary = keptSummary(finishedRun, t);
-    if (summary && runEverything)
-      notify(summary, false, {
-        label: t("runEverything"),
-        run: () => void runEverything(undefined, { reuse: false }),
-      });
-  }, [finishedRun, runEverything, notify, t]);
+    const outcome = runOutcome(finishedRun, t);
+    // The flow shows the error of a run that failed as a whole in its own notice.
+    if (!outcome || (onFlow && runFailure?.id === finishedRun.id)) return;
+    const { tone, message, description, failedNode, kept } = outcome;
+    const action =
+      kept && runEverything
+        ? {
+            label: t("runEverything"),
+            run: () => void runEverything(undefined, { reuse: false }),
+          }
+        : failedNode
+          ? {
+              label: t("showNode"),
+              run: () =>
+                void navigate(
+                  worktreeUrl(
+                    finishedRun.worktree,
+                    "flow",
+                    finishedRun.environment,
+                    { node: failedNode },
+                  ),
+                ),
+            }
+          : undefined;
+    // Each outcome replaces the previous one: runs started in a row do not pile up.
+    toast[tone](message, { description, action, key: "run" });
+  }, [finishedRun, runFailure, runEverything, onFlow, navigate, t]);
   return (
     <WorktreeContext.Provider value={value}>
       {children}

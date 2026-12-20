@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { autosaved, createFilterProject } from "./helpers";
+import { autosaved, createFilterProject, toast, toasts } from "./helpers";
 import type { Snapshot } from "../src/types";
 
 const edge = (page: Page, id: string) =>
@@ -192,7 +192,7 @@ test("links that would create a cycle are refused with a notice, except between 
         options.map((option) => (option as HTMLOptionElement).value),
       );
   expect(await choices()).toEqual(["", "rows:rows", "rows:total"]);
-  const notice = page.locator(".toast");
+  const notice = toasts(page);
   const filterInput = handle(page, "filtered", "target", "source");
   const outputResult = handle(page, "output", "source", "result");
   const connect = async (from: Locator, to: Locator) => {
@@ -284,9 +284,7 @@ test("failed reconnect and disconnect saves keep the original links", async ({
     );
     await dragEnd(page, "second", "source", destination);
     expect((await saved).status()).toBe(500);
-    await expect(page.locator(".toast").last()).toContainText(
-      "Link save failed",
-    );
+    await expect(toast(page, "Link save failed")).toBeVisible();
     await expect(edge(page, "second")).toBeVisible();
     expect((await read()).bundle!.flow).toEqual(before);
     await expect(palette(page)).toHaveCount(0);

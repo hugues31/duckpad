@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { fetchOrigin, signIn } from "./helpers";
+import { fetchOrigin, signIn, toast } from "./helpers";
 import en from "../src/locales/en.json" with { type: "json" };
 import fr from "../src/locales/fr.json" with { type: "json" };
 
@@ -843,7 +843,7 @@ test("the branches tab creates branches with the shared branch dialog", async ({
   await name.fill("experiment/from-git");
   await create.getByRole("button", { name: "Create", exact: true }).click();
   await expect(create).toBeHidden();
-  await expect(page.locator(".toast")).toContainText(en.branchCreated);
+  await expect(toast(page, en.branchCreated)).toBeVisible();
   const workspace = await (await page.request.get("/api/workspace")).json();
   const branch = workspace.worktrees.find(
     (w: any) =>

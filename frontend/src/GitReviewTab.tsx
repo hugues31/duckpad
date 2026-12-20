@@ -15,6 +15,7 @@ import {
 import { conflictPath, conflictTitle } from "./conflicts";
 import { useWorktree } from "./worktree";
 import { useShell } from "./shell";
+import { toast } from "./toasts";
 
 export default function GitReviewTab({
   review: proposal,
@@ -33,7 +34,7 @@ export default function GitReviewTab({
 }) {
   const t = useT();
   const { snapshot, environment, settle } = useWorktree();
-  const { notify, refreshWorkspace } = useShell();
+  const { refreshWorkspace } = useShell();
   const { pending, error, run, retry } = useTabAction();
   const [review, setReview] = useState(proposal);
   const [integrated, setIntegrated] = useState<MergeReview | null>(null);
@@ -210,17 +211,16 @@ export default function GitReviewTab({
                         expected_head: integrated.source_head,
                       }),
                     );
-                    notify(
+                    toast.success(
                       t("branchDeleted").replace("{name}", integrated.source),
                     );
                     await refreshWorkspace();
                   } catch (error) {
                     // The dialog is now closed; keep failures visible on the destination.
-                    notify(
+                    toast.error(
                       t("branchKept")
                         .replace("{name}", integrated.source)
                         .replace("{reason}", (error as Error).message),
-                      true,
                     );
                   }
                 })

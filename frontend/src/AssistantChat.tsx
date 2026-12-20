@@ -33,6 +33,7 @@ import { useT } from "./i18n";
 import { trapFocus } from "./modals";
 import { usePageRoute } from "./navigation";
 import { useShell } from "./shell";
+import { toast } from "./toasts";
 import { useAssistantStream } from "./useAssistantStream";
 import { useConversations } from "./useConversations";
 import { useFollowScroll } from "./useFollowScroll";
@@ -385,6 +386,7 @@ export default function AssistantChat() {
                         .then(() => {
                           setConversation(null);
                           setPending(null);
+                          toast.success(t("conversationDeleted"));
                           return list();
                         })
                         .catch((e: Error) => setError(e.message))

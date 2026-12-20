@@ -7,6 +7,7 @@ import { useLanguage, useT } from "../i18n";
 import { Job, active, version } from "../jobTypes";
 import { ConfirmModal } from "../modals";
 import { useShell, useWorkspace } from "../shell";
+import { toast } from "../toasts";
 import type { Project } from "../types";
 import { useApiResource } from "../useApiResource";
 import { JobDetails } from "../JobDetails";
@@ -365,6 +366,9 @@ function ProjectJobs({ project }: { project: Project }) {
             await api(`/scenarios/${deletingScenario.slug}`, {
               method: "DELETE",
             });
+            toast.success(
+              t("scenarioDeleted").replace("{name}", deletingScenario.name),
+            );
             setChosenScenario(null);
             await changed();
           }}
@@ -381,6 +385,7 @@ function ProjectJobs({ project }: { project: Project }) {
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
             await api(`/jobs/${deleting.slug}`, { method: "DELETE" });
+            toast.success(t("jobDeleted").replace("{name}", deleting.name));
             setSelected(null);
             await changed();
           }}

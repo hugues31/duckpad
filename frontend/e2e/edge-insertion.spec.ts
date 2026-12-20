@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { canvasZoom, createFilterProject } from "./helpers";
+import { canvasZoom, createFilterProject, toast } from "./helpers";
 
 async function prepare(page: Page, outputY = 120) {
   return createFilterProject(page, (bundle) => {
@@ -96,7 +96,7 @@ for (const style of ["curved", "orthogonal"]) {
     await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => (await read()).bundle!.flow).toEqual(before);
-    await expect(page.locator(".toast")).toContainText("Change undone");
+    await expect(toast(page, "Change undone")).toBeVisible();
     await page.keyboard.press("ControlOrMeta+Shift+z");
     await expect.poll(async () => (await read()).bundle!.flow).toEqual(after);
     await page.reload();
@@ -237,7 +237,7 @@ test("a rejected insertion restores the saved positions and links", async ({
   );
   await moveOntoEdge(page, "filtered", true);
   await page.mouse.up();
-  await expect(page.locator(".toast")).toContainText("Insertion refused");
+  await expect(toast(page, "Insertion refused")).toBeVisible();
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
   await expect(page.locator('.react-flow__node[data-id="filtered"]')).toHaveCSS(
     "transform",

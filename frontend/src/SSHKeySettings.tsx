@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { api } from "./api";
 import { useT } from "./i18n";
 import { ConfirmModal } from "./modals";
+import { toast } from "./toasts";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -117,6 +118,7 @@ export default function SSHKeySettings() {
               if (confirm === "delete") {
                 await api("/ssh-key", { method: "DELETE" });
                 setKey(null);
+                toast.success(t("sshKeyDeleted"));
               } else await generate();
             }}
             onClose={() => setConfirm(null)}

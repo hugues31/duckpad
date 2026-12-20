@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import labels from "../src/locales/fr.json" with { type: "json" };
 import type { Snapshot } from "../src/types";
-import { submitLogin } from "./helpers";
+import { submitLogin, toasts } from "./helpers";
 
 // Unit tests cover each language; this checks the server refusal reaches the UI translated.
 test.use({ locale: "fr-FR" });
@@ -45,8 +45,7 @@ test("explains disabled Python for direct and confirmed pipeline runs", async ({
   await expect(page.getByRole("alert")).toContainText(
     labels.error_python_disabled,
   );
-  await page
-    .locator(".toast")
+  await toasts(page)
     .getByRole("button", { name: labels.close, exact: true })
     .click();
   await page

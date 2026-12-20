@@ -5,6 +5,7 @@ import ConnectionEditorModal from "./ConnectionEditorModal";
 import { FAMILIES, familyOf } from "./connectionFamilies";
 import { useT } from "./i18n";
 import { ConfirmModal } from "./modals";
+import { toast } from "./toasts";
 import type {
   Connection,
   Connector,
@@ -241,6 +242,12 @@ export default function ConnectionsPanel({
             await api(
               `/catalog/connector/${encodeURIComponent(resetting.id)}/reset`,
               { method: "POST" },
+            );
+            toast.success(
+              t("connectorReset").replace(
+                "{name}",
+                resetting.name ?? resetting.id,
+              ),
             );
             await refresh();
           }}

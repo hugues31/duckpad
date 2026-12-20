@@ -29,7 +29,7 @@ import {
 import { quoteIdentifier } from "./samples";
 import SaveState from "./SaveState";
 import Select from "./Select";
-import { useShell } from "./shell";
+import { toast } from "./toasts";
 import type { Bundle, FlowNode, Snapshot, Statuses } from "./types";
 import { useAutosavedDraft } from "./useAutosavedDraft";
 import { useInputColumns } from "./useInputColumns";
@@ -94,7 +94,6 @@ export default function NodeCodePanel({
   onClose: () => void;
 }) {
   const t = useT();
-  const { notify } = useShell();
   const { save, starting } = useWorktree();
   const read = (bundle: Bundle) => nodeCode(bundle, node, parent) ?? "";
   const { draft, dirty, pending, update, saveNow, error } = useAutosavedDraft(
@@ -104,7 +103,7 @@ export default function NodeCodePanel({
       save(base, (bundle) => setNodeCode(bundle, node, text, parent)),
     {
       readOnly,
-      onOrphanedError: (error) => notify((error as Error).message, true),
+      onOrphanedError: toast.error,
     },
   );
   const panel = useRef<HTMLElement>(null);

@@ -55,6 +55,7 @@ import { nodeActions } from "../nodeActions";
 import { localDefinitions, nodeLocation } from "../nodeCode";
 import type { ResultsTab } from "../results";
 import { useShell, useWorkspace } from "../shell";
+import { toast } from "../toasts";
 import type { FlowNode } from "../types";
 import { useDraftPreview } from "../useDraftPreview";
 import { useFlowEditing } from "../useFlowEditing";
@@ -69,7 +70,6 @@ const NOTICE_HEIGHT = 36;
 export default function FlowPage() {
   const t = useT();
   const {
-    notify,
     openModal,
     flowPanels: panels,
     preferences: { edgeStyle },
@@ -208,7 +208,7 @@ export default function FlowPage() {
   }, [inspectorShown]);
   const fromInspector = <T,>(key: string, saving: Promise<T>) =>
     saving.catch((error) => {
-      if (shownInspector.current !== key) notify(error.message, true);
+      if (shownInspector.current !== key) toast.error(error);
       throw error;
     });
   const updateSelection = useCallback(
@@ -220,12 +220,12 @@ export default function FlowPage() {
   );
   /** Run an action from an event handler, reporting failures in a toast. */
   const safe = (action: () => Promise<unknown>) => {
-    void action().catch((e) => notify(e.message, true));
+    void action().catch(toast.error);
   };
   /** Report a failure, then let the caller react to it too. */
   const reported = (action: Promise<void>) =>
     action.catch((error) => {
-      notify(error.message, true);
+      toast.error(error);
       throw error;
     });
 
@@ -268,7 +268,7 @@ export default function FlowPage() {
   const reveal = useEffectEvent(
     (found: { path: PathPart[]; id: string | null } | null) => {
       if (!found) {
-        notify(t("searchTargetMissing"), true);
+        toast.warning(t("searchTargetMissing"));
         view.change({ revealed: location.key });
         return;
       }
@@ -605,7 +605,7 @@ export default function FlowPage() {
             onReconnect={(id, connection) =>
               safe(() => updateGraph((g) => reconnectInput(g, id, connection)))
             }
-            onCycle={() => notify(t("connectionCycle"), true)}
+            onCycle={() => toast.warning(t("connectionCycle"))}
             onDelete={(nodes, edges) => reported(removeNodes(nodes, edges))}
             onFiles={(files, position) =>
               safe(() => dropFiles(files, position))

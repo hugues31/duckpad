@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { codePanel, signIn } from "./helpers";
+import { codePanel, signIn, toast } from "./helpers";
 import fr from "../src/locales/fr.json" with { type: "json" };
 import pt from "../src/locales/pt.json" with { type: "json" };
 
@@ -840,7 +840,7 @@ test("column impact previews a single save, reruns and supports Undo", async ({
   ).toContain("net_value");
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   await page.keyboard.press("ControlOrMeta+Z");
-  await expect(page.locator(".toast")).toContainText("Change undone");
+  await expect(toast(page, "Change undone")).toBeVisible();
   expect((await read()).files).toEqual(before.files);
 });
 

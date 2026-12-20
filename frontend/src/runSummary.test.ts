@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import en from "./locales/en.json";
-import { keptSummary } from "./runSummary";
+import { keptSummary, runOutcome } from "./runSummary";
 import type { TranslationKey } from "./i18n";
 import type { Run } from "./types";
 
@@ -30,4 +30,53 @@ it("stays silent when nothing was kept, for a node and after a failure", () => {
   expect(
     keptSummary(run({ a: kept, b: computed }, { status: "failed" }), t),
   ).toBe("");
+});
+
+it("says how a run ended, with the node that failed first", () => {
+  expect(
+    runOutcome(run({ a: computed, b: kept }, { duration: 12.4 }), t),
+  ).toEqual({
+    tone: "success",
+    message: "Run finished",
+    description: "1 node run · 1 result kept · 12 s",
+    failedNode: undefined,
+    kept: true,
+  });
+  expect(runOutcome(run({ a: kept, b: kept }), t)).toMatchObject({
+    tone: "info",
+    message: "Nothing to run: every result is valid",
+    kept: true,
+  });
+  const failed = { status: "failed" };
+  expect(
+    runOutcome(
+      run(
+        { a: computed, b: failed, c: failed },
+        {
+          status: "failed",
+          scope: "c",
+          scope_name: [{ label: "Totals" }],
+          duration: 1.25,
+        },
+      ),
+      t,
+    ),
+  ).toEqual({
+    tone: "error",
+    message: "Run failed",
+    description: "Totals · 2 nodes failed · 1.3 s",
+    failedNode: "b",
+    kept: false,
+  });
+  expect(
+    runOutcome(
+      run({ a: computed }, { status: "failed", error: "Worker stopped" }),
+      t,
+    ),
+  ).toMatchObject({ tone: "error", description: "Worker stopped" });
+  expect(runOutcome(run({}, { status: "canceled" }), t)).toMatchObject({
+    tone: "info",
+    message: "Run stopped",
+  });
+  expect(runOutcome(run({}, { status: "running" }), t)).toBeNull();
 });

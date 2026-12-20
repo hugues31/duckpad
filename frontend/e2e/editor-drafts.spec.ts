@@ -6,6 +6,7 @@ import {
   editCode,
   signIn,
   submitLogin,
+  toasts,
 } from "./helpers";
 import type { Snapshot } from "../src/types";
 
@@ -531,7 +532,7 @@ test("a draft that a retained conflict holds is not sent again, and waits for th
     if (request.method() === "PUT" && request.url().endsWith(endpoint))
       writes.push(request.url());
   });
-  const toast = page.locator(".toast");
+  const toast = toasts(page);
   const dismiss = () =>
     toast.getByRole("button", { name: en.close, exact: true }).click();
 
