@@ -62,22 +62,6 @@
 .git-workspace pre {
   white-space: pre-wrap;
 }
-.git-revisions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
-  align-items: start;
-  gap: 12px;
-  margin-bottom: 15px;
-}
-.git-revisions label {
-  display: grid;
-  gap: 6px;
-}
-.git-revisions small {
-  color: var(--muted);
-  font-size: 11px;
-}
-.git-history,
 .git-impact,
 .git-sync-panel details {
   border: 1px solid var(--border);
@@ -85,15 +69,10 @@
   padding: 12px;
   margin: 12px 0;
 }
-.git-history summary,
 .git-impact summary,
 .git-sync-panel summary {
   cursor: pointer;
   font-weight: 600;
-}
-.git-history[open] {
-  max-height: 320px;
-  overflow: auto;
 }
 .git-commit {
   display: flex;
@@ -234,15 +213,6 @@
 .git-sync-summary p {
   margin: 10px 0;
 }
-.git-conflict {
-  margin: 12px 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.git-conflict legend {
-  padding: 0 6px;
-  overflow-wrap: anywhere;
-}
 .git-conflict-values {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -258,7 +228,6 @@
   padding: 10px;
   border-radius: 6px;
 }
-.git-review-panel > .git-controls,
 .publication-review > button {
   margin-top: 16px;
 }
@@ -276,9 +245,6 @@
   .git-tabs {
     gap: 3px;
     padding-inline: 8px;
-  }
-  .git-revisions {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   .comparison-body {
     flex-direction: column;

@@ -40,7 +40,11 @@ export default function GitBranchesTab({
   const [destination, setDestination] = useState("");
   const [removing, setRemoving] = useState<Branch | null>(null);
   const sourceRef = source || branches.find((v) => v.current)?.ref || "";
-  const destinationId = destination || worktree;
+  // The current branch is proposed for a merge into main.
+  const destinationId =
+    destination ||
+    branches.find((v) => v.name === "main")?.worktree ||
+    worktree;
   const sourceBranch = branches.find((v) => v.ref === sourceRef);
   const destinationBranch = branches.find((v) => v.worktree === destinationId);
   const cleanup = useApiResource<Branch[]>(

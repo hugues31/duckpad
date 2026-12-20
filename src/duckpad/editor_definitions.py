@@ -1,6 +1,7 @@
 """Editor metadata derived from project files: parsed templates, node code and their diagnostics."""
 
 import copy
+from collections.abc import Collection
 
 from . import builtin_templates
 from .node_code import code_path
@@ -9,11 +10,17 @@ from .templates import parse_templates, with_type_parts
 from .types import Record
 
 
-def definitions(result: Record) -> Record:
-    """File-derived editor metadata; callers retain independent mutable copies."""
+def definitions(result: Record, used: Collection[str] | None = None) -> Record:
+    """File-derived editor metadata; callers retain independent mutable copies.
+
+    `used` limits the parsed palette to these template IDs: parsing every built-in takes tens of
+    milliseconds."""
     result = copy.deepcopy(result)
     templates = (result["bundle"] or {}).get("templates", {})
-    result["parsed_templates"] = parse_templates(builtin_templates.palette(templates))
+    palette = builtin_templates.palette(templates)
+    if used is not None:
+        palette = {identity: text for identity, text in palette.items() if identity in used}
+    result["parsed_templates"] = parse_templates(palette)
     result["parsed_nodes"] = parse_templates((result["bundle"] or {}).get("node_sql", {}))
 
     for parent, graph in [

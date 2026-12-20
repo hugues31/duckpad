@@ -20,7 +20,7 @@ import Canvas from "../Canvas";
 import CanvasHeader from "../CanvasHeader";
 import ComparisonMode from "../ComparisonMode";
 import { readComparison } from "../comparisonRoute";
-import { noticeCount } from "../FlowToolbar";
+import { noticeHeight } from "../FlowToolbar";
 import LineagePanel from "../LineagePanel";
 import { type CodeReveal } from "../NodeCodePanel";
 import NodePalette from "../NodePalette";
@@ -65,9 +65,6 @@ import { useLoadedWorktree } from "../worktree";
 import FlowInspector from "../FlowInspector";
 import type { FlowView } from "../useFlowView";
 import { InvalidProject } from "./PageStates";
-
-/** Height of each banner stacked under the toolbar, in pixels. */
-const NOTICE_HEIGHT = 36;
 
 /** The flow, or the comparison of two versions of it when the URL names one. */
 export default function FlowPage() {
@@ -488,7 +485,11 @@ function FlowEditor() {
       className={`flow-layout ${shown.palette ? "palette-open" : ""} ${shown.inspector || shown.code || shown.lineage ? "inspector-open" : ""} ${shown.preview ? "preview-open" : ""} ${path.length ? "nested-flow" : ""} ${maximized ? "results-maximized" : ""}`}
       style={
         {
-          "--notice-height": `${NOTICE_HEIGHT * noticeCount(snapshot, statuses.active, runDiagnostics)}px`,
+          "--notice-height": noticeHeight(
+            snapshot,
+            statuses.active,
+            runDiagnostics,
+          ),
           "--palette-width": `${sizes.sizes.palette}px`,
           "--inspector-width": `${lineageTarget ? sizes.sizes.lineage : codeShown ? sizes.sizes.code : sizes.sizes.inspector}px`,
           "--preview-height": `${sizes.sizes.preview}px`,

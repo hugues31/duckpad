@@ -200,15 +200,9 @@
   flex: 1;
 }
 .conflict-base,
-.conflict-file-choices,
 .conflict-presence {
   display: block;
   padding: 12px 16px;
-}
-.conflict-file-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
 }
 .conflict-base summary {
   cursor: pointer;

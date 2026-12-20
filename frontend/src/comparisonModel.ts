@@ -235,14 +235,18 @@ export function buildScene(
   } as Record<Side, ReturnType<typeof scopeGraph>>;
   const prefix = options.prefix || "";
   // A step whose own definition is unchanged may still read changed inputs or variables.
-  const impacted = new Set([
-    ...(report.impact?.direct || []),
-    ...(report.impact?.downstream || []),
-  ]);
-  const isImpacted = (id: string) =>
-    [...impacted].some(
-      (path) => path === prefix + id || path.startsWith(prefix + id + "::"),
-    );
+  // Each impacted path also marks the instances that contain it.
+  const impacted = new Set(
+    [
+      ...(report.impact?.direct || []),
+      ...(report.impact?.downstream || []),
+    ].flatMap((path) =>
+      path
+        .split("::")
+        .map((_, index, parts) => parts.slice(0, index + 1).join("::")),
+    ),
+  );
+  const isImpacted = (id: string) => impacted.has(prefix + id);
   const statusOf = (entity: EntityChange | undefined) => {
     const status = displayStatus(entity);
     return status === "moved" && !options.moves ? "unchanged" : status;

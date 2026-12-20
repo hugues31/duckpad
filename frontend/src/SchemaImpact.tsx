@@ -285,9 +285,6 @@ export function GitSchemaImpact({
   );
   return (
     <section className="git-data-impact" aria-label={t("schemaGitImpact")}>
-      <h3>
-        {t("schemaGitImpact")} · {environment}
-      </h3>
       <p className="muted">{t("schemaGitHint")}</p>
       {!ready && <p>{t("resolveBeforeApply")}</p>}
       <TabStatus

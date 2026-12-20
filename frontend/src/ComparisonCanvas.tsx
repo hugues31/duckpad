@@ -54,7 +54,12 @@ const ComparedNodeView = memo(function ComparedNodeView({
 }: NodeProps<ComparedNode>) {
   const t = useT();
   const updateNodeInternals = useUpdateNodeInternals();
-  const ports = JSON.stringify([data.view.inputs, data.view.outputs]);
+  // As on the canvas: Before/After can change a node's shape as well as its ports.
+  const ports = JSON.stringify([
+    data.view.kind,
+    data.view.inputs,
+    data.view.outputs,
+  ]);
   useEffect(() => {
     updateNodeInternals(id);
   }, [id, ports, updateNodeInternals]);
@@ -111,13 +116,13 @@ function SceneFlow({
       ),
     [links],
   );
-  const nodes = useMemo(
+  // Built once per scene: a selection then re-renders only the nodes it changes.
+  const shown = useMemo(
     (): ComparedNode[] =>
       scene.map((item) => ({
         id: item.node.id,
         type: "compared",
         position: item.node.position || { x: 0, y: 0 },
-        selected: item.entity === selected,
         className: item.ghost ? "ghost" : undefined,
         data: {
           scene: item,
@@ -144,17 +149,23 @@ function SceneFlow({
           },
         },
       })),
-    [scene, selected, connected],
+    [scene, connected],
+  );
+  const nodes = useMemo(
+    () =>
+      shown.map((node) => ({
+        ...node,
+        selected: node.data.scene.entity === selected,
+      })),
+    [shown, selected],
   );
   // React Flow measures the nodes it holds; the scene replaces them, keeping their sizes.
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState(nodes);
   useEffect(() => {
-    setFlowNodes((current) =>
-      nodes.map((node) => ({
-        ...current.find((item) => item.id === node.id),
-        ...node,
-      })),
-    );
+    setFlowNodes((current) => {
+      const measured = new Map(current.map((item) => [item.id, item]));
+      return nodes.map((node) => ({ ...measured.get(node.id), ...node }));
+    });
   }, [nodes, setFlowNodes]);
   const selectedNode = scene.find((item) => item.entity === selected)?.node.id;
   const edges = useMemo(

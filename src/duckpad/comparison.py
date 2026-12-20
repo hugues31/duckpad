@@ -247,12 +247,12 @@ def potential_impact(before, after):
 
 def definition_view(bundle):
     """A version as the canvas draws it: its definitions, with the parsed code of its nodes."""
-    derived = definitions({"bundle": bundle, "diagnostics": []})
     graphs = [bundle.get("flow") or {}, *(bundle.get("components") or {}).values()]
-    used = {node.get("template") for graph in graphs for node in graph.get("nodes", [])}
+    used = {node["template"] for graph in graphs for node in graph.get("nodes", []) if node.get("template")}
+    derived = definitions({"bundle": bundle, "diagnostics": []}, used)
     return {
         "bundle": bundle,
-        "parsed_templates": {k: v for k, v in derived["parsed_templates"].items() if k in used},
+        "parsed_templates": derived["parsed_templates"],
         "parsed_nodes": derived["parsed_nodes"],
     }
 

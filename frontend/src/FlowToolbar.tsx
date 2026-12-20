@@ -257,7 +257,7 @@ const visibleDiagnostics = (snapshot: Snapshot, attempted: Diagnostic[]) =>
       attempted.some((problem) => sameInput(problem, item)),
   );
 
-export const noticeCount = (
+const noticeCount = (
   snapshot: Snapshot,
   active: ActiveRun | null,
   attempted: Diagnostic[],
@@ -273,3 +273,10 @@ export const noticeCount = (
       snapshot.role === "reader" ||
       snapshot.role === "operator",
   );
+
+/** The height the notices above the canvas take, for `--notice-height`. */
+export const noticeHeight = (
+  snapshot: Snapshot,
+  active: ActiveRun | null,
+  attempted: Diagnostic[],
+) => `${36 * noticeCount(snapshot, active, attempted)}px`;

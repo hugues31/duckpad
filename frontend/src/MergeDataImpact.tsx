@@ -2,12 +2,12 @@ import { useState } from "react";
 import { api, send, withQuery } from "./api";
 import { TabStatus } from "./gitTabs";
 import type { MergeReview } from "./gitTypes";
+import { formatValue } from "./graph";
 import { countLabel, useT } from "./i18n";
 import Select from "./Select";
 import type { Dataset, Json } from "./types";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
-import { valueText } from "./comparisonModel";
 
 interface ResultPair {
   node: string;
@@ -90,9 +90,9 @@ function Examples({ changes }: { changes: RowChanges }) {
                       className={changed ? "changed" : undefined}
                     >
                       {changed && row.before && (
-                        <del>{valueText(row.before[column])}</del>
+                        <del>{formatValue(row.before[column])}</del>
                       )}
-                      {valueText(cell)}
+                      {formatValue(cell)}
                     </td>
                   );
                 })}

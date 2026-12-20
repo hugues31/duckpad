@@ -21,6 +21,11 @@ it("says what Duckpad saved in the interface language", () => {
     ["style(canvas): reposition 4 elements", "Moved 4 elements"],
     ["style(canvas): reposition Orders", "Moved Orders"],
     ["feat(project): update 3 elements (2 node, 1 edge)", "Changed 3 elements"],
+    // Long subjects are cut before their closing parenthesis.
+    [
+      "feat(project): update 120 elements (3 chart, 4 component, 9 node, 2 view, 7 variab",
+      "Changed 120 elements",
+    ],
     [
       "feat(flow): connect Orders → Paid orders",
       "New link Orders → Paid orders",

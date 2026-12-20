@@ -88,6 +88,15 @@ def test_examples_are_bounded_and_keep_large_integers_exact(branches, monkeypatc
     assert data_comparison.decode(row) == ["9007199254740993", "large"]
 
 
+def test_examples_follow_the_key_order():
+    encode = data_comparison.encode
+    numbers = {encode(value): value for value in (10, 2, 30, 1)}
+    assert data_comparison.first(numbers, numbers) == [encode(1), encode(2), encode(10)]
+    # Keys without an order, such as structs, fall back to their text.
+    structs = {encode({"a": value}): {"a": value} for value in (2, 1)}
+    assert data_comparison.first(structs, structs) == sorted(structs)
+
+
 def test_missing_stale_and_replaced_results_are_not_comparable(branches):
     results, review, feature, _ = branches
     assert data_comparison.available_results(results, review, "prod") == []

@@ -88,6 +88,8 @@ def compare_result(results, review, environment, node, port, before, after, key=
     if [dataset.id for _, dataset in pairs] != [before, after]:
         raise Problem("Results changed. Reload the data impact section.", 409)
     encoded = []
+    # Each encoded key's value, to show examples in the key's own order (2 before 10).
+    order = {}
     with ExitStack() as reads:
         cursors = [reads.enter_context(reading(context, [dataset])) for context, dataset in pairs]
         for cursor, (_, dataset) in zip(cursors, pairs, strict=True):
@@ -102,7 +104,9 @@ def compare_result(results, review, environment, node, port, before, after, key=
                     raise Problem(
                         "The comparison key contains null values. Choose a unique non-null key.", 422
                     )
-                values = {encode(row[index]): encode(row) for row in rows}
+                keyed = {encode(row[index]): row for row in rows}
+                order.update((value, row[index]) for value, row in keyed.items())
+                values = {value: encode(row) for value, row in keyed.items()}
                 if len(values) != len(rows):
                     raise Problem("The comparison key contains duplicates. Choose a unique key.", 422)
             else:
@@ -114,11 +118,10 @@ def compare_result(results, review, environment, node, port, before, after, key=
         changed_keys = [value for value in old.keys() & new.keys() if old[value] != new[value]]
         added, removed, modified = len(added_keys), len(removed_keys), len(changed_keys)
         examples = {
-            "added": [new[value] for value in heapq.nsmallest(EXAMPLES, added_keys)],
-            "removed": [old[value] for value in heapq.nsmallest(EXAMPLES, removed_keys)],
+            "added": [new[value] for value in first(added_keys, order)],
+            "removed": [old[value] for value in first(removed_keys, order)],
             "modified": [
-                changed_row(old[value], new[value], columns)
-                for value in heapq.nsmallest(EXAMPLES, changed_keys)
+                changed_row(old[value], new[value], columns) for value in first(changed_keys, order)
             ],
         }
     else:
@@ -147,6 +150,14 @@ def compare_result(results, review, environment, node, port, before, after, key=
             },
         },
     }
+
+
+def first(keys, order):
+    """The first keys in their column's order, or in their text's for values without one."""
+    try:
+        return heapq.nsmallest(EXAMPLES, keys, key=order.__getitem__)
+    except TypeError:
+        return heapq.nsmallest(EXAMPLES, keys)
 
 
 def decode(row):

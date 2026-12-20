@@ -34,7 +34,7 @@ import {
   withoutComparison,
   type ComparisonRoute,
 } from "./comparisonRoute";
-import { noticeCount } from "./FlowToolbar";
+import { noticeHeight } from "./FlowToolbar";
 import type { PathPart } from "./graph";
 import { TabStatus } from "./gitTabs";
 import type {
@@ -56,7 +56,6 @@ import { useResource } from "./useApiResource";
 import { useLoadedWorktree } from "./worktree";
 
 /** Height of each banner stacked under the toolbar, in pixels. */
-const NOTICE_HEIGHT = 36;
 
 /** What a version is called: a branch or tag by its name, a saved version by what it changed. */
 export function versionName(
@@ -125,12 +124,17 @@ function impactedNames(report: ComparedReport, t: Translate) {
     ...(report.impact?.direct || []),
     ...(report.impact?.downstream || []),
   ];
-  const nodes = report.sides?.after.bundle.flow?.nodes || [];
+  const nodes = new Map(
+    (report.sides?.after.bundle.flow?.nodes || []).map((node) => [
+      node.id,
+      node,
+    ]),
+  );
   // A nested instance is reported by its top-level component.
   const names = [
     ...new Set(
       paths.flatMap((path) => {
-        const node = nodes.find((item) => item.id === path.split("::")[0]);
+        const node = nodes.get(path.split("::")[0]);
         return node ? [node.label || node.id] : [];
       }),
     ),
@@ -261,7 +265,6 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
     if (!review) return;
     const previous = review;
     const choices = { ...review.choices, [conflictPath]: choice };
-    sessionStorage.setItem(choicesKey(review.id), JSON.stringify(choices));
     setReview({
       ...review,
       choices,
@@ -277,6 +280,8 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
             send({ choices }),
           ),
         );
+        // Kept for a reload once the server has accepted the choice.
+        sessionStorage.setItem(choicesKey(review.id), JSON.stringify(choices));
       } catch (error) {
         setReview(previous);
         throw error;
@@ -348,7 +353,7 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
     : undefined;
   const selectedScene = scene.nodes.find((item) => item.entity === selected);
   const style = {
-    "--notice-height": `${NOTICE_HEIGHT * noticeCount(snapshot, statuses.active, runDiagnostics)}px`,
+    "--notice-height": noticeHeight(snapshot, statuses.active, runDiagnostics),
   } as CSSProperties;
   const summary =
     (
@@ -694,11 +699,16 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
               )}
             {review &&
               !integrated &&
-              !action.pending &&
               review.comparison.impact.direct.length > 0 && (
+                // Stays open while a conflict choice is sent; the check waits for its answer.
                 <details className="comparison-section">
                   <summary>{t("schemaGitImpact")}</summary>
-                  <GitSchemaImpact review={review} environment={environment} />
+                  {!action.pending && (
+                    <GitSchemaImpact
+                      review={review}
+                      environment={environment}
+                    />
+                  )}
                 </details>
               )}
           </ComparisonOverview>

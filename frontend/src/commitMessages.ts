@@ -12,7 +12,7 @@ const RULES: [RegExp, TranslationKey][] = [
   [/^update SQL for (.+)$/, "commitSql"],
   [/^update Python for (.+)$/, "commitPython"],
   [/^update parameters for (.+)$/, "commitParameters"],
-  [/^update (\d+) elements \(.*\)$/, "commitUpdateMany"],
+  [/^update (\d+) elements\b/, "commitUpdateMany"],
   [/^describe (.+)$/, "commitDescribe"],
   [/^connect (.+)$/, "commitConnect"],
   [/^disconnect (.+)$/, "commitDisconnect"],

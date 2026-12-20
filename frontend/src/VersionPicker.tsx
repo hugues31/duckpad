@@ -43,16 +43,9 @@ export default function VersionPicker({
   shown: ReactNode;
   onChange: (ref: string) => void;
 }) {
-  const t = useT();
-  const language = useLanguage();
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [typed, setTyped] = useState("");
-  const branches = useApiResource<Branch[]>(open ? `${base}/branches` : null);
-  const tags = useApiResource<GitTag[]>(open ? `${base}/tags` : null);
-  const history = useGitHistory(`${base}/history`, { limit: 50 });
   useEffect(() => {
     if (!open) return;
     const close = (event: PointerEvent) => {
@@ -61,11 +54,66 @@ export default function VersionPicker({
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
-  const choose = (ref: string) => {
-    onChange(ref);
-    setOpen(false);
-    setQuery("");
-  };
+  return (
+    <div className="version-picker" ref={root}>
+      <button
+        type="button"
+        className="version-picker-button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={label}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="version-picker-side">{label}</span>
+        <span className="version-picker-value">{shown}</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          className="version-picker-popover"
+          id={id}
+          role="dialog"
+          aria-label={label}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setOpen(false);
+            }
+          }}
+        >
+          <VersionChoices
+            base={base}
+            value={value}
+            onChoose={(ref) => {
+              onChange(ref);
+              setOpen(false);
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The versions to choose from, loaded when the picker opens. */
+function VersionChoices({
+  base,
+  value,
+  onChoose,
+}: {
+  base: string;
+  value: string;
+  onChoose: (ref: string) => void;
+}) {
+  const t = useT();
+  const language = useLanguage();
+  const [query, setQuery] = useState("");
+  const [typed, setTyped] = useState("");
+  const branches = useApiResource<Branch[]>(`${base}/branches`);
+  const tags = useApiResource<GitTag[]>(`${base}/tags`);
+  const history = useGitHistory(`${base}/history`, { limit: 50 });
+
   const sections: { title: string; choices: Choice[] }[] = [
     {
       title: t("branches"),
@@ -120,103 +168,75 @@ export default function VersionPicker({
     }))
     .filter((section) => section.choices.length);
   return (
-    <div className="version-picker" ref={root}>
-      <button
-        type="button"
-        className="version-picker-button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={id}
-        aria-label={label}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="version-picker-side">{label}</span>
-        <span className="version-picker-value">{shown}</span>
-        <ChevronDown size={14} aria-hidden="true" />
-      </button>
-      {open && (
-        <div
-          className="version-picker-popover"
-          id={id}
-          role="dialog"
-          aria-label={label}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              setOpen(false);
-            }
-          }}
-        >
-          <div className="search">
-            <Search size={14} aria-hidden="true" />
-            <input
-              autoFocus
-              value={query}
-              aria-label={t("searchVersions")}
-              placeholder={t("searchVersions")}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
-          <div className="version-picker-list">
-            {(branches.pending || tags.pending) && (
-              <p className="muted">{t("loading")}</p>
-            )}
-            {visible.map((section) => (
-              <section key={section.title}>
-                <h4>{section.title}</h4>
-                {section.choices.map((choice) => (
-                  <button
-                    type="button"
-                    key={choice.ref}
-                    className={`version-choice${choice.ref === value ? " active" : ""}`}
-                    aria-pressed={choice.ref === value}
-                    onClick={() => choose(choice.ref)}
-                  >
-                    {choice.icon}
-                    <span>
-                      <strong>{choice.label}</strong>
-                      {choice.detail && <small>{choice.detail}</small>}
-                    </span>
-                  </button>
-                ))}
-              </section>
-            ))}
-            {history.data?.next !== null && history.data && !query && (
+    <>
+      <div className="search">
+        <Search size={14} aria-hidden="true" />
+        <input
+          autoFocus
+          value={query}
+          aria-label={t("searchVersions")}
+          placeholder={t("searchVersions")}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <div className="version-picker-list">
+        {(branches.pending || tags.pending || history.pending) && (
+          <p className="muted">{t("loading")}</p>
+        )}
+        {visible.map((section) => (
+          <section key={section.title}>
+            <h4>{section.title}</h4>
+            {section.choices.map((choice) => (
               <button
                 type="button"
-                className="button secondary small"
-                disabled={history.loadingMore}
-                onClick={() => void history.loadMore()}
+                key={choice.ref}
+                className={`version-choice${choice.ref === value ? " active" : ""}`}
+                aria-pressed={choice.ref === value}
+                onClick={() => onChoose(choice.ref)}
               >
-                {t(history.loadingMore ? "loading" : "loadMore")}
+                {choice.icon}
+                <span>
+                  <strong>{choice.label}</strong>
+                  {choice.detail && <small>{choice.detail}</small>}
+                </span>
               </button>
-            )}
-          </div>
-          <form
-            className="version-picker-reference"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (typed.trim()) choose(typed.trim());
-            }}
+            ))}
+          </section>
+        ))}
+        {history.data?.next !== null && history.data && !query && (
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={history.loadingMore}
+            onClick={() => void history.loadMore()}
           >
-            <label>
-              <small>{t("gitReferenceAdvanced")}</small>
-              <input
-                value={typed}
-                placeholder="HEAD~2, v1.4, 3f2d14e4…"
-                onChange={(event) => setTyped(event.target.value)}
-              />
-            </label>
-            <button
-              type="submit"
-              className="button secondary small"
-              disabled={!typed.trim()}
-            >
-              {t("compareThis")}
-            </button>
-          </form>
-        </div>
-      )}
-    </div>
+            {t(history.loadingMore ? "loading" : "loadMore")}
+          </button>
+        )}
+      </div>
+      <form
+        className="version-picker-reference"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (typed.trim()) onChoose(typed.trim());
+        }}
+      >
+        <label>
+          <small>{t("gitReferenceAdvanced")}</small>
+          <input
+            value={typed}
+            placeholder="HEAD~2, v1.4, 3f2d14e4…"
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        </label>
+        <button
+          type="submit"
+          className="button secondary small"
+          disabled={!typed.trim()}
+        >
+          {t("compareThis")}
+        </button>
+      </form>
+    </>
   );
 }
