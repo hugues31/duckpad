@@ -62,7 +62,7 @@ export function runOutcome(run: Run, t: Translate): RunOutcome | null {
   const failed = nodes.filter(([, node]) => node.status === "failed");
   const details =
     run.status === "success"
-      ? summary
+      ? summary || countLabel(t, nodes.length, "nodeRunOne", "nodeRunCount")
       : failed.length
         ? countLabel(t, failed.length, "nodeFailedOne", "nodeFailedCount")
         : run.error

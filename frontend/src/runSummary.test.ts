@@ -42,6 +42,9 @@ it("says how a run ended, with the node that failed first", () => {
     failedNode: undefined,
     kept: true,
   });
+  expect(
+    runOutcome(run({ a: computed, b: computed }, { duration: 3 }), t),
+  ).toMatchObject({ description: "2 nodes run · 3.0 s", kept: false });
   expect(runOutcome(run({ a: kept, b: kept }), t)).toMatchObject({
     tone: "info",
     message: "Nothing to run: every result is valid",

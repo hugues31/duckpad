@@ -1,10 +1,10 @@
 import { Plus, X } from "lucide-react";
-import { useState } from "react";
 import { api, send } from "./api";
 import { useT } from "./i18n";
 import Select from "./Select";
 import SettingsCard from "./SettingsCard";
 import { useResource } from "./useApiResource";
+import { toast } from "./toasts";
 import { useAsyncAction } from "./useAsyncAction";
 import { useSettingsForm } from "./useSettingsForm";
 
@@ -39,7 +39,6 @@ export default function NotificationSettings() {
     api<Configuration>("/notification-settings", { signal }),
   );
   const test = useAsyncAction();
-  const [tested, setTested] = useState<string | null>(null);
   const { config, change, pending, saved, submit, error } = useSettingsForm(
     resource.data,
     async (config) => {
@@ -226,16 +225,18 @@ export default function NotificationSettings() {
                   className="button secondary small"
                   disabled={!item.id || test.pending}
                   title={item.id ? undefined : t("destinationTestAfterSave")}
-                  onClick={() => {
-                    setTested(null);
+                  onClick={() =>
                     void test.run(async () => {
                       await api(
                         "/notification-settings/test",
                         send({ destination: item.id }),
                       );
-                      setTested(item.name);
-                    });
-                  }}
+                      // The button sits far from the form's own status line.
+                      toast.success(
+                        t("destinationTestSent").replace("{name}", item.name),
+                      );
+                    })
+                  }
                 >
                   {t("destinationTest")}
                 </button>
@@ -276,11 +277,6 @@ export default function NotificationSettings() {
             </button>
           </fieldset>
           {saved && <p role="status">{t("notificationSettingsSaved")}</p>}
-          {tested && !test.pending && (
-            <p role="status">
-              {t("destinationTestSent").replace("{name}", tested)}
-            </p>
-          )}
         </form>
       )}
     </SettingsCard>
