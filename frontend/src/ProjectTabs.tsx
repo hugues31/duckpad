@@ -1,10 +1,10 @@
 import { Link } from "react-router";
 import { useEffect, useRef } from "react";
 import {
-  Activity,
   BookOpen,
   CalendarClock,
   FileCode2,
+  History,
   Settings2,
   Variable,
   Workflow,
@@ -22,7 +22,7 @@ const icons = {
   code: FileCode2,
   documentation: BookOpen,
   variables: Variable,
-  history: Activity,
+  history: History,
   jobs: CalendarClock,
   projectSettings: Settings2,
 };

@@ -64,7 +64,7 @@ export async function historyTags(page: Page, paginate = false) {
     );
   }
   await page.goto(`/worktrees/${tree.id}/history`);
-  await page.getByRole("button", { name: "Git history", exact: true }).click();
+  await page.getByRole("tab", { name: "Git history", exact: true }).click();
   if (paginate)
     await page.getByRole("button", { name: "Load more", exact: true }).click();
   const row = page
@@ -205,7 +205,7 @@ export async function runTags(page: Page) {
     "tested/v1",
   );
   await execution.getByTitle("Close", { exact: true }).click();
-  await page.getByRole("button", { name: "Git history", exact: true }).click();
+  await page.getByRole("tab", { name: "Git history", exact: true }).click();
   await expect(
     page
       .locator(".history-row")

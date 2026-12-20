@@ -4,7 +4,9 @@ import {
   Check,
   Clock,
   GitBranch,
+  GitCommitHorizontal,
   GitCompareArrows,
+  Play,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -119,10 +121,7 @@ export default function HistoryPanel({
   return (
     <section className="full-panel">
       <div className="page-heading">
-        <div>
-          <span className="eyebrow">{t("history")}</span>
-          <h1>{tab === "runs" ? t("runHistory") : t("gitHistory")}</h1>
-        </div>
+        <h1>{t("history")}</h1>
         <div className="row gap">
           <button className="button secondary" onClick={onCompare}>
             <GitCompareArrows size={15} aria-hidden="true" />{" "}
@@ -132,22 +131,26 @@ export default function HistoryPanel({
             <GitBranch size={15} aria-hidden="true" /> {t("branchesAndSync")}
           </button>
         </div>
-        <div className="segmented">
+      </div>
+      <div className="tabs history-tabs" role="tablist">
+        {(
+          [
+            ["runs", Play, "runHistory"],
+            ["git", GitCommitHorizontal, "gitHistory"],
+          ] as const
+        ).map(([key, Icon, label]) => (
           <button
-            className={tab === "runs" ? "active" : ""}
-            aria-pressed={tab === "runs"}
-            onClick={() => setTab("runs")}
+            key={key}
+            type="button"
+            role="tab"
+            className={tab === key ? "active" : ""}
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
           >
-            {t("runHistory")}
+            <Icon size={15} aria-hidden="true" />
+            {t(label)}
           </button>
-          <button
-            className={tab === "git" ? "active" : ""}
-            aria-pressed={tab === "git"}
-            onClick={() => setTab("git")}
-          >
-            {t("gitHistory")}
-          </button>
-        </div>
+        ))}
       </div>
       {error && <p className="notice error">{error}</p>}
       {tab === "runs" ? (

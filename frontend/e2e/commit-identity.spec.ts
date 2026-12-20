@@ -60,9 +60,7 @@ test("local collaborators save under their own identities and see them in Git hi
       )
       .toBe(username);
     await member.getByRole("link", { name: "History", exact: true }).click();
-    await member
-      .getByRole("button", { name: "Git history", exact: true })
-      .click();
+    await member.getByRole("tab", { name: "Git history", exact: true }).click();
     const commits = member.locator(".history-row");
     await expect(commits.first()).toContainText(username);
     await expect(commits.filter({ hasText: "admin" }).first()).toBeVisible();

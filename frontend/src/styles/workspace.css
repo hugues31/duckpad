@@ -146,10 +146,6 @@
   color: var(--muted);
   margin: 0;
 }
-.page-heading .segmented {
-  align-self: flex-start;
-  margin-top: 10px;
-}
 @media (max-width: 600px) {
   .full-panel {
     --full-panel-padding: 20px;

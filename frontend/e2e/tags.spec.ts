@@ -49,7 +49,7 @@ test("Readers can see tags but cannot create them from history or run details", 
     }),
   ).toHaveCount(0);
   await execution.getByTitle("Close", { exact: true }).click();
-  await page.getByRole("button", { name: "Git history", exact: true }).click();
+  await page.getByRole("tab", { name: "Git history", exact: true }).click();
   await expect(page.getByLabel("Tags", { exact: true })).toContainText(
     "tested/v1",
   );

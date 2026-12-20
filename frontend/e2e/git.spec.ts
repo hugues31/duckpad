@@ -71,7 +71,7 @@ function comparison(page: Page) {
 /** Show what one saved version changed, from the Git history. */
 async function seeChanges(page: Page, commit: string) {
   await page.getByRole("link", { name: "History", exact: true }).click();
-  await page.getByRole("button", { name: "Git history", exact: true }).click();
+  await page.getByRole("tab", { name: "Git history", exact: true }).click();
   await page
     .locator(".history-row")
     .filter({ hasText: commit.slice(0, 8) })
