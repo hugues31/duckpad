@@ -1,3 +1,5 @@
 {
-  "0001_v0_run_approvals": "255e586f3c5d9e596b0d0f31df746f17ddf23b8e0bf50c2dcb119683ceda5450"
+  "0001_v0_run_approvals": "255e586f3c5d9e596b0d0f31df746f17ddf23b8e0bf50c2dcb119683ceda5450",
+  "0002_text_timestamps_passwords": "d5de427d2c298f02e760a3f957a0c5dbdb818b7c3951a034433585cd85c00ca7",
+  "0003_scenario_idempotency": "1eca5187c17b538aadf8b4b816ea63d6228775413a0d1b2b691933ad4c7db139"
 }

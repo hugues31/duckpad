@@ -28,8 +28,8 @@ release notes list each change under **Breaking changes**, with what to do.
 - **Webhook and notification payloads** ([webhooks](AUTOMATION.md#trigger-a-scenario-with-a-webhook),
   [notifications](JOBS.md#notifications)).
 - **The instance directory and its database.** A release upgrades an instance in
-  place from any earlier release of the same major version, and from 0.29.0 or
-  0.30.0 to any 1.x release. Before each migration, Duckpad keeps a copy of the
+  place from any earlier release of the same major version, and from 0.29.0 onward
+  to any 1.x release. Before each migration, Duckpad keeps a copy of the
   database. A backup from an earlier release restores, then upgrades at the next
   start.
 

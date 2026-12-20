@@ -59,7 +59,7 @@ Use it to:
 **Docker.** Start a local instance with its own persistent data volume:
 
 ```sh
-docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.30
+docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.31
 ```
 
 Open the one-time setup link from `docker logs duckpad` and choose your admin password.
@@ -219,7 +219,7 @@ Duckpad is probably not what you need for:
 From 1.0, Duckpad follows semantic versioning on its documented surfaces:
 project files, the SQL and Python node grammar, the CLI, the automation API and
 the instance directory. A minor or patch release keeps your projects working and
-upgrades the instance in place, and so does the move from 0.30 to 1.x. See the
+upgrades the instance in place, and so does the move from 0.30 onward to 1.x. See the
 [compatibility policy](docs/COMPATIBILITY.md) and read the
 [release notes](https://github.com/hugues31/duckpad/releases) before upgrading.
 
