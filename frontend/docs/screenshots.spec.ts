@@ -1335,7 +1335,7 @@ test("capture SSO configuration and the enabled sign-in choice", async ({
 test.describe("README", () => {
   test.use({ viewport: { width: 1280, height: 960 }, deviceScaleFactor: 2 });
 
-  test("capture the README workspace in both themes", async ({ page }) => {
+  test("capture the README workspace", async ({ page }) => {
     await example(page);
     await run(page);
     await page.evaluate(() =>
@@ -1344,27 +1344,16 @@ test.describe("README", () => {
         JSON.stringify({ preview: 320 }),
       ),
     );
-    for (const theme of ["light", "dark"] as const) {
-      // Added after the suite's light theme, so this one applies on reload.
-      await page.addInitScript(
-        (value) => localStorage.setItem("duckpad-theme", value),
-        theme,
-      );
-      await page.emulateMedia({ colorScheme: theme });
-      await page.reload();
-      await node(page, "Paid orders").click();
-      await expect(page.locator(".preview-header .badge")).toHaveText("Valid");
-      // The canvas takes the inspector's room and fits the whole example.
-      await page
-        .getByRole("button", { name: "Toggle inspector", exact: true })
-        .click();
-      await expect(page.locator(".inspector")).toBeHidden();
-      await fitted(page);
-      await captureForReadme(
-        page,
-        theme === "light" ? "readme-workspace" : "readme-workspace-dark",
-      );
-    }
+    await page.reload();
+    await node(page, "Paid orders").click();
+    await expect(page.locator(".preview-header .badge")).toHaveText("Valid");
+    // The canvas takes the inspector's room and fits the whole example.
+    await page
+      .getByRole("button", { name: "Toggle inspector", exact: true })
+      .click();
+    await expect(page.locator(".inspector")).toBeHidden();
+    await fitted(page);
+    await captureForReadme(page, "readme-workspace");
   });
 
   test("capture custom nodes using the code printed in the README", async ({

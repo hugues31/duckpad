@@ -22,10 +22,7 @@ and see the data at every step. Powered by [DuckDB](https://duckdb.org/).
 
 </div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-workspace-dark.png">
-  <img src="docs/images/readme-workspace.png" alt="A Duckpad pipeline: two sources are joined, filtered and aggregated into two exports, with the result table of the selected step under the canvas">
-</picture>
+<img src="docs/images/readme-workspace.png" alt="A Duckpad pipeline: two sources are joined, filtered and aggregated into two exports, with the result table of the selected step under the canvas">
 
 <p align="center">
   <a href="https://hugues31.github.io/duckpad/#demo"><b>▶ Watch Duckpad in action</b></a>
