@@ -140,6 +140,12 @@
 .toaster[data-paused] .toast-timer {
   animation-play-state: paused;
 }
+/* A slow, linear bar: kept with reduced motion, which would empty it at once. */
+@media (prefers-reduced-motion: reduce) {
+  .toast-timer {
+    animation-duration: var(--toast-duration) !important;
+  }
+}
 .toast-slot.leaving .toast-timer {
   visibility: hidden;
 }
