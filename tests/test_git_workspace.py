@@ -122,6 +122,12 @@ def test_comparison_freezes_working_files_without_saves_or_execution(project, mo
     assert result["impact"]["status"] == "partial"
     assert result["impact"]["direct"] == ["filter"]
     assert result["impact"]["downstream"] == ["total"]
+    # Each version is drawn as the canvas draws it: its graph and the ports its code declares.
+    for side, minimum in (("before", 0), ("after", 42)):
+        view = result["sides"][side]
+        assert view["bundle"]["flow"]["nodes"][1]["params"]["minimum"] == minimum
+        assert set(view["parsed_templates"]) == {"orders", "filter", "total"}
+        assert view["parsed_templates"]["filter"]["outputs"] == ["result"]
     Path(main["path"], "flow.json").write_text(files["flow.json"])
     frozen = projects.versioning.compare(main["id"], result["a"]["ref"], result["b"]["ref"])
     assert frozen["entities"] == result["entities"]

@@ -64,6 +64,28 @@ def test_rows_count_replacements_or_keyed_updates_without_execution(branches, se
     keyed = compare(results, review, key="id")
     assert (keyed["added"], keyed["removed"], keyed["modified"]) == (1, 1, 1)
     assert store.all("run") == runs
+    # A few rows show what each count stands for, in the compared columns' order.
+    assert unkeyed["examples"] == {
+        "columns": ["id", "value"],
+        "added": [[1, "new"], [4, "added"]],
+        "removed": [[1, "old"], [3, "removed"]],
+        "modified": [],
+    }
+    assert keyed["examples"] == {
+        "columns": ["id", "value"],
+        "added": [[4, "added"]],
+        "removed": [[3, "removed"]],
+        "modified": [{"before": [1, "old"], "after": [1, "new"], "changed": ["value"]}],
+    }
+
+
+def test_examples_are_bounded_and_keep_large_integers_exact(branches, monkeypatch):
+    results, review, _, _ = branches
+    monkeypatch.setattr(data_comparison, "EXAMPLES", 1)
+    assert compare(results, review)["examples"]["added"] == [[1, "new"]]
+    # Browsers would round this integer: like result pages, examples send its digits.
+    row = data_comparison.encode((9007199254740993, "large"))
+    assert data_comparison.decode(row) == ["9007199254740993", "large"]
 
 
 def test_missing_stale_and_replaced_results_are_not_comparable(branches):

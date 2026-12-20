@@ -211,7 +211,7 @@ class GitWorkspace:
             return {
                 "a": {k: v for k, v in a.items() if k != "files"},
                 "b": {k: v for k, v in b.items() if k != "files"},
-                **compare_files(a["files"], b["files"]),
+                **compare_files(a["files"], b["files"], views=True),
             }
 
     def history(self, worktree_id, ref="HEAD", offset=0, limit=50, entity=None):
@@ -874,7 +874,7 @@ class GitWorkspace:
             "diagnostics": errors,
             "files": files,
             "proposal_revision": digest(files),
-            "comparison": compare_files(review["current"], files),
+            "comparison": compare_files(review["current"], files, views=True),
         }
 
     def verify_review(self, review):

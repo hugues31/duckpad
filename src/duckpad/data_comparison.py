@@ -1,5 +1,6 @@
 """On-demand comparisons of retained branch results, without executing project code."""
 
+import heapq
 import json
 from collections import Counter
 from contextlib import ExitStack
@@ -9,9 +10,11 @@ from .comparison import compare_files
 from .execution.results import schema_changes
 from .execution.samples import reading
 from .node_names import node_name
-from .util import Problem, jsonable, qi
+from .util import Problem, clean, jsonable, qi
 
 MAX_ROWS = 50_000
+# Rows of each kind of change shown as examples, so people see what a count stands for.
+EXAMPLES = 3
 
 
 def available_results(results, review, environment):
@@ -107,12 +110,27 @@ def compare_result(results, review, environment, node, port, before, after, key=
             encoded.append(values)
     old, new = encoded
     if key:
-        added, removed = len(new.keys() - old.keys()), len(old.keys() - new.keys())
-        modified = sum(old[value] != new[value] for value in old.keys() & new.keys())
+        added_keys, removed_keys = new.keys() - old.keys(), old.keys() - new.keys()
+        changed_keys = [value for value in old.keys() & new.keys() if old[value] != new[value]]
+        added, removed, modified = len(added_keys), len(removed_keys), len(changed_keys)
+        examples = {
+            "added": [new[value] for value in heapq.nsmallest(EXAMPLES, added_keys)],
+            "removed": [old[value] for value in heapq.nsmallest(EXAMPLES, removed_keys)],
+            "modified": [
+                changed_row(old[value], new[value], columns)
+                for value in heapq.nsmallest(EXAMPLES, changed_keys)
+            ],
+        }
     else:
         assert isinstance(old, Counter) and isinstance(new, Counter)
-        added, removed = sum((new - old).values()), sum((old - new).values())
+        gained, lost = new - old, old - new
+        added, removed = sum(gained.values()), sum(lost.values())
         modified = None
+        examples = {
+            "added": heapq.nsmallest(EXAMPLES, gained),
+            "removed": heapq.nsmallest(EXAMPLES, lost),
+            "modified": [],
+        }
     return {
         "added": added,
         "removed": removed,
@@ -121,6 +139,27 @@ def compare_result(results, review, environment, node, port, before, after, key=
         "before": before,
         "after": after,
         "columns": entry["columns"],
+        "examples": {
+            "columns": columns,
+            **{
+                kind: [decode(row) for row in rows] if kind != "modified" else rows
+                for kind, rows in examples.items()
+            },
+        },
+    }
+
+
+def decode(row):
+    """An encoded row as values every client reads back exactly."""
+    return clean(json.loads(row))
+
+
+def changed_row(before, after, columns):
+    old, new = decode(before), decode(after)
+    return {
+        "before": old,
+        "after": new,
+        "changed": [column for column, a, b in zip(columns, old, new, strict=True) if a != b],
     }
 
 
