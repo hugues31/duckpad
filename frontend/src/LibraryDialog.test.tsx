@@ -20,6 +20,7 @@ const SAMPLE_ITEMS: LibraryItem[] = [
     kind: "templates",
     id: "local_only",
     name: "Local only",
+    definition: { label: "Local only", language: "sql" },
     worktree: "wt_current",
     commit: "000",
   },
@@ -29,13 +30,19 @@ const SAMPLE_ITEMS: LibraryItem[] = [
     kind: "components",
     id: "regional_report",
     name: "Regional report",
-    description: "Aggregates orders into a regional revenue summary.",
-    language: "sql",
-    node_kind: "component",
-    inputs: ["orders"],
-    outputs: ["report"],
-    parameters: [{ name: "minimum", type: "number" }],
-    node_count: 3,
+    definition: {
+      name: "Regional report",
+      description: "Aggregates orders into a regional revenue summary.",
+      nodes: ["a", "b", "c"].map((id) => ({
+        id,
+        position: { x: 0, y: 0 },
+        params: {},
+      })),
+      edges: [],
+      inputs: { orders: { node: "a", port: "orders" } },
+      outputs: { report: { node: "c", port: "result" } },
+      parameters: { minimum: { type: "number", default: 10 } },
+    },
     worktree: "wt_northstar",
     commit: "aaa",
   },
@@ -45,13 +52,15 @@ const SAMPLE_ITEMS: LibraryItem[] = [
     kind: "templates",
     id: "score.py",
     name: "Customer scorer",
-    description: "Computes risk scores in Python.",
-    language: "python",
-    node_kind: "transform",
-    color: "purple",
-    inputs: ["customers"],
-    outputs: ["scored"],
-    parameters: [{ name: "weight", type: "number" }],
+    definition: {
+      label: "Customer scorer",
+      description: "Computes risk scores in Python.",
+      language: "python",
+      color: "purple",
+      inputs: ["customers"],
+      outputs: ["scored"],
+      parameters: [{ name: "weight", type: "number" }],
+    },
     worktree: "wt_northstar",
     commit: "aaa",
   },
@@ -61,14 +70,16 @@ const SAMPLE_ITEMS: LibraryItem[] = [
     kind: "templates",
     id: "clean_invoices",
     name: "Clean invoices",
-    description: "Normalizes invoice currency codes.",
-    language: "sql",
-    node_kind: "transform",
-    icon: "filter",
-    color: "teal",
-    inputs: ["raw_invoices"],
-    outputs: ["invoices"],
-    parameters: [],
+    definition: {
+      label: "Clean invoices",
+      description: "Normalizes invoice currency codes.",
+      language: "sql",
+      icon: "filter",
+      color: "teal",
+      inputs: ["raw_invoices"],
+      outputs: ["invoices"],
+      parameters: [],
+    },
     worktree: "wt_billing",
     commit: "bbb",
   },
@@ -96,7 +107,7 @@ function openLibrary(
   return { onReload, onImport, onClose };
 }
 
-it("lists only source projects first, then browses, filters, previews and imports from the selected project", async () => {
+it("lists only source projects first, then browses, previews and imports from the selected project", async () => {
   const { onImport } = openLibrary();
   const projectList = screen.getByRole("listbox", { name: "Projects" });
   const projectOptions = within(projectList).getAllByRole("option");
@@ -133,17 +144,15 @@ it("lists only source projects first, then browses, filters, previews and import
   expect(details.textContent).toContain("orders");
   expect(details.textContent).toContain("report");
   expect(details.textContent).toContain("minimum");
-  expect(details.textContent).toContain("number");
+  expect(details.textContent).toContain("Default value: 10");
 
-  // Filter by kind shows only templates and warns when Python is disabled.
-  const filterGroup = screen.getByRole("group", { name: "Filter by type" });
+  // A Python definition warns when Python is disabled here.
   fireEvent.click(
-    within(filterGroup).getByRole("button", { name: /Templates/ }),
+    within(nodeList).getByRole("option", { name: /Customer scorer/ }),
   );
-  expect(within(nodeList).getAllByRole("option")).toHaveLength(1);
   expect(details.textContent).toContain("Python is disabled in this project.");
 
-  // Import once and verify session tracking and button transition.
+  // Import once: the entry is marked and the button says another copy follows.
   const importButton = screen.getByRole("button", {
     name: "Import independent copy",
   });
@@ -157,7 +166,10 @@ it("lists only source projects first, then browses, filters, previews and import
   expect(
     screen.getByRole("button", { name: "Import another copy" }),
   ).toBeTruthy();
-  expect(screen.getByRole("status").textContent).toContain("1 imported");
+  expect(
+    within(nodeList).getByRole("option", { name: /Customer scorer/ }),
+  ).toBeTruthy();
+  expect(within(nodeList).getByLabelText("Imported")).toBeTruthy();
 });
 
 it("supports searching projects and jumping straight to matching nodes inside a project", () => {
@@ -192,7 +204,7 @@ it("supports searching projects and jumping straight to matching nodes inside a 
   ).toBe("true");
 });
 
-it("navigates nodes with arrows and resets empty filters cleanly", () => {
+it("navigates nodes with arrows and clears an empty search", () => {
   openLibrary({ pythonEnabled: true });
   fireEvent.click(screen.getByRole("option", { name: /Northstar Retail/ }));
   const nodeSearch = screen.getByRole("combobox", {
@@ -214,7 +226,11 @@ it("navigates nodes with arrows and resets empty filters cleanly", () => {
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+  fireEvent.click(
+    within(screen.getByRole("listbox")).getByRole("button", {
+      name: "Clear search",
+    }),
+  );
   expect(screen.getAllByRole("option")).toHaveLength(2);
 });
 

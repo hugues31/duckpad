@@ -13,19 +13,18 @@ import { NodeIcon } from "./CanvasNode";
 import { countLabel, useT, type Translate } from "./i18n";
 import {
   filterLibraryProjects,
-  filterProjectItems,
   groupLibraryProjects,
-  libraryIconCategory,
   libraryItemKey,
-  libraryItemLanguage,
   libraryItemName,
+  matchesLibraryItem,
+  type LibraryEntry,
   type LibraryItem,
-  type LibraryKindFilter,
   type LibraryProject,
   type ProjectMatch,
 } from "./library";
 import { Modal } from "./modals";
 import { colorClass } from "./nodeAppearance";
+import { DefinitionSections } from "./PaletteDetails";
 import { toast } from "./toasts";
 import type { Snapshot } from "./types";
 import { useApiResource } from "./useApiResource";
@@ -57,20 +56,48 @@ function projectSummary(project: LibraryProject, t: Translate) {
     .join(" · ");
 }
 
-function itemSummary(item: LibraryItem, t: Translate) {
-  const language = libraryItemLanguage(item);
+function itemSummary(item: LibraryEntry, t: Translate) {
   if (item.kind === "components") {
     return [
       t("component"),
-      item.node_count !== undefined
-        ? countLabel(t, item.node_count, "libraryNodeOne", "libraryNodeCount")
-        : "",
-      language === "python" ? t("python") : "",
+      countLabel(
+        t,
+        item.definition.nodes?.length ?? 0,
+        "libraryNodeOne",
+        "libraryNodeCount",
+      ),
+      item.python ? t("python") : "",
     ]
       .filter(Boolean)
       .join(" · ");
   }
-  return `${t("template")} · ${t(language)}`;
+  return `${t("template")} · ${t(item.python ? "python" : "sql")}`;
+}
+
+/** The icon a palette entry of this definition shows. */
+function EntryIcon({
+  item,
+  className,
+  size,
+}: {
+  item: LibraryEntry;
+  className: string;
+  size: number;
+}) {
+  const { choice } = item;
+  const template = choice.kind === "template" ? choice.definition : undefined;
+  return (
+    <span
+      className={`${className} ${className === "palette-icon" ? choice.signature.kind + "s" : choice.signature.kind} ${colorClass(template?.color)}`}
+      aria-hidden="true"
+    >
+      <NodeIcon
+        kind={template ? item.id : "component"}
+        icon={template?.icon}
+        size={size}
+      />
+    </span>
+  );
 }
 
 function matchPreview(items: LibraryItem[], t: Translate) {
@@ -126,11 +153,9 @@ export function LibraryBrowser({
     index: number;
   }>();
   const [nodeQuery, setNodeQuery] = useState("");
-  const [kindFilter, setKindFilter] = useState<LibraryKindFilter>("all");
   const [selectedItemKey, setSelectedItemKey] = useState<string | null>(null);
-  const [importedCounts, setImportedCounts] = useState<Record<string, number>>(
-    {},
-  );
+  // What this dialog imported: another import makes a second copy.
+  const [imported, setImported] = useState<ReadonlySet<string>>(new Set());
   const { pending, error, setError, run } = useAsyncAction();
   // A double click must not import two copies.
   const importing = useRef(false);
@@ -149,10 +174,10 @@ export function LibraryBrowser({
   );
   const filteredItems = useMemo(
     () =>
-      selectedProject
-        ? filterProjectItems(selectedProject.items, nodeQuery, kindFilter, t)
-        : [],
-    [selectedProject, nodeQuery, kindFilter, t],
+      (selectedProject?.items ?? []).filter((item) =>
+        matchesLibraryItem(item, nodeQuery, t),
+      ),
+    [selectedProject, nodeQuery, t],
   );
   const selectedItemIndex = useMemo(() => {
     if (!filteredItems.length) return -1;
@@ -207,11 +232,6 @@ export function LibraryBrowser({
     projectListId,
   ]);
 
-  const totalImported = useMemo(
-    () => Object.values(importedCounts).reduce((sum, count) => sum + count, 0),
-    [importedCounts],
-  );
-
   const openProject = (match: ProjectMatch) => {
     const trimmed = projectQuery.trim();
     const carrySearch =
@@ -219,7 +239,6 @@ export function LibraryBrowser({
     setSelectedProjectId(match.project.id);
     setLastProjectId(match.project.id);
     setNodeQuery(carrySearch ? trimmed : "");
-    setKindFilter("all");
     setSelectedItemKey(
       carrySearch ? libraryItemKey(match.matchingItems[0]) : null,
     );
@@ -239,28 +258,13 @@ export function LibraryBrowser({
     try {
       const ok = await run(() => onImport(item));
       if (ok) {
-        const key = libraryItemKey(item);
-        setImportedCounts((current) => ({
-          ...current,
-          [key]: (current[key] ?? 0) + 1,
-        }));
+        setImported((current) => new Set(current).add(libraryItemKey(item)));
         toast.success(t("importComplete"));
       }
     } finally {
       importing.current = false;
     }
   };
-
-  const projectImportedCount = (project: LibraryProject) =>
-    project.items.reduce(
-      (sum, item) => sum + (importedCounts[libraryItemKey(item)] ?? 0),
-      0,
-    );
-
-  const hasBothKinds =
-    !!selectedProject &&
-    selectedProject.componentCount > 0 &&
-    selectedProject.templateCount > 0;
 
   const groupedItems = useMemo(() => {
     if (!filteredItems.length) return [];
@@ -270,7 +274,7 @@ export function LibraryBrowser({
     const templates = filteredItems
       .map((item, index) => ({ item, index }))
       .filter(({ item }) => item.kind === "templates");
-    if (kindFilter === "all" && components.length && templates.length) {
+    if (components.length && templates.length) {
       return [
         { kind: "components" as const, entries: components },
         { kind: "templates" as const, entries: templates },
@@ -282,15 +286,10 @@ export function LibraryBrowser({
         entries: filteredItems.map((item, index) => ({ item, index })),
       },
     ];
-  }, [filteredItems, kindFilter]);
+  }, [filteredItems]);
 
-  const selectedKey = selectedItem ? libraryItemKey(selectedItem) : "";
-  const selectedImportedCount = selectedKey
-    ? (importedCounts[selectedKey] ?? 0)
-    : 0;
-  const selectedLanguage = selectedItem
-    ? libraryItemLanguage(selectedItem)
-    : "sql";
+  const selectedImported =
+    !!selectedItem && imported.has(libraryItemKey(selectedItem));
 
   return (
     <Modal title={t("library")} onClose={onClose} wide>
@@ -419,59 +418,45 @@ export function LibraryBrowser({
                   className="library-projects"
                 >
                   {projectMatches.length ? (
-                    projectMatches.map((match, index) => {
-                      const imported = projectImportedCount(match.project);
-                      return (
-                        <button
-                          key={match.project.id}
-                          id={`${projectListId}-${index}`}
-                          type="button"
-                          role="option"
-                          aria-selected={index === activeProjectIndex}
-                          tabIndex={-1}
-                          className="library-project-row"
-                          onPointerMove={() => {
-                            if (index !== activeProjectIndex) {
-                              setProjectMoved({ query: projectQuery, index });
-                            }
-                          }}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => openProject(match)}
+                    projectMatches.map((match, index) => (
+                      <button
+                        key={match.project.id}
+                        id={`${projectListId}-${index}`}
+                        type="button"
+                        role="option"
+                        aria-selected={index === activeProjectIndex}
+                        tabIndex={-1}
+                        className="library-project-row"
+                        onPointerMove={() => {
+                          if (index !== activeProjectIndex) {
+                            setProjectMoved({ query: projectQuery, index });
+                          }
+                        }}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => openProject(match)}
+                      >
+                        <span
+                          className="library-project-icon"
+                          aria-hidden="true"
                         >
-                          <span
-                            className="library-project-icon"
-                            aria-hidden="true"
-                          >
-                            <Layers size={16} />
-                          </span>
-                          <span className="library-project-main">
-                            <strong>{match.project.name}</strong>
-                            <small>{projectSummary(match.project, t)}</small>
-                            {match.matchingItems.length > 0 && (
-                              <small className="library-match-preview">
-                                {matchPreview(match.matchingItems, t)}
-                              </small>
-                            )}
-                          </span>
-                          {imported > 0 && (
-                            <span className="badge valid">
-                              <Check size={12} aria-hidden="true" />
-                              {countLabel(
-                                t,
-                                imported,
-                                "libraryImportedOne",
-                                "libraryImportedCount",
-                              )}
-                            </span>
+                          <Layers size={16} />
+                        </span>
+                        <span className="library-project-main">
+                          <strong>{match.project.name}</strong>
+                          <small>{projectSummary(match.project, t)}</small>
+                          {match.matchingItems.length > 0 && (
+                            <small className="library-match-preview">
+                              {matchPreview(match.matchingItems, t)}
+                            </small>
                           )}
-                          <ChevronRight
-                            size={15}
-                            className="library-chevron"
-                            aria-hidden="true"
-                          />
-                        </button>
-                      );
-                    })
+                        </span>
+                        <ChevronRight
+                          size={15}
+                          className="library-chevron"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ))
                   ) : (
                     <div className="library-status" role="status">
                       <p>{t("noSearchResults")}</p>
@@ -491,102 +476,63 @@ export function LibraryBrowser({
               </>
             ) : (
               <>
-                <div className="library-toolbar">
-                  <div className="search library-search">
-                    <Search size={15} aria-hidden="true" />
-                    <input
-                      ref={nodeSearchRef}
-                      role="combobox"
-                      aria-label={t("librarySearchNodes")}
-                      aria-expanded="true"
-                      aria-controls={nodeListId}
-                      aria-autocomplete="list"
-                      aria-activedescendant={
-                        selectedItemIndex >= 0
-                          ? `${nodeListId}-${selectedItemIndex}`
-                          : undefined
-                      }
-                      maxLength={200}
-                      placeholder={t("librarySearchNodes")}
-                      value={nodeQuery}
-                      onChange={(event) => {
-                        setNodeQuery(event.target.value);
-                        setError("");
-                      }}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === "ArrowDown" ||
-                          event.key === "ArrowUp"
-                        ) {
-                          event.preventDefault();
-                          if (filteredItems.length) {
-                            const next =
-                              (selectedItemIndex +
-                                (event.key === "ArrowDown" ? 1 : -1) +
-                                filteredItems.length) %
-                              filteredItems.length;
-                            setSelectedItemKey(
-                              libraryItemKey(filteredItems[next]),
-                            );
-                            setError("");
-                          }
-                        } else if (event.key === "Backspace" && !nodeQuery) {
-                          event.preventDefault();
-                          backToProjects();
+                <div className="search library-search">
+                  <Search size={15} aria-hidden="true" />
+                  <input
+                    ref={nodeSearchRef}
+                    role="combobox"
+                    aria-label={t("librarySearchNodes")}
+                    aria-expanded="true"
+                    aria-controls={nodeListId}
+                    aria-autocomplete="list"
+                    aria-activedescendant={
+                      selectedItemIndex >= 0
+                        ? `${nodeListId}-${selectedItemIndex}`
+                        : undefined
+                    }
+                    maxLength={200}
+                    placeholder={t("librarySearchNodes")}
+                    value={nodeQuery}
+                    onChange={(event) => {
+                      setNodeQuery(event.target.value);
+                      setError("");
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "ArrowDown" ||
+                        event.key === "ArrowUp"
+                      ) {
+                        event.preventDefault();
+                        if (filteredItems.length) {
+                          const next =
+                            (selectedItemIndex +
+                              (event.key === "ArrowDown" ? 1 : -1) +
+                              filteredItems.length) %
+                            filteredItems.length;
+                          setSelectedItemKey(
+                            libraryItemKey(filteredItems[next]),
+                          );
+                          setError("");
                         }
+                      } else if (event.key === "Backspace" && !nodeQuery) {
+                        event.preventDefault();
+                        backToProjects();
+                      }
+                    }}
+                  />
+                  {nodeQuery && (
+                    <button
+                      type="button"
+                      className="icon library-clear"
+                      aria-label={t("clearSearch")}
+                      title={t("clearSearch")}
+                      onClick={() => {
+                        setNodeQuery("");
+                        nodeSearchRef.current?.focus();
                       }}
-                    />
-                    {nodeQuery && (
-                      <button
-                        type="button"
-                        className="icon library-clear"
-                        aria-label={t("clearSearch")}
-                        title={t("clearSearch")}
-                        onClick={() => {
-                          setNodeQuery("");
-                          nodeSearchRef.current?.focus();
-                        }}
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
-                  </div>
-                  {hasBothKinds && (
-                    <div
-                      className="library-filters"
-                      role="group"
-                      aria-label={t("libraryFilterKind")}
                     >
-                      {(
-                        [
-                          ["all", t("all"), selectedProject.items.length],
-                          [
-                            "components",
-                            t("components"),
-                            selectedProject.componentCount,
-                          ],
-                          [
-                            "templates",
-                            t("templates"),
-                            selectedProject.templateCount,
-                          ],
-                        ] as const
-                      ).map(([kind, label, count]) => (
-                        <button
-                          key={kind}
-                          type="button"
-                          className="library-filter"
-                          aria-pressed={kindFilter === kind}
-                          onClick={() => {
-                            setKindFilter(kind);
-                            setError("");
-                          }}
-                        >
-                          {label}
-                          <span className="counter">{count}</span>
-                        </button>
-                      ))}
-                    </div>
+                      <X size={14} />
+                    </button>
                   )}
                 </div>
 
@@ -602,7 +548,6 @@ export function LibraryBrowser({
                         const rows = group.entries.map(({ item, index }) => {
                           const key = libraryItemKey(item);
                           const name = libraryItemName(item, t);
-                          const imported = importedCounts[key] ?? 0;
                           const isSelected = index === selectedItemIndex;
                           return (
                             <button
@@ -619,25 +564,16 @@ export function LibraryBrowser({
                                 setError("");
                               }}
                             >
-                              <span
-                                className={`palette-icon ${libraryIconCategory(item)} ${item.kind === "templates" ? colorClass(item.color) : ""}`}
-                                aria-hidden="true"
-                              >
-                                <NodeIcon
-                                  kind={
-                                    item.kind === "components"
-                                      ? "component"
-                                      : item.id
-                                  }
-                                  icon={item.icon}
-                                  size={16}
-                                />
-                              </span>
+                              <EntryIcon
+                                item={item}
+                                className="palette-icon"
+                                size={16}
+                              />
                               <span className="library-item-main">
                                 <strong>{name}</strong>
                                 <small>{itemSummary(item, t)}</small>
                               </span>
-                              {imported > 0 && (
+                              {imported.has(key) && (
                                 <Check
                                   size={14}
                                   className="library-imported-mark"
@@ -674,11 +610,10 @@ export function LibraryBrowser({
                           className="text-button"
                           onClick={() => {
                             setNodeQuery("");
-                            setKindFilter("all");
                             nodeSearchRef.current?.focus();
                           }}
                         >
-                          {t("libraryResetFilters")}
+                          {t("clearSearch")}
                         </button>
                       </div>
                     )}
@@ -691,125 +626,27 @@ export function LibraryBrowser({
                     {selectedItem ? (
                       <>
                         <div className="library-detail-header">
-                          <span
-                            className={`kind-icon ${selectedItem.node_kind ?? (selectedItem.kind === "components" ? "component" : "transform")} ${selectedItem.kind === "templates" ? colorClass(selectedItem.color) : ""}`}
-                            aria-hidden="true"
-                          >
-                            <NodeIcon
-                              kind={
-                                selectedItem.kind === "components"
-                                  ? "component"
-                                  : selectedItem.id
-                              }
-                              icon={selectedItem.icon}
-                              size={18}
-                            />
-                          </span>
+                          <EntryIcon
+                            item={selectedItem}
+                            className="kind-icon"
+                            size={18}
+                          />
                           <div className="library-detail-title">
                             <h3>{libraryItemName(selectedItem, t)}</h3>
                             <small className="muted">
                               {itemSummary(selectedItem, t)}
                             </small>
                           </div>
-                          {selectedImportedCount > 0 && (
-                            <span className="badge valid">
-                              <Check size={12} aria-hidden="true" />
-                              {selectedImportedCount > 1
-                                ? `${t("libraryImported")} (${selectedImportedCount})`
-                                : t("libraryImported")}
-                            </span>
-                          )}
                         </div>
 
-                        {selectedLanguage === "python" && !pythonEnabled && (
+                        {selectedItem.python && !pythonEnabled && (
                           <p className="notice warning library-python-warning">
                             {t("libraryPythonDisabledHint")}
                           </p>
                         )}
 
                         <div className="library-detail-body">
-                          <section aria-label={t("description")}>
-                            <h4>{t("description")}</h4>
-                            <p
-                              className={
-                                selectedItem.description
-                                  ? "palette-description"
-                                  : "muted small"
-                              }
-                            >
-                              {selectedItem.description ||
-                                t("noNodeDescription")}
-                            </p>
-                          </section>
-
-                          <section aria-label={t("inputs")}>
-                            <h4>
-                              {t("inputs")}{" "}
-                              <span className="counter">
-                                {(selectedItem.inputs ?? []).length}
-                              </span>
-                            </h4>
-                            {selectedItem.inputs?.length ? (
-                              <ul className="palette-ports">
-                                {selectedItem.inputs.map((port) => (
-                                  <li key={port}>
-                                    <code>{port}</code>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <p className="muted small">{t("noNodeInputs")}</p>
-                            )}
-                          </section>
-
-                          <section aria-label={t("outputs")}>
-                            <h4>
-                              {t("outputs")}{" "}
-                              <span className="counter">
-                                {(selectedItem.outputs ?? []).length}
-                              </span>
-                            </h4>
-                            {selectedItem.outputs?.length ? (
-                              <ul className="palette-ports">
-                                {selectedItem.outputs.map((port) => (
-                                  <li key={port}>
-                                    <code>{port}</code>
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <p className="muted small">
-                                {t("noNodeOutputs")}
-                              </p>
-                            )}
-                          </section>
-
-                          <section aria-label={t("parameters")}>
-                            <h4>
-                              {t("parameters")}{" "}
-                              <span className="counter">
-                                {(selectedItem.parameters ?? []).length}
-                              </span>
-                            </h4>
-                            {selectedItem.parameters?.length ? (
-                              <ul className="palette-ports library-parameter-chips">
-                                {selectedItem.parameters.map((parameter) => (
-                                  <li key={parameter.name}>
-                                    <code>{parameter.name}</code>
-                                    {parameter.type && (
-                                      <span className="muted">
-                                        {parameter.type}
-                                      </span>
-                                    )}
-                                  </li>
-                                ))}
-                              </ul>
-                            ) : (
-                              <p className="muted small">
-                                {t("noNodeParameters")}
-                              </p>
-                            )}
-                          </section>
+                          <DefinitionSections choice={selectedItem.choice} />
                         </div>
                       </>
                     ) : (
@@ -830,17 +667,6 @@ export function LibraryBrowser({
         )}
       </div>
       <footer>
-        {totalImported > 0 && (
-          <span className="library-session-status" role="status">
-            <Check size={14} aria-hidden="true" />
-            {countLabel(
-              t,
-              totalImported,
-              "libraryImportedOne",
-              "libraryImportedCount",
-            )}
-          </span>
-        )}
         <button type="button" className="button secondary" onClick={onClose}>
           {t("close")}
         </button>
@@ -856,7 +682,7 @@ export function LibraryBrowser({
             )}
             {pending
               ? t("importingDefinition")
-              : selectedImportedCount > 0
+              : selectedImported
                 ? t("importAnotherCopy")
                 : t("import")}
           </button>

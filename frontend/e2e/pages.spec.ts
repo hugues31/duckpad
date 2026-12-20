@@ -158,7 +158,7 @@ test("the library selects a project first, searches definitions and imports a si
     .getByRole("option", { name: new RegExp(sourceName) })
     .click();
 
-  // Step 2 lists only the selected project's definitions with search, type filter and preview.
+  // Step 2 lists only the selected project's definitions with search and preview.
   const nodeList = dialog.getByRole("listbox", { name: sourceName });
   await expect(
     nodeList.getByRole("option", { name: new RegExp(componentName) }),
@@ -176,15 +176,11 @@ test("the library selects a project first, searches definitions and imports a si
   ).toEqual([]);
 
   await dialog
-    .getByRole("group", { name: "Filter by type" })
-    .getByRole("button", { name: /Templates/ })
-    .click();
+    .getByRole("combobox", { name: "Search templates and components…" })
+    .fill("probe");
   await expect(
     nodeList.getByRole("option", { name: new RegExp(componentName) }),
   ).toHaveCount(0);
-  await dialog
-    .getByRole("combobox", { name: "Search templates and components…" })
-    .fill("probe");
   await nodeList.getByRole("option", { name: new RegExp(label) }).click();
   const details = dialog.getByRole("region", { name: "Node type details" });
   await expect(details).toContainText("Reusable filter probe.");

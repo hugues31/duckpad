@@ -104,46 +104,17 @@ def unrecorded(conflict: Record, choice: str) -> Generator[Callable[[str, Record
     yield lambda before, result: None
 
 
-def _template_node_kind(parsed: Record, language: str) -> str:
-    """Classify a parsed template as source, transform or export, matching the frontend."""
-    inputs = parsed.get("inputs") or ()
-    outputs = parsed.get("outputs") or ()
-    if language == "python":
-        if not outputs:
-            return "export"
-        return "source" if not inputs else "transform"
-    if parsed.get("writes_external"):
-        return "export"
-    return "source" if (not inputs and outputs) else "transform"
-
-
-def _component_uses_python(bundle: Record, component_id: str, seen: set[str] | None = None) -> bool:
-    """Whether a component or any nested component inside it uses Python nodes."""
-    visited = set() if seen is None else seen
-    if component_id in visited:
-        return False
-    visited.add(component_id)
-    components = bundle.get("components")
-    if not isinstance(components, dict):
-        return False
-    component = components.get(component_id)
-    if not isinstance(component, dict):
-        return False
-    nodes = component.get("nodes")
-    if not isinstance(nodes, list):
-        return False
-    for node in nodes:
-        if not isinstance(node, dict):
-            continue
-        if node.get("language") == "python":
-            return True
-        template = node.get("template")
-        if isinstance(template, str) and template.endswith(".py"):
-            return True
-        nested = node.get("component")
-        if isinstance(nested, str) and _component_uses_python(bundle, nested, visited):
-            return True
-    return False
+# What the library sends of a template for its preview: its interface, without its code.
+LIBRARY_TEMPLATE_FIELDS = (
+    "label",
+    "description",
+    "icon",
+    "color",
+    "writes_external",
+    "inputs",
+    "outputs",
+    "parameters",
+)
 
 
 class Projects:
@@ -1213,7 +1184,11 @@ class Projects:
             self.thread.join(2)
 
     def library(self, visible: Collection[str] | None = None) -> list[Record]:
-        """Templates and components of every project's main branch, available for import."""
+        """Templates and components of every project's main branch, available for import.
+
+        Each item carries its definition for the import preview: a parsed template's interface, or
+        a component as stored. Unchanged copies of built-ins are left out, since every palette has them.
+        """
         items: list[Record] = []
         for project in self.store.all("project"):
             if visible is not None and project["id"] not in visible:
@@ -1225,67 +1200,31 @@ class Projects:
             for kind in ("templates", "components"):
                 for identity, value in bundle[kind].items():
                     if kind == "templates":
+                        if builtin_templates.origin(identity, bundle["templates"]) == "linked":
+                            continue
                         language = "python" if identity.endswith(".py") else "sql"
                         try:
                             parsed = parse_template(value, language)
                         except Problem:
                             continue
-                        inputs = list(parsed.get("inputs") or ())
-                        outputs = list(parsed.get("outputs") or ())
-                        parameters = [
-                            {"name": p["name"], "type": p["type"]} for p in parsed.get("parameters") or ()
-                        ]
-                        entry: Record = {
-                            "project": project["id"],
-                            "project_name": project["name"],
-                            "kind": kind,
-                            "id": identity,
-                            "name": parsed.get("label") or identity,
-                            "worktree": project["main"],
-                            "commit": snapshot["commit"],
-                            "description": (parsed.get("description") or "").strip(),
-                            "language": language,
-                            "node_kind": _template_node_kind(parsed, language),
-                            "inputs": inputs,
-                            "outputs": outputs,
-                            "parameters": parameters,
-                        }
-                        if parsed.get("icon"):
-                            entry["icon"] = parsed["icon"]
-                        if parsed.get("color"):
-                            entry["color"] = parsed["color"]
+                        definition = {key: parsed[key] for key in LIBRARY_TEMPLATE_FIELDS if key in parsed}
+                        definition["language"] = language
+                        name = parsed["label"]
                     else:
                         definition = value if isinstance(value, dict) else {}
-                        raw_inputs = definition.get("inputs")
-                        raw_outputs = definition.get("outputs")
-                        raw_parameters = definition.get("parameters")
-                        raw_nodes = definition.get("nodes")
-                        description = definition.get("description")
-                        entry = {
+                        name = definition.get("name")
+                    items.append(
+                        {
                             "project": project["id"],
                             "project_name": project["name"],
                             "kind": kind,
                             "id": identity,
-                            "name": definition.get("name") or identity,
+                            "name": name or identity,
                             "worktree": project["main"],
                             "commit": snapshot["commit"],
-                            "description": description.strip() if isinstance(description, str) else "",
-                            "language": "python" if _component_uses_python(bundle, identity) else "sql",
-                            "node_kind": "component",
-                            "inputs": list(raw_inputs) if isinstance(raw_inputs, dict) else [],
-                            "outputs": list(raw_outputs) if isinstance(raw_outputs, dict) else [],
-                            "parameters": [
-                                {
-                                    "name": param_name,
-                                    "type": param.get("type", "") if isinstance(param, dict) else "",
-                                }
-                                for param_name, param in (
-                                    raw_parameters.items() if isinstance(raw_parameters, dict) else ()
-                                )
-                            ],
-                            "node_count": len(raw_nodes) if isinstance(raw_nodes, list) else 0,
+                            "definition": definition,
                         }
-                    items.append(entry)
+                    )
         return items
 
     def branch(self, worktree_id: str, name: str, revision: str | None = None) -> Record:

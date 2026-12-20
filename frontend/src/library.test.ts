@@ -3,13 +3,19 @@ import en from "./locales/en.json";
 import type { TranslationKey } from "./i18n";
 import {
   filterLibraryProjects,
-  filterProjectItems,
   groupLibraryProjects,
-  libraryItemLanguage,
+  matchesLibraryItem,
   type LibraryItem,
 } from "./library";
 
 const t = (key: TranslationKey) => en[key];
+
+const node = (id: string, extra = {}) => ({
+  id,
+  position: { x: 0, y: 0 },
+  params: {},
+  ...extra,
+});
 
 const ITEMS: LibraryItem[] = [
   {
@@ -18,6 +24,7 @@ const ITEMS: LibraryItem[] = [
     kind: "templates",
     id: "mine",
     name: "Mine",
+    definition: { label: "Mine", language: "sql" },
     worktree: "wt_self",
     commit: "aaa",
   },
@@ -27,12 +34,14 @@ const ITEMS: LibraryItem[] = [
     kind: "templates",
     id: "clean_orders",
     name: "Clean orders",
-    description: "Remove cancelled rows before scoring.",
-    language: "sql",
-    node_kind: "transform",
-    inputs: ["raw_orders"],
-    outputs: ["clean"],
-    parameters: [{ name: "status", type: "text" }],
+    definition: {
+      label: "Clean orders",
+      description: "Remove cancelled rows before scoring.",
+      language: "sql",
+      inputs: ["raw_orders"],
+      outputs: ["clean"],
+      parameters: [{ name: "status", type: "text" }],
+    },
     worktree: "wt_zeta",
     commit: "bbb",
   },
@@ -42,12 +51,14 @@ const ITEMS: LibraryItem[] = [
     kind: "templates",
     id: "score.py",
     name: "Risk score",
-    description: "Compute Python customer risk score.",
-    language: "python",
-    node_kind: "transform",
-    inputs: ["customers"],
-    outputs: ["scored"],
-    parameters: [{ name: "threshold", type: "number" }],
+    definition: {
+      label: "Risk score",
+      description: "Compute Python customer risk score.",
+      language: "python",
+      inputs: ["customers"],
+      outputs: ["scored"],
+      parameters: [{ name: "threshold", type: "number" }],
+    },
     worktree: "wt_alpha",
     commit: "ccc",
   },
@@ -57,13 +68,29 @@ const ITEMS: LibraryItem[] = [
     kind: "components",
     id: "regional_report",
     name: "Regional report",
-    description: "Summarize revenue per region.",
-    language: "sql",
-    node_kind: "component",
-    inputs: ["orders"],
-    outputs: ["report"],
-    parameters: [{ name: "region", type: "text" }],
-    node_count: 4,
+    definition: {
+      name: "Regional report",
+      description: "Summarize revenue per region.",
+      nodes: [node("summary"), node("scoring", { component: "scoring" })],
+      edges: [],
+      inputs: { orders: { node: "summary", port: "orders" } },
+      outputs: { report: { node: "summary", port: "result" } },
+      parameters: { region: { type: "text" } },
+    },
+    worktree: "wt_alpha",
+    commit: "ccc",
+  },
+  {
+    project: "alpha",
+    project_name: "Alpha Warehouse",
+    kind: "components",
+    id: "scoring",
+    name: "Scoring",
+    definition: {
+      name: "Scoring",
+      nodes: [node("score", { language: "python", template: "score.py" })],
+      edges: [],
+    },
     worktree: "wt_alpha",
     commit: "ccc",
   },
@@ -76,10 +103,11 @@ describe("library grouping and filtering", () => {
       "Alpha Warehouse",
       "Zeta Analytics",
     ]);
-    expect(projects[0].componentCount).toBe(1);
+    expect(projects[0].componentCount).toBe(2);
     expect(projects[0].templateCount).toBe(1);
     expect(projects[0].items.map((item) => item.id)).toEqual([
       "regional_report",
+      "scoring",
       "score.py",
     ]);
   });
@@ -105,32 +133,33 @@ describe("library grouping and filtering", () => {
     expect(mixed.every((match) => !match.nameMatches)).toBe(true);
   });
 
-  it("filters definitions inside a project by kind and multi-word query across metadata", () => {
+  it("reads interfaces like the palette and finds Python in nested components", () => {
     const [alpha] = groupLibraryProjects(ITEMS, "self", t);
-    expect(
-      filterProjectItems(alpha.items, "", "components", t).map((i) => i.id),
-    ).toEqual(["regional_report"]);
-    expect(
-      filterProjectItems(alpha.items, "python threshold", "all", t).map(
-        (i) => i.id,
-      ),
-    ).toEqual(["score.py"]);
-    expect(filterProjectItems(alpha.items, "report", "templates", t)).toEqual(
-      [],
-    );
+    const [report, scoring, score] = alpha.items;
+    expect(report.choice.signature).toMatchObject({
+      kind: "component",
+      inputs: ["orders"],
+      outputs: ["report"],
+      parameters: [{ name: "region", type: "text" }],
+    });
+    expect(score.choice.signature.kind).toBe("transform");
+    expect([report.python, scoring.python, score.python]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    const [zeta] = groupLibraryProjects(ITEMS, "self", t).slice(1);
+    expect(zeta.items[0].python).toBe(false);
   });
 
-  it("infers python language from .py ids when metadata omits language", () => {
-    expect(
-      libraryItemLanguage({
-        project: "p",
-        project_name: "P",
-        kind: "templates",
-        id: "script.py",
-        name: "Script",
-        worktree: "wt",
-        commit: "abc",
-      }),
-    ).toBe("python");
+  it("matches definitions on every word across their metadata", () => {
+    const [alpha] = groupLibraryProjects(ITEMS, "self", t);
+    const matching = (query: string) =>
+      alpha.items
+        .filter((item) => matchesLibraryItem(item, query, t))
+        .map((item) => item.id);
+    expect(matching("python threshold")).toEqual(["score.py"]);
+    expect(matching("region")).toEqual(["regional_report"]);
+    expect(matching("report template")).toEqual([]);
   });
 });

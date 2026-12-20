@@ -1037,44 +1037,42 @@ def test_library_includes_definition_metadata(client, worktree):
                 "parameters": {},
             }
         ),
+        # A linked built-in is in every palette already; an edited one is the project's own.
+        "templates/filter.sql": BUILTINS["filter"],
+        "templates/sort.sql": BUILTINS["sort"] + "\n-- Edited in this project.\n",
     }
     saved = client.put(f"/api/worktrees/{worktree}", json={"revision": snapshot["revision"], "files": files})
     assert saved.status_code == 200, saved.text
     by_id = {item["id"]: item for item in client.get("/api/library").json()}
-    assert {
-        "kind": "templates",
-        "name": "Regional filter",
+    assert "filter" not in by_id
+    assert "sort" in by_id
+    assert by_id["regional_filter"]["name"] == "Regional filter"
+    assert by_id["regional_filter"]["definition"] == {
+        "label": "Regional filter",
         "description": "Keep rows above a regional threshold.",
-        "language": "sql",
-        "node_kind": "transform",
         "icon": "filter",
         "color": "teal",
+        "writes_external": False,
         "inputs": ["orders"],
         "outputs": ["kept"],
-        "parameters": [{"name": "minimum", "type": "number"}],
-    }.items() <= by_id["regional_filter"].items()
+        "parameters": [{"name": "minimum", "type": "number", "base": "number", "default": 100}],
+        "language": "sql",
+    }
     assert {
-        "kind": "templates",
-        "name": "Score orders",
+        "label": "Score orders",
         "description": "Add a Python score.",
-        "language": "python",
-        "node_kind": "transform",
         "color": "purple",
+        "language": "python",
         "inputs": ["orders"],
         "outputs": ["result"],
-        "parameters": [{"name": "weight", "type": "number"}],
-    }.items() <= by_id["score.py"].items()
+    }.items() <= by_id["score.py"]["definition"].items()
+    outer = by_id["outer_report"]["definition"]
     assert {
-        "kind": "components",
         "name": "Outer report",
         "description": "Wraps the nested Python component.",
-        "language": "python",
-        "node_kind": "component",
-        "inputs": ["raw"],
-        "outputs": ["final"],
-        "parameters": [],
-        "node_count": 2,
-    }.items() <= by_id["outer_report"].items()
+    }.items() <= outer.items()
+    assert list(outer["inputs"]) == ["raw"] and list(outer["outputs"]) == ["final"]
+    assert [node["id"] for node in outer["nodes"]] == ["inner", "fmt"]
 
 
 def test_logout_revokes_a_bearer_token(app):

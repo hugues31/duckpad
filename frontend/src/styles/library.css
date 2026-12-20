@@ -20,18 +20,9 @@
 .library-browser .resource-path {
   padding-bottom: 2px;
 }
-.library-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 .library-search {
   flex-shrink: 0;
   margin: 0;
-}
-.library-toolbar .library-search {
-  flex: 1 1 240px;
 }
 .library-search input {
   font-size: 12px;
@@ -39,33 +30,6 @@
 .library-clear {
   width: 22px;
   height: 22px;
-}
-.library-filters {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-alt);
-}
-.library-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 550;
-  color: var(--muted);
-}
-.library-filter:hover {
-  color: var(--text);
-}
-.library-filter[aria-pressed="true"] {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 1px 3px #00000014;
 }
 .library-projects,
 .library-items,
@@ -222,11 +186,6 @@
   margin-top: 2px;
   font-size: 11px;
 }
-.library-detail-header .badge,
-.library-project-row .badge {
-  gap: 4px;
-  flex-shrink: 0;
-}
 .library-python-warning {
   margin: 12px 0 0;
   padding: 9px 11px;
@@ -251,16 +210,6 @@
 .library-detail-body .palette-ports {
   margin: 0;
 }
-.library-parameter-chips li {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.library-parameter-chips span {
-  padding-left: 6px;
-  border-left: 1px solid var(--border);
-  font-size: 10px;
-}
 .library-status {
   display: flex;
   flex-direction: column;
@@ -282,15 +231,6 @@
 }
 .library-error {
   margin: 0;
-}
-.library-session-status {
-  margin-right: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 550;
-  color: var(--accent);
 }
 @media (max-width: 720px) {
   .library-split {
