@@ -39,7 +39,13 @@ Exposed component parameters have the following structure:
 
 ## Import a component
 
-The shared library reads projects' main branches. Importing creates new destination-owned IDs for the component, nested components and templates. Node-owned SQL, definitions and documentation are copied; data, results and secrets are not. Imports never resolve executable code through the original project. Subsequent edits are independent.
+The shared library reads other projects’ main branches. Choose a source project
+first — or search by project or node name — then filter and inspect a template
+or component’s description, ports and parameters before importing. Importing
+creates new destination-owned IDs for the component, nested components and
+templates. Node-owned SQL, definitions and documentation are copied; data,
+results and secrets are not. Imports never resolve executable code through the
+original project. Subsequent edits are independent.
 
 See [node code and linked templates](AUTHORING.md#editing-node-code) for reusing
 a single SQL definition, or [variables](VARIABLES.md) to configure an instance.
