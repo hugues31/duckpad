@@ -137,9 +137,17 @@ export async function verifyPalette(
         `/api/worktrees/${destination}/import`,
   );
   await library
-    .locator(".history-row")
-    .filter({ has: page.getByText(name, { exact: true }) })
-    .filter({ hasText: sourceName })
+    .getByRole("combobox", { name: "Search projects or nodes…" })
+    .fill(sourceName);
+  await library
+    .getByRole("listbox", { name: "Projects" })
+    .getByRole("option", { name: new RegExp(sourceName) })
+    .click();
+  await library
+    .getByRole("listbox", { name: sourceName })
+    .getByRole("option", { name: new RegExp(name) })
+    .click();
+  await library
     .getByRole("button", { name: "Import independent copy", exact: true })
     .click();
   // Import success is durable; a notification can disappear while a large

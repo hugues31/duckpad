@@ -972,6 +972,109 @@ def test_library_lists_components_without_a_name(client, worktree):
     ).items()
 
 
+def test_library_includes_definition_metadata(client, worktree):
+    snapshot = client.get(f"/api/worktrees/{worktree}").json()
+    files = {
+        **snapshot["files"],
+        "templates/regional_filter.sql": (
+            "-- @label Regional filter\n"
+            "-- @description Keep rows above a regional threshold.\n"
+            "-- @icon filter\n"
+            "-- @color teal\n"
+            "-- @input orders\n"
+            "-- @output kept\n"
+            "-- @param minimum: number = 100\n"
+            "SELECT * FROM {{ orders }} WHERE amount >= {{ minimum }};\n"
+        ),
+        "templates/score.py": (
+            "import duckpad as dp\n\n\n"
+            'class Score(dp.Node, label="Score orders", color="purple"):\n'
+            '    """Add a Python score."""\n'
+            "    weight: float = 1.5\n"
+            "    def run(self, orders: dp.Relation) -> dp.Relation:\n"
+            "        return orders\n"
+        ),
+        "components/nested_py.json": json.dumps(
+            {
+                "name": "Nested scorer",
+                "description": "Applies the Python scorer.",
+                "nodes": [
+                    {
+                        "id": "step_1",
+                        "language": "python",
+                        "template": "score.py",
+                        "params": {},
+                        "position": {"x": 0, "y": 0},
+                    }
+                ],
+                "edges": [],
+                "inputs": {"orders": {"node": "step_1", "port": "orders"}},
+                "outputs": {"scored": {"node": "step_1", "port": "result"}},
+                "parameters": {"weight": {"type": "number", "default": 1.5}},
+            }
+        ),
+        "components/outer_report.json": json.dumps(
+            {
+                "name": "Outer report",
+                "description": "Wraps the nested Python component.",
+                "nodes": [
+                    {
+                        "id": "inner",
+                        "component": "nested_py",
+                        "params": {},
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "fmt",
+                        "template": "regional_filter",
+                        "params": {},
+                        "position": {"x": 200, "y": 0},
+                    },
+                ],
+                "edges": [],
+                "inputs": {"raw": {"node": "inner", "port": "orders"}},
+                "outputs": {"final": {"node": "fmt", "port": "kept"}},
+                "parameters": {},
+            }
+        ),
+        # A linked built-in is in every palette already; an edited one is the project's own.
+        "templates/filter.sql": BUILTINS["filter"],
+        "templates/sort.sql": BUILTINS["sort"] + "\n-- Edited in this project.\n",
+    }
+    saved = client.put(f"/api/worktrees/{worktree}", json={"revision": snapshot["revision"], "files": files})
+    assert saved.status_code == 200, saved.text
+    by_id = {item["id"]: item for item in client.get("/api/library").json()}
+    assert "filter" not in by_id
+    assert "sort" in by_id
+    assert by_id["regional_filter"]["name"] == "Regional filter"
+    assert by_id["regional_filter"]["definition"] == {
+        "label": "Regional filter",
+        "description": "Keep rows above a regional threshold.",
+        "icon": "filter",
+        "color": "teal",
+        "writes_external": False,
+        "inputs": ["orders"],
+        "outputs": ["kept"],
+        "parameters": [{"name": "minimum", "type": "number", "base": "number", "default": 100}],
+        "language": "sql",
+    }
+    assert {
+        "label": "Score orders",
+        "description": "Add a Python score.",
+        "color": "purple",
+        "language": "python",
+        "inputs": ["orders"],
+        "outputs": ["result"],
+    }.items() <= by_id["score.py"]["definition"].items()
+    outer = by_id["outer_report"]["definition"]
+    assert {
+        "name": "Outer report",
+        "description": "Wraps the nested Python component.",
+    }.items() <= outer.items()
+    assert list(outer["inputs"]) == ["raw"] and list(outer["outputs"]) == ["final"]
+    assert [node["id"] for node in outer["nodes"]] == ["inner", "fmt"]
+
+
 def test_logout_revokes_a_bearer_token(app):
     with TestClient(app) as client:
         login = client.post(

@@ -1,5 +1,4 @@
-import { Boxes } from "lucide-react";
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { api, importProjectArchive, send, withQuery } from "./api";
 import { translatedError } from "./problems";
@@ -8,6 +7,7 @@ import ConvertNodeDialog from "./ConvertNodeDialog";
 import DuckMark from "./DuckMark";
 import GitWorkspace from "./GitWorkspace";
 import { useT } from "./i18n";
+import LibraryDialog from "./LibraryDialog";
 import { ConfirmModal, EditorModal, FormModal, Modal } from "./modals";
 import { usePageRoute } from "./navigation";
 import NewBranchModal from "./NewBranchModal";
@@ -35,7 +35,6 @@ import type {
   Worktree,
 } from "./types";
 import { useApiResource } from "./useApiResource";
-import { useAsyncAction } from "./useAsyncAction";
 import { useAutosavedDraft } from "./useAutosavedDraft";
 import { useInputColumns } from "./useInputColumns";
 import { useSaveShortcut } from "./useSaveShortcut";
@@ -620,93 +619,5 @@ function GroupDialog({
       onClose={onClose}
       onSubmit={group}
     />
-  );
-}
-
-/** A template or component of a project's main branch, available for import. */
-interface LibraryItem {
-  project: string;
-  project_name: string;
-  kind: "templates" | "components";
-  id: string;
-  name: string;
-  /** The main branch of the project. */
-  worktree: string;
-  commit: string;
-}
-
-function LibraryDialog({
-  snapshot,
-  onClose,
-}: {
-  snapshot: Snapshot;
-  onClose: () => void;
-}) {
-  const t = useT();
-  const { id, commit } = useWorktree();
-  const library = useApiResource<LibraryItem[]>("/library");
-  const { pending, error, run } = useAsyncAction();
-  // A double click must not import two copies.
-  const importing = useRef(false);
-  const items = (library.data || []).filter(
-    (item) => item.project !== snapshot.worktree.project,
-  );
-  const importItem = async (item: LibraryItem) => {
-    if (importing.current) return;
-    importing.current = true;
-    const imported = await run(async () => {
-      await commit((base) =>
-        api<Snapshot>(
-          `/worktrees/${id}/import`,
-          send({
-            revision: base.revision,
-            source_worktree: item.worktree,
-            kind: item.kind,
-            id: item.id,
-          }),
-        ),
-      );
-    });
-    importing.current = false;
-    if (imported) toast.success(t("importComplete"));
-  };
-  return (
-    <Modal title={t("library")} onClose={onClose} wide>
-      <div className="modal-content">
-        <p className="muted">{t("importHint")}</p>
-        {library.pending ? (
-          <p>{t("loading")}</p>
-        ) : library.error ? (
-          <div className="notice error" role="alert">
-            {library.error}
-          </div>
-        ) : (
-          !items.length && <p>{t("emptyLibrary")}</p>
-        )}
-        {error && (
-          <div className="notice error" role="alert">
-            {error}
-          </div>
-        )}
-        {items.map((item) => (
-          <div className="history-row" key={item.project + item.kind + item.id}>
-            <Boxes size={18} />
-            <span className="grow">
-              <strong>{item.name}</strong>
-              <small>
-                {item.project_name} · {item.kind}
-              </small>
-            </span>
-            <button
-              className="button secondary small"
-              disabled={pending}
-              onClick={() => importItem(item)}
-            >
-              {t("import")}
-            </button>
-          </div>
-        ))}
-      </div>
-    </Modal>
   );
 }

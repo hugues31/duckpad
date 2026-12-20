@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { editOverview, signIn, toast } from "./helpers";
 
@@ -60,18 +61,30 @@ test("project settings keep the open branch for Pipelines and stop polling it", 
   );
 });
 
-test("the library imports a single copy into the branch it was opened on", async ({
+test("the library selects a project first, searches definitions and imports a single copy into the branch it was opened on", async ({
   page,
 }) => {
   await signIn(page);
-  const label = `Library probe ${Date.now()}`;
+  const stamp = Date.now();
+  const label = `Library probe ${stamp}`;
+  const componentName = `Library summary ${stamp}`;
   const source = await createProject(page, "Library source");
   const snapshot = await (
     await page.request.get(`/api/worktrees/${source.id}`)
   ).json();
+  const sourceName = snapshot.bundle.flow.name as string;
   const files = {
     ...snapshot.files,
-    "templates/library_probe.sql": `-- @label ${label}\n-- @input source\n-- @output result\nSELECT * FROM {{ source }};\n`,
+    "templates/library_probe.sql": `-- @label ${label}\n-- @description Reusable filter probe.\n-- @input source\n-- @output result\n-- @param threshold: number = 10\nSELECT * FROM {{ source }};\n`,
+    "components/library_summary.json": JSON.stringify({
+      name: componentName,
+      description: "Reusable summary component.",
+      nodes: [],
+      edges: [],
+      inputs: {},
+      outputs: {},
+      parameters: {},
+    }),
   };
   expect(
     (
@@ -124,11 +137,62 @@ test("the library imports a single copy into the branch it was opened on", async
       imports.push(new URL(request.url()).pathname);
   });
   await library.click();
-  const item = dialog.locator(".history-row").filter({ hasText: label });
-  await item
-    .getByRole("button", { name: "Import independent copy" })
+
+  // Step 1 lists source projects rather than dumping all nodes.
+  const projectList = dialog.getByRole("listbox", { name: "Projects" });
+  await expect(projectList).toBeVisible();
+  await expect(dialog.getByText(label)).toHaveCount(0);
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .include('[role="dialog"]')
+        .withTags(["wcag2a", "wcag2aa"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
+
+  await dialog
+    .getByRole("combobox", { name: "Search projects or nodes…" })
+    .fill(sourceName);
+  await projectList
+    .getByRole("option", { name: new RegExp(sourceName) })
+    .click();
+
+  // Step 2 lists only the selected project's definitions with search and preview.
+  const nodeList = dialog.getByRole("listbox", { name: sourceName });
+  await expect(
+    nodeList.getByRole("option", { name: new RegExp(componentName) }),
+  ).toBeVisible();
+  await expect(
+    nodeList.getByRole("option", { name: new RegExp(label) }),
+  ).toBeVisible();
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .include('[role="dialog"]')
+        .withTags(["wcag2a", "wcag2aa"])
+        .analyze()
+    ).violations,
+  ).toEqual([]);
+
+  await dialog
+    .getByRole("combobox", { name: "Search templates and components…" })
+    .fill("probe");
+  await expect(
+    nodeList.getByRole("option", { name: new RegExp(componentName) }),
+  ).toHaveCount(0);
+  await nodeList.getByRole("option", { name: new RegExp(label) }).click();
+  const details = dialog.getByRole("region", { name: "Node type details" });
+  await expect(details).toContainText("Reusable filter probe.");
+  await expect(details).toContainText("threshold");
+
+  await dialog
+    .getByRole("button", { name: "Import independent copy", exact: true })
     .dblclick();
   await expect(toast(page, "Independent copy imported")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Import another copy", exact: true }),
+  ).toBeVisible();
   await page.waitForTimeout(500);
   expect(imports).toEqual([`/api/worktrees/${branch.id}/import`]);
   expect(await templatesLabeled(page, branch.id, label)).toBe(1);

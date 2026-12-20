@@ -104,6 +104,19 @@ def unrecorded(conflict: Record, choice: str) -> Generator[Callable[[str, Record
     yield lambda before, result: None
 
 
+# What the library sends of a template for its preview: its interface, without its code.
+LIBRARY_TEMPLATE_FIELDS = (
+    "label",
+    "description",
+    "icon",
+    "color",
+    "writes_external",
+    "inputs",
+    "outputs",
+    "parameters",
+)
+
+
 class Projects:
     def __init__(self, store: Store) -> None:
         self.store = store
@@ -1171,26 +1184,35 @@ class Projects:
             self.thread.join(2)
 
     def library(self, visible: Collection[str] | None = None) -> list[Record]:
-        """Templates and components of every project's main branch, available for import."""
-        items = []
+        """Templates and components of every project's main branch, available for import.
+
+        Each item carries its definition for the import preview: a parsed template's interface, or
+        a component as stored. Unchanged copies of built-ins are left out, since every palette has them.
+        """
+        items: list[Record] = []
         for project in self.store.all("project"):
             if visible is not None and project["id"] not in visible:
                 continue
-            snapshot = self.snapshot(project["main"], committed=True)
+            snapshot = self.snapshot(project["main"], committed=True, shared=True)
             bundle = snapshot["bundle"]
             if not bundle:
                 continue
             for kind in ("templates", "components"):
                 for identity, value in bundle[kind].items():
                     if kind == "templates":
+                        if builtin_templates.origin(identity, bundle["templates"]) == "linked":
+                            continue
+                        language = "python" if identity.endswith(".py") else "sql"
                         try:
-                            name = parse_template(value, "python" if identity.endswith(".py") else "sql")[
-                                "label"
-                            ]
+                            parsed = parse_template(value, language)
                         except Problem:
                             continue
+                        definition = {key: parsed[key] for key in LIBRARY_TEMPLATE_FIELDS if key in parsed}
+                        definition["language"] = language
+                        name = parsed["label"]
                     else:
-                        name = value.get("name") if isinstance(value, dict) else None
+                        definition = value if isinstance(value, dict) else {}
+                        name = definition.get("name")
                     items.append(
                         {
                             "project": project["id"],
@@ -1200,6 +1222,7 @@ class Projects:
                             "name": name or identity,
                             "worktree": project["main"],
                             "commit": snapshot["commit"],
+                            "definition": definition,
                         }
                     )
         return items
