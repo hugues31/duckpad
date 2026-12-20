@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { GitCommitHorizontal, Tag } from "lucide-react";
+import { commitSummary } from "./commitMessages";
 import type { Commit } from "./gitTypes";
 import { useT } from "./i18n";
 import TagBadges, { type TagLabel } from "./TagBadges";
@@ -36,7 +37,9 @@ export default function CommitRow({
         ))}
       <div className={comparison ? undefined : "grow"}>
         <div className="commit-title">
-          <strong>{commit.message}</strong>
+          <strong title={commit.message}>
+            {commitSummary(commit.message, t)}
+          </strong>
           <TagBadges tags={tags} />
         </div>
         <small>

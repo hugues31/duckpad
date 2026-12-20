@@ -190,9 +190,9 @@ binding a parameter to a variable that holds its current value leaves results
 valid. Replacing a literal with a reference inside an expression changes the
 compiled SQL, so it makes the node's results stale.
 
-**Compare versions** lists changed variables with the nodes using them, and their
-potential impact reaches the nodes bound to them or referencing them in
-expressions. Three-way merges work per variable and per field: a `prod` value
+A comparison lists changed variables with the nodes using them. Their potential
+impact reaches the nodes bound to them or referencing them in expressions, which
+the flow marks **May change**. Three-way merges work per variable and per field: a `prod` value
 changed on one side and a description on the other merge cleanly, while two
 different `prod` values are a conflict that the merge review names after the
 variable and its field. Two branches that

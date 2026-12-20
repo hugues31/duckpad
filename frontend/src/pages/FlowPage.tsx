@@ -18,6 +18,8 @@ import {
 import BranchResultsNotice from "../BranchResultsNotice";
 import Canvas from "../Canvas";
 import CanvasHeader from "../CanvasHeader";
+import ComparisonMode from "../ComparisonMode";
+import { readComparison } from "../comparisonRoute";
 import { noticeCount } from "../FlowToolbar";
 import LineagePanel from "../LineagePanel";
 import { type CodeReveal } from "../NodeCodePanel";
@@ -67,7 +69,24 @@ import { InvalidProject } from "./PageStates";
 /** Height of each banner stacked under the toolbar, in pixels. */
 const NOTICE_HEIGHT = 36;
 
+/** The flow, or the comparison of two versions of it when the URL names one. */
 export default function FlowPage() {
+  const [params] = useSearchParams();
+  const route = useMemo(() => readComparison(params), [params]);
+  if (!route) return <FlowEditor />;
+  return (
+    <ComparisonMode
+      key={
+        route.kind === "review"
+          ? `review:${route.into}:${route.id}`
+          : `compare:${route.from}:${route.to}`
+      }
+      route={route}
+    />
+  );
+}
+
+function FlowEditor() {
   const t = useT();
   const {
     openModal,
@@ -786,7 +805,6 @@ export default function FlowPage() {
           updateGraph={updateGraph}
           run={run}
           actionsFor={actionsFor}
-          openModal={openModal}
           showResults={showResults}
         />
       )}

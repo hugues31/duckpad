@@ -61,16 +61,11 @@ test("local collaborators save under their own identities and see them in Git hi
       .toBe(username);
     await member.getByRole("link", { name: "History", exact: true }).click();
     await member
-      .getByRole("button", { name: "Compare versions", exact: true })
+      .getByRole("button", { name: "Git history", exact: true })
       .click();
-    const git = member.getByRole("dialog", { name: "Project Git workspace" });
-    await git
-      .getByRole("button", { name: "Compare versions", exact: true })
-      .first()
-      .click();
-    await git.locator(".git-history summary").click();
-    await expect(git).toContainText(username);
-    await expect(git).toContainText("admin");
+    const commits = member.locator(".history-row");
+    await expect(commits.first()).toContainText(username);
+    await expect(commits.filter({ hasText: "admin" }).first()).toBeVisible();
   } finally {
     await context.close();
   }

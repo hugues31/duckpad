@@ -6,10 +6,11 @@ import {
   type NodeChoice,
   type PathPart,
 } from "./graph";
+import { useNavigate } from "react-router";
 import { nodeLabel, useT } from "./i18n";
+import { worktreeUrl } from "./navigation";
 import Inspector from "./Inspector";
 import PaletteDetails from "./PaletteDetails";
-import type { ModalState } from "./ModalHost";
 import NodeCodePanel, { type CodeReveal } from "./NodeCodePanel";
 import type { NodeAction } from "./nodeActions";
 import { withAppearance } from "./appearanceCode";
@@ -65,7 +66,6 @@ export default function FlowInspector({
   updateGraph,
   run,
   actionsFor,
-  openModal,
   showResults,
 }: {
   paletteChoice: NodeChoice | undefined;
@@ -103,10 +103,10 @@ export default function FlowInspector({
   updateGraph: (change: (graph: Graph) => void) => Promise<void>;
   run: (node?: string, options?: PartitionLaunchOptions) => Promise<void>;
   actionsFor: (target: FlowNode) => NodeAction[];
-  openModal: (modal: ModalState) => void;
   showResults: (tab: ResultsTab) => void;
 }) {
   const t = useT();
+  const navigate = useNavigate();
   const worktree = snapshot.worktree.id;
   return (
     <div
@@ -233,12 +233,11 @@ export default function FlowInspector({
           onRun={() => run(fullNode)}
           actions={actionsFor(node)}
           onHistory={() =>
-            openModal({
-              kind: "git",
-              worktree,
-              mode: "compare",
-              entity: nodeEntity(node.id, parent),
-            })
+            void navigate(
+              worktreeUrl(worktree, "history", environment, {
+                entity: nodeEntity(node.id, parent),
+              }),
+            )
           }
           onResults={showResults}
           onClose={() => panels.set({ inspector: false })}

@@ -88,7 +88,7 @@ export async function verifyAssistantEditing(page: Page) {
     .last()
     .click();
   await expect(
-    page.getByRole("dialog", { name: "Project Git workspace", exact: true }),
+    page.getByRole("toolbar", { name: "Comparison actions", exact: true }),
   ).toBeVisible();
   return example.id as string;
 }

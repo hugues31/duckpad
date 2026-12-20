@@ -1,4 +1,12 @@
-import { AlertCircle, ArrowRight, Check, Clock, GitBranch } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  Clock,
+  GitBranch,
+  GitCompareArrows,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { withQuery } from "./api";
@@ -23,11 +31,25 @@ import { RunConfiguration } from "./RunConfiguration";
 import RunRequester from "./RunRequester";
 import { EXTERNAL_OUTCOME_LABELS } from "./runSummary";
 import TagBadges from "./TagBadges";
-import type { Run, RunSummary } from "./types";
+import type { Run, RunSummary, Snapshot } from "./types";
 import { useApiResource } from "./useApiResource";
 import { useGitHistory } from "./useGitHistory";
 import { useRunHistory } from "./useRunHistory";
+import { useOptionalWorktree } from "./worktree";
 import { VariableValues } from "./VariableFields";
+
+/** The name of a followed element: a node by its label, other elements by their identifier. */
+function entityName(snapshot: Snapshot | null | undefined, entity: string) {
+  const node = entity.match(/^(?:component\/([^/]+)\/)?node\/(.+)$/);
+  if (node && snapshot?.bundle) {
+    const graph = node[1]
+      ? snapshot.bundle.components?.[node[1]]
+      : snapshot.bundle.flow;
+    const found = graph?.nodes.find((item) => item.id === node[2]);
+    if (found) return found.label || found.id;
+  }
+  return entity.slice(entity.lastIndexOf("/") + 1);
+}
 
 /** The node parameters using each variable of a run, as "Node · parameter". */
 function boundParameters(run: Run) {
@@ -51,25 +73,34 @@ export default function HistoryPanel({
   onDiff,
   onRevision,
   onCompare,
+  onBranches,
 }: {
   readOnly?: boolean;
   worktree: string;
-  onDiff: (commit: string) => void;
+  /** Show what a commit changed, selecting an element if the history follows one. */
+  onDiff: (commit: string, entity?: string) => void;
   onRevision: (commit: string) => void;
   onCompare: () => void;
+  /** Open the branches and the synchronization with the Git remote. */
+  onBranches: () => void;
 }) {
   const t = useT();
-  const [tab, setTab] = useState<"runs" | "git">("runs");
+  // The inspector links to the history of one element with `?entity=`.
+  const [params, setParams] = useSearchParams();
+  const entity = params.get("entity") || "";
+  const [tab, setTab] = useState<"runs" | "git">(entity ? "git" : "runs");
   const [selected, setSelected] = useState<RunSummary | Run | null>(null);
   const [tagCommit, setTagCommit] = useState<string | null>(null);
   const tags = useApiResource<GitTag[]>(`/worktrees/${worktree}/git/tags`);
   const runHistory = useRunHistory(
     withQuery("/runs", { worktree, include_jobs: true }),
   );
-  const gitHistory = useGitHistory(`/worktrees/${worktree}/git/history`);
+  const gitHistory = useGitHistory(`/worktrees/${worktree}/git/history`, {
+    entity,
+  });
+  const snapshot = useOptionalWorktree()?.snapshot;
   const runs = runHistory.data || [];
   // The results panel links to the run behind a result with `?run=`.
-  const [params] = useSearchParams();
   const requested = params.get("run");
   const requestedRun = useApiResource<Run>(
     requested ? `/runs/${requested}` : null,
@@ -92,9 +123,15 @@ export default function HistoryPanel({
           <span className="eyebrow">{t("history")}</span>
           <h1>{tab === "runs" ? t("runHistory") : t("gitHistory")}</h1>
         </div>
-        <button className="button secondary" onClick={onCompare}>
-          {t("compareVersions")}
-        </button>
+        <div className="row gap">
+          <button className="button secondary" onClick={onCompare}>
+            <GitCompareArrows size={15} aria-hidden="true" />{" "}
+            {t("compareVersions")}
+          </button>
+          <button className="button secondary" onClick={onBranches}>
+            <GitBranch size={15} aria-hidden="true" /> {t("branchesAndSync")}
+          </button>
+        </div>
         <div className="segmented">
           <button
             className={tab === "runs" ? "active" : ""}
@@ -195,6 +232,30 @@ export default function HistoryPanel({
         </>
       ) : (
         <>
+          {entity && (
+            <p className="history-filter">
+              <span>
+                {t("elementHistoryOf").replace(
+                  "{name}",
+                  entityName(snapshot, entity),
+                )}
+              </span>
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() => {
+                  const next = new URLSearchParams(params);
+                  next.delete("entity");
+                  setParams(next, { replace: true });
+                }}
+              >
+                <X size={13} aria-hidden="true" /> {t("allElements")}
+              </button>
+            </p>
+          )}
+          {gitHistory.data?.complete === false && !gitHistory.data.next && (
+            <p className="muted small">{t("elementHistoryWindow")}</p>
+          )}
           {commits.map((commit) => (
             <CommitRow
               key={commit.commit}
@@ -211,9 +272,10 @@ export default function HistoryPanel({
               )}
               <button
                 className="button secondary small"
-                onClick={() => onDiff(commit.commit)}
+                onClick={() => onDiff(commit.commit, entity || undefined)}
               >
-                {t("diff")}
+                <GitCompareArrows size={14} aria-hidden="true" />{" "}
+                {t("seeChanges")}
               </button>
               <button
                 className="icon"

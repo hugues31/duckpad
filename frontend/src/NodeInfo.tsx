@@ -1,3 +1,4 @@
+import { commitSummary } from "./commitMessages";
 import { History } from "lucide-react";
 import { withQuery } from "./api";
 import type { ElementChange, ElementSummary } from "./gitTypes";
@@ -86,8 +87,10 @@ export default function NodeInfo({
                 <>
                   <Change change={data.last} />
                   <small>
-                    {data.last.message} ·{" "}
-                    <code>{data.last.commit.slice(0, 8)}</code>
+                    <span title={data.last.message}>
+                      {commitSummary(data.last.message, t)}
+                    </span>{" "}
+                    · <code>{data.last.commit.slice(0, 8)}</code>
                   </small>
                   {!!data.last.categories.length && (
                     <small>

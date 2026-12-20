@@ -25,7 +25,7 @@ unsupported statements and outputs blocked by an unknown or failed upstream
 schema are listed separately. Compilation does not prove that existing values
 can be converted to the chosen type, or validate an export destination.
 
-In **Compare & merge**, **Schema impact** checks the proposed merged definitions
+In a merge review, **Schema impact** checks the proposed merged definitions
 in the selected environment, including conflict choices, without running either
 branch. It reports added, removed, renamed and retyped columns, downstream
 compilation failures (including consumers unchanged by the branch), and exports

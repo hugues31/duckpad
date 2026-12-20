@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { api, send } from "../api";
+import { compareUrl } from "../comparisonRoute";
 import { useT, type TranslationKey } from "../i18n";
 import { worktreeUrl } from "../navigation";
 import RunEffects from "../RunEffects";
@@ -55,7 +56,7 @@ export default function RunApprovalPage() {
   const t = useT();
   const { approvalId = "" } = useParams();
   const workspace = useWorkspace();
-  const { openModal, refreshWorkspace } = useShell();
+  const { refreshWorkspace } = useShell();
   const path = `/run-approvals/${encodeURIComponent(approvalId)}`;
   // The agent launches an approved request on its own: follow it until it is over.
   const resource = useApiResource<RunApproval>(path, {
@@ -180,22 +181,17 @@ export default function RunApprovalPage() {
               <h2>{t("runApprovalDecide")}</h2>
               <p>{t("runApprovalDecideHint")}</p>
               <div className="run-approval-links">
-                <button
-                  type="button"
+                <Link
                   className="button secondary"
-                  onClick={() =>
-                    openModal({
-                      kind: "git",
-                      worktree: request.worktree,
-                      mode: "compare",
-                      commit: request.commit,
-                      reference: main?.branch,
-                    })
-                  }
+                  to={compareUrl(
+                    request.worktree,
+                    { from: main?.branch, to: request.commit },
+                    plan.environment,
+                  )}
                 >
                   <GitCompareArrows size={15} aria-hidden="true" />{" "}
                   {t("runApprovalChanges")}
-                </button>
+                </Link>
                 <Link
                   className="button secondary"
                   to={worktreeUrl(request.worktree, "flow", plan.environment)}

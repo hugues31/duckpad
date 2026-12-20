@@ -47,14 +47,37 @@ async function change(page: Page, id: string, mutate: (bundle: any) => void) {
   return response.json();
 }
 
-async function openGit(page: Page, tab = "Compare versions") {
+async function openGit(page: Page, tab = "Branches") {
   await page.getByRole("link", { name: "History", exact: true }).click();
   await page
-    .getByRole("button", { name: "Compare versions", exact: true })
+    .getByRole("button", { name: "Branches & synchronization", exact: true })
     .click();
   const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
   await dialog.getByRole("button", { name: tab, exact: true }).first().click();
   return dialog;
+}
+
+/** The comparison mode of the Flow tab: its bar, list of changes and details. */
+function comparison(page: Page) {
+  return {
+    bar: page.getByRole("toolbar", { name: "Comparison actions" }),
+    changes: page.locator(".comparison-changes"),
+    details: page.locator(".comparison-details"),
+    node: (id: string) =>
+      page.locator(`.comparison-canvas .react-flow__node[data-id="${id}"]`),
+  };
+}
+
+/** Show what one saved version changed, from the Git history. */
+async function seeChanges(page: Page, commit: string) {
+  await page.getByRole("link", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Git history", exact: true }).click();
+  await page
+    .locator(".history-row")
+    .filter({ hasText: commit.slice(0, 8) })
+    .getByRole("button", { name: "See changes", exact: true })
+    .click();
+  return comparison(page);
 }
 
 test("new branch explains missing results and reviews a parameter change into its origin in one click", async ({
@@ -108,33 +131,33 @@ test("new branch explains missing results and reviews a parameter change into it
   await page
     .getByRole("button", { name: "Compare & merge", exact: true })
     .click();
-  const review = page.getByRole("dialog", { name: "Project Git workspace" });
-  await expect(
-    review.getByRole("heading", { name: "experiment/quick-review → main" }),
-  ).toBeVisible();
-  // Branches still proposes main as the destination of another review.
-  await review.getByRole("button", { name: "Branches", exact: true }).click();
-  await expect(
-    review.getByRole("button", { name: "Review merge", exact: true }),
-  ).toBeEnabled();
-  await review
-    .getByRole("button", { name: "Merge review", exact: true })
-    .click();
-  await expect(review.locator(".comparison-values tbody tr")).toHaveCount(1);
-  await expect(review.locator(".comparison-values")).toContainText(
-    "params.minimum",
+  // The merge opens on the flow, the change marked on its node.
+  const { bar, changes, node } = comparison(page);
+  await expect(page).toHaveURL(/[?&]review=/);
+  await expect(bar).toContainText("experiment/quick-review");
+  await expect(bar.locator(".branch-chip").last()).toHaveText("main");
+  await expect(changes.locator(".change-item")).toHaveCount(1);
+  await expect(changes.locator(".change-item")).toContainText(
+    "Regional revenue",
   );
-  const impact = review.getByRole("region", { name: "Data impact" });
+  await expect(changes.locator(".change-line-values")).toHaveText("0 → 10");
+  await expect(node("revenue").locator(".change-badge")).toHaveText(
+    "~ Modified",
+  );
+  const impact = page.getByRole("region", { name: "Data impact" });
   await expect(
     impact.getByRole("button", { name: "Calculate row changes" }),
   ).toBeVisible();
   expect(rowReads).toBe(0);
   await impact.getByLabel("Comparison key").selectOption("id");
   await impact.getByRole("button", { name: "Calculate row changes" }).click();
-  await expect(impact.getByRole("status")).toContainText("Rows modified: 1");
+  await expect(impact.locator(".data-counts")).toContainText("1 row changed");
+  // An example row shows the old value struck out next to the new one.
+  await expect(impact.locator("td.changed del")).toHaveText("0");
+  await expect(impact.locator("td.changed")).toContainText("10");
   expect(rowReads).toBe(1);
-  await review.getByRole("button", { name: "Apply reviewed merge" }).click();
-  await expect(review).toContainText("Branch merged");
+  await bar.getByRole("button", { name: "Merge into main" }).click();
+  await expect(bar).toContainText("experiment/quick-review merged into main");
   const merged = await (
     await page.request.get(`/api/worktrees/${main.id}`)
   ).json();
@@ -145,7 +168,7 @@ test("new branch explains missing results and reviews a parameter change into it
     (w: any) =>
       w.project === main.project && w.branch === "experiment/quick-review",
   );
-  await review
+  await bar
     .getByRole("button", {
       name: "Delete branch experiment/quick-review",
       exact: true,
@@ -324,7 +347,7 @@ test("invalid branch names explain how to recover in fr", async ({ page }) => {
   await expect(page).toHaveURL(new RegExp(`/worktrees/${branch.id}/flow`));
 });
 
-test("semantic comparison, actual parent, filters, frozen revisions and responsive keyboard navigation", async ({
+test("comparison mode shows what a save changed on the flow, hides moves until asked and writes nothing", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -336,45 +359,48 @@ test("semantic comparison, actual parent, filters, frozen revisions and responsi
   const changed = await change(page, tree.id, (b) => {
     b.flow.nodes[0].position.x += 100;
   });
-  const dialog = await openGit(page);
-  await dialog.getByLabel("A: reference").fill(before.commit);
-  await dialog.getByLabel("B: target").fill(changed.commit);
-  await expect(dialog.locator(".change-list")).toContainText(
-    "Regional revenue",
-  );
-  await expect(dialog.locator(".change-list")).toContainText("Canvas layout");
-  await dialog.getByText(/Potential impact ·/).click();
-  await expect(dialog.locator(".git-impact")).toContainText(
-    "No processing or wiring changes",
-  );
-  await dialog
-    .getByLabel("Category", { exact: true })
-    .selectOption("processing");
-  await expect(dialog.locator(".change-list")).toContainText(
-    "No matching changes",
-  );
-  await dialog.getByLabel("Category", { exact: true }).selectOption("all");
-  await dialog.getByRole("button", { name: "Swap A/B" }).click();
-  await expect(dialog.getByLabel("A: reference")).toHaveValue(changed.commit);
-  await dialog.getByRole("button", { name: "Capture working files" }).click();
-  await expect(dialog.locator(".git-revisions")).toContainText("Frozen at");
   const writes: string[] = [];
   page.on("request", (request) => {
     if (request.method() !== "GET" && !request.url().includes("logout"))
       writes.push(request.url());
   });
-  await dialog.getByLabel("Only changes").uncheck();
-  await dialog.getByRole("button", { name: "Focus on change" }).click();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(dialog).toBeVisible();
-  expect(
-    await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 2),
-  ).toBeTruthy();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
+  const { bar, changes, node } = await seeChanges(page, changed.commit);
+  await expect(page).toHaveURL(new RegExp(`compareTo=${changed.commit}`));
+  // A save is compared with its parent; a move alone is not a change to read.
+  await expect(changes.locator(".comparison-empty")).toHaveText(
+    "No differences",
+  );
+  await expect(node("revenue").locator(".change-badge")).toHaveCount(0);
+  await changes.getByLabel("Show moved elements").check();
+  await expect(changes.locator(".change-item")).toContainText(
+    "Regional revenue",
+  );
+  await expect(node("revenue").locator(".change-badge")).toHaveText("Moved");
+  await bar.getByRole("button", { name: "Swap A/B" }).click();
+  await expect(page).toHaveURL(new RegExp(`compareFrom=${changed.commit}`));
+  await expect(page).toHaveURL(new RegExp(`compareTo=${before.commit}`));
+  await bar.getByRole("button", { name: "After", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "After" })
+    .getByRole("button", { name: /^Working files/ })
+    .click();
+  await expect(page).toHaveURL(/compareTo=working/);
   await expect(
-    page.getByRole("button", { name: "Compare versions", exact: true }),
-  ).toBeFocused();
+    bar.getByRole("button", { name: "After", exact: true }),
+  ).toContainText("Working files");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(bar).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth + 2,
+    ),
+  ).toBeTruthy();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await bar.getByRole("button", { name: "Close comparison" }).click();
+  await expect(page).not.toHaveURL(/compareTo/);
+  await expect(page.locator(".flow-layout")).toBeVisible();
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
   expect(
@@ -388,9 +414,6 @@ test("loaded comparison editors close and switch elements without disposing atta
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const tree = await createProject(page);
-  const before = await (
-    await page.request.get(`/api/worktrees/${tree.id}`)
-  ).json();
   const changed = await change(page, tree.id, (bundle) => {
     bundle.templates.query = bundle.templates.query.replace(
       "AS revenue",
@@ -398,47 +421,48 @@ test("loaded comparison editors close and switch elements without disposing atta
     );
     bundle.flow.nodes[0].params.minimum = 5;
   });
-
   for (let opening = 0; opening < 3; opening++) {
-    const dialog = await openGit(page);
-    await dialog.getByLabel("A: reference").fill(before.commit);
-    await dialog.getByLabel("B: target").fill(changed.commit);
-    const template = dialog
-      .locator(".change-row")
-      .filter({ hasText: "templates/query.sql" });
+    const { bar, changes, details } = await seeChanges(page, changed.commit);
+    const template = changes
+      .locator(".change-item")
+      .filter({ hasText: "SQL query" });
+    const diff = details.locator(".monaco-diff-editor");
     for (let selection = 0; selection < 2; selection++) {
       await template.click();
-      await expect(dialog.locator(".monaco-diff-editor")).toBeVisible();
-      await expect(
-        dialog.locator(".monaco-diff-editor .editor.modified"),
-      ).toContainText(/\+\s*1\s+AS\s+revenue/);
+      await details
+        .getByRole("button", { name: "Show the code difference" })
+        .click();
+      await expect(diff).toBeVisible();
+      await expect(diff.locator(".editor.modified")).toContainText(
+        /\+\s*1\s+AS\s+revenue/,
+      );
       if (selection === 0) {
-        await dialog
-          .locator(".change-row")
+        await changes
+          .locator(".change-item")
           .filter({ hasText: "Regional revenue" })
           .click();
-        await expect(dialog.locator(".monaco-diff-editor")).toHaveCount(0);
+        await expect(diff).toHaveCount(0);
       }
     }
-    await dialog.getByRole("button", { name: "Swap A/B" }).click();
-    await expect(dialog.locator(".monaco-diff-editor")).toHaveCount(0);
+    await bar.getByRole("button", { name: "Swap A/B" }).click();
+    await expect(diff).toHaveCount(0);
     await template.click();
-    await expect(
-      dialog.locator(".monaco-diff-editor .editor.original"),
-    ).toContainText(/\+\s*1\s+AS\s+revenue/);
-    await expect(
-      dialog.locator(".monaco-diff-editor .editor.modified"),
-    ).not.toContainText(/\+\s*1\s+AS\s+revenue/);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await expect(
-      page.getByRole("button", { name: "Compare versions", exact: true }),
-    ).toBeFocused();
+    await details
+      .getByRole("button", { name: "Show the code difference" })
+      .click();
+    await expect(diff.locator(".editor.original")).toContainText(
+      /\+\s*1\s+AS\s+revenue/,
+    );
+    await expect(diff.locator(".editor.modified")).not.toContainText(
+      /\+\s*1\s+AS\s+revenue/,
+    );
+    await bar.getByRole("button", { name: "Close comparison" }).click();
+    await expect(bar).toBeHidden();
   }
   expect(errors).toEqual([]);
 });
 
-test("review and resolve a field conflict with base evidence, reject stale heads, then integrate", async ({
+test("review and resolve a field conflict on the flow, review stale heads again, then integrate", async ({
   page,
 }) => {
   const main = await createProject(page);
@@ -460,45 +484,46 @@ test("review and resolve a field conflict with base evidence, reject stale heads
   await dialog
     .getByRole("button", { name: "Review merge", exact: true })
     .click();
-  await expect(
-    dialog.getByText("flow.json/nodes/revenue/params/minimum", { exact: true }),
-  ).toBeVisible();
-  await expect(dialog.locator(".git-conflict legend")).toContainText(
+  await expect(dialog).toBeHidden();
+  const { bar, node } = comparison(page);
+  const conflicts = page.getByRole("region", { name: "Conflicts to resolve" });
+  await expect(conflicts.locator("legend")).toContainText(
     "Regional revenue · minimum",
   );
-  await expect(
-    dialog.getByRole("button", { name: "Apply reviewed merge" }),
-  ).toBeDisabled();
-  await expect(
-    dialog.locator(".git-conflict-values mark").first(),
-  ).toBeVisible();
-  await expect(dialog.locator(".git-conflict-values")).toContainText("10");
-  await expect(dialog.locator(".git-conflict-values")).toContainText("20");
-  await dialog.getByLabel("Incoming", { exact: false }).check();
-  await expect(
-    dialog.getByRole("button", { name: "Apply reviewed merge" }),
-  ).toBeEnabled();
+  await expect(node("revenue").locator(".change-badge")).toHaveText(
+    "! Conflict",
+  );
+  const merge = bar.getByRole("button", { name: "Merge into main" });
+  await expect(merge).toBeDisabled();
+  const keep = conflicts.getByRole("radio", { name: /Keep main’s version/ });
+  const take = conflicts.getByRole("radio", {
+    name: /Take feature\/revenue’s version/,
+  });
+  await expect(keep).toHaveAccessibleName(/10$/);
+  await expect(take).toHaveAccessibleName(/20$/);
+  await take.check();
+  await expect(merge).toBeEnabled();
+  // The conflict is resolved: the node shows the value the merge brings.
+  await expect(node("revenue").locator(".change-badge")).toHaveText(
+    "~ Modified",
+  );
   await change(page, main.id, (b) => {
     b.documentation.project = "Concurrent edit";
   });
-  await dialog.getByRole("button", { name: "Apply reviewed merge" }).click();
-  await expect(
-    dialog.locator('.git-review-panel > [role="alert"]'),
-  ).toContainText("heads changed");
-  await dialog.getByRole("button", { name: "Branches", exact: true }).click();
-  await dialog
-    .getByRole("button", { name: "Review merge", exact: true })
+  await merge.click();
+  await expect(page.locator(".comparison-error [role=alert]")).toContainText(
+    "heads changed",
+  );
+  await page
+    .getByRole("button", { name: "Review the merge again", exact: true })
     .click();
   // The new review replaces the previous one and starts without a choice.
-  await expect(
-    dialog.getByLabel("Incoming", { exact: false }),
-  ).not.toBeChecked();
-  await dialog.getByLabel("Incoming", { exact: false }).check();
-  await expect(
-    dialog.getByRole("button", { name: "Apply reviewed merge" }),
-  ).toBeEnabled();
-  await dialog.getByRole("button", { name: "Apply reviewed merge" }).click();
-  await expect(dialog).toContainText("Branch merged");
+  await expect(page.locator(".comparison-error")).toHaveCount(0);
+  await expect(take).not.toBeChecked();
+  await take.check();
+  await expect(merge).toBeEnabled();
+  await merge.click();
+  await expect(bar).toContainText("feature/revenue merged into main");
   const result = await (
     await page.request.get(`/api/worktrees/${main.id}`)
   ).json();
@@ -507,16 +532,10 @@ test("review and resolve a field conflict with base evidence, reject stale heads
     await page.request.get(`/api/worktrees/${main.id}/git/history`)
   ).json();
   expect(history.items[0].parents).toHaveLength(2);
-  await dialog
-    .getByRole("button", { name: "Compare versions", exact: true })
-    .first()
-    .click();
-  await dialog.getByLabel("B: target").fill(history.items[0].commit);
-  await dialog
-    .getByLabel("Actual Git parent")
-    .selectOption(history.items[0].parents[1]);
-  await expect(dialog.getByLabel("A: reference")).toHaveValue(
-    history.items[0].parents[1],
+  // The merge commit compared with its first parent shows what it brought.
+  const merged = await seeChanges(page, history.items[0].commit);
+  await expect(merged.changes.locator(".change-line-values")).toHaveText(
+    "10 → 20",
   );
 });
 
@@ -566,12 +585,17 @@ test("configure origin, fetch, review first publication, integrate incoming chan
   await fetchOrigin(dialog);
   await expect(dialog.locator(".git-sync-summary")).toContainText("Behind");
   await dialog.getByRole("button", { name: "Pull" }).click();
-  await expect(dialog).toContainText("origin/main → main");
-  await dialog.getByRole("button", { name: "Apply reviewed merge" }).click();
-  await expect(dialog).toContainText("Branch merged");
-  await dialog
+  // Incoming changes open as a merge review on the flow.
+  await expect(dialog).toBeHidden();
+  const { bar, changes } = comparison(page);
+  await expect(bar.locator(".branch-chip")).toHaveText(["origin/main", "main"]);
+  await expect(changes.locator(".change-item")).toHaveText(/project/);
+  await bar.getByRole("button", { name: "Merge into main" }).click();
+  await expect(bar).toContainText("origin/main merged into main");
+  await page
     .getByRole("button", { name: "Git synchronization", exact: true })
     .click();
+  await expect(dialog.locator(".git-sync-summary")).toContainText("Ahead");
   await dialog.getByRole("button", { name: "Push", exact: true }).click();
   await dialog
     .getByRole("button", { name: "Publish reviewed commit", exact: true })
@@ -601,23 +625,29 @@ test("outdated comparison responses cannot replace the latest selection", async 
   const second = await change(page, main.id, (b) => {
     b.flow.nodes[0].label = "Latest name";
   });
-  const dialog = await openGit(page);
-  await dialog.getByLabel("A: reference").fill(first.commit);
   await page.route("**/git/compare?**", async (route) => {
     const response = await route.fetch();
     if (new URL(route.request().url()).searchParams.get("b") === first.commit)
       await new Promise((resolve) => setTimeout(resolve, 500));
     await route.fulfill({ response }).catch(() => {});
   });
-  await dialog.getByLabel("B: target").fill(first.commit);
-  await dialog.getByLabel("B: target").fill(second.commit);
-  await expect(dialog.locator(".change-list")).toContainText("Latest name");
-  await expect(dialog.getByLabel("B: target")).toHaveValue(second.commit);
-  await dialog.getByRole("button", { name: "Swap A/B" }).click();
-  await expect(dialog.getByLabel("A: reference")).toHaveValue(second.commit);
+  await page.goto(
+    `/worktrees/${main.id}/flow?compareFrom=${first.commit}&compareTo=${first.commit}`,
+  );
+  const { bar, changes } = comparison(page);
+  await bar.getByRole("button", { name: "After", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "After" });
+  await picker
+    .getByLabel("Another reference (commit, tag…)")
+    .fill(second.commit);
+  await picker.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(changes).toContainText("Latest name");
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 700)));
+  await expect(changes).toContainText("Latest name");
+  await expect(page).toHaveURL(new RegExp(`compareTo=${second.commit}`));
 });
 
-test("reopening resolves the chosen names again after the branch moves", async ({
+test("a comparison link resolves the named versions again after the branch moves", async ({
   page,
 }) => {
   const main = await createProject(page);
@@ -633,123 +663,69 @@ test("reopening resolves the chosen names again after the branch moves", async (
     if (url.pathname.endsWith("/git/compare"))
       compared.push([url.searchParams.get("a")!, url.searchParams.get("b")!]);
   });
-  let dialog = await openGit(page);
-  await expect(dialog.getByLabel("A: reference")).toHaveValue("HEAD");
-  await expect(dialog.getByLabel("B: target")).toHaveValue("working");
-  await expect(dialog.locator(".change-list")).toBeVisible();
-  await dialog.getByLabel("A: reference").fill("working");
-  await dialog.getByLabel("B: target").fill("refs/heads/feature/moving");
-  const sides = dialog.locator(".git-revisions small");
-  await expect(sides.first()).toContainText("Frozen at");
-  await expect(sides.last()).toContainText("refs/heads/feature/moving");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-
-  const moved = await change(page, feature.id, (b) => {
+  await page.goto(
+    `/worktrees/${main.id}/flow?compareFrom=working&compareTo=refs/heads/feature/moving`,
+  );
+  const { bar, changes } = comparison(page);
+  await expect(
+    bar.getByRole("button", { name: "Before", exact: true }),
+  ).toContainText("Working files");
+  await expect(
+    bar.getByRole("button", { name: "After", exact: true }),
+  ).toContainText("feature/moving");
+  await expect(changes).toContainText("No differences");
+  await change(page, feature.id, (b) => {
     b.flow.nodes[0].label = "Moved feature";
   });
   compared.length = 0;
-  dialog = await openGit(page);
-  await expect(dialog.getByLabel("A: reference")).toHaveValue("working");
-  await expect(dialog.getByLabel("B: target")).toHaveValue(
-    "refs/heads/feature/moving",
-  );
-  await expect(dialog.locator(".change-list")).toContainText("Moved feature");
-  await expect(dialog.locator(".git-revisions")).toContainText(
-    moved.commit.slice(0, 12),
-  );
-  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  await expect(changes).toContainText("Moved feature");
+  await expect(page.getByRole("alert")).toHaveCount(0);
   expect(compared).toEqual([["working", "refs/heads/feature/moving"]]);
   expect(
     await page.evaluate(() => JSON.stringify({ ...sessionStorage })),
   ).not.toMatch(/frozen_|[0-9a-f]{40}/);
 });
 
-test("a reference chosen after opening a commit survives history filtering", async ({
+test("the history of one step lists the saves that changed it and opens each change", async ({
   page,
 }) => {
   const main = await createProject(page);
-  const first = await (
-    await page.request.get(`/api/worktrees/${main.id}`)
-  ).json();
-  const second = await change(page, main.id, (b) => {
+  const renamed = await change(page, main.id, (b) => {
     b.flow.nodes[0].label = "Renamed revenue";
   });
-  await page.getByRole("link", { name: "History", exact: true }).click();
-  await page.getByRole("button", { name: "Git history", exact: true }).click();
-  await page
-    .locator(".history-row")
-    .filter({ hasText: second.commit.slice(0, 8) })
-    .getByRole("button", { name: "Changes", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
-  await expect(dialog.getByLabel("A: reference")).toHaveValue(first.commit);
-  await expect(dialog.getByLabel("B: target")).toHaveValue(second.commit);
-  await dialog.getByLabel("A: reference").fill("empty");
-  await expect(dialog.locator(".change-list")).toContainText("Renamed revenue");
+  const unrelated = await change(page, main.id, (b) => {
+    b.documentation.project = "Unrelated documentation";
+  });
   const filtered = page.waitForResponse(
     (response) =>
       response.url().includes("/git/history?") &&
-      new URL(response.url()).searchParams.get("entity") === "revenue",
+      new URL(response.url()).searchParams.get("entity") === "node/revenue",
   );
-  await dialog.locator(".git-history summary").click();
-  await dialog.getByLabel("History element").fill("revenue");
+  await page.goto(`/worktrees/${main.id}/history?entity=node/revenue`);
   await filtered;
-  await expect(dialog.locator(".git-history")).toContainText("Renamed revenue");
-  await expect(dialog.getByLabel("A: reference")).toHaveValue("empty");
-});
-
-test("a failed history page keeps the comparison and Retry loads that page again", async ({
-  page,
-}) => {
-  const main = await createProject(page);
-  const first = await (
-    await page.request.get(`/api/worktrees/${main.id}`)
-  ).json();
-  const second = await change(page, main.id, (b) => {
-    b.flow.nodes[0].label = "Latest name";
-  });
-  const history = await (
-    await page.request.get(`/api/worktrees/${main.id}/git/history`)
-  ).json();
-  expect(history.items.length).toBeGreaterThan(1);
-  const pages: string[] = [];
-  await page.route(
-    `**/api/worktrees/${main.id}/git/history*`,
-    async (route) => {
-      const offset = new URL(route.request().url()).searchParams.get("offset");
-      pages.push(offset ?? "first");
-      if (offset === null)
-        await route.fulfill({
-          json: { ...history, items: history.items.slice(0, 1), next: 1 },
-        });
-      else if (pages.filter((value) => value !== "first").length === 1)
-        await route.fulfill({
-          status: 503,
-          json: { error: "History temporarily unavailable" },
-        });
-      else await route.continue();
-    },
+  await expect(page.locator(".history-filter")).toContainText(
+    "History of Renamed revenue",
   );
-  const dialog = await openGit(page);
-  await dialog.getByLabel("A: reference").fill(first.commit);
-  await dialog.getByLabel("B: target").fill(second.commit);
-  await expect(dialog.locator(".change-list")).toContainText("Latest name");
-  const panel = dialog.locator(".git-history");
-  await panel.locator("summary").click();
-  await expect(panel.locator(".git-commit")).toHaveCount(1);
-  await panel.getByRole("button", { name: "Load more", exact: true }).click();
-  await expect(panel.getByRole("alert")).toContainText(
-    "History temporarily unavailable",
+  const row = (commit: string) =>
+    page.locator(".history-row").filter({ hasText: commit.slice(0, 8) });
+  await expect(row(renamed.commit)).toContainText("Renamed Renamed revenue");
+  await expect(row(unrelated.commit)).toHaveCount(0);
+  await row(renamed.commit)
+    .getByRole("button", { name: "See changes", exact: true })
+    .click();
+  await expect(page).toHaveURL(/change=node%2Frevenue/);
+  const { details } = comparison(page);
+  await expect(details.locator("h2")).toHaveText("Renamed revenue");
+  await expect(details.locator(".change-line-values")).toHaveText(
+    "Regional revenue → Renamed revenue",
   );
-  await expect(dialog.locator(".change-list")).toContainText("Latest name");
-  await expect(dialog.getByRole("alert")).toHaveCount(1);
-  await panel.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(panel.locator(".git-commit")).toHaveCount(history.items.length);
-  await expect(panel.getByRole("alert")).toHaveCount(0);
-  // History loads once on the page, then once inside the comparison dialog.
-  expect(pages).toEqual(["first", "first", "1", "1"]);
-  await expect(dialog.locator(".change-list")).toContainText("Latest name");
+  await page.goBack();
+  await page
+    .locator(".history-filter")
+    .getByRole("button", { name: "All elements" })
+    .click();
+  await expect(row(unrelated.commit)).toBeVisible();
 });
 
 test("closing the dialog during an action neither navigates nor closes the next dialog", async ({
@@ -804,12 +780,11 @@ test("the branches tab creates branches with the shared branch dialog", async ({
   const main = await createProject(page);
   await page.getByRole("link", { name: "History", exact: true }).click();
   await page
-    .getByRole("button", { name: "Compare versions", exact: true })
+    .getByRole("button", { name: "Branches & synchronization", exact: true })
     .click();
   const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
   const close = dialog.getByRole("button", { name: "Close", exact: true });
   await expect(close).toBeFocused();
-  await dialog.getByRole("button", { name: "Branches", exact: true }).click();
   await close.focus();
   await page.keyboard.press("Shift+Tab");
   await expect(
@@ -827,7 +802,7 @@ test("the branches tab creates branches with the shared branch dialog", async ({
   await page.keyboard.press("Escape");
   await expect(create).toBeHidden();
   const opener = page.getByRole("button", {
-    name: "Compare versions",
+    name: "Branches & synchronization",
     exact: true,
   });
   await expect(opener).toBeFocused();
@@ -877,11 +852,11 @@ test("the synchronization button reports a failed status check and retries it", 
   ).toBeVisible();
 });
 
-test("normal node code has a readable SQL diff in Compare versions", async ({
+test("normal node code has a readable SQL diff in the comparison", async ({
   page,
 }) => {
   const tree = await createProject(page);
-  const before = await change(page, tree.id, (bundle) => {
+  await change(page, tree.id, (bundle) => {
     bundle.node_sql = { "nodes/revenue.sql": bundle.templates.query };
     bundle.flow.nodes[0].origin = "query";
     delete bundle.flow.nodes[0].template;
@@ -891,18 +866,17 @@ test("normal node code has a readable SQL diff in Compare versions", async ({
       "nodes/revenue.sql"
     ].replace("AS revenue", "+ 1 AS revenue");
   });
-  const dialog = await openGit(page);
-  await dialog.getByLabel("A: reference").fill(before.commit);
-  await dialog.getByLabel("B: target").fill(after.commit);
-  await dialog
-    .locator(".change-row")
-    .filter({ hasText: "nodes/revenue.sql" })
+  const { changes, details } = await seeChanges(page, after.commit);
+  await changes
+    .locator(".change-item")
+    .filter({ hasText: "Regional revenue" })
     .click();
-  await expect(dialog.locator(".monaco-diff-editor")).toBeVisible();
+  await expect(details.locator(".comparison-lines")).toHaveText("SQL query");
+  await details
+    .getByRole("button", { name: "Show the code difference" })
+    .click();
+  await expect(details.locator(".monaco-diff-editor")).toBeVisible();
   await expect(
-    dialog.locator(".monaco-diff-editor .editor.modified"),
+    details.locator(".monaco-diff-editor .editor.modified"),
   ).toContainText(/\+\s*1\s+AS\s+revenue/);
-  await expect(dialog.locator(".comparison-values")).not.toContainText(
-    "SELECT",
-  );
 });

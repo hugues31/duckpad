@@ -1,28 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, send, withQuery } from "./api";
+import { api } from "./api";
 import GitBranchesTab from "./GitBranchesTab";
-import GitCompareTab, { savedSelection, type Selection } from "./GitCompareTab";
-import GitReviewTab from "./GitReviewTab";
 import GitSyncTab from "./GitSyncTab";
 import type { Repository } from "./gitTabs";
-import { TabStatus } from "./gitTabs";
-import type {
-  Branch,
-  HistoryPage,
-  MergeReview,
-  RemoteStatus,
-} from "./gitTypes";
+import type { Branch, MergeReview, RemoteStatus } from "./gitTypes";
 import { useT, type TranslationKey } from "./i18n";
 import { Modal } from "./modals";
-import { useResource } from "./useApiResource";
 
-type Mode = "compare" | "branches" | "sync" | "review";
+type Mode = "branches" | "sync";
 
 const TABS: Record<Mode, TranslationKey> = {
-  compare: "compareVersions",
   branches: "branches",
   sync: "gitSynchronization",
-  review: "mergeReview",
 };
 
 /** Load the branches and origin state, reporting failures to the tabs that show them. */
@@ -79,27 +68,26 @@ function useRepository(base: string, onChanged: () => Promise<void>) {
 export default function GitWorkspace({
   worktree,
   role,
-  mode = "compare",
-  commit,
-  reference,
-  entity,
+  mode = "branches",
   onClose,
   onChanged,
   onOpen,
   onNewBranch,
+  onCompare,
+  onReview,
 }: {
   worktree: string;
   role: string;
   mode?: Mode;
-  commit?: string;
-  /** What `commit` is compared with: its parent by default. */
-  reference?: string;
-  entity?: string;
   onClose: () => void;
   onChanged: () => Promise<void>;
   onOpen: (id: string) => void;
   /** Close this dialog and open the branch creation dialog. */
   onNewBranch: () => void;
+  /** Show the comparison of two versions on the flow. */
+  onCompare: (from: string, to: string) => void;
+  /** Show a proposed merge on the flow, to review and apply it there. */
+  onReview: (review: MergeReview) => void;
 }) {
   const t = useT();
   const open = useRef(false);
@@ -109,24 +97,6 @@ export default function GitWorkspace({
   const [tab, setTab] = useState<Mode>(mode);
   // Tabs stay mounted once shown, keeping their own state and errors.
   const [visited, setVisited] = useState<Mode[]>([mode]);
-  const [selection, setSelection] = useState<Selection>(() =>
-    commit
-      ? { a: reference || `${commit}^`, b: commit }
-      : savedSelection(storageKey),
-  );
-  const [ready, setReady] = useState(!commit || !!reference);
-  const [review, setReview] = useState<MergeReview | null>(null);
-  const automatic = useResource<MergeReview>(
-    mode === "review" ? `${base}/review-origin` : null,
-    (signal) =>
-      api<MergeReview>(`${base}/review-origin`, { ...send({}), signal }),
-  );
-  const [accepted, setAccepted] = useState<MergeReview | null>(null);
-  if (automatic.data && automatic.data !== accepted) {
-    setAccepted(automatic.data);
-    setReview(automatic.data);
-  }
-  const [version, setVersion] = useState(0);
   const { repository, setRemote, refresh } = useRepository(base, onChanged);
 
   useEffect(() => {
@@ -136,30 +106,6 @@ export default function GitWorkspace({
     };
   }, []);
 
-  useEffect(() => {
-    if (!commit || reference) return;
-    const controller = new AbortController();
-    const fallback = `${commit}^`;
-    api<HistoryPage>(withQuery(`${base}/history`, { ref: commit, limit: 1 }), {
-      signal: controller.signal,
-    })
-      .then((page) => {
-        // A root commit has an empty-tree parent, and merge parents are supplied by Git.
-        const parent = page.items[0]?.parents[0] || "empty";
-        // Resolved once: a reference chosen meanwhile is kept.
-        setSelection((current) =>
-          current.a === fallback ? { a: parent, b: current.b } : current,
-        );
-      })
-      .catch(() => {
-        // The comparison reports an unusable parent itself.
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setReady(true);
-      });
-    return () => controller.abort();
-  }, [base, commit, reference]);
-
   const show = (value: Mode) => {
     setTab(value);
     setVisited((old) => (old.includes(value) ? old : [...old, value]));
@@ -167,20 +113,11 @@ export default function GitWorkspace({
   const changed = async (remote?: RemoteStatus) => {
     if (remote) setRemote(remote);
     await refresh();
-    setVersion((value) => value + 1);
-  };
-  const compare = (a: string, b: string) => {
-    setSelection({ a, b });
-    show("compare");
-  };
-  const openReview = (value: MergeReview) => {
-    setReview(value);
-    show("review");
   };
   /** Actions finishing after the dialog closed must not navigate or close another dialog. */
-  const openWorktree = (id: string) => {
+  const leave = (action: () => void) => {
     if (!open.current) return false;
-    onOpen(id);
+    action();
     onClose();
     return true;
   };
@@ -196,7 +133,6 @@ export default function GitWorkspace({
               key={value}
               className={tab === value ? "active" : ""}
               aria-pressed={tab === value}
-              disabled={value === "review" && !review}
               onClick={() => show(value)}
             >
               {t(TABS[value])}
@@ -204,26 +140,6 @@ export default function GitWorkspace({
           ))}
         </nav>
         <div className="git-content">
-          {tab === "review" && !review && (
-            <TabStatus
-              error={automatic.error}
-              pending={automatic.pending}
-              onRetry={automatic.reload}
-            />
-          )}
-          {panel(
-            "compare",
-            <GitCompareTab
-              base={base}
-              storageKey={storageKey}
-              selection={selection}
-              ready={ready}
-              branches={repository.branches}
-              entity={entity}
-              version={version}
-              onSelect={setSelection}
-            />,
-          )}
           {panel(
             "branches",
             <GitBranchesTab
@@ -231,12 +147,11 @@ export default function GitWorkspace({
               base={base}
               canEdit={canEdit}
               active={tab === "branches"}
-              preferMain={mode === "branches" || mode === "review"}
               repository={repository}
-              onCompare={compare}
-              onReview={openReview}
+              onCompare={(from, to) => leave(() => onCompare(from, to))}
+              onReview={(review) => leave(() => onReview(review))}
               onChanged={changed}
-              onOpenWorktree={openWorktree}
+              onOpenWorktree={(id) => leave(() => onOpen(id))}
               onNewBranch={onNewBranch}
             />,
           )}
@@ -248,26 +163,10 @@ export default function GitWorkspace({
               storageKey={storageKey}
               repository={repository}
               onChanged={changed}
-              onReview={openReview}
+              onReview={(review) => leave(() => onReview(review))}
               onClose={onClose}
             />,
           )}
-          {review &&
-            panel(
-              "review",
-              <GitReviewTab
-                key={review.id}
-                review={review}
-                canEdit={canEdit}
-                storageKey={storageKey}
-                onCancel={() => {
-                  setReview(null);
-                  show("branches");
-                }}
-                onChanged={changed}
-                onOpenWorktree={openWorktree}
-              />,
-            )}
         </div>
       </div>
     </Modal>

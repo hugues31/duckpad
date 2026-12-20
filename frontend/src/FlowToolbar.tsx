@@ -12,6 +12,10 @@ import {
   Square,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { api, send } from "./api";
+import { reviewUrl } from "./comparisonRoute";
+import type { MergeReview } from "./gitTypes";
 import { useT } from "./i18n";
 import { useShell } from "./shell";
 import { toast } from "./toasts";
@@ -64,7 +68,8 @@ function useStackedToolbar() {
 /** Tabs, save state and run controls of the open working branch. */
 export function FlowToolbar() {
   const t = useT();
-  const { drafts, openModal } = useShell();
+  const { drafts } = useShell();
+  const navigate = useNavigate();
   const review = useAsyncAction();
   const {
     id,
@@ -108,7 +113,11 @@ export function FlowToolbar() {
               void review.run(async () => {
                 try {
                   await settle();
-                  openModal({ kind: "git", worktree: id, mode: "review" });
+                  const proposal = await api<MergeReview>(
+                    `/worktrees/${id}/git/review-origin`,
+                    send({}),
+                  );
+                  void navigate(reviewUrl(id, proposal, environment));
                 } catch (error) {
                   toast.error(error);
                 }

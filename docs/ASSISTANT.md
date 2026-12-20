@@ -214,8 +214,8 @@ change has an Undo button; see the result in the output's **Chart** tab.
 Each successful writing tool call is one commit on the open branch, authored by
 your Git identity, with a `Duckpad-Assistant: <conversation>` trailer that
 pushes keep. History shows it as **via the assistant**. Its chat card lists the
-changes, includes a SQL diff when relevant, and opens **Compare versions** for
-the commit. The canvas and open editors update without a page reload; unsaved
+changes, includes a SQL diff when relevant, and opens the comparison of the
+commit on the flow. The canvas and open editors update without a page reload; unsaved
 edits retain their original revision for normal merging. Readers have no writing
 tools and see a read-only notice.
 

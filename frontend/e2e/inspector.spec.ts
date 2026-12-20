@@ -207,13 +207,15 @@ test("Info tab tells who changed the node and opens its history", async ({
   await changes
     .getByRole("button", { name: "View change history", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
-  await expect(dialog.getByLabel("History element")).toHaveValue(
-    `node/${node.id}`,
+  await expect(page).toHaveURL(
+    new RegExp(`/history\\?.*entity=node%2F${node.id}`),
   );
-  await expect(dialog.locator(".git-commit").first()).toContainText("admin");
+  await expect(page.locator(".history-filter")).toContainText(
+    "Reviewed orders",
+  );
+  await expect(page.locator(".history-row").first()).toContainText("admin");
   // The history lists exactly the commits counted as revisions.
-  await expect(dialog.locator(".git-commit")).toHaveCount(Number(revisions));
+  await expect(page.locator(".history-row")).toHaveCount(Number(revisions));
 });
 
 test("the Info summary reloads when its node changes, not on other saves", async ({

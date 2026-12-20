@@ -49,45 +49,78 @@ branch commit.
 
 ## Compare versions
 
-Open **Compare versions** in History, or the synchronization status beside the
-branch selector when a remote is connected. Choose **A: reference** and
-**B: target** from local branches, fetched remote branches, tags, commit IDs or
-**Working files**.
+Comparisons open in the **Flow** tab, on the flow itself. Open them from:
 
-Working files are captured once. **Capture working files** takes a new snapshot;
-retrying the same comparison retains the existing capture and resolved commits.
-Captures are bounded in memory and expire on server restart. Select Working files
-again if an old capture has expired.
+- **History → Compare versions**. On a branch, this compares main with the
+  branch's latest version. On main, it compares the latest version with the one
+  before it.
+- **See changes** beside a commit in **History → Git history**. This compares
+  the commit with its first parent.
+- The comparison links of the AI assistant and of run approvals.
 
-The comparison workspace includes an element list, read-only graph and
-before/after inspector. Added (`+`), removed (`−`), modified (`~`) and unchanged
-(`=`) elements remain distinguishable without color. Modified elements show only changed fields, including individual
-parameters. Unchanged fields and code remain under **Full definition**; changed
-SQL uses Monaco's read-only diff editor. Component definitions, boundary ports,
-exposed parameters, node parameters, project variables and documentation have
-their own logical entries, identified by stable IDs and component paths. A
-variable lists the root flow parameters bound to it.
+The page address names both versions, so a comparison can be shared and
+survives a reload.
 
-Use **Only changes**, category filters, search, previous/next and **Focus on
-change** to navigate. Processing/configuration, documentation/names and canvas
-layout are separate categories. A layout change alone claims no processing impact.
+The bar above the flow has two pickers, **Before** and **After**. Each one
+offers:
 
-**Potential impact** follows dependencies in both versions, including expanded
-nested instance paths and before/after wiring. A changed variable value, in any
-environment, affects the nodes bound to it; a renamed variable or a new
-description affects none. This is partial, static analysis:
-it does not resolve runtime schemas or prove that result values changed. Invalid
-or unsupported definitions are reported as partial. Comparing never runs SQL,
-reads source data, publishes outputs, switches branches or flushes external edits.
+- local and fetched remote branches;
+- tags, named by their explicit `refs/tags/<name>` reference;
+- saved versions, with **Load more** to reach older history;
+- **Working files**.
 
-**Element history**, also opened by
-**View change history** in the node inspector's **Info** tab, filters by a node,
-template or component ID. Like the **Info** tab's summary, it lists the changes
-made in the latest 10,000 commits. **Compare with
-parent** uses the actual first Git parent; merge commits also offer their other
-parents. A root commit compares with an empty tree.
+To enter any commit ID, tag or branch name, use **Another reference (commit,
+tag…)**. **Swap A/B** exchanges the two versions. **Close comparison** returns
+to the editor. Working files are captured each time the comparison loads.
+Captures are bounded in memory and expire on server restart.
 
-![Compare the Paid orders status parameter on main and an experimental branch](images/git-comparison.png)
+### Reading changes on the flow
+
+The flow is drawn once, with the elements of both versions:
+
+- Added (`+`), modified (`~`) and removed (`−`) steps are outlined and carry a
+  badge. You can tell them apart without color. A removed step stays in place,
+  faded.
+- A component instance whose definition changed says how many changes it holds.
+  Double-click it to open it; the path above the flow leads back.
+- A step that did not change but follows a processing change is marked **May
+  change**. This includes a step bound to a changed variable. Unchanged steps
+  are dimmed.
+- Added and removed links follow the same colors.
+
+**Before** and **After**, above the flow, switch between the two versions'
+shapes.
+
+The list on the left describes each change in words. Each entry names the
+changed element and gives a line per changed field, such as
+**minimum: 0 → 10**. Entries are grouped under **Processing** and **Names and
+documentation**. A move alone is not a change to read: moved elements appear
+only with **Show moved elements**.
+
+Selecting an entry or a step opens its details on the right:
+
+- each changed field before and after;
+- for SQL or Python, **Show the code difference** with a read-only diff editor;
+- the steps using a changed template or variable;
+- **Element history**, which opens the element's history.
+
+**Technical details** holds the file and the changed fields as stored.
+
+Without a selection, the right panel summarizes the comparison: the two
+versions with their author and date, the counts of changes, and the results
+that may change. Potential impact follows dependencies in both versions,
+including nested component paths and before/after wiring. It is partial, static
+analysis: it does not resolve runtime schemas or prove that values changed.
+Invalid or unsupported definitions are reported. Comparing never runs SQL,
+reads source data, publishes outputs, switches branches or flushes external
+edits.
+
+**Element history**, also opened by **View change history** in the node
+inspector's **Info** tab, filters **History → Git history** by a node,
+template or component. Like the **Info** tab's summary, it lists the changes
+made in the latest 10,000 commits. **All elements** removes the filter.
+
+![Two branches compared on the flow: the modified step stands out, with its parameter before and after](images/git-comparison.png)
 
 ## Branches and reviewed merges
 
@@ -111,38 +144,48 @@ branch name, tag, or commit.
 Results belong to each worktree: a new working branch starts without results, and
 those of the source branch are not copied.
 
-**Compare & merge** opens a review directly into the branch from which the working
-branch was created. That origin is recorded locally when creating a branch;
+**Compare & merge** opens a merge review into the branch the working branch was
+created from. That origin is recorded locally when the branch is created;
 branches without a recorded origin target main. If the origin is no longer open,
-use **Branches** to open it or choose another destination. The Branches tab also
-supports explicit source/destination selection and **Review merge**.
+open it, or choose another destination, in **History → Branches &
+synchronization → Branches**. That tab also takes an explicit source and
+destination: select **Review merge**.
 
-The review keeps the common base and exact heads under **Details**. Conflicts use
-node or component names with the file path underneath. For every conflicting field,
-inspect base/current/incoming values and choose one. Changed characters are
-highlighted: additions are underlined and removed base characters are struck
-through. File conflicts use a syntax-highlighted diff. The project `.gitignore`
-is reviewed and merged as a text file too, so a pull keeps a collaborator's edit
-to it. A conflict in
-`variables.json` names its variable and field, such as **Variable order_status ·
-prod value**, so each variable is resolved on its own. Each choice recomputes
-the proposed changes and validates the combined definitions, references, ports and
-graph. Correct invalid definitions on their branch and start a fresh review.
+The review opens on the Flow tab of the destination, like a comparison: the flow
+shows what the merge changes in the destination, with the same marks. The bar
+names the source and destination branches. The list on the left starts with
+**Conflicts to resolve**. Each conflict names its element and field, such as
+**Regional revenue · minimum**, and offers three choices with their values:
 
-**Apply reviewed merge** requires all conflicts and validation errors to be
+- keep the destination's version;
+- take the source's version;
+- keep the original value from the common base.
+
+Selecting the conflict's name finds the element on the flow. The project
+`.gitignore` is reviewed and merged as a text file too, so a pull keeps a
+collaborator's edit to it. A conflict in `variables.json` names its variable
+and field, such as **Variable order_status · prod value**, so each variable is
+resolved on its own. A conflict over a whole file opens a side-by-side
+comparison of the two versions. Each choice recomputes the proposed changes and
+validates the combined definitions, references, ports and graph. Correct
+invalid definitions on their branch and start a fresh review.
+
+**Merge into <destination>** requires all conflicts and validation errors to be
 resolved. The server rejects changed heads (including same-content commits),
-pending external saves, changed fetched state and changed remote configuration.
-It never implicitly saves dirty work to make a review succeed. Cancelled or
-rejected reviews leave local work intact. Successful integration retains both
-parents when the source was not already integrated. Execution remains a separate
-manual action; applying never pushes.
+pending external saves, changed fetched state and changed remote configuration;
+**Review the merge again** then starts a new review of the same branches. A
+review never saves dirty work to succeed. Cancelled or rejected reviews leave
+local work intact. Successful integration retains both parents when the source
+was not already integrated. Execution remains a separate manual action; merging
+never pushes.
 
 After integrating a branch other than main, **Delete branch <name>** opens the merge
 destination and removes the integrated local source branch, its worktree and retained
 results. If cleanup is refused, the branch is kept and the reason appears on the
 destination.
 
-To remove a branch later, open **Branches**, choose the destination containing its
+To remove a branch later, open **History → Branches & synchronization →
+Branches**, choose the destination containing its
 commits, and click **Delete** beside the local branch. Confirm the branch name and
 removal of its worktree and results. Disabled actions explain why main, the open
 branch, the selected destination, unsaved changes, untracked files, locked worktrees,
@@ -152,20 +195,30 @@ automatically and branches on origin are never deleted.
 
 ### Data impact
 
-For nodes whose processing the source branch changed since the common base, with
-current, complete results on both local branches, **Data impact** lists output
-row counts and column additions, removals and type changes in the selected
-environment. **Calculate row changes** reads those stored
-outputs only when requested. It compares the destination's output with the source
-branch's output; it does not predict the unexecuted merge proposal or run SQL nodes.
+The merge summary lists the outputs of steps whose processing changed. Each
+output must have current, complete results on both local branches in the
+selected environment. No data is stored for this: the section reads the results
+each branch keeps from its last run. For each output, it shows row counts before
+and after and the added, removed or retyped columns.
 
-Without a comparison key, the diff counts whole rows, including duplicates, as
-additions and removals. Select a common, unique, non-null column to distinguish
-modified rows from added or deleted keys. Row comparisons use common columns of
+**Calculate row changes** compares the destination's output with the source
+branch's output, only when requested and in memory. It gives the numbers of
+added, removed and changed rows and a few example rows, with old values struck
+through beside new ones. It does not predict the unexecuted merge proposal or
+run SQL nodes.
+
+Without a comparison key, whole rows are compared, duplicates included, as
+additions and removals. Select a common, unique, non-null column to tell changed
+rows from added or deleted keys. Row comparisons use the common columns of
 matching types and support up to 50,000 rows per output. Column changes remain
-available for larger outputs or changed types. Stale, incomplete, partitioned and
-remote-only outputs are excluded. Results replaced since the section loaded are
-rejected; reload the section before calculating again.
+available for larger outputs or changed types. Stale, incomplete, partitioned
+and remote-only outputs are excluded. Results replaced since the section loaded
+are rejected; reload the section before calculating again.
+
+**Schema impact**, at the end of the merge summary, checks the proposed merged
+definitions without running either branch. It reports column changes,
+downstream compilation failures and affected exports; see
+[Lineage coverage](LINEAGE.md).
 
 ### Concurrent saves
 

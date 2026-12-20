@@ -486,23 +486,32 @@ test("try another value on a branch and compare it with main (workflow 5)", asyn
   await page
     .getByRole("button", { name: "Compare versions", exact: true })
     .click();
-  const git = page.getByRole("dialog", { name: "Project Git workspace" });
-  await git
-    .getByRole("button", { name: "Compare versions", exact: true })
-    .first()
+  const bar = page.getByRole("toolbar", { name: "Comparison actions" });
+  await bar.getByRole("button", { name: "Before", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Before" })
+    .getByRole("button", { name: /^main/ })
     .click();
-  await git.getByLabel("A: reference").fill("main");
-  await git.getByLabel("B: target").fill("experiment/refunds");
-  const change = git.locator(".change-row").filter({ hasText: "order_status" });
-  await expect(change).toContainText("Variable");
+  await bar.getByRole("button", { name: "After", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "After" })
+    .getByRole("button", { name: /^experiment\/refunds/ })
+    .click();
+  const change = page
+    .locator(".comparison-changes .change-item")
+    .filter({ hasText: "order_status" });
   await change.click();
-  await expect(git.locator(".comparison-values")).toContainText("refunded");
-  await expect(git.locator(".comparison-usages")).toHaveText(
+  const details = page.locator(".comparison-details");
+  await expect(details.locator(".comparison-lines")).toContainText("refunded");
+  await expect(details.locator(".comparison-usages")).toHaveText(
     "Used by: Paid orders (status)",
   );
-  await expect(git.locator(".git-impact summary")).toContainText(
-    "downstream elements",
-  );
+  // The step reading the variable may change, though its own file did not.
+  await expect(
+    page.locator(
+      '.comparison-canvas .react-flow__node[data-id="validated"] .change-badge',
+    ),
+  ).toHaveText("May change");
 });
 
 test("rename, delete, diagnostics, the Code file and read-only access", async ({

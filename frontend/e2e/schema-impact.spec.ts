@@ -114,8 +114,9 @@ test("merge review identifies a renamed column and its unchanged broken consumer
   await page
     .getByRole("button", { name: "Compare & merge", exact: true })
     .click();
-  const review = page.getByRole("dialog", { name: "Project Git workspace" });
-  const impact = review.getByRole("region", { name: "Schema impact" });
+  // The merge opens on the flow; its schema impact is one section away.
+  await page.locator("summary", { hasText: "Schema impact" }).click();
+  const impact = page.getByRole("region", { name: "Schema impact" });
   await expect(
     impact.getByRole("heading", { name: "Compilation errors (1)" }),
   ).toBeVisible();
