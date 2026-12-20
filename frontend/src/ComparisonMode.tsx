@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { api, send, withQuery } from "./api";
 import { commitSummary } from "./commitMessages";
 import ComparisonCanvas from "./ComparisonCanvas";
-import ComparisonChanges, { STATUS_SIGN } from "./ComparisonChanges";
+import ComparisonChanges from "./ComparisonChanges";
 import { ComparisonOverview, ElementDetails } from "./ComparisonDetails";
 import {
   buildScene,
@@ -350,21 +350,21 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
   const style = {
     "--notice-height": `${NOTICE_HEIGHT * noticeCount(snapshot, statuses.active, runDiagnostics)}px`,
   } as CSSProperties;
-  const countChips = (
-    [
-      ["modified", "modifiedOne", "modifiedMany"],
-      ["added", "addedOne", "addedMany"],
-      ["removed", "removedOne", "removedMany"],
-      ["moved", "movedOne", "movedMany"],
-    ] as const
-  ).flatMap(([status, one, many]) =>
-    counts[status] && (moves || status !== "moved")
-      ? [{ status, text: countLabel(t, counts[status], one, many) }]
-      : [],
-  );
-  const summary = countChips.length
-    ? countChips.map((chip) => chip.text).join(" · ")
-    : t("noDifferences");
+  const summary =
+    (
+      [
+        ["modified", "modifiedOne", "modifiedMany"],
+        ["added", "addedOne", "addedMany"],
+        ["removed", "removedOne", "removedMany"],
+        ["moved", "movedOne", "movedMany"],
+      ] as const
+    )
+      .flatMap(([status, one, many]) =>
+        counts[status] && (moves || status !== "moved")
+          ? [countLabel(t, counts[status], one, many)]
+          : [],
+      )
+      .join(" · ") || t("noDifferences");
   const impacted = report ? impactedNames(report, t) : [];
   const blocked =
     !review ||
@@ -663,32 +663,6 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
                 {t(integrated ? "mergeAppliedSentence" : "mergeSentence")
                   .replace("{source}", review.source)
                   .replace("{destination}", review.destination)}
-              </p>
-            )}
-            <p className="comparison-counts">
-              {countChips.length ? (
-                countChips.map((chip) => (
-                  <span
-                    key={chip.status}
-                    className={`change-chip ${chip.status}`}
-                  >
-                    {STATUS_SIGN[chip.status]} {chip.text}
-                  </span>
-                ))
-              ) : (
-                <span className="muted">{t("noDifferences")}</span>
-              )}
-            </p>
-            {review && review.unresolved.length > 0 && !integrated && (
-              <p className="notice warning">
-                {countLabel(
-                  t,
-                  review.unresolved.length,
-                  "conflictLeftOne",
-                  "conflictLeftMany",
-                )}
-                {" · "}
-                {t("conflictsHint")}
               </p>
             )}
             {review?.diagnostics.map((d, index) => (

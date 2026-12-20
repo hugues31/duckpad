@@ -33,7 +33,7 @@ const STATUS_LABEL: Record<DisplayStatus, TranslationKey> = {
   moved: "changeMoved",
   unchanged: "unchanged",
 };
-export const STATUS_SIGN: Record<DisplayStatus, string> = {
+const STATUS_SIGN: Record<DisplayStatus, string> = {
   added: "+",
   removed: "−",
   modified: "~",
