@@ -7,6 +7,8 @@ import {
   deferred,
   openCode,
   signIn,
+  toast,
+  toasts,
 } from "./helpers";
 import type { Snapshot } from "../src/types";
 
@@ -241,6 +243,8 @@ test("mute shortcuts and menu preserve the graph and bypass execution", async ({
             .status,
       )
       .toBe("success");
+    // The page that launched the run reports how it ended.
+    await expect(toast(page, "Run finished")).toBeVisible();
     const preview = await (
       await page.request.get(`${endpoint}/preview/doubled?environment=dev`)
     ).json();
@@ -327,7 +331,7 @@ test("selected links delete, undo and survive a rejected save without deleting n
   expect((await read()).bundle!.flow.nodes).toHaveLength(4);
   await page.keyboard.press("ControlOrMeta+Z");
   // The canvas ignores clicks until the undo is saved and reloaded.
-  await expect(page.locator(".toast")).toContainText("Change undone");
+  await expect(toast(page, "Change undone")).toBeVisible();
   await expect(edge).toHaveCount(1);
   // A restored link is not selected, so deleting a node next cannot remove it.
   await expect(edge).not.toHaveClass(/selected/);
@@ -338,7 +342,7 @@ test("selected links delete, undo and survive a rejected save without deleting n
   );
   await clickEdge();
   await page.keyboard.press("Backspace");
-  await expect(page.locator(".toast")).toContainText("Save unavailable");
+  await expect(toast(page, "Save unavailable")).toBeVisible();
   await expect(edge).toHaveCount(1);
   await expect(edge).not.toHaveClass(/selected/);
   expect((await read()).bundle!.flow.edges).toHaveLength(2);
@@ -365,8 +369,8 @@ test("deleting a node offers Undo, and Ctrl+Z / Ctrl+Shift+Z keep a concurrent e
     .locator(".inspector")
     .getByRole("button", { name: "Remove node", exact: true })
     .click();
-  const toast = page.locator(".toast");
-  await expect(toast).toContainText("Node deleted");
+  const shown = toasts(page);
+  await expect(shown).toContainText("Node deleted");
   await expect(node(page, "filtered")).toHaveCount(0);
 
   // A collaborator renames another node after the deletion.
@@ -382,7 +386,7 @@ test("deleting a node offers Undo, and Ctrl+Z / Ctrl+Shift+Z keep a concurrent e
   ).toBe(true);
 
   await page.keyboard.press("ControlOrMeta+Z");
-  await expect(toast).toContainText("Change undone");
+  await expect(shown).toContainText("Change undone");
   await expect(node(page, "filtered")).toBeVisible();
   let restored = await read();
   const flow = restored.bundle!.flow;
@@ -398,7 +402,7 @@ test("deleting a node offers Undo, and Ctrl+Z / Ctrl+Shift+Z keep a concurrent e
   );
 
   await page.keyboard.press("ControlOrMeta+Shift+Z");
-  await expect(toast).toContainText("Change redone");
+  await expect(shown).toContainText("Change redone");
   await expect.poll(ids).not.toContain("filtered");
   restored = await read();
   expect(restored.bundle!.flow.edges).toEqual([]);
@@ -414,7 +418,7 @@ test("deleting a node offers Undo, and Ctrl+Z / Ctrl+Shift+Z keep a concurrent e
     .getByRole("button", { name: "Remove node", exact: true })
     .click();
   await expect.poll(ids).not.toContain("doubled");
-  await toast.getByRole("button", { name: "Undo", exact: true }).click();
+  await shown.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(ids).toContain("doubled");
   expect((await read()).files["nodes/doubled.sql"]).toBe(
     before.files["nodes/doubled.sql"],
@@ -467,7 +471,7 @@ SELECT * FROM {{ source }} WHERE {{ condition }};`;
   });
   await expect(reconnect).toBeFocused();
   await reconnect.press("Enter");
-  await expect(page.locator(".toast")).toContainText("2 links reconnected");
+  await expect(toast(page, "2 links reconnected")).toBeVisible();
   const removed = await read();
   expect(removed.files["nodes/filtered.sql"]).toBeUndefined();
   expect(removed.bundle!.flow.nodes).toEqual(
@@ -487,10 +491,7 @@ SELECT * FROM {{ source }} WHERE {{ condition }};`;
       })
     ).ok(),
   ).toBe(true);
-  await page
-    .locator(".toast")
-    .getByRole("button", { name: "Undo", exact: true })
-    .click();
+  await toasts(page).getByRole("button", { name: "Undo", exact: true }).click();
   await expect(node(page, "filtered")).toBeVisible();
   const restored = await read();
   expect(restored.files["nodes/filtered.sql"]).toBe(
@@ -504,7 +505,7 @@ SELECT * FROM {{ source }} WHERE {{ condition }};`;
     restored.bundle!.flow.nodes.find((item) => item.id === "rows")!.label,
   ).toBe("Remote rows");
   await page.keyboard.press("ControlOrMeta+Shift+Z");
-  await expect(page.locator(".toast")).toContainText("Change redone");
+  await expect(toast(page, "Change redone")).toBeVisible();
   await expect(node(page, "filtered")).toHaveCount(0);
   await page.reload();
   await expect(page.locator(".react-flow__edge")).toHaveCount(2);
@@ -526,7 +527,7 @@ test("reconnecting keeps the node when the save fails or its links changed meanw
       : route.continue(),
   );
   await reconnect();
-  await expect(page.locator(".toast")).toContainText("Save unavailable");
+  await expect(toast(page, "Save unavailable")).toBeVisible();
   expect((await read()).bundle).toEqual(before.bundle);
   await expect(node(page, "filtered")).toBeVisible();
   await page.unroute(`**${endpoint}`);
@@ -550,9 +551,9 @@ test("reconnecting keeps the node when the save fails or its links changed meanw
     ).ok(),
   ).toBe(true);
   await menu.getByRole("menuitem", { name: /^Remove and reconnect/ }).click();
-  await expect(page.locator(".toast")).toContainText(
-    "The project changed. Review the connections and try again.",
-  );
+  await expect(
+    toast(page, "The project changed. Review the connections and try again."),
+  ).toBeVisible();
   await expect(node(page, "filtered")).toBeVisible();
   expect((await read()).bundle!.flow).toEqual(remote.flow);
 });
@@ -607,18 +608,18 @@ test("Ctrl/Cmd with a removal key reconnects only an eligible node and yields to
     .focus();
   await page.keyboard.press("Control+Delete");
   await expect(node(page, "filtered")).toBeVisible();
-  const toast = page.locator(".toast");
+  const shown = toasts(page);
   // Mac laptops have no Delete key: theirs sends Backspace.
   for (const shortcut of ["Control+Delete", "Meta+Backspace"]) {
     await select(page, "filtered");
     await page.keyboard.press(shortcut);
     await expect(node(page, "filtered")).toHaveCount(0);
-    await expect(toast).toContainText("1 link reconnected");
+    await expect(shown).toContainText("1 link reconnected");
     expect((await read()).bundle!.flow.edges).toEqual([
       { ...before.bundle!.flow.edges[1], source: "rows" },
     ]);
-    await toast.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect(toast).toContainText("Change undone");
+    await shown.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(shown).toContainText("Change undone");
     await expect(node(page, "filtered")).toBeVisible();
     expect((await read()).bundle!.flow).toEqual(before.bundle!.flow);
   }
@@ -658,11 +659,11 @@ test("a conflicting undo is reported once, and editors wait for undos", async ({
   await page.keyboard.press("ControlOrMeta+Z");
   // No edit can race the undo.
   await expect(page.locator("#node-inspector")).toHaveAttribute("inert");
-  await expect(page.locator(".toast")).toContainText("Concurrent edits");
+  await expect(toast(page, "Concurrent edits")).toBeVisible();
   await expect(page.locator("#node-inspector")).not.toHaveAttribute("inert");
   // The retained conflict settles that undo: it is not sent again.
   await page.keyboard.press("ControlOrMeta+Z");
-  await expect(page.locator(".toast")).toContainText("Nothing to undo");
+  await expect(toast(page, "Nothing to undo")).toBeVisible();
   expect(reverts).toHaveLength(1);
 });
 
@@ -754,7 +755,7 @@ test("copy includes edits still being saved", async ({ page }) => {
   await select(page, "doubled");
   await expect(page.locator(".save-status")).toHaveText("Saving…");
   await page.keyboard.press("ControlOrMeta+C");
-  await expect(page.locator(".toast")).toContainText("Node copied");
+  await expect(toast(page, "Node copied")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+V");
   await expect(page.locator(".react-flow__node")).toHaveCount(5);
   const pasted = (await read()).bundle!.flow.nodes.find(
@@ -770,7 +771,7 @@ test("copied connected nodes paste as new connected nodes, here and in a compone
   await select(page, "filtered");
   await select(page, "doubled", ["Shift"]);
   await page.keyboard.press("ControlOrMeta+C");
-  await expect(page.locator(".toast")).toContainText("2 nodes copied");
+  await expect(toast(page, "2 nodes copied")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+V");
   await expect(page.locator(".react-flow__node")).toHaveCount(6);
   const snapshot = await read();
@@ -939,7 +940,7 @@ test("canvas shortcuts yield to fields, editors and dialogs", async ({
   const { read, reverts } = await prepare(page);
   await select(page, "doubled");
   await page.keyboard.press("ControlOrMeta+C");
-  await expect(page.locator(".toast")).toContainText("Node copied");
+  await expect(toast(page, "Node copied")).toBeVisible();
   const inspector = page.locator(".inspector");
   const label = inspector.getByRole("textbox", {
     name: "Display name",

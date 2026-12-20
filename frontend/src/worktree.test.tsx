@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   persist: vi.fn(),
   resolved: vi.fn(),
   refresh: vi.fn(),
-  notify: vi.fn(),
+  toastError: vi.fn(),
   snapshot: {
     worktree: { id: "branch" },
     role: "editor",
@@ -29,9 +29,9 @@ vi.mock("./shell", () => ({
     drafts: { persist: mocks.persist, resolved: mocks.resolved },
     environment: "dev",
     closeModal: vi.fn(),
-    notify: mocks.notify,
   }),
 }));
+vi.mock("./toasts", () => ({ toast: { error: mocks.toastError } }));
 vi.mock("./useWorktreeSnapshot", () => ({
   useWorktreeSnapshot: () => ({
     snapshot: mocks.snapshot,
@@ -79,7 +79,7 @@ beforeEach(() => {
   mocks.resolved.mockReset();
   mocks.persist.mockReset().mockResolvedValue(undefined);
   mocks.refresh.mockReset().mockResolvedValue(undefined);
-  mocks.notify.mockReset();
+  mocks.toastError.mockReset();
 });
 afterEach(() => {
   cleanup();
@@ -111,9 +111,8 @@ it.each([["fr", fr]] as const)(
     await act(async () => {
       await worktree.run();
     });
-    expect(mocks.notify).toHaveBeenCalledWith(
-      labels.error_python_disabled,
-      true,
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: labels.error_python_disabled }),
     );
     await act(async () => {
       await expect(worktree.runConfirmed("dev")).rejects.toMatchObject({

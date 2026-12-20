@@ -26,6 +26,7 @@ import { partitionRunLabels, PartitionRunSummary } from "./PartitionRunMenu";
 import type { PartitionLaunchOptions } from "./partitions";
 import SaveState from "./SaveState";
 import { useShell } from "./shell";
+import { toast } from "./toasts";
 import type {
   Bundle,
   ConnectorEditor,
@@ -195,7 +196,7 @@ function ConnectorDialog({
   onClose,
 }: ConnectorEditor & { onClose: () => void }) {
   const t = useT();
-  const { refreshWorkspace, notify } = useShell();
+  const { refreshWorkspace } = useShell();
   const save = async (text: string) => {
     const definition = JSON.parse(text);
     const create = definition?.id !== identity;
@@ -210,7 +211,7 @@ function ConnectorDialog({
     await refreshWorkspace();
     // A new definition is listed at the end of its family, often out of view.
     if (create)
-      notify(
+      toast.success(
         t("connectorCreated").replace(
           "{name}",
           definition.name ?? definition.id,
@@ -418,7 +419,7 @@ function NewBranchDialog({
   onClose: () => void;
 }) {
   const t = useT();
-  const { refreshWorkspace, notify, openWorktree } = useShell();
+  const { refreshWorkspace, openWorktree } = useShell();
   const { tab } = usePageRoute();
   const create = async (name: string, startingRevision?: string) => {
     const next = await api<Worktree>(
@@ -429,7 +430,7 @@ function NewBranchDialog({
     });
     await refreshWorkspace();
     openWorktree(next.id, tab);
-    notify(t("branchCreated"));
+    toast.success(t("branchCreated"));
   };
   return (
     <NewBranchModal
@@ -474,7 +475,6 @@ function RevisionEditor({
 }) {
   const t = useT();
   const { save, statuses, environment } = useWorktree();
-  const { notify } = useShell();
   const { draft, dirty, pending, update, saveNow, error } = useAutosavedDraft(
     read(snapshot.bundle!),
     snapshot,
@@ -482,7 +482,7 @@ function RevisionEditor({
       save(base, (bundle) => write(bundle, text)),
     {
       readOnly,
-      onOrphanedError: (error) => notify((error as Error).message, true),
+      onOrphanedError: toast.error,
     },
   );
   // A second close can dismiss an already reported, unsavable draft.
@@ -643,7 +643,6 @@ function LibraryDialog({
   onClose: () => void;
 }) {
   const t = useT();
-  const { notify } = useShell();
   const { id, commit } = useWorktree();
   const library = useApiResource<LibraryItem[]>("/library");
   const { pending, error, run } = useAsyncAction();
@@ -669,7 +668,7 @@ function LibraryDialog({
       );
     });
     importing.current = false;
-    if (imported) notify(t("importComplete"));
+    if (imported) toast.success(t("importComplete"));
   };
   return (
     <Modal title={t("library")} onClose={onClose} wide>

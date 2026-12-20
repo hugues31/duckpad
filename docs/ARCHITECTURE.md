@@ -43,7 +43,8 @@ Paths below are relative to `src/duckpad/`.
 
 The frontend's `api.ts` owns HTTP access. `routes.tsx` selects components in
 `pages/`; `App.tsx` provides the signed-in layout. `shell.ts` and `worktree.tsx`
-share session and working-branch state. See [Contributing](../CONTRIBUTING.md)
+share session and working-branch state. `toasts.ts` holds the toasts that any
+component or helper shows, and `Toaster.tsx` renders them in that layout. See [Contributing](../CONTRIBUTING.md)
 for source layout and checks.
 
 ## Files and data

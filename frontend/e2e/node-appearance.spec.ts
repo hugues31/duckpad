@@ -5,6 +5,7 @@ import {
   codeSaved,
   createFilterProject,
   openCode,
+  toast,
 } from "./helpers";
 
 const node = (page: Page, id: string) =>
@@ -69,7 +70,7 @@ test("the inspector saves an icon and a color in the node's code, and Undo rever
 
   // Undo removes the color, the latest change; the icon stays.
   await page.keyboard.press("ControlOrMeta+Z");
-  await expect(page.locator(".toast")).toContainText("Change undone");
+  await expect(toast(page, "Change undone")).toBeVisible();
   await expect(filter).not.toHaveClass(/node-colored/);
   await expect(filter.locator("[data-icon]")).toHaveAttribute(
     "data-icon",

@@ -6,7 +6,7 @@ import { useT } from "./i18n";
 import Select from "./Select";
 import type { Worktree } from "./types";
 import { useApiResource } from "./useApiResource";
-import { useShell } from "./shell";
+import { toast } from "./toasts";
 import { ConfirmModal } from "./modals";
 
 export default function GitBranchesTab({
@@ -37,7 +37,6 @@ export default function GitBranchesTab({
   onNewBranch: () => void;
 }) {
   const t = useT();
-  const { notify } = useShell();
   const { pending, error, run, retry } = useTabAction();
   const { branches } = repository;
   const [source, setSource] = useState("");
@@ -216,15 +215,14 @@ export default function GitBranchesTab({
               cleanup.setData(
                 (list) => list && list.filter((v) => v.ref !== ref),
               );
-              notify(t("branchDeleted").replace("{name}", name));
+              toast.success(t("branchDeleted").replace("{name}", name));
             } catch (e) {
               // The confirmation cannot succeed again: its row explains why once checked again.
               cleanup.reload();
-              notify(
+              toast.error(
                 t("branchKept")
                   .replace("{name}", name)
                   .replace("{reason}", (e as Error).message),
-                true,
               );
             }
             await onChanged();

@@ -20,6 +20,7 @@ import ProjectParticipants from "./ProjectParticipants";
 import ProjectPythonSettings from "./ProjectPythonSettings";
 import type { Confirmation, Settings } from "./projectSettingsTypes";
 import SettingsLayout from "./SettingsLayout";
+import { toast } from "./toasts";
 import type { Workspace } from "./types";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
@@ -174,6 +175,9 @@ function ProjectSettingsSection({
     python.discard();
     await refresh();
     onDeleted();
+    toast.success(
+      t("projectDeleted").replace("{name}", settings?.project.name ?? project),
+    );
   };
   const admin = settings?.role === "admin";
   const instanceAdmin = workspace.user.role === "admin";
@@ -241,6 +245,12 @@ function ProjectSettingsSection({
             await api(
               `/projects/${project}/members/${confirmation.member.id}`,
               { method: "DELETE" },
+            );
+            toast.success(
+              t("accessRemoved").replace(
+                "{name}",
+                confirmation.member.username,
+              ),
             );
             // The dialog closes on success; the page reports a failed reload.
             void run(reload);

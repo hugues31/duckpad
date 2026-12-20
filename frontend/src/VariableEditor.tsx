@@ -78,6 +78,7 @@ export function VariableEditor({
   onRunSource,
   onDirty,
   onCreated,
+  onDeleted,
   onClose,
 }: {
   /** The variable edited, or null for a new one. */
@@ -96,6 +97,8 @@ export function VariableEditor({
   onRunSource?: (node: string) => void;
   onDirty: (dirty: boolean) => void;
   onCreated: (name: string) => void;
+  /** Report a deletion, with the saved change that undoes it. */
+  onDeleted: (name: string, change?: string | null) => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -541,10 +544,11 @@ export function VariableEditor({
           title={t("deleteVariable")}
           confirmLabel={t("delete")}
           onConfirm={async () => {
-            await onSave(snapshot, (variables) => {
+            const { change } = await onSave(snapshot, (variables) => {
               delete variables[name];
             });
             onClose();
+            onDeleted(name, change);
           }}
           onClose={() => setDeleting(false)}
         >

@@ -7,6 +7,7 @@ import { useT } from "../i18n";
 import { usePageRoute, worktreeUrl } from "../navigation";
 import { PythonPreparationNotice } from "../PythonEnvironmentStatus";
 import { useShell, useWorkspace } from "../shell";
+import { toast } from "../toasts";
 import type { Worktree } from "../types";
 import { useFlowView } from "../useFlowView";
 import { useWorktree } from "../worktree";
@@ -15,7 +16,7 @@ import { PageLoading, RouteError } from "./PageStates";
 /** The toolbar, notices and code editor shared by the tabs of a working branch. */
 export default function WorktreePage() {
   const t = useT();
-  const { openModal, openWorktree, notify } = useShell();
+  const { openModal, openWorktree } = useShell();
   const navigate = useNavigate();
   const workspace = useWorkspace();
   const { tab = "flow" } = usePageRoute();
@@ -42,9 +43,9 @@ export default function WorktreePage() {
     deleted && workspace.projects.find((p) => p.id === deleted.project)?.main;
   useEffect(() => {
     if (!deleted || !fallback) return;
-    notify(t("openBranchDeleted").replace("{name}", deleted.branch));
+    toast.info(t("openBranchDeleted").replace("{name}", deleted.branch));
     void navigate(worktreeUrl(fallback, tab, environment), { replace: true });
-  }, [deleted, fallback, tab, environment, navigate, notify, t]);
+  }, [deleted, fallback, tab, environment, navigate, t]);
   const assistantNode = flowView.selected
     ? pathPrefix(flowView.path) + flowView.selected
     : "";

@@ -43,7 +43,8 @@ import { isWorktreePage, signInReturn } from "./routes";
 import InstanceSearch from "./Search";
 import { useSearchShortcut } from "./searchShortcuts";
 import { ShellContext, type Shell } from "./shell";
-import { Toast, useToast } from "./Toast";
+import { Toaster } from "./Toaster";
+import { clearToasts, toast } from "./toasts";
 import TopBar from "./TopBar";
 import ProjectTabs from "./ProjectTabs";
 import type { User, Workspace } from "./types";
@@ -106,6 +107,8 @@ function Session({
     setExpired(false);
   }, []);
   const endSession = useCallback(() => {
+    // The next session starts without this one's toasts.
+    clearToasts();
     setAccount(null);
     setExpired(false);
   }, []);
@@ -224,7 +227,6 @@ function SignedIn({
   /** The session ended: the workspace waits, inert, for the user to sign in again. */
   expired: boolean;
 }) {
-  const { message, notify, dismiss } = useToast();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [modal, setModal] = useState<ModalState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -277,10 +279,8 @@ function SignedIn({
     return value;
   }, []);
   useEffect(() => {
-    api<Workspace>("/workspace").then(setWorkspace, (e) =>
-      notify(e.message, true),
-    );
-  }, [notify]);
+    api<Workspace>("/workspace").then(setWorkspace, toast.error);
+  }, []);
   // Membership and branch changes made elsewhere appear without a reload.
   usePolling(
     useCallback(async () => {
@@ -314,7 +314,6 @@ function SignedIn({
       drafts,
       flowPanels,
       signInDestination,
-      notify,
       openModal: setModal,
       closeModal,
       openWorktree: (id: string, target: WorkspaceTab = "flow") =>
@@ -329,7 +328,6 @@ function SignedIn({
       drafts,
       flowPanels,
       signInDestination,
-      notify,
       closeModal,
       navigate,
       endSession,
@@ -342,7 +340,7 @@ function SignedIn({
       endSession();
     } catch (e) {
       if (sessionExpired(e)) endSession();
-      else notify((e as Error).message, true);
+      else toast.error(e);
     }
   };
   return (
@@ -401,7 +399,7 @@ function SignedIn({
             />
           )}
           <PageFocus ready={!!workspace} />
-          <Toast message={message} onDismiss={dismiss} />
+          <Toaster />
           <ModalHost modal={modal} onClose={closeModal} />
         </div>
       </WorktreeProvider>

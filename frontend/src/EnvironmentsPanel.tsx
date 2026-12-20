@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api, send } from "./api";
 import { useT } from "./i18n";
 import { ConfirmModal, ModalForm } from "./modals";
+import { toast } from "./toasts";
 import type { Environment } from "./types";
 
 export default function EnvironmentsPanel({
@@ -182,6 +183,9 @@ export default function EnvironmentsPanel({
             await api(`/environments/${encodeURIComponent(deleting.id)}`, {
               method: "DELETE",
             });
+            toast.success(
+              t("environmentDeleted").replace("{name}", deleting.label),
+            );
             await refresh();
           }}
         >

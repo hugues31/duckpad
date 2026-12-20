@@ -14,6 +14,7 @@ import {
 import { useLayoutEffect, useRef, useState } from "react";
 import { useT } from "./i18n";
 import { useShell } from "./shell";
+import { toast } from "./toasts";
 import type { ActiveRun, Diagnostic, Snapshot } from "./types";
 import { sameInput, useLoadedWorktree } from "./worktree";
 import { useAsyncAction } from "./useAsyncAction";
@@ -63,7 +64,7 @@ function useStackedToolbar() {
 /** Tabs, save state and run controls of the open working branch. */
 export function FlowToolbar() {
   const t = useT();
-  const { drafts, openModal, notify } = useShell();
+  const { drafts, openModal } = useShell();
   const review = useAsyncAction();
   const {
     id,
@@ -109,7 +110,7 @@ export function FlowToolbar() {
                   await settle();
                   openModal({ kind: "git", worktree: id, mode: "review" });
                 } catch (error) {
-                  notify((error as Error).message, true);
+                  toast.error(error);
                 }
               })
             }

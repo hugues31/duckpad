@@ -4,6 +4,8 @@ import { api, send } from "../api";
 import { useT } from "../i18n";
 import { worktreeUrl } from "../navigation";
 import { useShell, useWorkspace } from "../shell";
+import { toast } from "../toasts";
+import { HISTORY_TOAST, useWorktreeUndo } from "../useWorktreeUndo";
 import { declarations } from "../variables";
 import VariablesPanel from "../VariablesPanel";
 import { useLoadedWorktree } from "../worktree";
@@ -12,10 +14,12 @@ import { InvalidProject } from "./PageStates";
 export default function VariablesPage() {
   const t = useT();
   const navigate = useNavigate();
-  const { openWorktree, notify } = useShell();
+  const { openWorktree } = useShell();
   const workspace = useWorkspace();
   const { id, environment, snapshot, canEdit, save, commit, run } =
     useLoadedWorktree();
+  // Shortcuts stay with the fields; a deletion still offers its undo.
+  const { revert } = useWorktreeUndo(false);
   if (!snapshot.bundle) return <InvalidProject />;
   return (
     <VariablesPanel
@@ -49,7 +53,15 @@ export default function VariablesPage() {
         void navigate(worktreeUrl(id, "flow", environment, { node }))
       }
       onViewFiles={() => openWorktree(id, "code")}
-      onImported={(message) => notify(message)}
+      onImported={(message) => toast.success(message)}
+      onDeleted={(name, change) =>
+        toast.success(t("variableDeleted").replace("{name}", name), {
+          key: HISTORY_TOAST,
+          action: change
+            ? { label: t("undo"), run: () => void revert("undo", change) }
+            : undefined,
+        })
+      }
     />
   );
 }

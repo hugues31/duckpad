@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { api } from "./api";
 import type { AuthorizedClient } from "./AppAuthorization";
 import { useT } from "./i18n";
+import { toast } from "./toasts";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -133,6 +134,12 @@ export default function AuthorizedApps({ user }: { user?: string }) {
                               await api(`${path}/${app.id}`, {
                                 method: "DELETE",
                               });
+                              toast.success(
+                                t("authorizedAppRevoked").replace(
+                                  "{name}",
+                                  app.client.name,
+                                ),
+                              );
                               setRevoke(null);
                               resource.reload();
                             })

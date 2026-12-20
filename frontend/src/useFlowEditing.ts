@@ -36,7 +36,8 @@ import { isFileReader, isSourceFile } from "./SourceFileField";
 import { previewFile } from "./SourcePreview";
 import type { Bundle, FlowNode, Graph, Json, Snapshot } from "./types";
 import { useFlowShortcuts } from "./useFlowShortcuts";
-import { useWorktreeUndo } from "./useWorktreeUndo";
+import { toast } from "./toasts";
+import { HISTORY_TOAST, useWorktreeUndo } from "./useWorktreeUndo";
 import { useLoadedWorktree } from "./worktree";
 export function useFlowEditing({
   path,
@@ -61,7 +62,7 @@ export function useFlowEditing({
   canvasHidden: boolean;
 }) {
   const t = useT();
-  const { notify, drafts } = useShell();
+  const { drafts } = useShell();
   const {
     id: worktree,
     snapshot,
@@ -169,7 +170,7 @@ export function useFlowEditing({
     );
     if (!files.length) throw new Error(unsupported);
     // Supported files are still imported; the others are named.
-    if (skipped.length) notify(unsupported, true);
+    if (skipped.length) toast.warning(unsupported);
     additionPending.current = true;
     setAddingNode(true);
     try {
@@ -208,12 +209,14 @@ export function useFlowEditing({
     );
     if (selected && ids.includes(selected)) select(null);
     if (change && ids.length)
-      notify(
+      toast.success(
         ids.length === 1
           ? t("nodeDeleted")
           : t("nodesDeleted").replace("{count}", String(ids.length)),
-        false,
-        { label: t("undo"), run: () => revert("undo", change) },
+        {
+          key: HISTORY_TOAST,
+          action: { label: t("undo"), run: () => revert("undo", change) },
+        },
       );
   }
   /** Remove a node and link its source to its consumers, as one change. */
@@ -237,10 +240,12 @@ export function useFlowEditing({
       });
       if (selected === id) select(null);
       if (change)
-        notify(
+        toast.success(
           countLabel(t, links, "nodeReconnectedOne", "nodeReconnectedMany"),
-          false,
-          { label: t("undo"), run: () => revert("undo", change) },
+          {
+            key: HISTORY_TOAST,
+            action: { label: t("undo"), run: () => revert("undo", change) },
+          },
         );
     } finally {
       removalPending.current = false;
@@ -256,7 +261,7 @@ export function useFlowEditing({
     }
     const copied = copyNodes(source, parent, ids);
     if (copied)
-      notify(
+      toast.success(
         copied.nodes.length === 1
           ? t("nodeCopied")
           : t("nodesCopied").replace("{count}", String(copied.nodes.length)),
@@ -266,7 +271,7 @@ export function useFlowEditing({
   async function paste(copied: CopiedNodes, detach = false) {
     const opened = path.map((part) => part.definition);
     if (!pastableNodes(bundle!, copied, opened).length) {
-      notify(t("nothingPasted"), true);
+      toast.warning(t("nothingPasted"));
       return;
     }
     let ids: string[] = [];
@@ -318,7 +323,7 @@ export function useFlowEditing({
         reusable ? { code: code!, input: filter.inputs![0] } : undefined,
       ),
     );
-    if (added) notify(t("filterNodeAdded"));
+    if (added) toast.success(t("filterNodeAdded"));
   }
 
   return {

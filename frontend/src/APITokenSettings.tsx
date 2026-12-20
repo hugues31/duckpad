@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { Bot, KeyRound } from "lucide-react";
 import { api, send } from "./api";
 import { useT } from "./i18n";
+import { toast } from "./toasts";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 
@@ -219,6 +220,12 @@ export default function APITokenSettings({
                               await api(`${path}/${token.id}`, {
                                 method: "DELETE",
                               });
+                              toast.success(
+                                t("apiTokenRevoked").replace(
+                                  "{name}",
+                                  token.name,
+                                ),
+                              );
                               if (created?.id === token.id) setCreated(null);
                               setRevoke(null);
                               resource.reload();

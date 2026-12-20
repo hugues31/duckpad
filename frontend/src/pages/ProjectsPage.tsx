@@ -2,11 +2,12 @@ import { useState } from "react";
 import { useProjectCreation } from "../ModalHost";
 import ProjectDashboard from "../ProjectDashboard";
 import { useShell, useWorkspace } from "../shell";
+import { toast } from "../toasts";
 import { useApiResource } from "../useApiResource";
 import type { Project } from "../types";
 
 export default function ProjectsPage() {
-  const { notify, openModal } = useShell();
+  const { openModal } = useShell();
   const workspace = useWorkspace();
   const { createExample } = useProjectCreation();
   const [busy, setBusy] = useState(false);
@@ -28,7 +29,7 @@ export default function ProjectsPage() {
         try {
           await createExample();
         } catch (e) {
-          notify((e as Error).message, true);
+          toast.error(e);
         } finally {
           setBusy(false);
         }

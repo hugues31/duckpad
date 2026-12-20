@@ -5,6 +5,14 @@ import type { Bundle, Snapshot } from "../src/types";
 /** Administrator password of the disposable instance started by scripts/e2e_server.py. */
 export const PASSWORD = "duckpad-browser-test";
 
+/** The toasts on screen, without those leaving after a dismissal. */
+export const toasts = (page: Page) =>
+  page.locator(".toast-slot:not(.leaving) .toast");
+
+/** The toast on screen that shows a text; other toasts can stack around it. */
+export const toast = (page: Page, text: string | RegExp) =>
+  toasts(page).filter({ hasText: text });
+
 /**
  * Open the project overview of the Documentation tab for editing and return
  * its editor: the tab shows the rendered document until asked.
