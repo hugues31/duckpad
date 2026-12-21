@@ -1,6 +1,12 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { editOverview, signIn, toast } from "./helpers";
+import {
+  editOverview,
+  expectBranch,
+  signIn,
+  switchBranch,
+  toast,
+} from "./helpers";
 
 async function createProject(page: Page, name: string) {
   const response = await page.request.post("/api/projects", {
@@ -36,9 +42,7 @@ test("project settings keep the open branch for Pipelines and stop polling it", 
   const project = await createProject(page, "Settings return");
   const branch = await createBranch(page, project.id, "feature/settings");
   await page.goto(`/worktrees/${branch.id}/flow`);
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveValue(
-    branch.id,
-  );
+  await expectBranch(page, branch.id);
   await page
     .getByRole("link", { name: "Project settings", exact: true })
     .click();
@@ -56,9 +60,7 @@ test("project settings keep the open branch for Pipelines and stop polling it", 
   expect(reads).toEqual([]);
   await page.getByRole("link", { name: "Pipelines", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/worktrees/${branch.id}/flow`));
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveValue(
-    branch.id,
-  );
+  await expectBranch(page, branch.id);
 });
 
 test("the library selects a project first, searches definitions and imports a single copy into the branch it was opened on", async ({
@@ -106,7 +108,7 @@ test("the library selects a project first, searches definitions and imports a si
 
   // Leave the main branch while its library is loading.
   await page.goto(`/worktrees/${branch.id}/flow`);
-  await page.getByLabel("Branch", { exact: true }).selectOption(target.id);
+  await switchBranch(page, "main");
   await expect(page).toHaveURL(new RegExp(`/worktrees/${target.id}/flow`));
   let release!: () => void;
   const loaded = new Promise<void>((resolve) => (release = resolve));

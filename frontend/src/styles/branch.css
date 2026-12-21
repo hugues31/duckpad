@@ -83,3 +83,81 @@
   align-items: center;
   gap: 8px;
 }
+.branch-starts {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.branch-starts legend {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.branch-start {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.branch-start:has(:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.branch-start:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.branch-start input {
+  flex-shrink: 0;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.branch-start span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.branch-start strong {
+  font-size: 12.5px;
+}
+.branch-start small {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.branch-history {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 4px 26px;
+}
+.branch-history input[type="search"] {
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+}
+.branch-history .branch-revision {
+  padding: 9px 11px;
+}
+.branch-history .branch-revision strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.branch-reference {
+  margin: 0 0 4px 26px;
+}
+.new-branch-content .branch-callout {
+  margin: 0;
+}

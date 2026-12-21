@@ -84,7 +84,7 @@ export async function jobsFlow(page: Page) {
   ).toBeDisabled();
   await dialog.getByLabel("Version", { exact: true }).selectOption("v20");
   await expect(
-    dialog.getByRole("heading", { name: "Compare versions", exact: true }),
+    dialog.getByRole("heading", { name: "What changes", exact: true }),
   ).toBeVisible();
   await expect(
     dialog.getByText("batch_size", { exact: false }).first(),

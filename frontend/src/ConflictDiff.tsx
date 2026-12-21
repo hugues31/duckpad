@@ -181,7 +181,7 @@ export function FileConflictDiff({
         />
       </Suspense>
       <details className="conflict-base">
-        <summary>{t("base")}</summary>
+        <summary>{labels.base ?? t("base")}</summary>
         {conflict.base.present ? (
           <Suspense fallback={<p>{t("loading")}</p>}>
             <CodeEditor

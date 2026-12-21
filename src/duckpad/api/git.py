@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from .. import data_comparison, lineage_models, schema_impact, schemas
 from ..types import Record
-from ..util import Problem
+from ..util import Problem, error_detail
 from .context import Context
 from .http import Encoded
 from .security import (
@@ -31,8 +31,9 @@ def router(ctx: Context) -> APIRouter:
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=50, ge=1, le=100),
         entity: str | None = None,
+        exclude: str | None = None,
     ) -> Record:
-        return projects.versioning.history(worktree, ref, offset, limit, entity)
+        return projects.versioning.history(worktree, ref, offset, limit, entity, exclude)
 
     @api.get(
         "/api/worktrees/{worktree}/git/history/summary",
@@ -81,6 +82,7 @@ def router(ctx: Context) -> APIRouter:
                         engine.require_idle(branch["worktree"])
                     except Problem as error:
                         branch["cleanup_error"] = str(error)
+                        branch["cleanup_detail"] = error_detail(error)
         return branches
 
     @api.post(

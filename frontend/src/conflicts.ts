@@ -1,11 +1,17 @@
 import type { ConflictValue, EntityChange, MergeConflict } from "./gitTypes";
-import { templateLabel, type Translate } from "./i18n";
+import { templateLabel, type Translate, type TranslationKey } from "./i18n";
 import type { Conflict, Json } from "./types";
 import { displayNodeName, type NodeNames } from "./nodeNames";
 import { conflictLabel } from "./variables";
 import { templateCodePath } from "./nodeCode";
 import { pythonLabel } from "./pythonNode";
 import { CHARTS_FILE } from "./charts";
+
+/** Node fields named as the inspector names them; parameters keep their own names. */
+const NODE_FIELDS: Record<string, TranslationKey> = {
+  label: "nodeLabel",
+  description: "description",
+};
 
 /** Per-output files whose list entries are identified by `name` instead of `id`. */
 const NAMED_FILES = new Set(["views.json", CHARTS_FILE]);
@@ -65,14 +71,14 @@ export function conflictTitle(
   const node = code?.[2] || (parts[0] === "nodes" ? parts[1] : undefined);
   // Python node and template code; helper modules declare no node label.
   const pythonFile = /^(?:nodes|components|templates)\/.+\.py$/.test(file);
+  const fields = parts.slice(node ? 2 : 0);
   const field = file.endsWith(".sql")
     ? t("sql")
     : pythonFile
       ? t("code")
-      : parts
-          .slice(node ? 2 : 0)
-          .filter((part) => part !== "params")
-          .join(" · ");
+      : node && fields.length === 1 && NODE_FIELDS[fields[0]]
+        ? t(NODE_FIELDS[fields[0]])
+        : fields.filter((part) => part !== "params").join(" · ");
   const entity = entities.find((item) =>
     node
       ? item.kind === "node" &&
@@ -130,7 +136,11 @@ export function conflictTitle(
   name ||=
     node ||
     component ||
-    (file === "flow.json" ? t("flow") : file.split("/").at(-1)!);
+    (file === "flow.json"
+      ? t("flow")
+      : file === "README.md"
+        ? t("projectDocumentation")
+        : file.split("/").at(-1)!);
   return `${name}${field ? ` · ${field}` : ""}`;
 }
 
@@ -140,6 +150,25 @@ export const valueText = (value: ConflictValue) =>
     : typeof value.value === "string"
       ? value.value
       : JSON.stringify(value.value, null, 2);
+
+/**
+ * The first line of a file version that another version lacks: a few words
+ * that tell versions of a whole file apart, such as the SQL line each changed.
+ */
+export function changedLine(value: ConflictValue, other: ConflictValue) {
+  if (!value.present) return "";
+  const before = new Set(
+    valueText(other)
+      .split("\n")
+      .map((line) => line.trim()),
+  );
+  return (
+    valueText(value)
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line && !before.has(line)) ?? ""
+  );
+}
 
 export interface ConflictDraft {
   text: string;

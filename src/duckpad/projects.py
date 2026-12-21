@@ -34,7 +34,7 @@ from .git import command
 from .git.command import GitError, GitOptions
 from .git.identity import SYSTEM_IDENTITY, UPGRADE_IDENTITY, commit_author, current_identity
 from .git.remote import Remotes
-from .git.workspace import GitWorkspace, diagnose, history_cache_key, origin_key, require_valid
+from .git.workspace import GitWorkspace, diagnose, history_cache_key, origin_key, require_valid, start_key
 from .merge import conflict_details, merge_files
 from .node_code import owned_paths, template_path
 from .node_names import node_names
@@ -85,6 +85,26 @@ def conflict_view(conflict: Record) -> Record:
         **conflict_details(conflict),
         "node_names": file_node_names(conflict["base"], conflict["proposal"], conflict["current"]),
     }
+
+
+def side_choices(paths: list[str], choice: str, choices: Mapping[str, str] | None) -> dict[str, str]:
+    """The side a conflict resolution keeps at each conflicting path.
+
+    `choices` picks a side per path and must cover every path; the other choices apply to all.
+    """
+    if choice != "choices":
+        return dict.fromkeys(paths, "incoming" if choice == "proposal" else choice)
+    if choices is None or any(path not in choices for path in paths):
+        raise Problem("Choose a version for every conflicting change", 422)
+    return {path: choices[path] for path in paths}
+
+
+def overall_choice(choice: str, sides: Mapping[str, str]) -> str:
+    """The resolution as a whole: one side when every path kept it, otherwise combined."""
+    if choice != "choices":
+        return choice
+    kept = set(sides.values())
+    return "current" if kept == {"current"} else "proposal" if kept == {"incoming"} else "combined"
 
 
 class EditedMeanwhile(Exception):
@@ -287,8 +307,20 @@ class Projects:
         self.discard(worktrees, artifacts)
         shutil.rmtree(self.store.paths.resources(project_id), ignore_errors=True)
 
-    def open_worktree(self, worktree: Record, branch: str, start: str | None = None) -> Record:
+    def open_worktree(
+        self,
+        worktree: Record,
+        branch: str,
+        start: str | None = None,
+        origin: str | None = None,
+        *,
+        record_start: bool = True,
+    ) -> Record:
         """Check out a branch, created at start when given, in a new recorded worktree.
+
+        When `record_start` is true, a created branch records the branch it merges back into,
+        `origin` or the worktree's branch, and its start commit, which tells it never changed
+        since. Opening a branch fetched from origin keeps its history and merges into main.
 
         The caller holds the repository lock. The record follows the checkout and is never left
         without its directory: a failure removes the checkout and the branch it created.
@@ -308,8 +340,14 @@ class Projects:
         result = {"id": key, "project": worktree["project"], "branch": branch, "path": str(path)}
         try:
             files = self.read_files(result)
-            if start:
-                self.git(repository, "config", origin_key(branch), worktree["branch"])
+            if start and record_start:
+                self.git(repository, "config", origin_key(branch), origin or worktree["branch"])
+                self.git(
+                    repository,
+                    "config",
+                    start_key(branch),
+                    self.git(repository, "rev-parse", "refs/heads/" + branch),
+                )
             self.store.put("worktree", key, result)
         except Exception:
             shutil.rmtree(path, ignore_errors=True)
@@ -773,7 +811,7 @@ class Projects:
                 proposal, _ = merge_files(
                     base, current, proposal, choices=dict.fromkeys(paths, "incoming"), evidence=[]
                 )
-            conflict = self._retain_conflict(worktree["id"], base, current, proposal, paths, assistant)
+            conflict = self._retain_conflict(worktree, base, current, proposal, paths, assistant)
             raise Problem(
                 "Concurrent edits conflict. Both versions have been retained.",
                 409,
@@ -796,7 +834,7 @@ class Projects:
 
     def _retain_conflict(
         self,
-        worktree_id: str,
+        worktree: Record,
         base: Files,
         current: Files,
         proposal: Files,
@@ -808,6 +846,7 @@ class Projects:
         Each conflict holds every project file three times: a client sending the same refused
         proposal again must find the conflict it already has, not add another one.
         """
+        worktree_id = worktree["id"]
         retained = next(
             (
                 c
@@ -826,9 +865,26 @@ class Projects:
             "revision": digest(current),
             "created": retained["created"] if retained else now(),
             "assistant": assistant,
+            **self._current_author(worktree["path"], paths, base, current, proposal),
         }
         self.store.put("conflict", conflict["id"], conflict)
         return conflict
+
+    def _current_author(self, path: str, paths: list[str], *versions: Files) -> Record:
+        """Who saved the current version of the conflicting files last, and when.
+
+        A conflict path starts with the name of its file; changes not committed yet have no author.
+        """
+        names = {name for files in versions for name in files}
+        files = sorted(
+            {max((n for n in names if p == n or p.startswith(n + "/")), key=len, default="") for p in paths}
+            - {""}
+        )
+        if not files or self.git(path, "status", "--porcelain", "--", *files, check=False):
+            return {"current_author": None, "current_date": None}
+        log = self.git(path, "log", "-1", "--format=%an%x1f%aI", "HEAD", "--", *files, check=False)
+        author, _, date = log.partition("\x1f")
+        return {"current_author": author or None, "current_date": date or None}
 
     def revert(
         self,
@@ -985,25 +1041,35 @@ class Projects:
             raise Problem("Conflict not found", 404)
         return cast(Record, conflict)
 
-    def resolve(self, conflict_id: str, choice: str, files: Files | None = None) -> Record:
+    def resolve(
+        self,
+        conflict_id: str,
+        choice: str,
+        files: Files | None = None,
+        choices: Mapping[str, str] | None = None,
+    ) -> Record:
+        """Save a retained conflict with one side, combined contents, or a side per path (`choices`)."""
         stored = self.conflict(conflict_id)
-        if choice in ("current", "proposal", "combined") and (choice != "combined" or files is not None):
+        stored_choice = choice
+        if choice in ("current", "proposal", "combined", "choices") and (
+            choice != "combined" or files is not None
+        ):
             # Resolve dependencies before the repository lock; the save below then reuses that lock.
             with suppress(Problem):
+                sides = side_choices(stored["paths"], choice, choices)
+                stored_choice = overall_choice(choice, sides)
                 self._locked_dependencies(
                     self.get(stored["worktree"]),
                     merge_files(
                         stored["base"],
                         stored["current"],
                         stored["proposal"],
-                        choices=dict.fromkeys(
-                            stored["paths"], "incoming" if choice == "proposal" else choice
-                        ),
+                        choices=sides,
                         evidence=[],
                         resolutions=files if choice == "combined" else None,
                     )[0],
                 )
-        with self.resolving(stored, choice) as record, self.locked(stored["worktree"]):
+        with self.resolving(stored, stored_choice) as record, self.locked(stored["worktree"]):
             # Read it again: another request may have resolved it while this one waited.
             conflict = self.conflict(conflict_id)
             snapshot = self.snapshot(conflict["worktree"])
@@ -1021,21 +1087,30 @@ class Projects:
                 _, conflict["paths"] = merge_files(
                     conflict["base"], conflict["current"], conflict["proposal"]
                 )
+                conflict.update(
+                    self._current_author(
+                        snapshot["worktree"]["path"],
+                        conflict["paths"],
+                        conflict["base"],
+                        conflict["current"],
+                        conflict["proposal"],
+                    )
+                )
                 self.store.put("conflict", conflict_id, conflict)
                 raise Problem(
                     "Files changed again. Review the refreshed conflict before resolving.",
                     409,
                     {"code": "edit_conflict", **conflict},
                 )
-            if choice not in ("current", "proposal", "combined"):
-                raise Problem("Choose current, proposal or combined")
+            if choice not in ("current", "proposal", "combined", "choices"):
+                raise Problem("Choose current, proposal, combined or a version per change")
             if choice == "combined" and files is None:
                 raise Problem("Combined file contents are required")
             proposal, _ = merge_files(
                 conflict["base"],
                 conflict["current"],
                 conflict["proposal"],
-                choices=dict.fromkeys(conflict["paths"], "incoming" if choice == "proposal" else choice),
+                choices=side_choices(conflict["paths"], choice, choices),
                 evidence=[],
                 resolutions=files if choice == "combined" else None,
             )
@@ -1250,4 +1325,17 @@ class Projects:
                     self.revision_files(worktree["path"], ref),
                     "Fix incoming project definitions before opening a branch",
                 )
-            return self.open_worktree(worktree, name, ref)
+            # A branch opened from origin keeps its own history and merges into main.
+            remote = bool(revision and revision.startswith("refs/remotes/"))
+            # A branch started from the tip of another local branch merges back into it.
+            local = revision.removeprefix("refs/heads/") if revision and not remote else None
+            origin = (
+                local
+                if local
+                and self.git(
+                    worktree["path"], "rev-parse", "--verify", "--quiet", "refs/heads/" + local, check=False
+                )
+                == ref
+                else None
+            )
+            return self.open_worktree(worktree, name, ref, origin, record_start=not remote)

@@ -3,6 +3,7 @@ import fr from "../src/locales/fr.json" with { type: "json" };
 import {
   editCode,
   editOverview,
+  expectBranch,
   signIn,
   submitLogin,
   openUserSettings,
@@ -92,9 +93,7 @@ test("worktree URLs restore branch, tab and environment without running a pipeli
     if (request.method() === "POST" && request.url().endsWith("/runs")) runs++;
   });
   await page.goto(`/worktrees/${branch.id}/history?environment=prod`);
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveValue(
-    branch.id,
-  );
+  await expectBranch(page, branch.id);
   await expect(page.getByLabel("Environment", { exact: true })).toHaveValue(
     "prod",
   );
@@ -119,9 +118,7 @@ test("worktree URLs restore branch, tab and environment without running a pipeli
     new RegExp(`/worktrees/${second.id}/flow\\?environment=prod$`),
   );
   await page.goBack();
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveValue(
-    branch.id,
-  );
+  await expectBranch(page, branch.id);
   await page
     .getByRole("link", { name: "Project settings", exact: true })
     .click();

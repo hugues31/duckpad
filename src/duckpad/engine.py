@@ -251,7 +251,9 @@ class Engine:
         """Refuse a change that would remove a worktree during its execution."""
         with self.lock:
             if worktree in self.active:
-                raise Problem("Stop the worktree's execution before removing it", 409)
+                raise Problem(
+                    "Stop the worktree's execution before removing it", 409, {"code": "worktree_running"}
+                )
 
     def discard_worktree(self, worktree: str) -> None:
         """Release every environment context, even after its worktree was removed."""

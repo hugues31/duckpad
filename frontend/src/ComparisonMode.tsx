@@ -15,7 +15,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { api, send, withQuery } from "./api";
 import { commitSummary } from "./commitMessages";
 import ComparisonCanvas from "./ComparisonCanvas";
-import ComparisonChanges from "./ComparisonChanges";
+import ComparisonChanges, { changeSummary } from "./ComparisonChanges";
 import { ComparisonOverview, ElementDetails } from "./ComparisonDetails";
 import {
   buildScene,
@@ -43,7 +43,7 @@ import type {
   MergeChoice,
   MergeReview,
 } from "./gitTypes";
-import { countLabel, useT, type Translate } from "./i18n";
+import { countLabel, useLanguage, useT, type Translate } from "./i18n";
 import MergeConflicts from "./MergeConflicts";
 import MergeDataImpact from "./MergeDataImpact";
 import VersionPicker from "./VersionPicker";
@@ -54,6 +54,7 @@ import { toast } from "./toasts";
 import { useAsyncAction } from "./useAsyncAction";
 import { useResource } from "./useApiResource";
 import { useLoadedWorktree } from "./worktree";
+import { usePublish } from "./usePublish";
 
 /** Height of each banner stacked under the toolbar, in pixels. */
 
@@ -248,8 +249,20 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
     setFocus((current) => ({ entity: id, key: (current?.key ?? 0) + 1 }));
   };
   const branch = snapshot.worktree.branch;
-  const names =
-    data.data?.kind === "compare"
+  const publishing = route.kind === "compare" && !!route.publish;
+  const publish = usePublish({
+    worktree,
+    branch,
+    from: route.kind === "compare" ? route.from : null,
+    to: route.kind === "compare" ? route.to : "",
+    environment,
+    enabled: publishing,
+    onExit: exit,
+    onPushed: gitChanged,
+  });
+  const names = publishing
+    ? { before: publish.target, after: branch }
+    : data.data?.kind === "compare"
       ? {
           before: versionName(data.data.comparison.a, t, branch),
           after: versionName(data.data.comparison.b, t, branch),
@@ -355,21 +368,7 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
   const style = {
     "--notice-height": noticeHeight(snapshot, statuses.active, runDiagnostics),
   } as CSSProperties;
-  const summary =
-    (
-      [
-        ["modified", "modifiedOne", "modifiedMany"],
-        ["added", "addedOne", "addedMany"],
-        ["removed", "removedOne", "removedMany"],
-        ["moved", "movedOne", "movedMany"],
-      ] as const
-    )
-      .flatMap(([status, one, many]) =>
-        counts[status] && (moves || status !== "moved")
-          ? [countLabel(t, counts[status], one, many)]
-          : [],
-      )
-      .join(" · ") || t("noDifferences");
+  const summary = changeSummary(counts, moves, t);
   const impacted = report ? impactedNames(report, t) : [];
   const blocked =
     !review ||
@@ -379,7 +378,9 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
     review.diagnostics.length > 0;
 
   let bar: ReactNode;
-  if (route.kind === "review") {
+  if (publishing) {
+    bar = publish.bar;
+  } else if (route.kind === "review") {
     bar = (
       <>
         <span className="comparison-bar-title">
@@ -510,7 +511,9 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
                   "{branch}",
                   review?.destination || "",
                 )
-              : t("whatChanged")
+              : publishing
+                ? t("whatPushSends").replace("{target}", publish.target)
+                : t("whatChanged")
           }
           summary={summary}
           entities={listed.filter(
@@ -523,7 +526,7 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
           onMoves={setMoves}
           onSelect={select}
         >
-          {review && !integrated && (
+          {review && !integrated && review.conflicts.length > 0 && (
             <MergeConflicts
               review={review}
               files={snapshot.files}
@@ -580,13 +583,14 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
             ))}
           </div>
         </div>
-        {(data.error || action.error) && !data.pending && (
+        {(data.error || action.error || publish.error) && !data.pending && (
           <div className="comparison-error">
             <TabStatus
-              error={data.error || action.error}
-              onRetry={data.error && !restartable ? data.reload : undefined}
+              error={data.error || action.error || publish.error}
+              onRetry={data.error && !restartable ? data.reload : publish.retry}
               action={
-                restartable && (
+                (!data.error && !action.error && publish.errorAction) ||
+                (restartable && (
                   <button
                     type="button"
                     className="button secondary small"
@@ -595,11 +599,12 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
                   >
                     {t("reviewAgain")}
                   </button>
-                )
+                ))
               }
             />
           </div>
         )}
+        {publish.dialog}
         {data.pending && !report && (
           <p role="status" className="comparison-loading">
             {t("comparingVersions")}
@@ -771,6 +776,7 @@ function VersionCards({
   names: { before: string; after: string };
 }) {
   const t = useT();
+  const language = useLanguage();
   return (
     <div className="version-cards">
       {(["a", "b"] as const).map((key) => {
@@ -786,7 +792,7 @@ function VersionCards({
                 {revision.author}
                 {revision.assistant ? ` ${t("assistantAttribution")}` : ""}
                 {revision.date
-                  ? ` · ${new Date(revision.date).toLocaleString()}`
+                  ? ` · ${new Date(revision.date).toLocaleString(language)}`
                   : ""}
               </small>
             )}

@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signIn, stubDuckDBWebsites } from "./helpers";
+import {
+  expectBranch,
+  signIn,
+  stubDuckDBWebsites,
+  switchBranch,
+} from "./helpers";
 
 test.beforeEach(({ page }) => stubDuckDBWebsites(page));
 
@@ -50,24 +55,23 @@ test("extension settings switch branches and environments without losing their c
   await page.goto(
     `/projects/${branch.project}/settings/extensions?worktree=${branch.id}&environment=prod`,
   );
-  const branchPicker = page.getByLabel("Branch", { exact: true });
   const environment = page.getByLabel("Environment", { exact: true });
-  await expect(branchPicker).toHaveValue(branch.id);
+  await expectBranch(page, branch.id);
   await expect(environment).toHaveValue("prod");
   const json = await add(page, "json", "core");
   await json
     .getByRole("checkbox", { name: "Activate for this project" })
     .check();
   await expect(json.getByRole("status")).toHaveText("Active for this project");
-  await branchPicker.selectOption(main);
+  await switchBranch(page, "main");
   await expect(page).toHaveURL(
     new RegExp(`/settings/extensions\\?worktree=${main}&environment=prod$`),
   );
   await expect(json).toHaveCount(0);
-  await branchPicker.selectOption(branch.id);
+  await switchBranch(page, "feature/extensions");
   await expect(json.getByRole("status")).toHaveText("Active for this project");
   await page.reload();
-  await expect(branchPicker).toHaveValue(branch.id);
+  await expectBranch(page, branch.id);
   await environment.selectOption("dev");
   await expect(page).toHaveURL(
     new RegExp(`/settings/extensions\\?worktree=${branch.id}&environment=dev$`),

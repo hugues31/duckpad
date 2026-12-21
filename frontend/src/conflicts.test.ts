@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   changedCharacters,
+  changedLine,
   combinedFiles,
   conflictDrafts,
   conflictPath,
@@ -159,6 +160,16 @@ describe("conflict content", () => {
         files,
       ]),
     ).toBe("Revenue report · minimum");
+    // Node fields and the project documentation use the interface's names.
+    expect(conflictTitle("flow.json/nodes/report/label", t, [files])).toBe(
+      "Revenue report · Display name",
+    );
+    expect(
+      conflictTitle("flow.json/nodes/report/params/label", t, [files]),
+    ).toBe("Revenue report · label");
+    expect(conflictTitle("README.md", t, [files])).toBe(
+      "Project documentation",
+    );
     expect(conflictPath("components/nested/filter.sql")).toEqual({
       file: "components/nested/filter.sql",
       parts: [],
@@ -209,7 +220,9 @@ describe("conflict content", () => {
     expect(title("components/nested/filter.sql")).toBe(
       "Reporting / Filter · SQL",
     );
-    expect(title("flow.json/nodes/unknown/label")).toBe("unknown · label");
+    expect(title("flow.json/nodes/unknown/label")).toBe(
+      "unknown · Display name",
+    );
   });
 });
 
@@ -223,4 +236,15 @@ it("highlights separate character changes without marking unchanged text", () =>
   expect(changedCharacters("a".repeat(2000), "b".repeat(2000))[0].size).toBe(
     2000,
   );
+});
+
+it("tells versions of a whole file apart by the first line each changed", () => {
+  const value = (text: string) => ({ present: true, value: text });
+  const base = value("SELECT\n  amount AS net_amount\nFROM orders");
+  const mine = value(
+    "SELECT\n  amount - fees AS amount_after_fees\nFROM orders",
+  );
+  expect(changedLine(mine, base)).toBe("amount - fees AS amount_after_fees");
+  expect(changedLine(base, mine)).toBe("amount AS net_amount");
+  expect(changedLine({ present: false, value: null }, base)).toBe("");
 });

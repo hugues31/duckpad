@@ -445,9 +445,10 @@ test("a conflict opened from the banner while editing resolves once and leaves t
   });
   // Still in the field: opening the conflict blurs it.
   await resolve.click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Use my proposal", exact: true })
+  const dialog = page.getByRole("dialog", { name: "Simultaneous saves" });
+  await dialog.getByRole("radio", { name: /^Keep my change/ }).check();
+  await dialog
+    .getByRole("button", { name: "Save changes", exact: true })
     .click();
   await expect(page.locator(".save-status")).toHaveText("All changes saved");
   await expect(resolve).toHaveCount(0);

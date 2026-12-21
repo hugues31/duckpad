@@ -3,6 +3,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from duckpad.bundle import bundle_to_files
 from duckpad.components import expand, group, import_definition
 from duckpad.engine import Engine
 from duckpad.example import create_example
+from duckpad.git.identity import commit_author
 from duckpad.merge import merge_files
 from duckpad.projects import QUIET_PERIOD, Projects
 from duckpad.util import Problem, dumps
@@ -694,3 +696,64 @@ def test_transform_serializes_competing_edits_from_one_revision(services):
     assert final["bundle"]["flow"]["name"] == accepted[0]["selected"]
     assert final["revision"] == accepted[0]["revision"]
     assert final["commit"] != initial["commit"]
+
+
+def test_ui_resolution_keeps_a_side_per_change_and_names_who_saved_the_other_one(services):
+    _, projects, _, _ = services
+    worktree = projects.create("Choices")["id"]
+    initial = projects.snapshot(worktree)
+    incoming = copy.deepcopy(initial["bundle"])
+    incoming["flow"].update(name="Proposal", description="Proposal description")
+    current = copy.deepcopy(initial["bundle"])
+    current["flow"].update(name="Current", description="Current description")
+    with commit_author({"name": "marie", "email": "marie@users.duckpad.invalid"}):
+        projects.write(worktree, initial["revision"], bundle_to_files(current))
+    with pytest.raises(Problem, match="Concurrent edits conflict"):
+        projects.write(worktree, initial["revision"], bundle_to_files(incoming))
+    conflict = projects.snapshot(worktree)["conflicts"][0]
+    assert conflict["paths"] == ["flow.json/description", "flow.json/name"]
+    assert conflict["current_author"] == "marie"
+    assert datetime.fromisoformat(conflict["current_date"]).tzinfo
+    # Every conflicting change needs its own choice.
+    with pytest.raises(Problem, match="every conflicting change") as missing:
+        projects.resolve(conflict["id"], "choices", choices={"flow.json/name": "incoming"})
+    assert missing.value.status == 422
+    result = projects.resolve(
+        conflict["id"],
+        "choices",
+        choices={"flow.json/name": "incoming", "flow.json/description": "base"},
+    )
+    assert result["bundle"]["flow"]["name"] == "Proposal"
+    assert result["bundle"]["flow"].get("description") == initial["bundle"]["flow"].get("description")
+    assert result["conflicts"] == []
+
+
+@pytest.mark.parametrize(
+    ("sides", "overall"),
+    [
+        ({"a": "current", "b": "current"}, "current"),
+        ({"a": "incoming", "b": "incoming"}, "proposal"),
+        ({"a": "incoming", "b": "current"}, "combined"),
+        ({"a": "base"}, "combined"),
+    ],
+)
+def test_a_resolution_per_change_reports_one_side_only_when_every_change_kept_it(sides, overall):
+    assert project_module.overall_choice("choices", sides) == overall
+    assert project_module.overall_choice("proposal", sides) == "proposal"
+
+
+def test_uncommitted_external_conflict_leaves_current_author_unset(services):
+    _, projects, _, _ = services
+    worktree = projects.create("External author")
+    initial = projects.snapshot(worktree["id"])
+    # An uncommitted external edit on disk must not be attributed to the previous committer.
+    flow = json.loads((Path(worktree["path"]) / "flow.json").read_text(encoding="utf-8"))
+    flow["name"] = "External"
+    (Path(worktree["path"]) / "flow.json").write_text(dumps(flow), encoding="utf-8")
+    incoming = copy.deepcopy(initial["bundle"])
+    incoming["flow"]["name"] = "Proposal"
+    with pytest.raises(Problem, match="Concurrent edits conflict"):
+        projects.write(worktree["id"], initial["revision"], bundle_to_files(incoming))
+    conflict = projects.snapshot(worktree["id"])["conflicts"][0]
+    assert conflict["current_author"] is None
+    assert conflict["current_date"] is None

@@ -1,9 +1,11 @@
+import { CloudUpload, GitBranch } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import GitBranchesTab from "./GitBranchesTab";
 import GitSyncTab from "./GitSyncTab";
 import type { Repository } from "./gitTabs";
 import type { Branch, MergeReview, RemoteStatus } from "./gitTypes";
+import { listedBranches } from "./branchStatus";
 import { useT, type TranslationKey } from "./i18n";
 import { Modal } from "./modals";
 
@@ -75,6 +77,7 @@ export default function GitWorkspace({
   onNewBranch,
   onCompare,
   onReview,
+  onPublish,
 }: {
   worktree: string;
   role: string;
@@ -82,17 +85,18 @@ export default function GitWorkspace({
   onClose: () => void;
   onChanged: () => Promise<void>;
   onOpen: (id: string) => void;
-  /** Close this dialog and open the branch creation dialog. */
-  onNewBranch: () => void;
+  /** Close this dialog and open the branch creation dialog, from the latest version of `from`. */
+  onNewBranch: (from?: string) => void;
   /** Show the comparison of two versions on the flow. */
   onCompare: (from: string, to: string) => void;
   /** Show a proposed merge on the flow, to review and apply it there. */
   onReview: (review: MergeReview) => void;
+  /** Show on the flow what a push sends to origin, to push it from there. */
+  onPublish: (remote: RemoteStatus) => void;
 }) {
   const t = useT();
   const open = useRef(false);
   const base = `/worktrees/${worktree}/git`;
-  const storageKey = `duckpad.git.${worktree}`;
   const canEdit = role === "admin" || role === "editor";
   const [tab, setTab] = useState<Mode>(mode);
   // Tabs stay mounted once shown, keeping their own state and errors.
@@ -123,21 +127,43 @@ export default function GitWorkspace({
   };
   const panel = (value: Mode, content: React.ReactNode) =>
     visited.includes(value) && <div hidden={tab !== value}>{content}</div>;
+  const { remote } = repository;
+  // What each tab holds, beside its name: branches, and versions to push.
+  const counters: Record<Mode, string | null> = {
+    branches: repository.branches.length
+      ? String(listedBranches(repository.branches).local.length)
+      : null,
+    sync:
+      remote?.ahead && ["ahead", "diverged"].includes(remote.state)
+        ? t("toPushCount").replace("{count}", String(remote.ahead))
+        : null,
+  };
+  const icons = { branches: GitBranch, sync: CloudUpload };
 
   return (
-    <Modal title={t("gitWorkspace")} onClose={onClose} wide>
+    <Modal title={t("branchesAndSync")} onClose={onClose} wide>
       <div className="git-workspace">
-        <nav className="git-tabs" aria-label={t("gitWorkspace")}>
-          {(Object.keys(TABS) as Mode[]).map((value) => (
-            <button
-              key={value}
-              className={tab === value ? "active" : ""}
-              aria-pressed={tab === value}
-              onClick={() => show(value)}
-            >
-              {t(TABS[value])}
-            </button>
-          ))}
+        <nav className="tabs git-tabs" aria-label={t("branchesAndSync")}>
+          {(Object.keys(TABS) as Mode[]).map((value) => {
+            const Icon = icons[value];
+            return (
+              <button
+                type="button"
+                key={value}
+                className={tab === value ? "active" : ""}
+                aria-pressed={tab === value}
+                onClick={() => show(value)}
+              >
+                <Icon size={14} aria-hidden="true" />
+                {t(TABS[value])}
+                {counters[value] && (
+                  <span className="git-tab-counter" aria-hidden="true">
+                    {counters[value]}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
         <div className="git-content">
           {panel(
@@ -160,10 +186,10 @@ export default function GitWorkspace({
             <GitSyncTab
               base={base}
               role={role}
-              storageKey={storageKey}
               repository={repository}
               onChanged={changed}
               onReview={(review) => leave(() => onReview(review))}
+              onPublish={(fresh) => leave(() => onPublish(fresh))}
               onClose={onClose}
             />,
           )}

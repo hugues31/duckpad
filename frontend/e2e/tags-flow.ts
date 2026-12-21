@@ -131,7 +131,7 @@ export async function historyTags(page: Page, paginate = false) {
   const cards = page.locator(".version-card");
   await expect(cards.first()).toContainText("sales/2026.10.31");
   await expect(page.locator(".comparison-changes .change-item")).toHaveText(
-    /project/,
+    /Project documentation/,
   );
   await bar.getByRole("button", { name: "Swap A/B", exact: true }).click();
   await expect(page).toHaveURL(/compareTo=refs%2Ftags%2Fsales%2F2026\.10\.31/);
@@ -139,23 +139,22 @@ export async function historyTags(page: Page, paginate = false) {
   await bar.getByRole("button", { name: "Close comparison" }).click();
 
   await page.getByTitle("New working branch", { exact: true }).click();
-  const branch = page.getByRole("dialog", {
-    name: "New working branch",
-    exact: true,
-  });
+  const branch = page.getByRole("dialog", { name: "New branch", exact: true });
   await branch
     .getByLabel("Branch name", { exact: true })
     .fill("from-acceptance");
-  await branch.getByLabel("Starting revision").selectOption("custom");
+  await branch.getByRole("radio", { name: /^Another branch or a tag/ }).check();
   await branch
-    .getByLabel("Git reference", { exact: true })
-    .fill("refs/tags/sales/2026.10.31");
+    .getByLabel("Branch or tag", { exact: true })
+    .selectOption({ label: "sales/2026.10.31" });
   const opened = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       response.url().endsWith("/branches"),
   );
-  await branch.getByRole("button", { name: "Create", exact: true }).click();
+  await branch
+    .getByRole("button", { name: "Create and open", exact: true })
+    .click();
   const branchResponse = await opened;
   expect(branchResponse.ok()).toBeTruthy();
   const branchTree = await branchResponse.json();

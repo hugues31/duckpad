@@ -391,3 +391,41 @@ it("finds the element of each merge conflict", () => {
   );
   expect(conflictEntity("README.md")).toBe("file/README.md");
 });
+
+describe("long text changes", () => {
+  const documentation = (before: string, after: string) =>
+    ({
+      id: "documentation/project",
+      name: "project",
+      kind: "documentation",
+      file: "README.md",
+      scope: "",
+      status: "modified",
+      categories: ["documentation"],
+      fields: ["value"],
+      before,
+      after,
+    }) as unknown as EntityChange;
+
+  it("summarizes the paragraphs a text change added, rewrote or removed", () => {
+    const before = "# Revenue\n\nMonthly revenue by region.";
+    const after =
+      "# Revenue\n\nMonthly revenue by region, net of refunds.\n\nUpdated each night.";
+    const [line] = describeChange(documentation(before, after), t);
+    expect(line.label).toBe("Text");
+    expect(line.summary).toBe("1 paragraph rewritten, 1 paragraph added");
+    expect(line.before).toBeUndefined();
+    expect(elementName(documentation(before, after), "", t)).toBe(
+      "Project documentation",
+    );
+  });
+
+  it("keeps short values in full", () => {
+    const [line] = describeChange(documentation("Draft", "Final"), t);
+    expect([line.before, line.after, line.summary]).toEqual([
+      "Draft",
+      "Final",
+      undefined,
+    ]);
+  });
+});

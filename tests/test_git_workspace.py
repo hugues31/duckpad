@@ -3,6 +3,7 @@ import json
 import shutil
 import subprocess
 import threading
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -1217,3 +1218,64 @@ def test_integration_locks_both_reviewed_heads_during_checkout(project, monkeypa
     merged = apply(projects, review)
     assert len(attempts) == 2 and all(attempts)
     assert merged["bundle"]["documentation"]["project"] == "Reviewed"
+
+
+def test_branch_rows_describe_the_last_change_and_the_branch_they_merge_into(project):
+    projects, main = project
+    marie = {"name": "marie", "email": "marie@users.duckpad.invalid"}
+    feature = projects.branch(main["id"], "feature")
+    rows = {b["name"]: b for b in projects.versioning.branches(main["id"])}
+    assert rows["main"]["base"] is None and not rows["main"]["untouched"]
+    assert rows["feature"]["untouched"]
+    assert rows["feature"]["base"] == {
+        "branch": "main",
+        "commit": rows["main"]["head"],
+        "ahead": 0,
+        "behind": 0,
+        "conflicts": 0,
+    }
+    with commit_author(marie):
+        edit(projects, feature, lambda b: b["documentation"].update(project="Feature notes"))
+    edit(projects, main, lambda b: b["flow"]["nodes"][0].update(label="Orders table"))
+    rows = {b["name"]: b for b in projects.versioning.branches(main["id"])}
+    row = rows["feature"]
+    assert not row["untouched"] and not row["edit_conflicts"]
+    assert row["author"] == "marie" and row["message"] == last_message(projects, feature).splitlines()[0]
+    assert datetime.fromisoformat(row["date"]).tzinfo
+    # Independent changes on both sides merge without a choice.
+    assert row["base"]["ahead"] == 1 and row["base"]["behind"] == 1 and row["base"]["conflicts"] == 0
+    edit(projects, main, lambda b: b["documentation"].update(project="Main notes"))
+    row = next(b for b in projects.versioning.branches(main["id"]) if b["name"] == "feature")
+    assert row["base"]["behind"] == 2 and row["base"]["conflicts"] == 1
+    # A branch started from the tip of another local branch merges back into it.
+    projects.branch(main["id"], "child", "feature")
+    rows = {b["name"]: b for b in projects.versioning.branches(main["id"])}
+    assert rows["child"]["base"]["branch"] == "feature" and rows["child"]["untouched"]
+    assert projects.git(main["path"], "config", "--get", "branch.child.duckpad-origin") == "feature"
+    # The versions a branch has that another lacks, as the synchronization tab lists them.
+    history = projects.versioning.history(main["id"], "refs/heads/feature", exclude="refs/heads/main")
+    assert [item["commit"] for item in history["items"]] == [row["head"]]
+
+
+def test_cleanup_refusals_carry_codes_the_interface_translates(project):
+    projects, main = project
+    feature = projects.branch(main["id"], "feature")
+    edit(projects, feature, lambda b: b["documentation"].update(project="Unmerged"))
+    rows = {b["name"]: b for b in projects.versioning.branches(main["id"], main["id"])}
+    assert rows["feature"]["cleanup_detail"] == {"code": "branch_unmerged", "branch": "main"}
+    assert rows["main"]["cleanup_detail"] == {"code": "branch_protected"}
+
+
+def test_opening_a_remote_branch_keeps_its_changes_against_main(project):
+    projects, main = project
+    feature = projects.branch(main["id"], "feature")
+    edit(projects, feature, lambda b: b["documentation"].update(project="Remote work"))
+    remote_head = projects.git(feature["path"], "rev-parse", "HEAD")
+    # Simulate a branch fetched from origin that no local branch tracks yet.
+    projects.git(main["path"], "update-ref", "refs/remotes/origin/hotfix", remote_head)
+    # Even when opened from another feature branch, it merges into main and keeps its commits visible.
+    projects.branch(feature["id"], "hotfix", "refs/remotes/origin/hotfix")
+    rows = {b["name"]: b for b in projects.versioning.branches(main["id"])}
+    assert not rows["hotfix"]["untouched"]
+    assert rows["hotfix"]["base"]["branch"] == "main"
+    assert rows["hotfix"]["base"]["ahead"] == 1

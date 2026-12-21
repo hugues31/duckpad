@@ -6,7 +6,7 @@ import type {
 } from "./gitTypes";
 import { conflictPath } from "./conflicts";
 import { nodeInterface, type NodeInterface, type PathPart } from "./graph";
-import { nodeLabel, templateLabel, type Translate } from "./i18n";
+import { countLabel, nodeLabel, templateLabel, type Translate } from "./i18n";
 import { nodeCodePath } from "./nodeCode";
 import type {
   Bundle,
@@ -386,6 +386,8 @@ export interface ChangeLine {
   label: string;
   before?: string;
   after?: string;
+  /** A long text's change in a few words, instead of both texts. */
+  summary?: string;
   /** The line opens the code difference. */
   code?: "sql" | "python" | "text";
   /** The field paths the line covers. */
@@ -430,6 +432,37 @@ function groupFields(fields: string[]) {
 }
 
 /** What changed in an element, in words, from its changed fields. */
+/** Texts longer than this, or on several lines, change in a summary rather than in full. */
+const LONG_TEXT = 80;
+export const isLongText = (text: string) =>
+  text.includes("\n") || text.length > LONG_TEXT;
+
+/** A long text's change in a few words: the paragraphs it rewrote, added or removed. */
+export function textChangeSummary(before: string, after: string, t: Translate) {
+  const paragraphs = (text: string) =>
+    text
+      .split(/\n\s*\n/)
+      .map((part) => part.trim())
+      .filter((part) => part && part !== "—");
+  const old = paragraphs(before);
+  const next = paragraphs(after);
+  const added = next.filter((part) => !old.includes(part)).length;
+  const removed = old.filter((part) => !next.includes(part)).length;
+  const rewritten = Math.min(added, removed);
+  return (
+    (
+      [
+        [rewritten, "paragraphChangedOne", "paragraphChangedMany"],
+        [added - rewritten, "paragraphAddedOne", "paragraphAddedMany"],
+        [removed - rewritten, "paragraphRemovedOne", "paragraphRemovedMany"],
+      ] as const
+    )
+      .filter(([count]) => count > 0)
+      .map(([count, one, many]) => countLabel(t, count, one, many))
+      .join(", ") || t("textReformatted")
+  );
+}
+
 export function describeChange(
   entity: EntityChange,
   t: Translate,
@@ -438,10 +471,13 @@ export function describeChange(
   if (entity.status === "added" || entity.status === "removed") return [];
   const read = (side: Side, path: string) =>
     pathValue(side === "after" ? entity.after : entity.before, path);
-  const values = (path: string) => ({
-    before: valueText(read("before", path)),
-    after: valueText(read("after", path)),
-  });
+  const values = (path: string) => {
+    const before = valueText(read("before", path));
+    const after = valueText(read("after", path));
+    return isLongText(before) || isLongText(after)
+      ? { summary: textChangeSummary(before, after, t) }
+      : { before, after };
+  };
   if (entity.kind === "template" || entity.kind === "file") {
     const code = entity.file.endsWith(".py")
       ? "python"
@@ -504,6 +540,8 @@ export function describeChange(
       lines.push({ label: t("changeTemplate"), ...values(key), fields });
     } else if (head === "description" || head === "documentation") {
       lines.push({ label: t("changeDescription"), fields });
+    } else if (head === "value" && entity.kind === "documentation") {
+      lines.push({ label: t("changeText"), ...values(head), fields });
     } else if (fields.length === 1 && !fields[0].includes("/")) {
       lines.push({ label: humanize(head), ...values(head), fields });
     } else {
@@ -524,7 +562,13 @@ export function describeChange(
  * The name of an element where its place is shown apart: a node in a
  * component by its own label, without the component's name.
  */
-export function elementName(entity: EntityChange, place: string) {
+export function elementName(
+  entity: EntityChange,
+  place: string,
+  t?: Translate,
+) {
+  if (entity.id === "documentation/project" && t)
+    return t("projectDocumentation");
   if (entity.kind === "node") {
     const node = (entity.after ?? entity.before) as FlowNode | null;
     if (node?.label) return node.label;

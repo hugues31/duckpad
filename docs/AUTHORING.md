@@ -18,7 +18,7 @@ To edit locally, choose **Open in VS Code** beside **Download project ZIP**
 and select a folder for the clone. If the project has no remote yet, a project
 administrator can connect one through **Git synchronization** in the Code tab.
 In VS Code, check out the mapped remote branch, commit your edits and push.
-In Duckpad, open **Git synchronization → Pull** on the corresponding worktree
+In Duckpad, open **Git synchronization → Pull…** on the corresponding worktree
 to review and apply those edits. See the [Git guide](GIT.md#clone-the-project-in-vs-code).
 
 **Download project ZIP** exports the saved declarative files below. Save or

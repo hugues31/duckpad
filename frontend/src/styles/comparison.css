@@ -483,6 +483,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
   padding: 7px 9px;
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -503,6 +504,7 @@
   display: grid;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .conflict-option .conflict-value {
   overflow-wrap: anywhere;
@@ -1034,4 +1036,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+.comparison-bar-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
 }

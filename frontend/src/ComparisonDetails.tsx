@@ -11,6 +11,7 @@ import {
   describeChange,
   elementName,
   displayStatus,
+  isLongText,
   pathValue,
   valueText,
   versionInterface,
@@ -42,6 +43,17 @@ function codeOf(entity: EntityChange) {
       after: text(entity.after),
       language: projectFileLanguage(entity.file),
     };
+  if (
+    entity.kind === "documentation" &&
+    (typeof entity.before === "string" || typeof entity.after === "string")
+  ) {
+    const before = text(entity.before);
+    const after = text(entity.after);
+    // Short descriptions already read in full beside their label.
+    return isLongText(before) || isLongText(after)
+      ? { before, after, language: "markdown" }
+      : null;
+  }
   if (entity.kind !== "node") return null;
   const before = pathValue(entity.before, "sql");
   const after = pathValue(entity.after, "sql");
@@ -172,7 +184,7 @@ export function ElementDetails({
           <EntityIcon entity={entity} views={views} size={18} />
         </span>
         <div className="panel-heading">
-          <h2 title={entity.name}>{elementName(entity, place)}</h2>
+          <h2 title={entity.name}>{elementName(entity, place, t)}</h2>
           <span>
             <StatusChip status={status} conflict={conflict} />
             {place && (

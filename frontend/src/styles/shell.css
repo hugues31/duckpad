@@ -335,14 +335,6 @@
   gap: 6px;
   color: var(--muted);
 }
-.branch-picker select {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  max-width: 170px;
-  padding: 6px 8px;
-  color: var(--text);
-  font-size: 12px;
-}
 .environment-picker {
   display: flex;
   align-items: center;
@@ -482,8 +474,8 @@
   .topbar-right {
     gap: 7px;
   }
-  .branch-picker select {
-    max-width: 120px;
+  .branch-menu-trigger {
+    max-width: 150px;
   }
   .save-status {
     display: none;
@@ -496,8 +488,8 @@
   .project-picker select {
     max-width: 200px;
   }
-  .branch-picker select {
-    max-width: 90px;
+  .branch-menu-trigger {
+    max-width: 120px;
   }
 }
 @media (max-width: 800px) {

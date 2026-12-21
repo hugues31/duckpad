@@ -1,11 +1,15 @@
 {
   "translated": {
+    "branch_changed": [],
     "branch_exists": [],
+    "branch_protected": [],
+    "branch_unmerged": ["branch"],
     "confirmation_required": ["environments", "variables"],
     "connection_exists": [],
     "connection_missing": [],
     "connector_exists": [],
     "edit_conflict": ["id"],
+    "edit_conflicts_pending": [],
     "invalid_branch_name": [],
     "job_busy": ["run"],
     "job_in_use": ["scenarios"],
@@ -19,6 +23,8 @@
     "partition_not_found": [],
     "partition_not_retained": [],
     "partitioned_preview": [],
+    "pending_git_edits": [],
+    "pending_saves": [],
     "python_disabled": [],
     "python_preview": [],
     "revision_unavailable": [],
@@ -32,7 +38,10 @@
     "ssh_key_required": [],
     "target_unavailable": [],
     "upstream_failed": ["nodes"],
-    "webhook_disabled": []
+    "webhook_disabled": [],
+    "worktree_branch_moved": [],
+    "worktree_running": [],
+    "worktree_untracked": []
   },
   "untranslated": {
     "inputs_not_materialized": ["missing"],

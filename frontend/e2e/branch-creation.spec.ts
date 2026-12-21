@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { signIn } from "./helpers";
 import fr from "../src/locales/fr.json" with { type: "json" };
@@ -33,10 +33,10 @@ async function project(page: Page) {
 
 async function open(page: Page) {
   await page.getByTitle("New working branch", { exact: true }).click();
-  return page.getByRole("dialog", { name: "New working branch" });
+  return page.getByRole("dialog", { name: "New branch", exact: true });
 }
 
-async function create(page: Page, label = "Create") {
+async function create(page: Page, label = "Create and open") {
   const response = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/branches"),
   );
@@ -51,8 +51,14 @@ async function create(page: Page, label = "Create") {
   const snapshot = await (
     await page.request.get(`/api/worktrees/${tree.id}`)
   ).json();
-  return { snapshot, request: result.request().postDataJSON() };
+  return { tree, snapshot, request: result.request().postDataJSON() };
 }
+
+/** The saved versions of the open branch that the dialog offers. */
+const versions = (dialog: Locator, branch = "main") =>
+  dialog
+    .getByRole("radiogroup", { name: `Versions of ${branch}`, exact: true })
+    .getByRole("radio");
 
 test("default starting point follows the current branch at creation time", async ({
   page,
@@ -60,9 +66,11 @@ test("default starting point follows the current branch at creation time", async
   const { tree } = await project(page);
   const dialog = await open(page);
   await expect(dialog.getByLabel("Branch name", { exact: true })).toBeFocused();
-  await expect(dialog.getByLabel("Starting revision")).toHaveValue("current");
-  await expect(dialog.getByLabel("Starting revision")).toContainText(
-    "Latest version · main",
+  await expect(
+    dialog.getByRole("radio", { name: /^The latest version of main/ }),
+  ).toBeChecked();
+  await expect(dialog).toContainText(
+    "The new branch opens right away. Its changes reach main only when you merge it.",
   );
   await dialog
     .getByLabel("Branch name", { exact: true })
@@ -84,23 +92,23 @@ test("searchable history preserves an explicit choice and creates the exact earl
   await dialog
     .getByLabel("Branch name", { exact: true })
     .fill("experiment/earlier");
-  await dialog.getByLabel("Starting revision").selectOption("history");
+  await dialog
+    .getByRole("radio", { name: /^An earlier version of main/ })
+    .check();
   await expect(
-    dialog.getByRole("button", { name: "Create", exact: true }),
+    dialog.getByRole("button", { name: "Create and open", exact: true }),
   ).toBeDisabled();
-  await expect(dialog.getByRole("radio")).toHaveCount(3);
-  const search = dialog.getByLabel("Search loaded versions");
-  await search.fill(first.commit.slice(0, 8));
-  await expect(dialog.getByRole("radio")).toHaveCount(1);
-  await dialog.getByRole("radio").check();
-  await expect(dialog.locator(".branch-selected")).toContainText(
+  // Versions read as what they changed, by whom and when, without commit hashes.
+  await expect(versions(dialog)).toHaveCount(3);
+  await expect(dialog.locator(".branch-revision-list")).not.toContainText(
     first.commit.slice(0, 8),
   );
+  await versions(dialog).nth(1).check();
+  const search = dialog.getByLabel("Search loaded versions");
   await search.fill("no matching version");
   await expect(dialog.getByText(/No matching versions/)).toBeVisible();
-  await expect(dialog.locator(".branch-selected")).toContainText(
-    first.commit.slice(0, 8),
-  );
+  await search.fill("");
+  await expect(versions(dialog).nth(1)).toBeChecked();
   const result = await create(page);
   expect(result.request.revision).toBe(first.commit);
   expect(result.snapshot.commit).toBe(first.commit);
@@ -141,19 +149,21 @@ test("failed history can be retried and older pages stay anchored while the sour
   await dialog
     .getByLabel("Branch name", { exact: true })
     .fill("experiment/oldest");
-  await dialog.getByLabel("Starting revision").selectOption("history");
+  await dialog
+    .getByRole("radio", { name: /^An earlier version of main/ })
+    .check();
   await expect(dialog.getByRole("alert")).toContainText(
     "History temporarily unavailable",
   );
   await expect(
-    dialog.getByRole("button", { name: "Create", exact: true }),
+    dialog.getByRole("button", { name: "Create and open", exact: true }),
   ).toBeDisabled();
   await dialog.getByRole("button", { name: "Retry" }).click();
-  await expect(dialog.getByRole("radio")).toHaveCount(2);
+  await expect(versions(dialog)).toHaveCount(2);
   await change(page, tree.id, "Newer version after loading history");
   await dialog.getByRole("button", { name: "Load more" }).click();
-  await expect(dialog.getByRole("radio")).toHaveCount(3);
-  await dialog.getByRole("radio").last().check();
+  await expect(versions(dialog)).toHaveCount(3);
+  await versions(dialog).last().check();
   const result = await create(page);
   expect(result.snapshot.commit).toBe(history.items[2].commit);
 });
@@ -184,18 +194,25 @@ test("history entry preselects its version with French labels, keyboard access a
     .filter({ hasText: first.commit.slice(0, 8) });
   const opener = row.getByTitle(fr.restoreRevision);
   await opener.click();
-  const dialog = page.getByRole("dialog", { name: fr.newBranch });
-  await expect(dialog.getByLabel(fr.startingRevision)).toHaveValue("history");
-  await expect(dialog.locator(".branch-selected")).toContainText(
-    first.commit.slice(0, 8),
-  );
-  await expect(dialog.getByRole("radio")).toHaveCount(1);
+  const dialog = page.getByRole("dialog", { name: fr.newBranchShort });
+  const earlier = dialog.getByRole("radio", {
+    name: new RegExp(`^${fr.branchEarlierOf.replace("{branch}", "main")}`),
+  });
+  await expect(earlier).toBeChecked();
+  const french = dialog
+    .getByRole("radiogroup", {
+      name: fr.branchVersionsOf.replace("{branch}", "main"),
+    })
+    .getByRole("radio");
+  // The chosen version stays listed although the loaded page lacks it.
+  await expect(french).toHaveCount(2);
+  await expect(french.first()).toBeChecked();
   await dialog
     .getByLabel(fr.branchName, { exact: true })
     .fill("experiment/french");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
-    dialog.getByRole("button", { name: fr.create, exact: true }),
+    dialog.getByRole("button", { name: fr.createAndOpen, exact: true }),
   ).toBeInViewport();
   await expect(dialog.getByTitle(fr.close)).toBeInViewport();
   expect(
@@ -208,7 +225,9 @@ test("history entry preselects its version with French labels, keyboard access a
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
   expect(accessibility.violations).toEqual([]);
-  await dialog.getByRole("button", { name: fr.create, exact: true }).focus();
+  await dialog
+    .getByRole("button", { name: fr.createAndOpen, exact: true })
+    .focus();
   await page.keyboard.press("Tab");
   await expect(dialog.getByTitle(fr.close)).toBeFocused();
   await page.keyboard.press("Escape");
@@ -218,34 +237,53 @@ test("history entry preselects its version with French labels, keyboard access a
   await dialog
     .getByLabel(fr.branchName, { exact: true })
     .fill("experiment/french");
-  await expect(dialog.locator(".branch-selected")).toContainText(
-    first.commit.slice(0, 8),
-  );
-  const result = await create(page, fr.create);
+  await expect(french.first()).toBeChecked();
+  const result = await create(page, fr.createAndOpen);
   expect(result.snapshot.commit).toBe(first.commit);
 });
 
-test("advanced references keep failed submissions editable", async ({
+test("another branch starts the new one at its latest version, which it then merges into", async ({
   page,
 }) => {
-  const { first } = await project(page);
+  const { tree } = await project(page);
+  const response = await page.request.post(
+    `/api/worktrees/${tree.id}/branches`,
+    { data: { name: "feature/source" } },
+  );
+  expect(response.ok()).toBeTruthy();
+  const source = await response.json();
+  const saved = await change(page, source.id, "Source documentation");
   const dialog = await open(page);
   await dialog
     .getByLabel("Branch name", { exact: true })
-    .fill("experiment/reference");
-  await dialog.getByLabel("Starting revision").selectOption("custom");
-  await expect(
-    dialog.getByRole("button", { name: "Create", exact: true }),
-  ).toBeDisabled();
+    .fill("feature/source");
+  await dialog.getByRole("radio", { name: /^Another branch or a tag/ }).check();
   await dialog
-    .getByLabel("Git reference", { exact: true })
-    .fill("missing-reference");
-  await dialog.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await expect(dialog.getByLabel("Branch name", { exact: true })).toHaveValue(
-    "experiment/reference",
+    .getByLabel("Branch or tag", { exact: true })
+    .selectOption({ label: "feature/source" });
+  await expect(dialog).toContainText("reach feature/source only when");
+  // A refused name keeps everything chosen, for another try.
+  await dialog
+    .getByRole("button", { name: "Create and open", exact: true })
+    .click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "A branch with this name already exists.",
   );
-  await dialog.getByLabel("Git reference", { exact: true }).fill(first.commit);
+  await expect(dialog.getByLabel("Branch or tag", { exact: true })).toHaveValue(
+    "refs/heads/feature/source",
+  );
+  await dialog
+    .getByLabel("Branch name", { exact: true })
+    .fill("feature/source-follow-up");
   const result = await create(page);
-  expect(result.snapshot.commit).toBe(first.commit);
+  expect(result.request.revision).toBe("refs/heads/feature/source");
+  expect(result.snapshot.commit).toBe(saved.commit);
+  const branches = await (
+    await page.request.get(`/api/worktrees/${tree.id}/git/branches`)
+  ).json();
+  expect(
+    branches.find(
+      (item: { name: string }) => item.name === "feature/source-follow-up",
+    ).base.branch,
+  ).toBe("feature/source");
 });
