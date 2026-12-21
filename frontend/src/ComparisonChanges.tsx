@@ -22,7 +22,7 @@ import {
   type VersionView,
 } from "./comparisonModel";
 import type { EntityChange } from "./gitTypes";
-import { countLabel, useT, type TranslationKey } from "./i18n";
+import { countLabel, useT, type Translate, type TranslationKey } from "./i18n";
 import { nodeIconKind } from "./nodeAppearance";
 import type { FlowNode } from "./types";
 
@@ -40,6 +40,30 @@ const STATUS_SIGN: Record<DisplayStatus, string> = {
   moved: "↔",
   unchanged: "=",
 };
+
+/** The counts of changes in words, such as "2 modified · 1 added". */
+export function changeSummary(
+  counts: Partial<Record<DisplayStatus, number>>,
+  moves: boolean,
+  t: Translate,
+) {
+  return (
+    (
+      [
+        ["modified", "modifiedOne", "modifiedMany"],
+        ["added", "addedOne", "addedMany"],
+        ["removed", "removedOne", "removedMany"],
+        ["moved", "movedOne", "movedMany"],
+      ] as const
+    )
+      .flatMap(([status, one, many]) =>
+        counts[status] && (moves || status !== "moved")
+          ? [countLabel(t, counts[status], one, many)]
+          : [],
+      )
+      .join(" · ") || t("noDifferences")
+  );
+}
 
 /** A change's status, with a sign that reads without color. */
 export function StatusChip({
@@ -108,6 +132,9 @@ export function ChangeValues({ line }: { line: ChangeLine }) {
   return (
     <>
       <span className="change-line-label">{line.label}</span>
+      {line.summary !== undefined && (
+        <span className="change-line-values">{line.summary}</span>
+      )}
       {line.before !== undefined && line.after !== undefined && (
         <span className="change-line-values">
           <del>{line.before}</del>
@@ -163,7 +190,7 @@ function ChangeItem({
         </span>
         <span className="change-item-text">
           <span className="change-item-title">
-            <strong title={entity.name}>{elementName(entity, place)}</strong>
+            <strong title={entity.name}>{elementName(entity, place, t)}</strong>
             <StatusChip status={status} conflict={conflict} />
           </span>
           {place && (
@@ -223,7 +250,8 @@ export default function ComparisonChanges({
     <aside className="comparison-panel comparison-changes" aria-label={title}>
       <header className="comparison-panel-title">
         <h2>{title}</h2>
-        <p>{summary}</p>
+        {/* An empty list says so itself. */}
+        {entities.length > 0 && <p>{summary}</p>}
       </header>
       <div className="comparison-panel-body">
         {children}

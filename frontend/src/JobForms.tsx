@@ -1,10 +1,25 @@
-import { useState } from "react";
+import {
+  ArrowRight,
+  ExternalLink,
+  GitBranch,
+  History,
+  Tag,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 import { api, send, withQuery } from "./api";
-import ComparisonView from "./ComparisonView";
+import ComparisonChanges, { changeSummary } from "./ComparisonChanges";
+import {
+  changeCounts,
+  displayStatus,
+  listedChanges,
+  type ComparedReport,
+} from "./comparisonModel";
+import { compareUrl } from "./comparisonRoute";
 import type { Branch, GitTag } from "./gitTypes";
 import { useT } from "./i18n";
 import { jobSlug } from "./jobs";
-import { Job, Review } from "./jobTypes";
+import { Job, Review, version } from "./jobTypes";
 import JobScopeField, { type ScopeMode } from "./JobScopeField";
 import JobVersionFields from "./JobVersionFields";
 import { ModalForm } from "./modals";
@@ -203,6 +218,30 @@ export function VersionModal({
   const review = useApiResource<Review>(
     tag ? withQuery(`/jobs/${job.slug}/version`, { kind, ref: tag }) : null,
   );
+  const navigate = useNavigate();
+  const [moves, setMoves] = useState(false);
+  const report = review.data?.comparison;
+  const changes = useMemo(
+    () => (report ? listedChanges(report, true) : []),
+    [report],
+  );
+  const summary = report
+    ? changeSummary(changeCounts(report, moves), moves, t)
+    : "";
+  /** Open the comparison on the flow of the main branch, at one change when given. */
+  const show = (change?: string) => {
+    if (!review.data) return;
+    onClose();
+    void navigate(
+      compareUrl(project.main, {
+        from: review.data.previous_commit,
+        to: review.data.commit,
+        change,
+      }),
+    );
+  };
+  const current = version(job.target);
+  const CurrentIcon = job.target.kind === "tag" ? Tag : GitBranch;
   return (
     <ModalForm
       title={t("changeJobVersion")}
@@ -224,18 +263,40 @@ export function VersionModal({
         await onSaved();
       }}
     >
-      <JobVersionFields
-        kind={kind}
-        reference={tag}
-        versions={(kind === "tag" ? tags.data : branches.data) || []}
-        onKind={(value) => {
-          setKind(value);
-          setTag("");
-        }}
-        onReference={setTag}
-      />
-      <h3>{t("compareVersions")}</h3>
-      <p className="muted">{t("jobCompareHint")}</p>
+      <div className="job-version-change">
+        <div>
+          <span className="job-version-label">{t("jobCurrentVersion")}</span>
+          <div className="job-version-box">
+            <small>
+              {t(
+                job.target.kind === "tag" ? "jobTagTarget" : "jobBranchTarget",
+              )}
+            </small>
+            <strong>
+              <CurrentIcon size={14} aria-hidden="true" />
+              {current}
+            </strong>
+          </div>
+        </div>
+        <ArrowRight
+          className="job-version-arrow"
+          size={16}
+          aria-hidden="true"
+        />
+        <div>
+          <span className="job-version-label">{t("jobNewVersion")}</span>
+          <JobVersionFields
+            kind={kind}
+            reference={tag}
+            versions={(kind === "tag" ? tags.data : branches.data) || []}
+            onKind={(value) => {
+              setKind(value);
+              setTag("");
+            }}
+            onReference={setTag}
+          />
+        </div>
+      </div>
       {(review.error || tags.error || branches.error) && (
         <p className="notice error" role="alert">
           {review.error || tags.error || branches.error}
@@ -243,19 +304,38 @@ export function VersionModal({
       )}
       {review.pending && <PageLoading />}
       {review.data && (
-        <>
-          <p>
-            <code>
-              {review.data.previous_commit.slice(0, 8)} →{" "}
-              {review.data.commit.slice(0, 8)}
-            </code>
-          </p>
-          <ComparisonView
-            report={review.data.comparison}
-            storageKey={`job-comparison.${job.slug}`}
+        <section className="job-version-changes">
+          <header>
+            <h3>{t("whatChanges")}</h3>
+            <p>{summary}</p>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => show()}
+            >
+              <ExternalLink size={13} aria-hidden="true" />
+              {t("seeOnFlow")}
+            </button>
+          </header>
+          <ComparisonChanges
+            title={t("whatChanges")}
+            summary={summary}
+            entities={changes.filter(
+              (item) => moves || displayStatus(item) !== "moved",
+            )}
+            views={(review.data.comparison as ComparedReport).sides}
+            selected={null}
+            conflicts={new Set()}
+            moves={moves}
+            onMoves={setMoves}
+            onSelect={(change) => show(change)}
           />
-        </>
+        </section>
       )}
+      <p className="job-version-callout">
+        <History size={14} aria-hidden="true" />
+        <span>{t("jobResultsKept")}</span>
+      </p>
     </ModalForm>
   );
 }
