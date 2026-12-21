@@ -55,8 +55,14 @@ export function ConflictDialog({
   const { openModal } = useShell();
   const { id, commit, snapshot } = useWorktree();
   const { pending, error, run } = useAsyncAction();
+  const [revision, setRevision] = useState(conflict.revision);
   const [choices, setChoices] = useState<Record<string, MergeChoice>>({});
   const [code, setCode] = useState<MergeConflict | null>(null);
+  if (revision !== conflict.revision) {
+    setRevision(conflict.revision);
+    setChoices({});
+    setCode(null);
+  }
   const remaining = conflict.fields.filter((field) => !choices[field.path]);
   const titleOf = (path: string) =>
     conflictTitle(
@@ -90,17 +96,13 @@ export function ConflictDialog({
       onClose();
   };
   const branch = snapshot?.worktree.branch ?? "";
-  const intro = author
-    ? t("simultaneousIntro")
-        .replace("{author}", author)
-        .replace("{branch}", branch)
-        .replace(
-          "{when}",
-          conflict.current_date
-            ? relativeTime(conflict.current_date, language)
-            : "",
-        )
-    : t("simultaneousIntroUnknown").replace("{branch}", branch);
+  const intro =
+    author && conflict.current_date
+      ? t("simultaneousIntro")
+          .replace("{author}", author)
+          .replace("{branch}", branch)
+          .replace("{when}", relativeTime(conflict.current_date, language))
+      : t("simultaneousIntroUnknown").replace("{branch}", branch);
   return (
     <Modal title={t("simultaneousSaves")} onClose={onClose} wide>
       <div className="modal-content conflict-content">
@@ -129,10 +131,10 @@ export function ConflictDialog({
                 {CHOICES.map((choice) => {
                   const value = field[choice];
                   const excerpt = whole
-                    ? changedLine(
-                        value,
-                        choice === "base" ? field.incoming : field.base,
-                      )
+                    ? choice === "base"
+                      ? changedLine(value, field.incoming) ||
+                        changedLine(value, field.current)
+                      : changedLine(value, field.base)
                     : value.present
                       ? valueText(value) || "—"
                       : t("absentValue");

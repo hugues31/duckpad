@@ -1264,3 +1264,18 @@ def test_cleanup_refusals_carry_codes_the_interface_translates(project):
     rows = {b["name"]: b for b in projects.versioning.branches(main["id"], main["id"])}
     assert rows["feature"]["cleanup_detail"] == {"code": "branch_unmerged", "branch": "main"}
     assert rows["main"]["cleanup_detail"] == {"code": "branch_protected"}
+
+
+def test_opening_a_remote_branch_keeps_its_changes_against_main(project):
+    projects, main = project
+    feature = projects.branch(main["id"], "feature")
+    edit(projects, feature, lambda b: b["documentation"].update(project="Remote work"))
+    remote_head = projects.git(feature["path"], "rev-parse", "HEAD")
+    # Simulate a branch fetched from origin that no local branch tracks yet.
+    projects.git(main["path"], "update-ref", "refs/remotes/origin/hotfix", remote_head)
+    # Even when opened from another feature branch, it merges into main and keeps its commits visible.
+    projects.branch(feature["id"], "hotfix", "refs/remotes/origin/hotfix")
+    rows = {b["name"]: b for b in projects.versioning.branches(main["id"])}
+    assert not rows["hotfix"]["untouched"]
+    assert rows["hotfix"]["base"]["branch"] == "main"
+    assert rows["hotfix"]["base"]["ahead"] == 1

@@ -740,3 +740,20 @@ def test_ui_resolution_keeps_a_side_per_change_and_names_who_saved_the_other_one
 def test_a_resolution_per_change_reports_one_side_only_when_every_change_kept_it(sides, overall):
     assert project_module.overall_choice("choices", sides) == overall
     assert project_module.overall_choice("proposal", sides) == "proposal"
+
+
+def test_uncommitted_external_conflict_leaves_current_author_unset(services):
+    _, projects, _, _ = services
+    worktree = projects.create("External author")
+    initial = projects.snapshot(worktree["id"])
+    # An uncommitted external edit on disk must not be attributed to the previous committer.
+    flow = json.loads((Path(worktree["path"]) / "flow.json").read_text(encoding="utf-8"))
+    flow["name"] = "External"
+    (Path(worktree["path"]) / "flow.json").write_text(dumps(flow), encoding="utf-8")
+    incoming = copy.deepcopy(initial["bundle"])
+    incoming["flow"]["name"] = "Proposal"
+    with pytest.raises(Problem, match="Concurrent edits conflict"):
+        projects.write(worktree["id"], initial["revision"], bundle_to_files(incoming))
+    conflict = projects.snapshot(worktree["id"])["conflicts"][0]
+    assert conflict["current_author"] is None
+    assert conflict["current_date"] is None

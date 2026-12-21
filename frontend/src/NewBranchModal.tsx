@@ -301,41 +301,48 @@ export default function NewBranchModal({
                 : t("branchOtherStartHint"),
             )}
             {start === "other" && (
-              <label className="field branch-reference">
-                <span>{t("branchOrTag")}</span>
-                <Select
-                  aria-label={t("branchOrTag")}
-                  value={picked?.revision || ""}
-                  disabled={!references.length}
-                  onChange={(event) => setReference(event.target.value)}
-                >
-                  {!references.length && (
-                    <option value="">{t("branchNoOtherStart")}</option>
-                  )}
-                  {references.some((item) => item.kind === "branch") && (
-                    <optgroup label={t("branches")}>
-                      {references
-                        .filter((item) => item.kind === "branch")
-                        .map((item) => (
-                          <option key={item.revision} value={item.revision}>
-                            {item.name}
-                          </option>
-                        ))}
-                    </optgroup>
-                  )}
-                  {references.some((item) => item.kind === "tag") && (
-                    <optgroup label={t("tags")}>
-                      {references
-                        .filter((item) => item.kind === "tag")
-                        .map((item) => (
-                          <option key={item.revision} value={item.revision}>
-                            {item.name}
-                          </option>
-                        ))}
-                    </optgroup>
-                  )}
-                </Select>
-              </label>
+              <>
+                <label className="field branch-reference">
+                  <span>{t("branchOrTag")}</span>
+                  <Select
+                    aria-label={t("branchOrTag")}
+                    value={picked?.revision || ""}
+                    disabled={!references.length}
+                    onChange={(event) => setReference(event.target.value)}
+                  >
+                    {!references.length && (
+                      <option value="">{t("branchNoOtherStart")}</option>
+                    )}
+                    {references.some((item) => item.kind === "branch") && (
+                      <optgroup label={t("branches")}>
+                        {references
+                          .filter((item) => item.kind === "branch")
+                          .map((item) => (
+                            <option key={item.revision} value={item.revision}>
+                              {item.name}
+                            </option>
+                          ))}
+                      </optgroup>
+                    )}
+                    {references.some((item) => item.kind === "tag") && (
+                      <optgroup label={t("tags")}>
+                        {references
+                          .filter((item) => item.kind === "tag")
+                          .map((item) => (
+                            <option key={item.revision} value={item.revision}>
+                              {item.name}
+                            </option>
+                          ))}
+                      </optgroup>
+                    )}
+                  </Select>
+                </label>
+                {(branches.error || tags.error) && (
+                  <p className="notice error" role="alert">
+                    {branches.error || tags.error}
+                  </p>
+                )}
+              </>
             )}
           </fieldset>
           <p className="branch-callout">

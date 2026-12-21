@@ -664,6 +664,8 @@ class GitWorkspace:
 
     def compare_with_base(self, path, base, base_head, head):
         """How a branch and the branch it merges into diverged since their merge base."""
+        if base_head == head:
+            return {"branch": base, "commit": head, "ahead": 0, "behind": 0, "conflicts": 0}
         merge_base = self.git(path, "merge-base", base_head, head, check=False) or None
         if not merge_base:
             return {"branch": base, "commit": None, "ahead": None, "behind": None, "conflicts": None}
@@ -681,8 +683,9 @@ class GitWorkspace:
     def conflict_count(self, path, merge_base, base_head, head):
         """The fields a merge of head into base_head would leave to choose; None when unreadable."""
         key = (merge_base, base_head, head)
-        if key in self.conflict_counts:
-            return self.conflict_counts[key]
+        with self.reports_lock:
+            if key in self.conflict_counts:
+                return self.conflict_counts[key]
         try:
             files = [self.projects.revision_files(path, commit) for commit in key]
             count = len(merge_files(*files, evidence=[])[1])

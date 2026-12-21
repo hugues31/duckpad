@@ -2,9 +2,10 @@ import { ArrowRight, ArrowUpFromLine, Check, X } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { api, send } from "./api";
+import { canPushRemote } from "./branchStatus";
 import { publishUrl } from "./comparisonRoute";
 import type { RemoteStatus } from "./gitTypes";
-import { countLabel, useT } from "./i18n";
+import { countLabel, useT, useTranslateValue } from "./i18n";
 import { toast } from "./toasts";
 import { useAsyncAction } from "./useAsyncAction";
 import { useApiResource } from "./useApiResource";
@@ -35,6 +36,7 @@ export function usePublish({
   onPushed: () => Promise<void>;
 }) {
   const t = useT();
+  const translateValue = useTranslateValue();
   const navigate = useNavigate();
   const base = `/worktrees/${worktree}/git`;
   const action = useAsyncAction();
@@ -82,13 +84,18 @@ export function usePublish({
       ),
       { replace: true },
     );
+  const pushable = !!status && canPushRemote(status);
   const hint = stale
     ? t("pushStale")
-    : status?.state === "new_remote_branch"
-      ? t("pushFirst").replace("{target}", target)
-      : status?.ahead
-        ? countLabel(t, status.ahead, "versionCountOne", "versionCountMany")
-        : "";
+    : status && !pushable
+      ? status.state === "up_to_date"
+        ? t("nothingToPush")
+        : translateValue("recovery_" + status.state)
+      : status?.state === "new_remote_branch"
+        ? t("pushFirst").replace("{target}", target)
+        : status?.ahead
+          ? countLabel(t, status.ahead, "versionCountOne", "versionCountMany")
+          : "";
   const bar = (
     <>
       <span className="comparison-bar-title">
@@ -143,7 +150,7 @@ export function usePublish({
               type="button"
               className="button primary"
               disabled={
-                !status ||
+                !pushable ||
                 action.pending ||
                 (status.state === "remote_deleted" && !recreate)
               }

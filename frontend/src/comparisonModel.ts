@@ -434,7 +434,8 @@ function groupFields(fields: string[]) {
 /** What changed in an element, in words, from its changed fields. */
 /** Texts longer than this, or on several lines, change in a summary rather than in full. */
 const LONG_TEXT = 80;
-const isLong = (text: string) => text.includes("\n") || text.length > LONG_TEXT;
+export const isLongText = (text: string) =>
+  text.includes("\n") || text.length > LONG_TEXT;
 
 /** A long text's change in a few words: the paragraphs it rewrote, added or removed. */
 export function textChangeSummary(before: string, after: string, t: Translate) {
@@ -473,7 +474,7 @@ export function describeChange(
   const values = (path: string) => {
     const before = valueText(read("before", path));
     const after = valueText(read("after", path));
-    return isLong(before) || isLong(after)
+    return isLongText(before) || isLongText(after)
       ? { summary: textChangeSummary(before, after, t) }
       : { before, after };
   };

@@ -169,8 +169,10 @@ export default function TopBar({
                 await refreshWorkspace();
               }}
               onNewBranch={() => openModal({ kind: "newBranch", worktree })}
-              onManage={() =>
-                openModal({ kind: "git", worktree, mode: "branches" })
+              onManage={
+                snapshot.worktree.read_only
+                  ? undefined
+                  : () => openModal({ kind: "git", worktree, mode: "branches" })
               }
             />
             <button

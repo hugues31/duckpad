@@ -49,7 +49,7 @@ export default function BranchMenu({
   /** Refresh the workspace after a branch was opened. */
   onOpened: () => Promise<void>;
   onNewBranch: () => void;
-  onManage: () => void;
+  onManage?: () => void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -128,20 +128,22 @@ export default function BranchMenu({
       return tree.id;
     });
   const status = (item: Branch) => {
-    const chip = branchChips(item, t)[0];
+    const chips = branchChips(item, t);
+    const shown =
+      chips[1]?.kind === "conflicts" ? chips.slice(0, 2) : chips.slice(0, 1);
     return (
       <>
         {item.base === null
           ? t("mainBranchPill")
           : lastChange(item, t, language)}
-        {chip && (
-          <>
+        {shown.map((chip) => (
+          <span key={chip.kind}>
             {" · "}
             <span className={`branch-menu-status ${chip.tone}`}>
               {chip.text}
             </span>
-          </>
-        )}
+          </span>
+        ))}
       </>
     );
   };
@@ -312,16 +314,18 @@ export default function BranchMenu({
               <GitBranchPlus size={14} aria-hidden="true" />
               {t("newBranchEllipsis")}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                close(false);
-                onManage();
-              }}
-            >
-              <Settings2 size={14} aria-hidden="true" />
-              {t("manageBranches")}
-            </button>
+            {onManage && (
+              <button
+                type="button"
+                onClick={() => {
+                  close(false);
+                  onManage();
+                }}
+              >
+                <Settings2 size={14} aria-hidden="true" />
+                {t("manageBranches")}
+              </button>
+            )}
           </div>
         </div>
       )}

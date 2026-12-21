@@ -1,5 +1,5 @@
 import { AlertTriangle, GitCompareArrows } from "lucide-react";
-import { useT } from "./i18n";
+import { useLanguage, useT } from "./i18n";
 import type { Worktree } from "./worktree";
 
 export default function GitSyncButton({
@@ -10,6 +10,7 @@ export default function GitSyncButton({
   onClick: () => void;
 }) {
   const t = useT();
+  const language = useLanguage();
   const status = state
     ? t(`sync_${state.state}`)
     : error
@@ -20,7 +21,7 @@ export default function GitSyncButton({
     <button
       className="button secondary small git-status-button"
       aria-label={t("gitSynchronization")}
-      title={`${t("gitSynchronization")} · ${status} · ${t("lastCheck")}: ${state?.checked ? new Date(state.checked).toLocaleString() : t("neverChecked")}`}
+      title={`${t("gitSynchronization")} · ${status} · ${t("lastCheck")}: ${state?.checked ? new Date(state.checked).toLocaleString(language) : t("neverChecked")}`}
       onClick={() => {
         if (error) reload();
         onClick();

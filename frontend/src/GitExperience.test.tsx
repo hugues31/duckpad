@@ -338,3 +338,82 @@ it("says where the branch stands with origin and lists the versions a push sends
   expect(String(fetch.mock.calls[0][0])).toContain("exclude=remote");
   expect(screen.getByText("Nothing new on origin for main.")).toBeTruthy();
 });
+
+it("asks to fetch instead of claiming sync when unverified, and lists versions to recreate a deleted origin branch", async () => {
+  const fetch = vi.fn<(url: string) => Promise<Response>>(async () =>
+    json({
+      items: [
+        {
+          commit: "c1",
+          author: "marie",
+          date: new Date().toISOString(),
+          parents: [],
+          message: "Keep local work",
+        },
+      ],
+      head: "local",
+      next: null,
+      complete: true,
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const baseRemote: RemoteStatus = {
+    url: "git@example.invalid:team/project.git",
+    config_revision: "r",
+    local_branch: "main",
+    remote_branch: "main",
+    local_head: "local",
+    remote_head: null,
+    state: "unverified",
+    ahead: null,
+    behind: null,
+    checked: null,
+    pending: null,
+  };
+  const renderTab = (remote: RemoteStatus) => (
+    <MemoryRouter>
+      <GitSyncTab
+        base="/git"
+        role="editor"
+        repository={{
+          branches: [],
+          remote,
+          loading: false,
+          failure: null,
+          reload: async () => {},
+        }}
+        onChanged={async () => {}}
+        onReview={() => {}}
+        onPublish={() => {}}
+        onClose={() => {}}
+      />
+    </MemoryRouter>
+  );
+  const view = render(renderTab(baseRemote));
+  expect(screen.queryByText("Everything is on origin.")).toBeNull();
+  expect(
+    screen.getAllByText("Fetch to see what is new on origin."),
+  ).toHaveLength(2);
+  expect(fetch).not.toHaveBeenCalled();
+
+  view.rerender(
+    renderTab({
+      ...baseRemote,
+      state: "remote_deleted",
+      checked: new Date().toISOString(),
+    }),
+  );
+  const listed = await screen.findByRole("list", { name: "Not on origin yet" });
+  expect(listed.textContent).toContain("Keep local work");
+
+  view.rerender(
+    renderTab({
+      ...baseRemote,
+      state: "unrelated",
+      remote_head: "other",
+      checked: new Date().toISOString(),
+    }),
+  );
+  expect(screen.queryByText("Everything is on origin.")).toBeNull();
+  expect(screen.queryByText("Nothing new on origin for main.")).toBeNull();
+});

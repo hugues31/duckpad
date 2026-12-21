@@ -1,4 +1,4 @@
-import type { Branch } from "./gitTypes";
+import type { Branch, RemoteStatus } from "./gitTypes";
 import { countLabel, type Translate } from "./i18n";
 import { relativeTime } from "./relativeTime";
 
@@ -12,24 +12,30 @@ export interface BranchChip {
   text: string;
 }
 
+/** Push is the way forward: the branch has versions that origin lacks, and nothing to pull first. */
+export const canPushRemote = (remote: Pick<RemoteStatus, "state">) =>
+  ["ahead", "new_remote_branch", "remote_deleted"].includes(remote.state);
+
 /** Every version of the branch is in the branch it merges into, after it changed. */
 export const isMerged = (branch: Branch) =>
   !!branch.base?.commit && branch.base.ahead === 0 && !branch.untouched;
 
 /** The versions a merge would bring, or 0 when there is nothing to merge. */
 export const toMerge = (branch: Branch) =>
-  branch.base?.commit && !branch.untouched ? branch.base.ahead || 0 : 0;
+  branch.base?.commit ? branch.base.ahead || 0 : 0;
 
 /** The main branch: the local branch compared with no other. */
 export const mainBranch = (branches: Branch[]) =>
   branches.find((branch) => !branch.remote && branch.base === null);
 
 /**
- * Local branches with the fetched branches no local branch follows: a fetched
- * copy of a local branch is described by that branch's row.
+ * Local branches (main first) with the fetched branches no local branch
+ * follows: a fetched copy of a local branch is described by that branch's row.
  */
 export function listedBranches(branches: Branch[]) {
-  const local = branches.filter((branch) => !branch.remote);
+  const local = branches
+    .filter((branch) => !branch.remote)
+    .sort((a, b) => Number(a.base !== null) - Number(b.base !== null));
   const followed = new Set(
     local.flatMap((branch) => [branch.upstream, branch.name]),
   );
@@ -91,14 +97,16 @@ export function branchChips(branch: Branch, t: Translate): BranchChip[] {
         tone: "danger",
         text: into(t("branchUnrelated")),
       });
-    else if (branch.untouched)
-      chips.push({ kind: "new", tone: "neutral", text: t("branchUntouched") });
     else if (!base.ahead)
-      chips.push({
-        kind: "merged",
-        tone: "success",
-        text: into(t("branchMergedInto")),
-      });
+      chips.push(
+        branch.untouched
+          ? { kind: "new", tone: "neutral", text: t("branchUntouched") }
+          : {
+              kind: "merged",
+              tone: "success",
+              text: into(t("branchMergedInto")),
+            },
+      );
     else {
       chips.push({
         kind: "merge",

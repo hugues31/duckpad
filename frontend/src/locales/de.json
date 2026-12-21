@@ -278,7 +278,7 @@
   "branchLatestHint": "Den neuen Branch von der neuesten gespeicherten Version dieses Branches aus erstellen.",
   "branchHistoryHint": "Wählen Sie unten eine gespeicherte Version. Ihr neuer Branch beginnt bei dieser Version.",
   "branchSearchHistory": "Geladene Versionen durchsuchen",
-  "branchSearchPlaceholder": "Nachricht, Autor oder Commit-ID",
+  "branchSearchPlaceholder": "Nachricht, Autor oder Tag",
   "branchNoRevisions": "Keine passenden Versionen. Versuchen Sie eine andere Suche oder laden Sie mehr Verlauf.",
   "branchHistoryError": "Versionsverlauf konnte nicht geladen werden.",
   "group": "Komponente erstellen",

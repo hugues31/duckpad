@@ -225,6 +225,9 @@ export function VersionModal({
     () => (report ? listedChanges(report, true) : []),
     [report],
   );
+  const listed = changes.filter(
+    (item) => moves || displayStatus(item) !== "moved",
+  );
   const summary = report
     ? changeSummary(changeCounts(report, moves), moves, t)
     : "";
@@ -307,7 +310,7 @@ export function VersionModal({
         <section className="job-version-changes">
           <header>
             <h3>{t("whatChanges")}</h3>
-            <p>{summary}</p>
+            {listed.length > 0 && <p>{summary}</p>}
             <button
               type="button"
               className="text-button"
@@ -320,9 +323,7 @@ export function VersionModal({
           <ComparisonChanges
             title={t("whatChanges")}
             summary={summary}
-            entities={changes.filter(
-              (item) => moves || displayStatus(item) !== "moved",
-            )}
+            entities={listed}
             views={(review.data.comparison as ComparedReport).sides}
             selected={null}
             conflicts={new Set()}

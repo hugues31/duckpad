@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { api, send, withQuery } from "./api";
+import { canPushRemote } from "./branchStatus";
 import { commitSummary } from "./commitMessages";
 import { TabStatus, useTabAction, type Repository } from "./gitTabs";
 import type { HistoryPage, MergeReview, RemoteStatus } from "./gitTypes";
@@ -43,9 +44,7 @@ const remoteRevision = (remote: RemoteStatus | null) =>
 export const repositoryName = (url: string) =>
   url.replace(/^[a-z+]+:\/\//i, "").replace(/\.git$/, "");
 
-/** Push is the way forward: the branch has versions that origin lacks, and nothing to pull first. */
-const pushable = (remote: RemoteStatus) =>
-  ["ahead", "new_remote_branch", "remote_deleted"].includes(remote.state);
+/** Pull is the way forward: origin has versions not integrated here yet. */
 const pullable = (remote: RemoteStatus) =>
   ["behind", "diverged"].includes(remote.state);
 
@@ -86,7 +85,7 @@ function StateIcon({ remote }: { remote: RemoteStatus }) {
   const Icon =
     remote.state === "up_to_date"
       ? CircleCheck
-      : pushable(remote)
+      : canPushRemote(remote)
         ? ArrowUpFromLine
         : pullable(remote)
           ? ArrowDownToLine
@@ -316,7 +315,7 @@ export default function GitSyncTab({
             )}
           </div>
           <div className="sync-status-actions">
-            {pushable(remote) && (
+            {canPushRemote(remote) && (
               <button
                 type="button"
                 className="button primary"
@@ -340,7 +339,7 @@ export default function GitSyncTab({
             )}
             <button
               type="button"
-              className={`button ${pushable(remote) || pullable(remote) ? "secondary" : "primary"}`}
+              className={`button ${canPushRemote(remote) || pullable(remote) ? "secondary" : "primary"}`}
               disabled={actionDisabled}
               onClick={() => void fetchOnly()}
             >
@@ -366,7 +365,7 @@ export default function GitSyncTab({
           {t("gitNothingToPull")}
         </p>
       )}
-      {tracked && (
+      {tracked && remote.state !== "unrelated" && (
         <>
           <section className="sync-section">
             <header>
@@ -378,13 +377,9 @@ export default function GitSyncTab({
                 )}
               </p>
             </header>
-            {remote.state === "up_to_date" ||
-            (remote.state !== "new_remote_branch" && !remote.ahead) ? (
-              <p className="sync-quiet">
-                <CircleCheck size={14} aria-hidden="true" />
-                {t("nothingToPush")}
-              </p>
-            ) : (
+            {!remote.checked ? (
+              <p className="sync-quiet">{t("fetchToCheck")}</p>
+            ) : canPushRemote(remote) || !!remote.ahead ? (
               <SyncCommits
                 key={`${remote.local_head}:${remote.remote_head}`}
                 base={base}
@@ -393,6 +388,11 @@ export default function GitSyncTab({
                 total={remote.ahead}
                 label={t("notOnOriginYet")}
               />
+            ) : (
+              <p className="sync-quiet">
+                <CircleCheck size={14} aria-hidden="true" />
+                {t("nothingToPush")}
+              </p>
             )}
           </section>
           <section className="sync-section">
@@ -409,13 +409,13 @@ export default function GitSyncTab({
                 total={remote.behind}
                 label={t("newOnOrigin")}
               />
-            ) : (
+            ) : remote.checked ? (
               <p className="sync-quiet">
                 <CircleCheck size={14} aria-hidden="true" />
-                {remote.checked
-                  ? t("nothingToPull").replace("{branch}", remote.local_branch)
-                  : t("fetchToCheck")}
+                {t("nothingToPull").replace("{branch}", remote.local_branch)}
               </p>
+            ) : (
+              <p className="sync-quiet">{t("fetchToCheck")}</p>
             )}
           </section>
         </>

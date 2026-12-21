@@ -103,6 +103,7 @@ export default function GitBranchesTab({
   };
   const merge = (item: Branch, into: string) =>
     run(async () => {
+      if (!item.remote) await worktreeOf(item.name);
       const destination = await worktreeOf(into);
       onReview(
         await api<MergeReview>(

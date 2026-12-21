@@ -43,7 +43,7 @@ import type {
   MergeChoice,
   MergeReview,
 } from "./gitTypes";
-import { countLabel, useT, type Translate } from "./i18n";
+import { countLabel, useLanguage, useT, type Translate } from "./i18n";
 import MergeConflicts from "./MergeConflicts";
 import MergeDataImpact from "./MergeDataImpact";
 import VersionPicker from "./VersionPicker";
@@ -776,6 +776,7 @@ function VersionCards({
   names: { before: string; after: string };
 }) {
   const t = useT();
+  const language = useLanguage();
   return (
     <div className="version-cards">
       {(["a", "b"] as const).map((key) => {
@@ -791,7 +792,7 @@ function VersionCards({
                 {revision.author}
                 {revision.assistant ? ` ${t("assistantAttribution")}` : ""}
                 {revision.date
-                  ? ` · ${new Date(revision.date).toLocaleString()}`
+                  ? ` · ${new Date(revision.date).toLocaleString(language)}`
                   : ""}
               </small>
             )}

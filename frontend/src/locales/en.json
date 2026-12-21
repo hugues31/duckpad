@@ -278,7 +278,7 @@
   "branchLatestHint": "Start from the latest saved version of this branch when you create the new branch.",
   "branchHistoryHint": "Choose a saved version below. Your new branch will start from that version.",
   "branchSearchHistory": "Search loaded versions",
-  "branchSearchPlaceholder": "Message, author or commit ID",
+  "branchSearchPlaceholder": "Message, author or tag",
   "branchNoRevisions": "No matching versions. Try another search or load more history.",
   "branchHistoryError": "Could not load version history.",
   "group": "Create component",

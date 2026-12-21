@@ -53,6 +53,13 @@ it("describes what a branch brings to the branch it merges into", () => {
   expect(texts(created)).toEqual(["No change yet"]);
   expect(isMerged(created)).toBe(false);
   expect(toMerge(created)).toBe(0);
+  // Versions ahead of the base always show up, even if the branch stayed at its start commit.
+  const aheadUntouched = branch({
+    untouched: true,
+    base: { branch: "main", commit: "b", ahead: 1, behind: 0, conflicts: 0 },
+  });
+  expect(texts(aheadUntouched)).toEqual(["1 version not in main yet"]);
+  expect(toMerge(aheadUntouched)).toBe(1);
   const unrelated = branch({
     base: {
       branch: "main",
@@ -83,8 +90,9 @@ it("tells simultaneous saves and the state with origin of an open branch", () =>
   ).toEqual(["Merged into main"]);
 });
 
-it("lists a fetched branch only when no local branch follows it", () => {
+it("lists main first and lists a fetched branch only when no local branch follows it", () => {
   const branches = [
+    branch({ name: "alpha" }),
     branch({ name: "main", base: null, upstream: "main" }),
     branch({ name: "feature" }),
     branch({
@@ -104,7 +112,7 @@ it("lists a fetched branch only when no local branch follows it", () => {
     }),
   ];
   const { local, remote } = listedBranches(branches);
-  expect(local.map((item) => item.name)).toEqual(["main", "feature"]);
+  expect(local.map((item) => item.name)).toEqual(["main", "alpha", "feature"]);
   expect(remote.map((item) => item.name)).toEqual(["origin/hotfix"]);
   expect(mainBranch(branches)?.name).toBe("main");
 });

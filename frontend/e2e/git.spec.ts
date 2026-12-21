@@ -307,6 +307,13 @@ test("Branches confirms deletion, explains protections and redirects another ses
   await confirm.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(confirm).toBeHidden();
   await expect(row("already-merged")).toHaveCount(0);
+  await expect(observer).toHaveURL(new RegExp(`/worktrees/${main.id}/flow`));
+  await expect(
+    observer.getByRole("status").filter({
+      hasText: "Branch already-merged was deleted. The main branch is open.",
+    }),
+  ).toBeVisible();
+  await observer.close();
   // A branch that moves after the confirmation opened is kept, and its menu says why.
   await (await deleteEntry("moved")).click();
   await change(page, moved.id, (b) => {
@@ -329,13 +336,6 @@ test("Branches confirms deletion, explains protections and redirects another ses
   await expect(entry).toBeDisabled();
   await expect(entry).toContainText("not merged into main");
   await page.keyboard.press("Escape");
-  await expect(observer).toHaveURL(new RegExp(`/worktrees/${main.id}/flow`));
-  await expect(
-    observer.getByRole("status").filter({
-      hasText: "Branch already-merged was deleted. The main branch is open.",
-    }),
-  ).toBeVisible();
-  await observer.close();
 });
 
 test("invalid branch names explain how to recover in fr", async ({ page }) => {

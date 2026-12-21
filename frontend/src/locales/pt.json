@@ -278,7 +278,7 @@
   "branchLatestHint": "Começar da versão salva mais recente deste branch no momento em que o novo branch for criado.",
   "branchHistoryHint": "Escolha uma versão salva abaixo. Seu novo branch começará a partir dessa versão.",
   "branchSearchHistory": "Pesquisar nas versões carregadas",
-  "branchSearchPlaceholder": "Mensagem, autor ou ID do commit",
+  "branchSearchPlaceholder": "Mensagem, autor ou tag",
   "branchNoRevisions": "Nenhuma versão correspondente. Tente outra pesquisa ou carregue mais histórico.",
   "branchHistoryError": "Não foi possível carregar o histórico de versões.",
   "group": "Criar componente",

@@ -11,6 +11,7 @@ import {
   describeChange,
   elementName,
   displayStatus,
+  isLongText,
   pathValue,
   valueText,
   versionInterface,
@@ -49,9 +50,7 @@ function codeOf(entity: EntityChange) {
     const before = text(entity.before);
     const after = text(entity.after);
     // Short descriptions already read in full beside their label.
-    return [before, after].some(
-      (value) => value.includes("\n") || value.length > 80,
-    )
+    return isLongText(before) || isLongText(after)
       ? { before, after, language: "markdown" }
       : null;
   }

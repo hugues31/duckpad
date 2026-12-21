@@ -278,7 +278,7 @@
   "branchLatestHint": "Partir de la dernière version enregistrée de cette branche au moment de la création.",
   "branchHistoryHint": "Choisissez une version enregistrée ci-dessous. Votre nouvelle branche partira de cette version.",
   "branchSearchHistory": "Rechercher dans les versions chargées",
-  "branchSearchPlaceholder": "Message, auteur ou identifiant du commit",
+  "branchSearchPlaceholder": "Message, auteur ou tag",
   "branchNoRevisions": "Aucune version correspondante. Modifiez la recherche ou chargez davantage d’historique.",
   "branchHistoryError": "Impossible de charger l’historique des versions.",
   "group": "Créer un composant",

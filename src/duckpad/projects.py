@@ -87,7 +87,7 @@ def conflict_view(conflict: Record) -> Record:
     }
 
 
-def side_choices(paths: list[str], choice: str, choices: dict[str, str] | None) -> dict[str, str]:
+def side_choices(paths: list[str], choice: str, choices: Mapping[str, str] | None) -> dict[str, str]:
     """The side a conflict resolution keeps at each conflicting path.
 
     `choices` picks a side per path and must cover every path; the other choices apply to all.
@@ -99,7 +99,7 @@ def side_choices(paths: list[str], choice: str, choices: dict[str, str] | None) 
     return {path: choices[path] for path in paths}
 
 
-def overall_choice(choice: str, sides: dict[str, str]) -> str:
+def overall_choice(choice: str, sides: Mapping[str, str]) -> str:
     """The resolution as a whole: one side when every path kept it, otherwise combined."""
     if choice != "choices":
         return choice
@@ -308,12 +308,19 @@ class Projects:
         shutil.rmtree(self.store.paths.resources(project_id), ignore_errors=True)
 
     def open_worktree(
-        self, worktree: Record, branch: str, start: str | None = None, origin: str | None = None
+        self,
+        worktree: Record,
+        branch: str,
+        start: str | None = None,
+        origin: str | None = None,
+        *,
+        record_start: bool = True,
     ) -> Record:
         """Check out a branch, created at start when given, in a new recorded worktree.
 
-        A created branch records the branch it merges back into, `origin` or the worktree's
-        branch, and its start commit, which tells it never changed since.
+        When `record_start` is true, a created branch records the branch it merges back into,
+        `origin` or the worktree's branch, and its start commit, which tells it never changed
+        since. Opening a branch fetched from origin keeps its history and merges into main.
 
         The caller holds the repository lock. The record follows the checkout and is never left
         without its directory: a failure removes the checkout and the branch it created.
@@ -333,7 +340,7 @@ class Projects:
         result = {"id": key, "project": worktree["project"], "branch": branch, "path": str(path)}
         try:
             files = self.read_files(result)
-            if start:
+            if start and record_start:
                 self.git(repository, "config", origin_key(branch), origin or worktree["branch"])
                 self.git(
                     repository,
@@ -873,6 +880,8 @@ class Projects:
             {max((n for n in names if p == n or p.startswith(n + "/")), key=len, default="") for p in paths}
             - {""}
         )
+        if not files or self.git(path, "status", "--porcelain", "--", *files, check=False):
+            return {"current_author": None, "current_date": None}
         log = self.git(path, "log", "-1", "--format=%an%x1f%aI", "HEAD", "--", *files, check=False)
         author, _, date = log.partition("\x1f")
         return {"current_author": author or None, "current_date": date or None}
@@ -1037,7 +1046,7 @@ class Projects:
         conflict_id: str,
         choice: str,
         files: Files | None = None,
-        choices: dict[str, str] | None = None,
+        choices: Mapping[str, str] | None = None,
     ) -> Record:
         """Save a retained conflict with one side, combined contents, or a side per path (`choices`)."""
         stored = self.conflict(conflict_id)
@@ -1316,8 +1325,10 @@ class Projects:
                     self.revision_files(worktree["path"], ref),
                     "Fix incoming project definitions before opening a branch",
                 )
+            # A branch opened from origin keeps its own history and merges into main.
+            remote = bool(revision and revision.startswith("refs/remotes/"))
             # A branch started from the tip of another local branch merges back into it.
-            local = revision.removeprefix("refs/heads/") if revision else None
+            local = revision.removeprefix("refs/heads/") if revision and not remote else None
             origin = (
                 local
                 if local
@@ -1327,4 +1338,4 @@ class Projects:
                 == ref
                 else None
             )
-            return self.open_worktree(worktree, name, ref, origin)
+            return self.open_worktree(worktree, name, ref, origin, record_start=not remote)
