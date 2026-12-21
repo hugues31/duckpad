@@ -77,9 +77,11 @@ test("concurrent file conflict", async ({ page }) => {
   await page
     .getByRole("button", { name: "Save resolution", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Concurrent edit conflict" });
-  await expect(dialog.locator(".line-insert").first()).toBeVisible();
-  await expect(dialog.locator(".line-delete").first()).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Simultaneous saves" });
+  await dialog.getByRole("radio", { name: /^Keep my change/ }).check();
+  await expect(
+    dialog.getByRole("button", { name: "Save changes" }),
+  ).toBeEnabled();
   await capture(page, "conflict-resolution", dialog);
 });
 
@@ -1021,18 +1023,17 @@ test("capture branch creation and a real parameter comparison", async ({
 }) => {
   await example(page);
   await page.getByTitle("New working branch", { exact: true }).click();
-  const branch = page.getByRole("dialog", {
-    name: "New working branch",
-    exact: true,
-  });
+  const branch = page.getByRole("dialog", { name: "New branch", exact: true });
   await branch
     .getByLabel("Branch name", { exact: true })
     .fill("experiment/refunded-orders");
-  await expect(
-    branch.getByRole("button", { name: "Create", exact: true }),
-  ).toBeEnabled();
+  const create = branch.getByRole("button", {
+    name: "Create and open",
+    exact: true,
+  });
+  await expect(create).toBeEnabled();
   await capture(page, "new-branch", branch);
-  await branch.getByRole("button", { name: "Create", exact: true }).click();
+  await create.click();
   await expect(branch).toBeHidden();
   await node(page, "Paid orders").click();
   const status = page
@@ -1072,6 +1073,101 @@ test("capture branch creation and a real parameter comparison", async ({
   await expect(changed).toBeInViewport({ ratio: 0.95 });
   await capture(page, "git-comparison");
   await captureForReadme(page, "readme-git-comparison");
+});
+
+test("capture branches and synchronization", async ({ page }) => {
+  const main = await example(page);
+  const save = async (worktree: string, change: (bundle: any) => void) => {
+    const snapshot = await (
+      await page.request.get(`/api/worktrees/${worktree}`)
+    ).json();
+    change(snapshot.bundle);
+    const response = await page.request.put(`/api/worktrees/${worktree}`, {
+      data: { revision: snapshot.revision, bundle: snapshot.bundle },
+    });
+    expect(response.ok()).toBeTruthy();
+  };
+  const branch = async (name: string) =>
+    (
+      await page.request.post(`/api/worktrees/${main.id}/branches`, {
+        data: { name },
+      })
+    ).json();
+  const describe = (text: string) => (bundle: any) => {
+    bundle.documentation.project = text;
+  };
+  // Origin holds main as it was created; main then gets two more versions.
+  let remote = await (
+    await page.request.put(`/api/worktrees/${main.id}/git/remote`, {
+      data: {
+        url: "https://example.invalid/e2e/northstar.git",
+        remote_branch: "main",
+        config_revision: (
+          await (
+            await page.request.get(`/api/worktrees/${main.id}/git/remote`)
+          ).json()
+        ).config_revision,
+      },
+    })
+  ).json();
+  remote = await (
+    await page.request.post(`/api/worktrees/${main.id}/git/fetch`, {
+      data: { config_revision: remote.config_revision },
+    })
+  ).json();
+  expect(
+    (
+      await page.request.post(`/api/worktrees/${main.id}/git/push`, {
+        data: {
+          config_revision: remote.config_revision,
+          local_head: remote.local_head,
+          remote_head: null,
+          recreate: false,
+        },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  const refunds = await branch("experiment/refunded-orders");
+  await save(refunds.id, (bundle) => {
+    bundle.flow.nodes.find(
+      (n: { label: string }) => n.label === "Paid orders",
+    ).params.status = "refunded";
+  });
+  await save(refunds.id, describe("Orders, including refunds."));
+  await branch("feature/monthly-report");
+  await save(main.id, describe("Northstar orders and their monthly report."));
+  await save(main.id, (bundle) => {
+    bundle.flow.nodes.find(
+      (n: { label: string }) => n.label === "Paid orders",
+    ).label = "Paid orders only";
+  });
+  await page.reload();
+  await page.getByRole("link", { name: "History", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Branches & synchronization", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Branches & synchronization",
+  });
+  await expect(dialog.locator(".branch-row")).toHaveCount(3);
+  await expect(
+    dialog.locator(".branch-row").filter({ hasText: "refunded-orders" }),
+  ).toContainText("2 versions not in main yet");
+  await capture(page, "git-branches", dialog);
+  await dialog
+    .getByRole("button", { name: "Git synchronization", exact: true })
+    .click();
+  const fetch = dialog.getByRole("button", { name: "Fetch", exact: true });
+  await fetch.click();
+  await expect(dialog.getByText("Working…")).toHaveCount(0);
+  await expect(fetch).toBeEnabled();
+  await expect(dialog.locator(".sync-status")).toContainText(
+    "main has 2 versions that are not on origin yet",
+  );
+  await expect(
+    dialog.getByRole("list", { name: "Not on origin yet" }).locator("li"),
+  ).toHaveCount(2);
+  await capture(page, "git-sync", dialog);
 });
 
 test("capture account roles, project access and personal preferences", async ({

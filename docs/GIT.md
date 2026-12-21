@@ -42,18 +42,17 @@ Tags cannot be moved or deleted in Duckpad; create a new tag to correct a versio
 
 History marks tagged commits and shows their tags and descriptions, for readers too.
 **Compare versions** suggests tags for either side, using their explicit
-`refs/tags/<name>` references to avoid ambiguity with branch names. The advanced
-starting revision in **New working branch** also accepts tags. Tags stay local:
-fetch retrieves only origin branches, and publication pushes only the reviewed
-branch commit.
+`refs/tags/<name>` references to avoid ambiguity with branch names. In **New
+branch**, **Another branch or a tag** also offers tags. Tags stay local: fetch
+retrieves only origin branches, and a push sends only the branch's versions.
 
 ## Compare versions
 
 Comparisons open in the **Flow** tab, on the flow itself. Open them from:
 
-- **History → Compare versions**. On a branch, this compares main with the
-  branch's latest version. On main, it compares the latest version with the one
-  before it.
+- **History → Compare versions**. On a branch, this shows what the branch
+  changed since it left the branch it merges into. On main, it compares the
+  latest version with the one before it.
 - **See changes** beside a commit in **History → Git history**. This compares
   the commit with its first parent.
 - The comparison links of the AI assistant and of run approvals.
@@ -124,32 +123,55 @@ made in the latest 10,000 commits. **All elements** removes the filter.
 
 ## Branches and reviewed merges
 
-The Branches view lists local and fetched remote identity, head and worktree state.
-Create a branch from a chosen commit or branch, or open an existing local branch
-in its isolated worktree. Opening it preserves the other worktrees.
+The branch picker in the top bar shows the open branch. Select it to see the
+project's branches: search them, and select one to open it. Each local branch
+says, in one line, what it would bring to the branch it merges into. Branches
+that exist only on origin are listed under **On origin only**; opening one
+creates the local branch of the same name. The picker also holds **New
+branch…** and **Manage branches and synchronization**, which opens **History →
+Branches & synchronization**.
 
-In **New working branch**, enter a complete name such as `experiment/my-change`.
+![The branches of a project, with what each one would bring to the branch it merges into](images/git-branches.png)
+
+The **Branches** tab lists each branch with who changed it last and when, and
+what it would bring to the branch it merges into:
+
+- **N versions not in main yet**, and **N conflicts with main** when the merge
+  would ask for choices;
+- **Merged into main** once every version is there, or **No change yet** for a
+  branch that did not change since it was created;
+- unsaved edits waiting for a resolution, and how the branch stands with origin.
+
+Its actions are **Open**, **See changes**, which shows on the flow what the
+branch changed since it left the branch it merges into, and **Merge into
+main…**, which opens the merge review. A merged branch also offers **Delete**.
+The **⋯** menu of each branch holds **New branch from here**, merges into the
+other open branches and **Delete…**. Opening a branch preserves the other
+worktrees.
+
+In **New branch**, enter a complete name such as `experiment/my-change`.
 Git does not allow names ending in `/`, so `experiment/` alone is incomplete.
 
 ![Create an experimental branch from the current saved version](images/new-branch.png)
 
-The starting revision defaults to the latest saved version of the current branch.
-Select **Choose an earlier version** to browse its history by commit message,
-author, date, and short commit ID. Search the loaded versions or use **Load more**
-to reach older history. The selected version remains visible when filtering, and
-the new branch starts at that exact commit. Opening a revision from the History
-page preselects it. **Enter a Git reference (advanced)** also accepts an existing
-branch name, tag, or commit.
+The new branch starts from:
 
-Results belong to each worktree: a new working branch starts without results, and
-those of the source branch are not copied.
+- **The latest version of** the open branch, by default;
+- **An earlier version of** that branch: browse its saved versions by message,
+  author and date, search the loaded versions or use **Load more** to reach older
+  history. Opening a version from the History page preselects it;
+- **Another branch or a tag**, at its latest version.
 
-**Compare & merge** opens a merge review into the branch the working branch was
-created from. That origin is recorded locally when the branch is created;
-branches without a recorded origin target main. If the origin is no longer open,
-open it, or choose another destination, in **History → Branches &
-synchronization → Branches**. That tab also takes an explicit source and
-destination: select **Review merge**.
+**Create and open** opens the new branch right away. It merges into the branch
+it starts from: that origin is recorded locally when the branch is created, and
+branches without a recorded origin merge into main.
+
+Results belong to each worktree: a new branch starts without results, and those
+of the source branch are not copied.
+
+**Compare & merge**, in the Flow tab, opens a merge review into the branch the
+open branch merges into. To merge into another branch, use **Merge into …** in
+the branch's **⋯** menu.
 
 The review opens on the Flow tab of the destination, like a comparison: the flow
 shows what the merge changes in the destination, with the same marks. The bar
@@ -185,12 +207,13 @@ results. If cleanup is refused, the branch is kept and the reason appears on the
 destination.
 
 To remove a branch later, open **History → Branches & synchronization →
-Branches**, choose the destination containing its
-commits, and click **Delete** beside the local branch. Confirm the branch name and
-removal of its worktree and results. Disabled actions explain why main, the open
-branch, the selected destination, unsaved changes, untracked files, locked worktrees,
-active executions or unmerged commits prevent deletion. If another session deletes the branch you have open, a notification says so and you
-return to the project's main branch. Cleanup is always explicit; no branch is deleted
+Branches** and select **Delete** beside a merged branch, or **Delete…** in the
+**⋯** menu of any other one. Deletion checks the branch against main: confirm the
+branch name and removal of its worktree and results. A disabled **Delete…** says
+why main, the open branch, unsaved changes, untracked files, locked worktrees,
+active executions or versions not merged into main prevent deletion. If another
+session deletes the branch you have open, a notification says so and you return to
+the project's main branch. Cleanup is always explicit; no branch is deleted
 automatically and branches on origin are never deleted.
 
 ### Data impact
@@ -222,22 +245,29 @@ downstream compilation failures and affected exports; see
 
 ### Concurrent saves
 
-If another tab or user saves incompatible edits, select **Save resolution**.
-The dialog summarizes the conflicts and shows only the affected files and fields.
-File diffs compare **File version**, the saved file, with **My proposal**, side
-by side or inline in a narrow window. Expand **Base** to see the original
-content. Field conflicts use the same character highlighting as merge reviews.
+If another tab or user saves the same branch while you change it, select **Save
+resolution**. The **Simultaneous saves** dialog says who saved and when. Every
+change that does not touch the same point is kept, from both saves; only the
+points you both changed ask for a choice:
 
-![A concurrent SQL edit shown as a file diff](images/conflict-resolution.png)
+- **Keep my change**;
+- **Keep <name>'s**, the saved version;
+- **Keep the original value**, the one both started from.
 
-Choose **Keep file version**, **Use my proposal**, or **Combined files**. In
-**Combined files**, edit the right side of each file diff or the **Combined
-value** for an individual field. The initial result uses your proposal for
-conflicts and retains independent edits from both versions. Strings accept plain
-text; other field values accept JSON. A deletion conflict also offers a checkbox
-to keep or remove that content; content your proposal deleted is kept from the
-file version. **Save changes** saves the combined result.
-If the saved files changed again, review the refreshed evidence before retrying.
+Each choice shows the value it keeps, or the changed line of a file. **Compare
+the code** opens the two versions of a file side by side, or inline in a narrow
+window. **Save changes** applies the choices once every point has one; **Later**
+keeps the conflict for another time.
+
+![A simultaneous SQL edit, with a choice for the point both saves changed](images/conflict-resolution.png)
+
+**Combine by hand…** edits the result instead: the right side of each file diff,
+or the **Combined value** of an individual field. The initial result uses your
+change for conflicts and keeps the other changes of both saves. Expand **Original
+version** to see the content both started from. Strings accept plain text; other
+field values accept JSON. A deletion conflict also offers a checkbox to keep or
+remove that content; content your change deleted is kept from the saved version.
+If the saved files changed again, review the refreshed conflict before retrying.
 
 ## Origin, fetch, pull and push
 
@@ -257,24 +287,36 @@ must be allowed by the instance's [Git hosts](#network-credentials). Authenticat
 errors never echo raw Git output. Each network operation has a 30-second limit.
 
 Without a remote, no synchronization button appears in the top bar. With a remote,
-one status button shows incoming and outgoing commit counts, such as **↓2 ↑1**, and
-opens the **Pull / Push** actions. Commit IDs, manual Fetch and reload controls,
-and synchronization explanations are under **Details**.
+one status button shows incoming and outgoing version counts, such as **↓2 ↑1**,
+and opens the **Git synchronization** tab of **Branches & synchronization**.
+
+The tab says in one sentence where the open branch stands with origin, such as
+**main has 2 versions that are not on origin yet**, with the repository, the
+tracked branch and when origin was last fetched. Below, **Not on origin yet**
+lists the versions a push would send and **New on origin** those a pull would
+bring, by message, author and date. **Origin settings** holds the repository
+address and the remote branch; **Technical details** holds the raw state and the
+commit IDs.
+
+![The open branch has versions to push to origin](images/git-sync.png)
 
 1. **Fetch**, including the fetch performed by Pull and Push, updates
    remote-tracking references and the last successful check. It
    does not change local branches or project files. The status distinguishes an
-   unverified remote, up-to-date/ahead/behind/diverged branches, a first publication,
+   unverified remote, up-to-date/ahead/behind/diverged branches, a first push,
    a deleted remote branch and unrelated histories.
-2. **Pull** fetches current remote knowledge and opens the same semantic review as
-   a local merge. Unrelated or invalid incoming definitions cannot be adopted.
-3. **Push** fetches current remote knowledge and shows the definitions that the
-   local commit would publish. **Publish reviewed commit** publishes that exact commit to the
-   displayed branch. The fetched remote head must be its ancestor. An exact-head
-   lease rejects a remote race, including an update between inspection and push.
-   This lease never authorizes a non-fast-forward replacement. Fetch and integrate
-   incoming commits before retrying a divergence. Recreating a deleted remote
-   branch requires an explicit checkbox.
+2. **Pull…** fetches current remote knowledge and opens the same review as a
+   local merge, on the flow. Unrelated or invalid incoming definitions cannot be
+   adopted.
+3. **Push…** fetches current remote knowledge and shows on the flow what the
+   push sends, like a comparison. **Push**, in the bar above the flow, sends
+   those exact versions to the displayed branch. If the branch or origin changed
+   since, **Review again** shows the new versions first. The fetched remote head
+   must be an ancestor. An exact-head lease rejects a remote race, including an
+   update between inspection and push. This lease never authorizes a
+   non-fast-forward replacement. Pull and merge incoming versions before
+   retrying a divergence. Recreating a deleted remote branch requires an explicit
+   checkbox.
 
 Publication and adoption validate the complete reachable history for allowed
 declarative files, regular file modes and the project `.gitignore`. A deleted
@@ -299,9 +341,9 @@ link too. Git on your computer authenticates with your own Git-host credentials.
 
 Check out the remote branch mapped to the Duckpad worktree you want to update.
 Edit the project files in VS Code, commit and push to that branch. Back in the
-same worktree, choose **Git synchronization → Pull**, review the incoming
-changes and apply them. If origin is empty, publish the Duckpad branch with
-**Push** before cloning.
+same worktree, choose **Git synchronization → Pull…**, review the incoming
+changes and merge them. If origin is empty, push the Duckpad branch with
+**Push…** before cloning.
 
 ## Network credentials
 
