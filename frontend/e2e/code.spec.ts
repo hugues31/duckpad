@@ -29,7 +29,9 @@ test("Code links to Git setup or the current HTTPS or SSH origin in VS Code", as
   await expect(setup).toBeVisible();
   await expect(clone).toHaveCount(0);
   await setup.click();
-  const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
+  const dialog = page.getByRole("dialog", {
+    name: "Branches & synchronization",
+  });
   for (const [url, encoded] of [
     [
       "https://example.invalid/e2e/code.git",
@@ -57,7 +59,7 @@ test("Code links to Git setup or the current HTTPS or SSH origin in VS Code", as
     await page
       .getByRole("button", { name: "Git synchronization", exact: true })
       .click();
-    await dialog.getByText("Origin configuration", { exact: true }).click();
+    await dialog.getByText("Origin settings", { exact: true }).click();
   }
   await dialog.getByRole("button", { name: "Disconnect origin" }).click();
   await page.keyboard.press("Escape");

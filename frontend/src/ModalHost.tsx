@@ -13,7 +13,7 @@ import { usePageRoute } from "./navigation";
 import NewBranchModal from "./NewBranchModal";
 import NewProjectModal from "./NewProjectModal";
 import { nodeCodeContext, savedProblems } from "./codeContext";
-import { compareUrl, reviewUrl } from "./comparisonRoute";
+import { compareUrl, publishUrl, reviewUrl } from "./comparisonRoute";
 import { resolveNodePath } from "./graph";
 import {
   nodeCode,
@@ -82,7 +82,13 @@ export type ModalState =
 
 /** Dialogs about one working branch; they never act on another one. */
 type WorktreeModal = { worktree: string } & (
-  | { kind: "newBranch"; revision?: string }
+  | {
+      kind: "newBranch";
+      /** Start from this saved version. */
+      revision?: string;
+      /** Start from the latest version of this branch. */
+      from?: string;
+    }
   | {
       kind: "git";
       mode?: "branches" | "sync";
@@ -247,6 +253,7 @@ function WorktreeDialog({
           worktree={modal.worktree}
           branch={snapshot.worktree.branch}
           revision={modal.revision}
+          from={modal.from}
           onClose={onClose}
         />
       );
@@ -259,14 +266,23 @@ function WorktreeDialog({
           onClose={onClose}
           onChanged={gitChanged}
           onOpen={(id) => openWorktree(id, tab)}
-          onNewBranch={() =>
-            openModal({ kind: "newBranch", worktree: modal.worktree })
+          onNewBranch={(from) =>
+            openModal({ kind: "newBranch", worktree: modal.worktree, from })
           }
           onCompare={(from, to) =>
             void navigate(compareUrl(modal.worktree, { from, to }, environment))
           }
           onReview={(review) =>
             void navigate(reviewUrl(modal.worktree, review, environment))
+          }
+          onPublish={(remote) =>
+            void navigate(
+              publishUrl(
+                modal.worktree,
+                { from: remote.remote_head, to: remote.local_head },
+                environment,
+              ),
+            )
           }
         />
       );
@@ -412,11 +428,13 @@ function NewBranchDialog({
   worktree,
   branch,
   revision,
+  from,
   onClose,
 }: {
   worktree: string;
   branch: string;
   revision?: string;
+  from?: string;
   onClose: () => void;
 }) {
   const t = useT();
@@ -438,6 +456,7 @@ function NewBranchDialog({
       worktree={worktree}
       branch={branch}
       revision={revision}
+      from={from}
       onClose={onClose}
       submit={create}
     />

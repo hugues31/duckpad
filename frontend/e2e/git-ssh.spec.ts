@@ -34,7 +34,9 @@ async function openSync(page: Page, worktree: string) {
   await page
     .getByRole("button", { name: "Connect or configure a Git repository" })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
+  const dialog = page.getByRole("dialog", {
+    name: "Branches & synchronization",
+  });
   await dialog
     .getByRole("button", { name: "Git synchronization", exact: true })
     .click();
@@ -153,28 +155,28 @@ test("synchronize over SSH with the account key after confirming each origin URL
   await page.keyboard.press("Escape");
   await expect(consent).toHaveCount(0);
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator(".git-sync-summary")).toContainText(
-    "Not checked",
+  await expect(dialog.locator(".sync-status")).toContainText(
+    "main has not been compared with origin yet",
   );
   await fetchOrigin(dialog);
   await consent
     .getByRole("button", { name: "Use my key for this URL" })
     .click();
-  await expect(dialog.locator(".git-sync-summary")).toContainText(
-    "Ready for first publication",
+  await expect(dialog.locator(".sync-status")).toContainText(
+    "main is not on origin yet",
   );
 
   // A new origin URL needs a new confirmation, which shows the new URL.
   const other = `git@example.invalid:e2e/${name}-other.git`;
-  await dialog.getByText("Origin configuration", { exact: true }).click();
+  await dialog.getByText("Origin settings", { exact: true }).click();
   await configureOrigin(page, dialog, other);
   await fetchOrigin(dialog);
   await expect(consent.locator(".git-consent-url")).toHaveText(other);
   await consent
     .getByRole("button", { name: "Use my key for this URL" })
     .click();
-  await expect(dialog.locator(".git-sync-summary")).toContainText(
-    "Ready for first publication",
+  await expect(dialog.locator(".sync-status")).toContainText(
+    "main is not on origin yet",
   );
 
   await page.keyboard.press("Escape");

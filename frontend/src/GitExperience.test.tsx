@@ -10,11 +10,11 @@ import {
 import { MemoryRouter } from "react-router";
 import type { ReactNode } from "react";
 import BranchResultsNotice from "./BranchResultsNotice";
-import ComparisonView from "./ComparisonView";
+import ComparisonChanges from "./ComparisonChanges";
 import GitSyncButton from "./GitSyncButton";
 import GitSyncTab from "./GitSyncTab";
 import MergeDataImpact from "./MergeDataImpact";
-import type { ComparisonReport, MergeReview, RemoteStatus } from "./gitTypes";
+import type { EntityChange, MergeReview, RemoteStatus } from "./gitTypes";
 
 const worktree = vi.hoisted(() => ({
   snapshot: {
@@ -69,43 +69,7 @@ it("explains the empty branch and uses the existing run action until execution s
   worktree.statuses.nodes = {};
 });
 
-it("shows only the changed leaf field and keeps unchanged code in a collapsed definition", () => {
-  const node = {
-    id: "filter",
-    params: { condition: "paid", unchanged: 1 },
-    sql: "SELECT * FROM source",
-    position: { x: 0, y: 0 },
-  };
-  const report = {
-    entities: [
-      {
-        id: "node/filter",
-        name: "Filter",
-        kind: "node",
-        file: "flow.json",
-        scope: "",
-        status: "modified",
-        categories: ["processing"],
-        fields: ["params/condition"],
-        before: node,
-        after: { ...node, params: { ...node.params, condition: "pending" } },
-      },
-    ],
-    counts: { modified: 1 },
-    categories: { processing: 1, documentation: 0, layout: 0 },
-    diagnostics: [],
-  } as unknown as ComparisonReport;
-  render(<ComparisonView report={report} storageKey="test" />);
-  const rows = within(screen.getByRole("table")).getAllByRole("row");
-  expect(rows).toHaveLength(2);
-  expect(rows[1].textContent).toBe("params.conditionpaidpending");
-  expect(screen.queryByTestId("code-diff")).toBeNull();
-  expect(screen.getByText("Full definition").closest("details")?.open).toBe(
-    false,
-  );
-});
-
-it("never submits the dialog form that shows a comparison", () => {
+it("never submits the dialog form that lists the changes of a Job version", () => {
   const entity = (id: string) => ({
     id,
     name: id,
@@ -116,65 +80,29 @@ it("never submits the dialog form that shows a comparison", () => {
     categories: ["processing"],
     fields: [],
   });
-  const report = {
-    entities: [entity("node/a"), entity("node/b")],
-    counts: { added: 2 },
-    categories: { processing: 2, documentation: 0, layout: 0 },
-    diagnostics: [],
-  } as unknown as ComparisonReport;
   const submit = vi.fn((event: Event) => event.preventDefault());
+  const select = vi.fn();
   render(
     <form onSubmit={(event) => submit(event.nativeEvent)}>
-      <ComparisonView report={report} storageKey="test" onHistory={vi.fn()} />
+      <ComparisonChanges
+        title="What changes"
+        summary="2 added"
+        entities={
+          [entity("node/a"), entity("node/b")] as unknown as EntityChange[]
+        }
+        selected={null}
+        conflicts={new Set()}
+        moves={false}
+        onMoves={vi.fn()}
+        onSelect={select}
+      />
       <button>Confirm</button>
     </form>,
   );
   for (const button of screen.getAllByRole("button"))
     if (button.textContent !== "Confirm") fireEvent.click(button);
-  const search = screen.getByRole("searchbox");
-  fireEvent.keyDown(search, { key: "Enter" });
+  expect(select).toHaveBeenCalledWith("node/b");
   expect(submit).not.toHaveBeenCalled();
-});
-
-it("returns to the flow when a refreshed report no longer has the chosen component", () => {
-  const entity = (id: string, kind: string, scope = "") => ({
-    id,
-    name: id,
-    kind,
-    file: "flow.json",
-    scope,
-    status: "added",
-    categories: ["processing"],
-    fields: [],
-  });
-  const report = (component: string) =>
-    ({
-      entities: [
-        entity(component, "component"),
-        entity("node/a", "node"),
-        entity("node/b", "node"),
-        entity("node/inner", "node", component),
-      ],
-      counts: { added: 4 },
-      categories: { processing: 4, documentation: 0, layout: 0 },
-      diagnostics: [],
-    }) as unknown as ComparisonReport;
-  // Reviews refresh their report in place, without remounting the view.
-  const view = render(
-    <ComparisonView report={report("component/box")} storageKey="test" />,
-  );
-  expect(screen.getByTestId("graph").textContent).toBe("2");
-  fireEvent.change(
-    within(document.querySelector(".git-scope") as HTMLElement).getByRole(
-      "combobox",
-    ),
-    { target: { value: "component/box" } },
-  );
-  expect(screen.getByTestId("graph").textContent).toBe("1");
-  view.rerender(
-    <ComparisonView report={report("component/other")} storageKey="test" />,
-  );
-  expect(screen.getByTestId("graph").textContent).toBe("2");
 });
 
 it("hides disconnected synchronization and displays a single incoming/outgoing status when connected", () => {
@@ -211,7 +139,6 @@ it("disconnected configuration has no disabled synchronization controls or raw h
       <GitSyncTab
         base="/git"
         role="admin"
-        storageKey="test"
         repository={{
           branches: [],
           remote: {
@@ -226,6 +153,7 @@ it("disconnected configuration has no disabled synchronization controls or raw h
         }}
         onChanged={async () => {}}
         onReview={() => {}}
+        onPublish={() => {}}
         onClose={() => {}}
       />
     </MemoryRouter>,
@@ -347,4 +275,66 @@ it("says when the compared results hold the same rows, without zero counts", asy
   expect(await screen.findByText("= Same rows")).toBeTruthy();
   expect(screen.queryByText(/0 rows/)).toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
+});
+
+it("says where the branch stands with origin and lists the versions a push sends", async () => {
+  const fetch = vi.fn<(url: string) => Promise<Response>>(async () =>
+    json({
+      items: [
+        {
+          commit: "c1",
+          author: "marie",
+          date: new Date().toISOString(),
+          parents: [],
+          message: "Explain the regional revenue",
+        },
+      ],
+      head: "local",
+      next: null,
+      complete: true,
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <MemoryRouter>
+      <GitSyncTab
+        base="/git"
+        role="editor"
+        repository={{
+          branches: [],
+          remote: {
+            url: "git@example.invalid:team/project.git",
+            config_revision: "r",
+            local_branch: "main",
+            remote_branch: "main",
+            local_head: "local",
+            remote_head: "remote",
+            state: "ahead",
+            ahead: 1,
+            behind: 0,
+            checked: new Date().toISOString(),
+            pending: null,
+          },
+          loading: false,
+          failure: null,
+          reload: async () => {},
+        }}
+        onChanged={async () => {}}
+        onReview={() => {}}
+        onPublish={() => {}}
+        onClose={() => {}}
+      />
+    </MemoryRouter>,
+  );
+  expect(
+    screen.getByRole("heading", {
+      name: "main has 1 version that is not on origin yet",
+    }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Push…" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Pull…" })).toBeNull();
+  const listed = await screen.findByRole("list", { name: "Not on origin yet" });
+  expect(listed.textContent).toContain("Explain the regional revenue");
+  expect(String(fetch.mock.calls[0][0])).toContain("exclude=remote");
+  expect(screen.getByText("Nothing new on origin for main.")).toBeTruthy();
 });

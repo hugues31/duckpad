@@ -76,7 +76,7 @@ export default function FlowPage() {
       key={
         route.kind === "review"
           ? `review:${route.into}:${route.id}`
-          : `compare:${route.from}:${route.to}`
+          : `compare:${route.from}:${route.to}:${route.publish ?? false}`
       }
       route={route}
     />

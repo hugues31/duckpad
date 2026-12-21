@@ -12,8 +12,10 @@ const INTO = "reviewInto";
 const SOURCE = "reviewSource";
 /** The element selected when the comparison opens. */
 const CHANGE = "change";
+/** The comparison shows what a push sends to origin, and pushes it. */
+const PUBLISH = "publish";
 
-const COMPARISON_PARAMS = [FROM, TO, REVIEW, INTO, SOURCE, CHANGE];
+const COMPARISON_PARAMS = [FROM, TO, REVIEW, INTO, SOURCE, CHANGE, PUBLISH];
 
 export type ComparisonRoute =
   | {
@@ -22,6 +24,8 @@ export type ComparisonRoute =
       from: string | null;
       to: string;
       change: string | null;
+      /** What a push sends: from the fetched origin version, or "empty", to the branch's. */
+      publish?: boolean;
     }
   | {
       kind: "review";
@@ -46,7 +50,14 @@ export function readComparison(
       change,
     };
   const to = params.get(TO);
-  if (to) return { kind: "compare", from: params.get(FROM), to, change };
+  if (to)
+    return {
+      kind: "compare",
+      from: params.get(FROM),
+      to,
+      change,
+      ...(params.has(PUBLISH) ? { publish: true } : {}),
+    };
   return null;
 }
 
@@ -60,6 +71,19 @@ export function compareUrl(
     ...(versions.from ? { [FROM]: versions.from } : {}),
     [TO]: versions.to,
     ...(versions.change ? { [CHANGE]: versions.change } : {}),
+  });
+}
+
+/** Show what a push of `to` sends to origin, whose fetched version is `from` (null when new). */
+export function publishUrl(
+  worktree: string,
+  versions: { from: string | null; to: string },
+  environment?: string,
+) {
+  return worktreeUrl(worktree, "flow", environment, {
+    [FROM]: versions.from || "empty",
+    [TO]: versions.to,
+    [PUBLISH]: "1",
   });
 }
 
