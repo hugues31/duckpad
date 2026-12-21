@@ -1,3 +1,4 @@
+import { Code2 } from "lucide-react";
 import { useState } from "react";
 import { api, send } from "./api";
 import {
@@ -7,25 +8,39 @@ import {
   FileConflictDiff,
 } from "./ConflictDiff";
 import {
+  changedLine,
   combinedFiles,
   conflictDrafts,
   conflictPath,
   conflictTitle,
   valueText,
 } from "./conflicts";
-import { useT, type Translate } from "./i18n";
+import type { MergeChoice, MergeConflict } from "./gitTypes";
+import { countLabel, useLanguage, useT, type Translate } from "./i18n";
 import { Modal } from "./modals";
+import { relativeTime } from "./relativeTime";
 import { useShell } from "./shell";
 import type { Conflict, Snapshot } from "./types";
 import { useAsyncAction } from "./useAsyncAction";
 import { useWorktree } from "./worktree";
 
-/** Name both sides as the resolution buttons do. */
-const saveLabels = (t: Translate) => ({
-  current: t("fileVersion"),
-  incoming: t("myProposal"),
+/** Name the versions as the resolution choices do: the saved one, mine, and the one both started from. */
+const saveLabels = (t: Translate, author?: string | null) => ({
+  current: author
+    ? t("versionOf").replace("{author}", author)
+    : t("fileVersion"),
+  incoming: t("myVersion"),
+  base: t("originalVersion"),
 });
 
+/** Mine first: the person resolving made the refused save. */
+const CHOICES: MergeChoice[] = ["incoming", "current", "base"];
+
+/**
+ * Two saves of the branch changed the same points: for each, keep mine, the
+ * other person's, or the value both started from. Everything else either save
+ * changed is kept.
+ */
 export function ConflictDialog({
   conflict,
   onClose,
@@ -34,18 +49,39 @@ export function ConflictDialog({
   onClose: () => void;
 }) {
   const t = useT();
-  const labels = saveLabels(t);
+  const language = useLanguage();
+  const author = conflict.current_author;
+  const labels = saveLabels(t, author);
   const { openModal } = useShell();
-  const { id, commit } = useWorktree();
+  const { id, commit, snapshot } = useWorktree();
   const { pending, error, run } = useAsyncAction();
-  const choose = async (choice: "current" | "proposal") => {
+  const [choices, setChoices] = useState<Record<string, MergeChoice>>({});
+  const [code, setCode] = useState<MergeConflict | null>(null);
+  const remaining = conflict.fields.filter((field) => !choices[field.path]);
+  const titleOf = (path: string) =>
+    conflictTitle(
+      path,
+      t,
+      [conflict.current, conflict.proposal, conflict.base],
+      [],
+      conflict.node_names,
+    );
+  const option = (choice: MergeChoice, whole: boolean) =>
+    choice === "incoming"
+      ? t("keepMine")
+      : choice === "current"
+        ? author
+          ? t("keepTheirs").replace("{author}", author)
+          : t("keepSavedVersion")
+        : t(whole ? "backToOriginalVersion" : "keepOriginal");
+  const save = async () => {
     if (
       await run(async () => {
         await commit(
           () =>
             api<Snapshot>(
               `/conflicts/${conflict.id}/resolve`,
-              send({ choice }),
+              send({ choice: "choices", choices }),
             ),
           { conflict: conflict.id },
         );
@@ -53,39 +89,91 @@ export function ConflictDialog({
     )
       onClose();
   };
+  const branch = snapshot?.worktree.branch ?? "";
+  const intro = author
+    ? t("simultaneousIntro")
+        .replace("{author}", author)
+        .replace("{branch}", branch)
+        .replace(
+          "{when}",
+          conflict.current_date
+            ? relativeTime(conflict.current_date, language)
+            : "",
+        )
+    : t("simultaneousIntroUnknown").replace("{branch}", branch);
   return (
-    <Modal title={t("conflict")} onClose={onClose} wide>
+    <Modal title={t("simultaneousSaves")} onClose={onClose} wide>
       <div className="modal-content conflict-content">
-        <ConflictSummary conflicts={conflict.fields} />
-        <p className="muted">{t("conflictHint")}</p>
-        {conflict.fields.map((field) => {
-          const { file, parts } = conflictPath(field.path);
-          return (
-            <section className="conflict-card" key={field.path}>
-              <h3>
-                <ConflictHeading
-                  path={field.path}
-                  title={conflictTitle(
-                    field.path,
-                    t,
-                    [conflict.current, conflict.proposal, conflict.base],
-                    [],
-                    conflict.node_names,
-                  )}
-                />
-              </h3>
-              {parts.length ? (
-                <FieldConflictDiff conflict={field} labels={labels} />
-              ) : (
-                <FileConflictDiff
-                  conflict={field}
-                  file={file}
-                  labels={labels}
-                />
-              )}
-            </section>
-          );
-        })}
+        <p className="conflict-intro">
+          {intro}{" "}
+          {countLabel(
+            t,
+            conflict.fields.length,
+            "simultaneousPointOne",
+            "simultaneousPointMany",
+          )}
+        </p>
+        <section
+          className="merge-conflicts"
+          aria-label={t("conflictsToResolve")}
+        >
+          {conflict.fields.map((field) => {
+            const whole = !conflictPath(field.path).parts.length;
+            const title = titleOf(field.path);
+            return (
+              <fieldset
+                key={field.path}
+                className={`merge-conflict${choices[field.path] ? " resolved" : ""}`}
+              >
+                <legend>{title}</legend>
+                {CHOICES.map((choice) => {
+                  const value = field[choice];
+                  const excerpt = whole
+                    ? changedLine(
+                        value,
+                        choice === "base" ? field.incoming : field.base,
+                      )
+                    : value.present
+                      ? valueText(value) || "—"
+                      : t("absentValue");
+                  return (
+                    <label key={choice} className={`conflict-option ${choice}`}>
+                      <input
+                        type="radio"
+                        name={field.path}
+                        checked={choices[field.path] === choice}
+                        disabled={pending}
+                        onChange={() =>
+                          setChoices((old) => ({
+                            ...old,
+                            [field.path]: choice,
+                          }))
+                        }
+                      />
+                      <span>
+                        <strong>{option(choice, whole)}</strong>
+                        {(excerpt || !value.present) && (
+                          <span className="conflict-value">
+                            {value.present ? excerpt : t("absentValue")}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+                {whole && (
+                  <button
+                    type="button"
+                    className="button secondary small"
+                    onClick={() => setCode(field)}
+                  >
+                    <Code2 size={13} aria-hidden="true" /> {t("compareCode")}
+                  </button>
+                )}
+              </fieldset>
+            );
+          })}
+        </section>
         {error && (
           <div className="notice error" role="alert">
             {error}
@@ -94,7 +182,8 @@ export function ConflictDialog({
       </div>
       <footer>
         <button
-          className="button secondary"
+          type="button"
+          className="text-button conflict-combine"
           disabled={pending}
           onClick={() =>
             openModal({
@@ -104,19 +193,39 @@ export function ConflictDialog({
             })
           }
         >
-          {t("combined")}
+          {t("combineByHand")}
         </button>
-        {(["current", "proposal"] as const).map((choice) => (
-          <button
-            key={choice}
-            className={`button ${choice === "proposal" ? "primary" : "secondary"}`}
-            disabled={pending}
-            onClick={() => choose(choice)}
-          >
-            {t(choice === "current" ? "keepCurrent" : "keepProposal")}
-          </button>
-        ))}
+        <span className="muted conflict-remaining" role="status">
+          {remaining.length
+            ? countLabel(t, remaining.length, "choiceLeftOne", "choiceLeftMany")
+            : t("allChosen")}
+        </span>
+        <button
+          type="button"
+          className="button secondary"
+          disabled={pending}
+          onClick={onClose}
+        >
+          {t("later")}
+        </button>
+        <button
+          type="button"
+          className="button primary"
+          disabled={pending || remaining.length > 0}
+          onClick={() => void save()}
+        >
+          {t("save")}
+        </button>
       </footer>
+      {code && (
+        <Modal title={titleOf(code.path)} wide onClose={() => setCode(null)}>
+          <FileConflictDiff
+            conflict={code}
+            file={conflictPath(code.path).file}
+            labels={labels}
+          />
+        </Modal>
+      )}
     </Modal>
   );
 }
@@ -129,7 +238,7 @@ export function CombinedResolutionDialog({
   onClose: () => void;
 }) {
   const t = useT();
-  const labels = saveLabels(t);
+  const labels = saveLabels(t, conflict.current_author);
   const { openModal } = useShell();
   const { id, commit } = useWorktree();
   const [base] = useState(conflict);
@@ -160,7 +269,7 @@ export function CombinedResolutionDialog({
       onClose();
   };
   return (
-    <Modal title={t("combined")} onClose={onClose} wide>
+    <Modal title={t("combineByHandTitle")} onClose={onClose} wide>
       <div className="modal-content conflict-content">
         <ConflictSummary conflicts={base.fields} />
         <p className="muted">{t("combinedConflictHint")}</p>

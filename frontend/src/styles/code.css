@@ -222,6 +222,28 @@
 }
 .modal:has(.conflict-content) footer {
   flex-wrap: wrap;
+  align-items: center;
+}
+.conflict-intro {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.conflict-content .merge-conflicts {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.conflict-content .merge-conflict legend {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.conflict-combine {
+  margin-right: auto;
+}
+.conflict-remaining {
+  font-size: 12px;
 }
 @media (max-width: 700px) {
   .conflict-content {

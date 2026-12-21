@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   changedCharacters,
+  changedLine,
   combinedFiles,
   conflictDrafts,
   conflictPath,
@@ -223,4 +224,15 @@ it("highlights separate character changes without marking unchanged text", () =>
   expect(changedCharacters("a".repeat(2000), "b".repeat(2000))[0].size).toBe(
     2000,
   );
+});
+
+it("tells versions of a whole file apart by the first line each changed", () => {
+  const value = (text: string) => ({ present: true, value: text });
+  const base = value("SELECT\n  amount AS net_amount\nFROM orders");
+  const mine = value(
+    "SELECT\n  amount - fees AS amount_after_fees\nFROM orders",
+  );
+  expect(changedLine(mine, base)).toBe("amount - fees AS amount_after_fees");
+  expect(changedLine(base, mine)).toBe("amount AS net_amount");
+  expect(changedLine({ present: false, value: null }, base)).toBe("");
 });

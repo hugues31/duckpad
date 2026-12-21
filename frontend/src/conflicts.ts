@@ -141,6 +141,25 @@ export const valueText = (value: ConflictValue) =>
       ? value.value
       : JSON.stringify(value.value, null, 2);
 
+/**
+ * The first line of a file version that another version lacks: a few words
+ * that tell versions of a whole file apart, such as the SQL line each changed.
+ */
+export function changedLine(value: ConflictValue, other: ConflictValue) {
+  if (!value.present) return "";
+  const before = new Set(
+    valueText(other)
+      .split("\n")
+      .map((line) => line.trim()),
+  );
+  return (
+    valueText(value)
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line && !before.has(line)) ?? ""
+  );
+}
+
 export interface ConflictDraft {
   text: string;
   present: boolean;

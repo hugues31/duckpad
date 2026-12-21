@@ -201,6 +201,9 @@ export interface Conflict {
   fields: MergeConflict[];
   /** Three-way merge with incoming conflict values and independent edits from both sides. */
   merged: Record<string, string>;
+  /** Who saved the current version of the conflicting files last, and when. */
+  current_author?: string | null;
+  current_date?: string | null;
 }
 /**
  * The stable code of an error with its parameters, as sibling fields: the

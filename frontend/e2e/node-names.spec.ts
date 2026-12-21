@@ -158,13 +158,11 @@ test("display names follow SQL and templates through messages, lineage, usages a
   await page
     .getByRole("button", { name: "Save resolution", exact: true })
     .click();
-  const conflict = page.getByRole("dialog", {
-    name: "Concurrent edit conflict",
-  });
-  await expect(conflict.locator(".conflict-title")).toHaveText(
+  const conflict = page.getByRole("dialog", { name: "Simultaneous saves" });
+  await expect(conflict.locator(".merge-conflict legend")).toHaveText(
     "Filter · condition",
   );
-  await conflict.getByRole("button", { name: "Combined files" }).click();
+  await conflict.getByRole("button", { name: "Combine by hand…" }).click();
   await expect(
     page.getByRole("textbox", {
       name: "Filter · condition · Combined value",

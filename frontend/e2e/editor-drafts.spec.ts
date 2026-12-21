@@ -556,22 +556,24 @@ test("a draft that a retained conflict holds is not sent again, and waits for th
   expect(await conflicts()).toBe(2);
 
   // The banner resolves the older conflict first: the draft waits for its own.
-  const resolve = async (choice: "keepCurrent" | "keepProposal") => {
+  const resolve = async (choice: "current" | "incoming") => {
     await page.getByRole("button", { name: en.resolve, exact: true }).click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: en[choice], exact: true })
-      .click();
+    const dialog = page.getByRole("dialog", { name: en.simultaneousSaves });
+    // The same side for every point both saves changed.
+    const options = dialog.locator(`.conflict-option.${choice} input`);
+    await expect(options.first()).toBeVisible();
+    for (const option of await options.all()) await option.check();
+    await dialog.getByRole("button", { name: en.save, exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
   };
-  await resolve("keepCurrent");
+  await resolve("current");
   await expect.poll(conflicts).toBe(1);
   await expect(input).toHaveValue("Mine");
   await expect(page.locator(".save-status")).toHaveText(en.unsavedChanges);
   await page.getByRole("button", { name: en.runFlow, exact: true }).click();
   await expect(toast).toHaveText(en.resolveConflictFirst);
   // Resolving its conflict saves the proposal, so the draft has nothing left.
-  await resolve("keepProposal");
+  await resolve("incoming");
   await expect.poll(conflicts).toBe(0);
   await expect(page.locator(".save-status")).toHaveText(en.saved);
   await expect(input).toHaveValue("Mine");

@@ -130,6 +130,7 @@ export default function MergeConflicts({
             labels={{
               current: review.destination,
               incoming: review.source,
+              base: t("originalVersion"),
             }}
           />
         </Modal>

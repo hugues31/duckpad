@@ -81,18 +81,18 @@ for (const [language, theme, choice] of [
     await page
       .getByRole("button", { name: labels.resolve, exact: true })
       .click();
-    let dialog = page.getByRole("dialog");
-    await expect(dialog.locator(".conflict-summary")).toHaveText(
-      labels.fileConflictOne.replace("{count}", "1"),
+    let dialog = page.getByRole("dialog", {
+      name: labels.simultaneousSaves,
+      exact: true,
+    });
+    // Only the point both saves changed asks for a choice.
+    await expect(dialog.locator(".conflict-intro")).toContainText(
+      labels.simultaneousPointOne,
     );
-    await expect(dialog.locator(".conflict-card")).toHaveCount(1);
-    await expect(dialog.locator(".conflict-title")).toHaveText(
+    await expect(dialog.locator(".merge-conflict")).toHaveCount(1);
+    await expect(dialog.locator(".merge-conflict legend")).toHaveText(
       "Revenue report · SQL",
     );
-    await expect(dialog.locator(".conflict-path")).toHaveText(sqlPath);
-    await expect(dialog.locator(".monaco-diff-editor")).toBeVisible();
-    await expect(dialog.locator(".line-insert").first()).toBeVisible();
-    await expect(dialog.locator(".line-delete").first()).toBeVisible();
     await expect(dialog).not.toContainText("flow.json");
     await expect(dialog).not.toContainText("templates/");
     expect(
@@ -100,9 +100,23 @@ for (const [language, theme, choice] of [
         (element) => element.scrollWidth <= element.clientWidth,
       ),
     ).toBeTruthy();
+    // Each choice shows the line it changes; the code opens on demand.
+    await expect(
+      dialog.getByRole("radio", { name: labels.keepMine }),
+    ).toHaveAccessibleName(/proposal from tab A/);
+    await dialog
+      .getByRole("button", { name: labels.compareCode, exact: true })
+      .click();
+    const code = page.getByRole("dialog", {
+      name: "Revenue report · SQL",
+      exact: true,
+    });
+    await expect(code.locator(".monaco-diff-editor")).toBeVisible();
+    await expect(code.locator(".line-insert").first()).toBeVisible();
+    await expect(code.locator(".line-delete").first()).toBeVisible();
     if (language === "en" && choice === "combined") {
       await page.setViewportSize({ width: 600, height: 850 });
-      await expect(dialog.locator(".monaco-diff-editor")).not.toHaveClass(
+      await expect(code.locator(".monaco-diff-editor")).not.toHaveClass(
         /side-by-side/,
       );
       expect(
@@ -111,15 +125,18 @@ for (const [language, theme, choice] of [
         ),
       ).toBeTruthy();
       await page.setViewportSize({ width: 1280, height: 900 });
-      await expect(dialog.locator(".monaco-diff-editor")).toHaveClass(
+      await expect(code.locator(".monaco-diff-editor")).toHaveClass(
         /side-by-side/,
       );
     }
+    await page.keyboard.press("Escape");
+    await expect(code).toBeHidden();
+    await expect(dialog).toBeVisible();
     if (choice === "combined") {
       await dialog
-        .getByRole("button", { name: labels.combined, exact: true })
+        .getByRole("button", { name: labels.combineByHand, exact: true })
         .click();
-      dialog = page.getByRole("dialog", { name: labels.combined });
+      dialog = page.getByRole("dialog", { name: labels.combineByHandTitle });
       await expect(dialog.locator(".conflict-card")).toHaveCount(1);
       await replaceEditor(
         page,
@@ -130,12 +147,20 @@ for (const [language, theme, choice] of [
         .getByRole("button", { name: labels.save, exact: true })
         .click();
     } else {
+      const save = dialog.getByRole("button", {
+        name: labels.save,
+        exact: true,
+      });
+      await expect(save).toBeDisabled();
       await dialog
-        .getByRole("button", {
-          name: labels[choice === "current" ? "keepCurrent" : "keepProposal"],
-          exact: true,
+        .getByRole("radio", {
+          name:
+            choice === "proposal"
+              ? labels.keepMine
+              : new RegExp(`^${labels.keepTheirs.split("{author}")[0]}`),
         })
-        .click();
+        .check();
+      await save.click();
     }
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const result = await (
@@ -193,21 +218,29 @@ test("combined field editing keeps independent changes, distinguishes character 
   expect(conflict.status()).toBe(409);
   await page.goto(`/worktrees/${tree.id}/flow`);
   await page.getByRole("button", { name: en.resolve, exact: true }).click();
-  let dialog = page.getByRole("dialog");
-  await expect(dialog.locator(".conflict-title")).toHaveText(
+  let dialog = page.getByRole("dialog", { name: en.simultaneousSaves });
+  await expect(dialog.locator(".merge-conflict legend")).toHaveText(
     "Revenue report · status",
   );
-  await expect(dialog.locator(".conflict-summary")).toHaveText(
-    "1 field conflict",
+  await expect(dialog.locator(".conflict-intro")).toContainText(
+    en.simultaneousPointOne,
   );
+  // Mine first, then the saved value, then the one both started from.
+  await expect(dialog.locator(".conflict-option .conflict-value")).toHaveText([
+    "refunded",
+    "pending",
+    "paid",
+  ]);
+  await dialog
+    .getByRole("button", { name: en.combineByHand, exact: true })
+    .click();
+  dialog = page.getByRole("dialog", { name: en.combineByHandTitle });
   await expect(dialog.locator(".git-conflict-values pre")).toHaveText([
     "paid",
     "pending",
     "refunded",
   ]);
   expect(await dialog.locator("mark").count()).toBeGreaterThan(0);
-  await dialog.getByRole("button", { name: en.combined, exact: true }).click();
-  dialog = page.getByRole("dialog", { name: en.combined });
   await dialog
     .getByRole("textbox", { name: /Combined value/ })
     .fill("combined");
@@ -231,18 +264,20 @@ test("combined field editing keeps independent changes, distinguishes character 
   await dialog
     .getByRole("button", { name: en.reviewChanges, exact: true })
     .click();
-  dialog = page.getByRole("dialog");
-  await expect(dialog.locator(".git-conflict-values pre").nth(1)).toHaveText(
-    "processing",
-  );
+  dialog = page.getByRole("dialog", { name: en.simultaneousSaves });
+  await expect(
+    dialog.locator(".conflict-option.current .conflict-value"),
+  ).toHaveText("processing");
   await page.setViewportSize({ width: 600, height: 850 });
   expect(
     await dialog.evaluate(
       (element) => element.scrollWidth <= element.clientWidth,
     ),
   ).toBeTruthy();
-  await dialog.getByRole("button", { name: en.combined, exact: true }).click();
-  dialog = page.getByRole("dialog", { name: en.combined });
+  await dialog
+    .getByRole("button", { name: en.combineByHand, exact: true })
+    .click();
+  dialog = page.getByRole("dialog", { name: en.combineByHandTitle });
   await dialog
     .getByRole("textbox", { name: /Combined value/ })
     .fill("combined");
@@ -281,14 +316,19 @@ test("keeping a field deleted by the proposal starts from the file version", asy
   ).toBe(409);
   await page.goto(`/worktrees/${tree.id}/flow`);
   await page.getByRole("button", { name: en.resolve, exact: true }).click();
-  let dialog = page.getByRole("dialog");
+  let dialog = page.getByRole("dialog", { name: en.simultaneousSaves });
+  await expect(
+    dialog.locator(".conflict-option.incoming .conflict-value"),
+  ).toHaveText(en.absentValue);
+  await dialog
+    .getByRole("button", { name: en.combineByHand, exact: true })
+    .click();
+  dialog = page.getByRole("dialog", { name: en.combineByHandTitle });
   await expect(dialog.locator(".conflict-value strong")).toHaveText([
-    en.base,
-    en.fileVersion,
-    en.myProposal,
+    en.originalVersion,
+    /’s version$|^File version$/,
+    en.myVersion,
   ]);
-  await dialog.getByRole("button", { name: en.combined, exact: true }).click();
-  dialog = page.getByRole("dialog", { name: en.combined });
   const value = dialog.getByRole("textbox", { name: /Combined value/ });
   await expect(value).toBeDisabled();
   await dialog.getByRole("checkbox", { name: en.conflictKeepContent }).check();
