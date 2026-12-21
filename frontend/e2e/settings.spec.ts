@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+  branchPicker,
   deferred,
   openInstanceSettings,
   openUserSettings,
@@ -351,7 +352,7 @@ test("project administrators manage their project and password without instance 
     await expect(
       member.getByRole("link", { name: "Instance settings", exact: true }),
     ).toHaveCount(0);
-    await expect(member.getByLabel("Branch", { exact: true })).toHaveCount(0);
+    await expect(branchPicker(member)).toHaveCount(0);
     await expect(member.getByLabel("Environment", { exact: true })).toHaveCount(
       0,
     );
@@ -366,7 +367,7 @@ test("project administrators manage their project and password without instance 
       member.getByRole("heading", { name: "Project settings", exact: true }),
     ).toBeVisible();
     await member.getByRole("link", { name: "Pipelines", exact: true }).click();
-    await expect(member.getByLabel("Branch", { exact: true })).toBeVisible();
+    await expect(branchPicker(member)).toBeVisible();
     await expect(
       member.getByRole("button", { name: "Run", exact: true }),
     ).toBeEnabled();

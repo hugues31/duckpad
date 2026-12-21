@@ -1,5 +1,11 @@
 import type { NodeNames } from "./nodeNames";
-import type { Diagnostic, FlowEdge, Json, VariableUsage } from "./types";
+import type {
+  Diagnostic,
+  ErrorDetail,
+  FlowEdge,
+  Json,
+  VariableUsage,
+} from "./types";
 
 export type ChangeStatus = "added" | "removed" | "modified" | "unchanged";
 export type ChangeCategory = "processing" | "documentation" | "layout";
@@ -171,8 +177,32 @@ export interface Branch {
   ahead: number | null;
   behind: number | null;
   sync_state: SyncState | null;
+  /** The author, date and subject of the branch's latest version. */
+  author: string;
+  date: string;
+  message: string;
+  /** A local branch that never changed since Duckpad created it. */
+  untouched: boolean;
+  /** Its worktree holds simultaneous saves to choose between. */
+  edit_conflicts: boolean;
+  /** How the branch diverged from the branch it merges into; null for main. */
+  base: BranchBase | null;
   /** Present when cleanup was checked against a selected destination. */
   cleanup_error?: string | null;
+  /** The coded reason of `cleanup_error`, which the interface translates. */
+  cleanup_detail?: ErrorDetail | null;
+}
+
+/** A branch compared with the branch it merges into: its created-from branch, or main. */
+export interface BranchBase {
+  branch: string;
+  /** Their merge base, null for unrelated histories. */
+  commit: string | null;
+  /** Versions of the branch that the base lacks, and the reverse. */
+  ahead: number | null;
+  behind: number | null;
+  /** Changes a merge would leave to choose; null when they cannot be counted. */
+  conflicts: number | null;
 }
 
 /** The origin of a project and its synchronization with a worktree's branch. */

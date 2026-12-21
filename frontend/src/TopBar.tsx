@@ -2,7 +2,6 @@ import { Link, useNavigate } from "react-router";
 import { usePageRoute, worktreeUrl, projectPageUrl } from "./navigation";
 import Select from "./Select";
 import {
-  GitBranch,
   HelpCircle,
   Layers,
   Plus,
@@ -11,6 +10,7 @@ import {
   Search,
 } from "lucide-react";
 import AccountMenu from "./AccountMenu";
+import BranchMenu from "./BranchMenu";
 import DuckMark from "./DuckMark";
 import GitSyncButton from "./GitSyncButton";
 import { useT } from "./i18n";
@@ -38,8 +38,14 @@ export default function TopBar({
   const t = useT();
   const navigate = useNavigate();
   const { area, tab, projectId, section } = usePageRoute();
-  const { workspace, environment, preferences, openModal, openWorktree } =
-    useShell();
+  const {
+    workspace,
+    environment,
+    preferences,
+    openModal,
+    openWorktree,
+    refreshWorkspace,
+  } = useShell();
   const { id: worktree, snapshot, canEdit, gitRemote } = useWorktree();
   const instanceAdmin = workspace?.user.role === "admin";
   const projectArea =
@@ -140,38 +146,42 @@ export default function TopBar({
       <div className="topbar-right">
         {snapshot && (area === "pipelines" || worktreeSettings) && (
           <>
-            <div className="branch-picker">
-              <GitBranch size={14} />
-              <Select
-                aria-label={t("branch")}
-                value={worktree}
-                onChange={(e) =>
-                  void navigate(contextUrl(e.target.value, environment))
-                }
-              >
-                {snapshot.worktree.read_only && (
-                  <option value={worktree}>{t("jobResults")}</option>
-                )}
-                {workspace?.worktrees
-                  .filter(
-                    (w) =>
-                      w.project === snapshot.worktree.project && !w.read_only,
-                  )
-                  .map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.branch}
-                    </option>
-                  ))}
-              </Select>
-              <button
-                className="icon"
-                title={t("newBranch")}
-                disabled={!canEdit}
-                onClick={() => openModal({ kind: "newBranch", worktree })}
-              >
-                <Plus size={13} />
-              </button>
-            </div>
+            <BranchMenu
+              worktree={worktree}
+              repository={
+                snapshot.worktree.read_only
+                  ? workspace?.worktrees.find(
+                      (w) =>
+                        w.project === snapshot.worktree.project && !w.read_only,
+                    )?.id
+                  : worktree
+              }
+              branch={snapshot.worktree.branch}
+              readOnly={!!snapshot.worktree.read_only}
+              worktrees={
+                workspace?.worktrees.filter(
+                  (w) => w.project === snapshot.worktree.project,
+                ) || []
+              }
+              canEdit={canEdit}
+              onOpen={(id) => void navigate(contextUrl(id, environment))}
+              onOpened={async () => {
+                await refreshWorkspace();
+              }}
+              onNewBranch={() => openModal({ kind: "newBranch", worktree })}
+              onManage={() =>
+                openModal({ kind: "git", worktree, mode: "branches" })
+              }
+            />
+            <button
+              className="icon branch-new"
+              title={t("newBranch")}
+              aria-label={t("newBranch")}
+              disabled={!canEdit}
+              onClick={() => openModal({ kind: "newBranch", worktree })}
+            >
+              <Plus size={13} />
+            </button>
             {!snapshot.worktree.read_only && (
               <GitSyncButton
                 remote={gitRemote}

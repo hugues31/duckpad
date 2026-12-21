@@ -1,6 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
 import fr from "../src/locales/fr.json" with { type: "json" };
-import { submitLogin, openInstanceSettings } from "./helpers";
+import {
+  branchPicker,
+  expectBranch,
+  openInstanceSettings,
+  submitLogin,
+  switchBranch,
+} from "./helpers";
 
 async function signIn(page: Page) {
   await page.goto("/");
@@ -54,7 +60,7 @@ test("empty dashboard creates and opens a project, then lists it from the Duckpa
     }),
   ).toBeVisible();
   await expect(page.getByLabel("Active project")).toHaveCount(0);
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveCount(0);
+  await expect(branchPicker(page)).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Run", exact: true }),
   ).toHaveCount(0);
@@ -86,20 +92,14 @@ test("dashboard lists projects once, opens their main branch and supports keyboa
   await expect(firstCard).toHaveCount(1);
   await firstCard.click();
   await expect(page.getByLabel("Active project")).toHaveValue(first.project);
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveValue(
-    first.id,
-  );
-  await page
-    .getByLabel("Branch", { exact: true })
-    .selectOption((await branch.json()).id);
+  await expectBranch(page, first.id);
+  await switchBranch(page, "experiment/dashboard");
   await page.getByRole("link", { name: "History", exact: true }).click();
   await page
     .getByRole("link", { name: "Duckpad — Projects", exact: true })
     .click();
   await firstCard.click();
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveValue(
-    first.id,
-  );
+  await expectBranch(page, first.id);
   await expect(page.locator(".react-flow")).toBeVisible();
   await openInstanceSettings(page, "Connections");
   await page
@@ -120,9 +120,7 @@ test("dashboard lists projects once, opens their main branch and supports keyboa
   await secondCard.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Active project")).toHaveValue(second.project);
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveValue(
-    second.id,
-  );
+  await expectBranch(page, second.id);
   await page.reload();
   await expect(page.getByLabel("Active project")).toHaveValue(second.project);
   await expect(page.locator(".react-flow")).toBeVisible();
@@ -172,9 +170,7 @@ test("late snapshots cannot replace the project opened from the dashboard", asyn
   release();
   await page.unrouteAll({ behavior: "wait" });
   await expect(page.getByLabel("Active project")).toHaveValue(second.project);
-  await expect(page.getByLabel("Branch", { exact: true })).toHaveValue(
-    second.id,
-  );
+  await expectBranch(page, second.id);
 });
 
 test("dashboard cards fit on a phone and remain usable in French and dark mode", async ({

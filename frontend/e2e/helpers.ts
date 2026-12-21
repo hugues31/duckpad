@@ -209,12 +209,28 @@ export async function closeCode(page: Page) {
   await expect(page.locator(".inspector")).toBeVisible();
 }
 
-/** Fetch only refreshes the remote status, so it stays under the synchronization details. */
+/** Fetch only refreshes the origin state shown by the synchronization tab. */
 export async function fetchOrigin(dialog: Locator) {
-  const fetch = dialog.getByRole("button", { name: "Fetch", exact: true });
-  if (!(await fetch.isVisible()))
-    await dialog.locator(".git-sync-details > summary").click();
-  await fetch.click();
+  await dialog.getByRole("button", { name: "Fetch", exact: true }).click();
+}
+
+/** The branch menu of the top bar, named after the branch it shows. */
+export const branchPicker = (page: Page) =>
+  page.getByRole("button", { name: /^Branch: / });
+
+/** The top bar shows this worktree's branch. */
+export async function expectBranch(page: Page, worktree: string) {
+  await expect(branchPicker(page)).toHaveAttribute("data-worktree", worktree);
+}
+
+/** Switch to a local branch with the top bar's branch menu. */
+export async function switchBranch(page: Page, name: string) {
+  await branchPicker(page).click();
+  await page
+    .getByRole("dialog", { name: "Branches", exact: true })
+    .getByRole("button")
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .click();
 }
 
 export async function openInstanceSettings(

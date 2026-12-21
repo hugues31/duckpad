@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import en from "../src/locales/en.json" with { type: "json" };
 import fr from "../src/locales/fr.json" with { type: "json" };
-import { openUserSettings } from "./helpers";
+import { expectBranch, openUserSettings, switchBranch } from "./helpers";
 import { partitionFlow } from "./partitions-flow";
 
 /** Exercise project navigation against a local instance or a deployed preview. */
@@ -60,16 +60,12 @@ export async function projectNavigationFlow(page: Page) {
   await expect(
     navigation.getByRole("link", { name: en.projectSettings, exact: true }),
   ).toHaveAttribute("aria-current", "page");
-  await expect(page.getByLabel(en.branch, { exact: true })).toHaveValue(
-    branch.id,
-  );
+  await expectBranch(page, branch.id);
   await expect(page.getByLabel(en.environment, { exact: true })).toHaveValue(
     "prod",
   );
   await page.reload();
-  await expect(page.getByLabel(en.branch, { exact: true })).toHaveValue(
-    branch.id,
-  );
+  await expectBranch(page, branch.id);
   const heading = page.getByRole("heading", {
     name: en.projectSettings,
     exact: true,
@@ -92,7 +88,7 @@ export async function projectNavigationFlow(page: Page) {
   });
   for (const leave of [
     () => navigation.getByRole("link", { name: en.jobs, exact: true }).click(),
-    () => page.getByLabel(en.branch, { exact: true }).selectOption(project.id),
+    () => switchBranch(page, "main"),
     () => page.getByLabel(en.environment, { exact: true }).selectOption("dev"),
   ]) {
     await leave();
@@ -101,9 +97,7 @@ export async function projectNavigationFlow(page: Page) {
       .getByRole("button", { name: en.stayOnPage, exact: true })
       .click();
     await expect(editor.getByLabel(en.partitionParallelism)).toHaveValue("3");
-    await expect(page.getByLabel(en.branch, { exact: true })).toHaveValue(
-      branch.id,
-    );
+    await expectBranch(page, branch.id);
   }
   await editor
     .getByRole("button", { name: en.discardChanges, exact: true })
@@ -137,13 +131,11 @@ export async function projectNavigationFlow(page: Page) {
   expect(main.bundle.flow.partitions.batch.execution?.parallelism ?? 1).toBe(1);
   expect(runs).toBe(0);
   // Switching the branch in settings must keep the section and load its own values.
-  await page.getByLabel(en.branch, { exact: true }).selectOption(project.id);
+  await switchBranch(page, "main");
   await expect(editor.getByLabel(en.partitionParallelism)).toHaveValue("1");
-  await page.getByLabel(en.branch, { exact: true }).selectOption(branch.id);
+  await switchBranch(page, "feature/navigation");
   await navigation.getByRole("link", { name: en.flow, exact: true }).click();
-  await expect(page.getByLabel(en.branch, { exact: true })).toHaveValue(
-    branch.id,
-  );
+  await expectBranch(page, branch.id);
   await expect(page.getByLabel(en.environment, { exact: true })).toHaveValue(
     "prod",
   );
