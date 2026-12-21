@@ -160,6 +160,16 @@ describe("conflict content", () => {
         files,
       ]),
     ).toBe("Revenue report · minimum");
+    // Node fields and the project documentation use the interface's names.
+    expect(conflictTitle("flow.json/nodes/report/label", t, [files])).toBe(
+      "Revenue report · Display name",
+    );
+    expect(
+      conflictTitle("flow.json/nodes/report/params/label", t, [files]),
+    ).toBe("Revenue report · label");
+    expect(conflictTitle("README.md", t, [files])).toBe(
+      "Project documentation",
+    );
     expect(conflictPath("components/nested/filter.sql")).toEqual({
       file: "components/nested/filter.sql",
       parts: [],
@@ -210,7 +220,9 @@ describe("conflict content", () => {
     expect(title("components/nested/filter.sql")).toBe(
       "Reporting / Filter · SQL",
     );
-    expect(title("flow.json/nodes/unknown/label")).toBe("unknown · label");
+    expect(title("flow.json/nodes/unknown/label")).toBe(
+      "unknown · Display name",
+    );
   });
 });
 

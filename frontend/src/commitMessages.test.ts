@@ -18,6 +18,8 @@ it("says what Duckpad saved in the interface language", () => {
       "Edited the SQL of Net amounts",
     ],
     ["docs(node): rename High-value orders", "Renamed High-value orders"],
+    ["docs(documentation): describe project", "Documented the project"],
+    ["docs(node): describe project", "Documented project"],
     ["style(canvas): reposition 4 elements", "Moved 4 elements"],
     ["style(canvas): reposition Orders", "Moved Orders"],
     ["feat(project): update 3 elements (2 node, 1 edge)", "Changed 3 elements"],

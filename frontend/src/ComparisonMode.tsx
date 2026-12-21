@@ -526,7 +526,7 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
           onMoves={setMoves}
           onSelect={select}
         >
-          {review && !integrated && (
+          {review && !integrated && review.conflicts.length > 0 && (
             <MergeConflicts
               review={review}
               files={snapshot.files}

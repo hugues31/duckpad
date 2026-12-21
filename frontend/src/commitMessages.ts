@@ -48,16 +48,18 @@ export function commitSummary(message: string, t: Translate): string {
       project[2],
     );
   const generated = text.match(
-    /^(?:feat|docs|style|chore)\([a-z]+\): (resolve edits: |import: )?(.+)$/,
+    /^(?:feat|docs|style|chore)\(([a-z]+)\): (resolve edits: |import: )?(.+)$/,
   );
   if (!generated) return subject;
-  const [, context, summary] = generated;
+  const [, scope, context, summary] = generated;
   for (const [pattern, key] of RULES) {
     const found = summary.match(pattern);
     if (!found) continue;
-    const said = t(key)
-      .replace("{name}", found[1])
-      .replace("{count}", found[1]);
+    // The project's own documentation is named "project" in the subject.
+    const said =
+      scope === "documentation" && summary === "describe project"
+        ? t("commitDescribeProject")
+        : t(key).replace("{name}", found[1]).replace("{count}", found[1]);
     const origin =
       context === "resolve edits: "
         ? t("commitResolved")

@@ -2249,6 +2249,7 @@
   "commitPython": "Edited the Python code of {name}",
   "commitParameters": "Changed the parameters of {name}",
   "commitDescribe": "Documented {name}",
+  "commitDescribeProject": "Documented the project",
   "commitConnect": "New link {name}",
   "commitDisconnect": "Removed link {name}",
   "commitRewire": "Changed link {name}",

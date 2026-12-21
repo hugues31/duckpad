@@ -255,7 +255,8 @@ export default function ComparisonChanges({
       </header>
       <div className="comparison-panel-body">
         {children}
-        {entities.length === 0 && (
+        {/* Conflicts alone are differences too. */}
+        {entities.length === 0 && !children && (
           <p className="muted comparison-empty">{t("noDifferences")}</p>
         )}
         {GROUPS.filter((group) => group.key !== "layout").map((group) => {

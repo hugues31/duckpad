@@ -2249,6 +2249,7 @@
   "commitPython": "Code Python de {name} modifié",
   "commitParameters": "Paramètres de {name} modifiés",
   "commitDescribe": "Documentation de {name}",
+  "commitDescribeProject": "Documentation du projet",
   "commitConnect": "Nouvelle liaison {name}",
   "commitDisconnect": "Liaison {name} retirée",
   "commitRewire": "Liaison {name} modifiée",
