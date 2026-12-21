@@ -2368,5 +2368,14 @@
   "seeChanges": "Ver alterações",
   "conflictsResolved": "Todos os conflitos estão resolvidos",
   "branchesAndSync": "Branches e sincronização",
-  "reviewAgain": "Revisar a mesclagem novamente"
+  "reviewAgain": "Revisar a mesclagem novamente",
+  "error_branch_changed": "Esta branch mudou nesse meio-tempo. Examine-a novamente.",
+  "error_branch_protected": "A branch principal, a branch aberta e o destino de uma fusão não podem ser excluídos.",
+  "error_branch_unmerged": "Esta branch tem versões que ainda não foram fundidas em {{branch}}.",
+  "error_edit_conflicts_pending": "Primeiro decida entre os salvamentos simultâneos desta branch.",
+  "error_pending_git_edits": "Esta branch tem alterações feitas fora do Duckpad. Salve-as primeiro.",
+  "error_pending_saves": "Ainda há alterações sendo salvas. Aguarde um instante e tente novamente.",
+  "error_worktree_branch_moved": "Esta branch foi trocada fora do Duckpad. Restaure-a primeiro.",
+  "error_worktree_running": "Há uma execução em andamento nesta branch. Interrompa-a primeiro.",
+  "error_worktree_untracked": "O Duckpad manteve a pasta desta branch porque ela contém arquivos que não fazem parte do projeto."
 }

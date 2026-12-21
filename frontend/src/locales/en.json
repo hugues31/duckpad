@@ -2368,5 +2368,14 @@
   "seeChanges": "See changes",
   "conflictsResolved": "All conflicts are resolved",
   "branchesAndSync": "Branches & synchronization",
-  "reviewAgain": "Review the merge again"
+  "reviewAgain": "Review the merge again",
+  "error_branch_changed": "This branch changed meanwhile. Review it again.",
+  "error_branch_protected": "The main branch, the open branch and the destination of a merge cannot be deleted.",
+  "error_branch_unmerged": "This branch has versions that are not merged into {{branch}} yet.",
+  "error_edit_conflicts_pending": "Choose between the simultaneous saves of this branch first.",
+  "error_pending_git_edits": "This branch has changes made outside Duckpad. Save them first.",
+  "error_pending_saves": "Changes are still being saved. Wait a moment, then try again.",
+  "error_worktree_branch_moved": "This branch was switched outside Duckpad. Restore it first.",
+  "error_worktree_running": "A run is in progress on this branch. Stop it first.",
+  "error_worktree_untracked": "Duckpad kept this branch’s folder because it holds files that are not part of the project."
 }

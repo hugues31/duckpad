@@ -12,7 +12,7 @@ from ..json_read import loads
 from ..merge import merge_files
 from ..node_code import code_path, template_path
 from ..project_files import is_declarative
-from ..util import Problem, digest, now, uid
+from ..util import Problem, digest, error_detail, now, uid
 from ..validation import validate
 from . import command
 from .command import GitError
@@ -33,6 +33,8 @@ BLOB_BATCH = 256
 # A version that cannot be parsed: compared with nothing, like a malformed revision in a comparison.
 UNREADABLE = object()
 UNMERGED = "The branch has commits that are not merged into {}."
+# Conflict counts of branches against their base, keyed by merge base and both heads.
+MAX_CONFLICT_COUNTS = 512
 # The only versioned file besides project definitions; merge reviews combine it as text.
 IGNORE_FILE = ".gitignore"
 
@@ -45,6 +47,15 @@ def history_cache_key(repository):
 def origin_key(branch):
     """Git configuration recording the branch a working branch was created from."""
     return f"branch.{branch}.duckpad-origin"
+
+
+def start_key(branch):
+    """Git configuration recording the commit a working branch was created at."""
+    return f"branch.{branch}.duckpad-start"
+
+
+def unmerged(branch):
+    return Problem(UNMERGED.format(branch), 409, {"code": "branch_unmerged", "branch": branch})
 
 
 def entity_sources(entity):
@@ -131,11 +142,12 @@ class GitWorkspace:
         self.rejected = OrderedDict()
         # A node's version in each graph blob; a blob never changes, in any repository.
         self.parsed_nodes = OrderedDict()
+        self.conflict_counts = OrderedDict()
 
-    def remember(self, cache, key, value):
+    def remember(self, cache, key, value, limit=MAX_REPORTS):
         with self.reports_lock:
             cache[key] = value
-            while len(cache) > MAX_REPORTS:
+            while len(cache) > limit:
                 cache.popitem(last=False)
         return value
 
@@ -214,17 +226,19 @@ class GitWorkspace:
                 **compare_files(a["files"], b["files"], views=True),
             }
 
-    def history(self, worktree_id, ref="HEAD", offset=0, limit=50, entity=None):
+    def history(self, worktree_id, ref="HEAD", offset=0, limit=50, entity=None, exclude=None):
+        """The commits of `ref`, newest first; with `exclude`, only those that it lacks."""
         worktree = self.projects.get(worktree_id)
         path = worktree["path"]
         head = self.resolve(path, ref)
+        excluded = ["--not", self.resolve(path, exclude)] if exclude else []
         limit = min(max(limit, 1), 100)
         offset = max(offset, 0)
         complete = True
         if entity:
             graph, code, node = entity_sources(entity)
             rows = self.git(
-                path, "rev-list", "--parents", f"--max-count={MAX_HISTORY + 1}", head, "--"
+                path, "rev-list", "--parents", f"--max-count={MAX_HISTORY + 1}", head, *excluded, "--"
             ).splitlines()
             complete = len(rows) <= MAX_HISTORY
             rows = rows[:MAX_HISTORY]
@@ -240,7 +254,7 @@ class GitWorkspace:
             commits = commits[offset : offset + limit + 1]
         else:
             commits = self.git(
-                path, "rev-list", f"--skip={offset}", f"--max-count={limit + 1}", head, "--"
+                path, "rev-list", f"--skip={offset}", f"--max-count={limit + 1}", head, *excluded, "--"
             ).splitlines()
         tags = {}
         for tag in self.tags(worktree_id):
@@ -516,47 +530,70 @@ class GitWorkspace:
             raise Problem(
                 "The worktree branch changed outside Duckpad. Restore its assigned branch before integration.",
                 409,
+                {"code": "worktree_branch_moved"},
             )
         head = self.resolve(worktree["path"], "HEAD")
         files = self.projects.read_files(worktree)
         if self.dirty(worktree, head, files):
             raise Problem(
-                "Pending external saves: wait for automatic versioning, then reload the review.", 409
+                "Pending external saves: wait for automatic versioning, then reload the review.",
+                409,
+                {"code": "pending_saves"},
             )
         if self.git(worktree["path"], "diff", "--cached", "--name-only") or self.git(
             worktree["path"], "diff", "--name-only"
         ):
-            raise Problem("This worktree has pending Git edits. Save them before integration.", 409)
+            raise Problem(
+                "This worktree has pending Git edits. Save them before integration.",
+                409,
+                {"code": "pending_git_edits"},
+            )
         if self.store.has_conflicts(worktree["id"]):
-            raise Problem("Resolve concurrent editing conflicts before integration.", 409)
+            raise Problem(
+                "Resolve concurrent editing conflicts before integration.",
+                409,
+                {"code": "edit_conflicts_pending"},
+            )
         return head, files
 
     def branches(self, worktree_id, integrated_id=None):
+        """Local and fetched branches, each described against the branch it would merge into.
+
+        A local branch merges into the branch it was created from, or main; a branch fetched
+        from origin into main. `base` counts the commits each side lacks since their merge base,
+        and the fields that would conflict when both sides changed.
+        """
         worktree = self.projects.get(worktree_id)
+        path = worktree["path"]
         trees = {w["branch"]: w for w in self.store.worktrees(worktree["project"])}
-        rows = self.git(
-            worktree["path"],
-            "for-each-ref",
-            "--format=%(refname)%09%(objectname)",
-            "refs/heads",
-            "refs/remotes/origin",
-        ).splitlines()
+        rows = [
+            row.split("\x1f", 4)
+            for row in self.git(
+                path,
+                "for-each-ref",
+                "--format=%(refname)%1f%(objectname)%1f%(authorname)%1f%(authordate:iso-strict)"
+                "%1f%(contents:subject)",
+                "refs/heads",
+                "refs/remotes/origin",
+            ).splitlines()
+        ]
         target = self.projects.get(integrated_id) if integrated_id else None
         if target and target["project"] != worktree["project"]:
             raise Problem("Choose worktrees from this project", 404)
-        refs = dict(row.split("\t") for row in rows)
+        refs = {row[0]: row[1] for row in rows}
         config = self.projects.remotes.config(worktree)
-        actual = self.git(worktree["path"], "config", "--get", "remote.origin.url", check=False)
+        actual = self.git(path, "config", "--get", "remote.origin.url", check=False)
+        main = self.projects.get(self.store.get("project", worktree["project"])["main"])["branch"]
+        recorded = self.recorded_branches(path)
         target_head, target_error = None, None
         if target:
             try:
                 with self.projects.repository(worktree["project"]):
                     target_head, _ = self.clean(target)
             except Problem as error:
-                target_error = str(error)
+                target_error = error
         result = []
-        for row in rows:
-            ref, head = row.split("\t")
+        for ref, head, author, date, message in rows:
             remote = ref.startswith("refs/remotes/")
             name = ref.removeprefix("refs/remotes/").removeprefix("refs/heads/")
             tree = trees.get(name) if not remote else None
@@ -568,19 +605,32 @@ class GitWorkspace:
                 if tree
                 else None
             )
+            origin = recorded.get((name, "origin")) if not remote else None
+            base = origin if origin and "refs/heads/" + origin in refs else main
             result.append(
                 {
                     "ref": ref,
                     "name": name,
                     "head": head,
+                    "author": author,
+                    "date": date,
+                    "message": message,
                     "remote": remote,
                     "current": bool(tree and tree["id"] == worktree_id),
                     "worktree": tree["id"] if tree else None,
                     "state": "pending" if dirty else "clean" if tree else "closed",
+                    "edit_conflicts": bool(tree and self.store.has_conflicts(tree["id"])),
                     "upstream": tracking["remote_branch"] if tracking else None,
                     "ahead": tracking["ahead"] if tracking else None,
                     "behind": tracking["behind"] if tracking else None,
                     "sync_state": tracking["state"] if tracking else None,
+                    # A branch that never changed since its creation has nothing of its own to merge.
+                    "untouched": not remote and recorded.get((name, "start")) == head,
+                    "base": (
+                        None
+                        if (not remote and name == main) or "refs/heads/" + base not in refs
+                        else self.compare_with_base(path, base, refs["refs/heads/" + base], head)
+                    ),
                 }
             )
             if target and not remote:
@@ -588,17 +638,57 @@ class GitWorkspace:
                 try:
                     with self.projects.repository(worktree["project"]):
                         if target_error:
-                            raise Problem(target_error, 409)
+                            raise target_error
                         if tree:
                             self.check_cleanup(worktree, tree, target, head, target_head=target_head)
                         else:
                             # Closed local branches are opened before cleanup by the client.
                             if not self.ancestor(worktree["path"], head, target_head):
-                                raise Problem(UNMERGED.format(target["branch"]), 409)
+                                raise unmerged(target["branch"])
                     result[-1]["cleanup_error"] = None
                 except Problem as error:
                     result[-1]["cleanup_error"] = str(error)
+                    result[-1]["cleanup_detail"] = error_detail(error)
         return result
+
+    def recorded_branches(self, path):
+        """The origin branch and start commit that Duckpad recorded for each branch it created."""
+        found = {}
+        for line in self.git(
+            path, "config", "--get-regexp", r"^branch\..*\.duckpad-(origin|start)$", check=False
+        ).splitlines():
+            key, _, value = line.partition(" ")
+            name, _, field = key.removeprefix("branch.").rpartition(".duckpad-")
+            found[name, field] = value
+        return found
+
+    def compare_with_base(self, path, base, base_head, head):
+        """How a branch and the branch it merges into diverged since their merge base."""
+        merge_base = self.git(path, "merge-base", base_head, head, check=False) or None
+        if not merge_base:
+            return {"branch": base, "commit": None, "ahead": None, "behind": None, "conflicts": None}
+        behind, ahead = map(
+            int, self.git(path, "rev-list", "--left-right", "--count", f"{base_head}...{head}").split()
+        )
+        return {
+            "branch": base,
+            "commit": merge_base,
+            "ahead": ahead,
+            "behind": behind,
+            "conflicts": self.conflict_count(path, merge_base, base_head, head) if ahead and behind else 0,
+        }
+
+    def conflict_count(self, path, merge_base, base_head, head):
+        """The fields a merge of head into base_head would leave to choose; None when unreadable."""
+        key = (merge_base, base_head, head)
+        if key in self.conflict_counts:
+            return self.conflict_counts[key]
+        try:
+            files = [self.projects.revision_files(path, commit) for commit in key]
+            count = len(merge_files(*files, evidence=[])[1])
+        except (Problem, GitError, ValueError):
+            count = None
+        return self.remember(self.conflict_counts, key, count, MAX_CONFLICT_COUNTS)
 
     def open_branch(self, worktree_id, name):
         with self.projects.locked(worktree_id) as worktree:
@@ -616,20 +706,26 @@ class GitWorkspace:
             raise Problem("Choose worktrees from this project", 404)
         project = self.store.get("project", current["project"])
         if remove_id in (current_id, integrated_id, project["main"]):
-            raise Problem("Main, current and destination worktrees are protected", 409)
+            raise Problem(
+                "Main, current and destination worktrees are protected", 409, {"code": "branch_protected"}
+            )
         head, _ = self.clean(remove)
         if target_head is None:
             target_head, _ = self.clean(target)
         if head != expected_head:
-            raise Problem("The branch changed. Review it again.", 409)
+            raise Problem("The branch changed. Review it again.", 409, {"code": "branch_changed"})
         if not self.ancestor(remove["path"], head, target_head):
-            raise Problem(UNMERGED.format(target["branch"]), 409)
+            raise unmerged(target["branch"])
         # Like `git worktree remove` without --force, keep untracked files and locked worktrees.
         gitdir = Path(self.git(remove["path"], "rev-parse", "--absolute-git-dir"))
         if (gitdir / "locked").exists() or self.git(
             remove["path"], "status", "--porcelain", "--untracked-files=normal"
         ):
-            raise Problem("Duckpad kept this worktree because it contains untracked files or is locked.", 409)
+            raise Problem(
+                "Duckpad kept this worktree because it contains untracked files or is locked.",
+                409,
+                {"code": "worktree_untracked"},
+            )
         return head
 
     def cleanup(self, current_id, remove_id, integrated_id, expected_head):
@@ -658,6 +754,7 @@ class GitWorkspace:
                 ("worktree", "prune"),
                 ("update-ref", "-d", "refs/heads/" + remove["branch"], head),
                 ("config", "--unset", origin_key(remove["branch"])),
+                ("config", "--unset", start_key(remove["branch"])),
             ):
                 with suppress(GitError):
                     self.git(current["path"], *args)

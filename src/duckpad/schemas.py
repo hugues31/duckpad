@@ -305,8 +305,11 @@ class Revert(BaseModel):
 
 
 class Resolution(BaseModel):
-    choice: Literal["current", "proposal", "combined"]
+    """`choices` keeps a side per conflicting path: the current files, the proposal, or their base."""
+
+    choice: Literal["current", "proposal", "combined", "choices"]
     files: dict[str, str] | None = None
+    choices: dict[str, Literal["current", "incoming", "base"]] | None = None
 
 
 class NewTag(BaseModel):

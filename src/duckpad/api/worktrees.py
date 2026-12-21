@@ -160,7 +160,7 @@ def router(ctx: Context) -> APIRouter:
     @api.post("/api/conflicts/{conflict}/resolve", response_model=None, dependencies=[Depends(conflict_role)])
     @body_limit(MAX_PROJECT_BYTES)
     def resolve_conflict(conflict: str, data: schemas.Resolution) -> Record:
-        return projects.resolve(conflict, data.choice, data.files)
+        return projects.resolve(conflict, data.choice, data.files, data.choices)
 
     @api.post(
         "/api/worktrees/{worktree}/branches",

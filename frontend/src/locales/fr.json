@@ -2368,5 +2368,14 @@
   "seeChanges": "Voir les changements",
   "conflictsResolved": "Tous les conflits sont résolus",
   "branchesAndSync": "Branches et synchronisation",
-  "reviewAgain": "Revoir la fusion"
+  "reviewAgain": "Revoir la fusion",
+  "error_branch_changed": "Cette branche a changé entre-temps. Examinez-la de nouveau.",
+  "error_branch_protected": "La branche principale, la branche ouverte et la destination d’une fusion ne peuvent pas être supprimées.",
+  "error_branch_unmerged": "Cette branche contient des versions qui ne sont pas encore fusionnées dans {{branch}}.",
+  "error_edit_conflicts_pending": "Départagez d’abord les enregistrements simultanés de cette branche.",
+  "error_pending_git_edits": "Cette branche contient des modifications faites hors de Duckpad. Enregistrez-les d’abord.",
+  "error_pending_saves": "Des modifications sont encore en cours d’enregistrement. Patientez un instant, puis réessayez.",
+  "error_worktree_branch_moved": "Cette branche a été changée hors de Duckpad. Rétablissez-la d’abord.",
+  "error_worktree_running": "Une exécution est en cours sur cette branche. Arrêtez-la d’abord.",
+  "error_worktree_untracked": "Duckpad a conservé le dossier de cette branche car il contient des fichiers qui ne font pas partie du projet."
 }

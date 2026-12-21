@@ -2368,5 +2368,14 @@
   "seeChanges": "Änderungen ansehen",
   "conflictsResolved": "Alle Konflikte sind gelöst",
   "branchesAndSync": "Branches & Synchronisierung",
-  "reviewAgain": "Merge erneut prüfen"
+  "reviewAgain": "Merge erneut prüfen",
+  "error_branch_changed": "Dieser Branch hat sich inzwischen geändert. Prüfen Sie ihn erneut.",
+  "error_branch_protected": "Der Hauptbranch, der geöffnete Branch und das Ziel einer Zusammenführung können nicht gelöscht werden.",
+  "error_branch_unmerged": "Dieser Branch enthält Versionen, die noch nicht in {{branch}} zusammengeführt sind.",
+  "error_edit_conflicts_pending": "Entscheiden Sie zuerst zwischen den gleichzeitigen Speicherungen dieses Branches.",
+  "error_pending_git_edits": "Dieser Branch enthält Änderungen außerhalb von Duckpad. Speichern Sie sie zuerst.",
+  "error_pending_saves": "Änderungen werden noch gespeichert. Warten Sie kurz und versuchen Sie es erneut.",
+  "error_worktree_branch_moved": "Dieser Branch wurde außerhalb von Duckpad gewechselt. Stellen Sie ihn zuerst wieder her.",
+  "error_worktree_running": "Auf diesem Branch läuft eine Ausführung. Stoppen Sie sie zuerst.",
+  "error_worktree_untracked": "Duckpad hat den Ordner dieses Branches behalten, weil er Dateien enthält, die nicht zum Projekt gehören."
 }
