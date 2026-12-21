@@ -59,7 +59,7 @@ Use it to:
 **Docker.** Start a local instance with its own persistent data volume:
 
 ```sh
-docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.31
+docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.32
 ```
 
 Open the one-time setup link from `docker logs duckpad` and choose your admin password.

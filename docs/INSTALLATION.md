@@ -20,11 +20,11 @@ trusted single-user workstation you can explicitly select the Python package's
 [trusted local mode](#trusted-local-mode).
 
 ```sh
-docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.31
+docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.32
 ```
 
 Docker pulls the image, binds port 8765 to your computer's loopback interface
-and creates the named volume. The `0.31` tag follows the compatible releases of
+and creates the named volume. The `0.32` tag follows the compatible releases of
 the current line; from 1.0, use the major version, such as `1`. `--init` runs a
 minimal init process that forwards stop signals and reaps the SQL worker
 processes, and `--restart unless-stopped` starts Duckpad again after a crash or
@@ -65,7 +65,7 @@ previews and needs a locally prepared base image. In a Coolify project, add a
 ```yaml
 services:
   duckpad:
-    image: ghcr.io/hugues31/duckpad:0.31
+    image: ghcr.io/hugues31/duckpad:0.32
     init: true
     restart: unless-stopped
     environment:
@@ -100,7 +100,7 @@ password printed below it. The server must meet the [Docker requirements](#run-w
 AVX2 and BMI2 on amd64, and Landlock ABI 2+ in its kernel.
 
 **Pull latest and restart** moves the service to the newest compatible release
-of its line. To change line or pin a version, replace `0.31` in **Edit Compose
+of its line. To change line or pin a version, replace `0.32` in **Edit Compose
 file**, after reading the release notes. To
 [back up](#back-up-upgrade-and-recover-a-container), stop the service and run the
 commands on the server with the volume name shown in **Persistent Storage**.
@@ -133,12 +133,12 @@ the `command` list in **Servers → your server → Proxy**, then restart the pr
 
 2. After backup succeeds, pull the line tag again, remove the stopped container,
    and start the image on the **same volume**. To move to a newer line, replace
-   `0.31` after reading its release notes.
+   `0.32` after reading its release notes.
 
    ```sh
-   docker pull ghcr.io/hugues31/duckpad:0.31
+   docker pull ghcr.io/hugues31/duckpad:0.32
    docker rm duckpad
-   docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.31
+   docker run -d --name duckpad --init --restart unless-stopped -p 127.0.0.1:8765:8765 -v duckpad-data:/data ghcr.io/hugues31/duckpad:0.32
    ```
 
    At startup, Duckpad keeps a copy of the instance database, then upgrades it in
@@ -366,7 +366,7 @@ See [Compose run](https://docs.docker.com/reference/cli/docker/compose/run/).
 Read the [release notes](https://github.com/hugues31/duckpad/releases), stop
 Duckpad and [back it up](#upgrades-and-backups), then run
 `pip install --upgrade duckpad` and start it again. To stay on a release line,
-name it in the requirement: `pip install --upgrade "duckpad==0.31.*"`, or
+name it in the requirement: `pip install --upgrade "duckpad==0.32.*"`, or
 `"duckpad>=1,<2"` from 1.0. The [compatibility policy](COMPATIBILITY.md) lists
 the supported upgrades. The first start upgrades the instance database. Before
 changing it, Duckpad copies it to the `upgrade-copies` folder of the instance
@@ -523,7 +523,7 @@ published image, which runs as UID 10001 with its home in `/data`:
 ```yaml
 services:
   duckpad:
-    image: ghcr.io/hugues31/duckpad:0.31
+    image: ghcr.io/hugues31/duckpad:0.32
     init: true
     restart: unless-stopped
     ports: ["127.0.0.1:8765:8765"]
