@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { fetchOrigin, signIn, toast } from "./helpers";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { branchPicker, fetchOrigin, signIn, toast } from "./helpers";
 import en from "../src/locales/en.json" with { type: "json" };
 import fr from "../src/locales/fr.json" with { type: "json" };
 
@@ -47,13 +47,25 @@ async function change(page: Page, id: string, mutate: (bundle: any) => void) {
   return response.json();
 }
 
+const gitDialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Branches & synchronization" });
+
+/** A branch row of the Branches tab, found by its exact name. */
+const branchRow = (dialog: Locator, name: string) =>
+  dialog.locator(".branch-row").filter({
+    has: dialog
+      .page()
+      .locator(".branch-row-name strong")
+      .getByText(name, { exact: true }),
+  });
+
 async function openGit(page: Page, tab = "Branches") {
   await page.getByRole("link", { name: "History", exact: true }).click();
   await page
     .getByRole("button", { name: "Branches & synchronization", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
-  await dialog.getByRole("button", { name: tab, exact: true }).first().click();
+  const dialog = gitDialog(page);
+  await dialog.getByRole("button", { name: tab, exact: true }).click();
   return dialog;
 }
 
@@ -106,11 +118,13 @@ test("new branch explains missing results and reviews a parameter change into it
     page.getByRole("button", { name: "Git synchronization", exact: true }),
   ).toBeHidden();
   await page.getByTitle("New working branch", { exact: true }).click();
-  const create = page.getByRole("dialog", { name: "New working branch" });
+  const create = page.getByRole("dialog", { name: "New branch", exact: true });
   await create
     .getByLabel("Branch name", { exact: true })
     .fill("experiment/quick-review");
-  await create.getByRole("button", { name: "Create", exact: true }).click();
+  await create
+    .getByRole("button", { name: "Create and open", exact: true })
+    .click();
   await expect(create).toBeHidden();
   const banner = page.locator(".branch-results-notice");
   await expect(banner).toBeVisible();
@@ -190,13 +204,15 @@ test("new branch explains missing results and reviews a parameter change into it
       ).json()
     ).some((b: any) => b.name === "experiment/quick-review"),
   ).toBe(false);
+  await branchPicker(page).click();
+  const menu = page.getByRole("dialog", { name: "Branches", exact: true });
+  await expect(menu.getByText("main", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("option", { name: "experiment/quick-review", exact: true }),
+    menu.getByText("experiment/quick-review", { exact: true }),
   ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   const branches = await openGit(page, "Branches");
-  await expect(branches.locator(".git-branch-panel .git-commit")).toHaveCount(
-    1,
-  );
+  await expect(branches.locator(".branch-row")).toHaveCount(1);
 });
 
 test("Branches confirms deletion, explains protections and redirects another session", async ({
@@ -235,7 +251,6 @@ test("Branches confirms deletion, explains protections and redirects another ses
   await change(page, unmerged.id, (b) => {
     b.flow.nodes[0].params.minimum = 8;
   });
-  const destination = await branch("release");
   const current = await branch("open-branch");
   const moved = await branch("moved");
   await page.goto(`/worktrees/${current.id}/flow`);
@@ -243,23 +258,33 @@ test("Branches confirms deletion, explains protections and redirects another ses
   await observer.goto(`/worktrees/${merged.id}/flow`);
   await expect(observer.locator(".react-flow__node")).toHaveCount(1);
   const dialog = await openGit(page, "Branches");
-  await dialog.getByLabel("Destination branch").selectOption(destination.id);
-  const row = (name: string) =>
-    dialog.locator(".git-branch-panel .git-commit").filter({
-      has: page
-        .locator("strong")
-        .filter({ hasText: new RegExp(`^${name}\\s*(· Current)?$`, "i") }),
-    });
+  const row = (name: string) => branchRow(dialog, name);
+  // Each row says where it stands with main, the branch it merges into.
+  await expect(row("unmerged")).toContainText("1 version not in main yet");
+  await expect(row("already-merged")).toContainText("Merged into main");
+  await expect(row("moved")).toContainText("No change yet");
+  /** The deletion entry of a row's action menu, closed again by the caller. */
+  const deleteEntry = async (name: string) => {
+    await dialog
+      .getByRole("button", { name: `Actions for ${name}`, exact: true })
+      .click();
+    return page
+      .getByRole("menu", { name: `Actions for ${name}` })
+      .getByRole("menuitem", { name: /^Delete…/ });
+  };
   for (const [name, reason] of [
     ["main", "The main branch is protected."],
     ["open-branch", "Open another branch"],
-    ["release", "The destination branch is protected."],
-    ["unmerged", "not merged into release"],
+    ["unmerged", "not merged into main"],
   ]) {
+    // Only merged branches offer deletion on their row; the menu says why others cannot go.
     await expect(
       row(name).getByRole("button", { name: "Delete", exact: true }),
-    ).toBeDisabled();
-    await expect(row(name)).toContainText(reason);
+    ).toHaveCount(0);
+    const entry = await deleteEntry(name);
+    await expect(entry).toBeDisabled();
+    await expect(entry).toContainText(reason);
+    await page.keyboard.press("Escape");
   }
   const remove = row("already-merged").getByRole("button", {
     name: "Delete",
@@ -282,10 +307,8 @@ test("Branches confirms deletion, explains protections and redirects another ses
   await confirm.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(confirm).toBeHidden();
   await expect(row("already-merged")).toHaveCount(0);
-  // A branch that moves after the confirmation opened is kept, and its row says why.
-  await row("moved")
-    .getByRole("button", { name: "Delete", exact: true })
-    .click();
+  // A branch that moves after the confirmation opened is kept, and its menu says why.
+  await (await deleteEntry("moved")).click();
   await change(page, moved.id, (b) => {
     b.flow.nodes[0].params.minimum = 6;
   });
@@ -295,13 +318,17 @@ test("Branches confirms deletion, explains protections and redirects another ses
     .click();
   await expect(
     page.getByRole("alert").filter({
-      hasText: "Branch moved was kept: The branch changed. Review it again.",
+      hasText:
+        "Branch moved was kept: This branch changed meanwhile. Review it again.",
     }),
   ).toBeVisible();
-  await expect(row("moved")).toContainText("not merged into release");
   await expect(
     row("moved").getByRole("button", { name: "Delete", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
+  const entry = await deleteEntry("moved");
+  await expect(entry).toBeDisabled();
+  await expect(entry).toContainText("not merged into main");
+  await page.keyboard.press("Escape");
   await expect(observer).toHaveURL(new RegExp(`/worktrees/${main.id}/flow`));
   await expect(
     observer.getByRole("status").filter({
@@ -317,13 +344,16 @@ test("invalid branch names explain how to recover in fr", async ({ page }) => {
   await page.reload();
   const labels = fr;
   await page.getByTitle(labels.newBranch, { exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: labels.newBranch });
+  const dialog = page.getByRole("dialog", {
+    name: labels.newBranchShort,
+    exact: true,
+  });
   const name = dialog.getByLabel(labels.branchName, { exact: true });
   await expect(name).toHaveValue("");
   await expect(dialog).toContainText(labels.branchNameHint);
   await name.fill("experiment/");
   await dialog
-    .getByRole("button", { name: labels.create, exact: true })
+    .getByRole("button", { name: labels.createAndOpen, exact: true })
     .click();
   await expect(dialog.locator(".notice.error")).toHaveText(
     labels.error_invalid_branch_name,
@@ -335,7 +365,7 @@ test("invalid branch names explain how to recover in fr", async ({ page }) => {
   ).toHaveLength(1);
   await name.fill("experiment/my-change");
   await dialog
-    .getByRole("button", { name: labels.create, exact: true })
+    .getByRole("button", { name: labels.createAndOpen, exact: true })
     .click();
   await expect(dialog).toBeHidden();
   const after = await (await page.request.get("/api/workspace")).json();
@@ -478,11 +508,12 @@ test("review and resolve a field conflict on the flow, review stale heads again,
     b.flow.nodes[0].params.minimum = 20;
   });
   const dialog = await openGit(page, "Branches");
-  await dialog
-    .getByLabel("Source branch")
-    .selectOption("refs/heads/feature/revenue");
-  await dialog
-    .getByRole("button", { name: "Review merge", exact: true })
+  // The row tells the conflict before the merge is reviewed.
+  await expect(branchRow(dialog, "feature/revenue")).toContainText(
+    "1 conflict with main",
+  );
+  await branchRow(dialog, "feature/revenue")
+    .getByRole("button", { name: "Merge into main…", exact: true })
     .click();
   await expect(dialog).toBeHidden();
   const { bar, node } = comparison(page);
@@ -544,18 +575,52 @@ test("configure origin, fetch, review first publication, integrate incoming chan
 }) => {
   const main = await createProject(page);
   const dialog = await openGit(page, "Git synchronization");
+  const status = dialog.locator(".sync-status");
+  await expect(status).toContainText("This project has no origin yet");
+  // Without an origin, its settings are shown open.
   await dialog
     .getByLabel("Repository URL")
     .fill(`https://example.invalid/e2e/${main.id.replaceAll("_", "-")}.git`);
   await dialog.getByLabel("Remote branch", { exact: true }).fill("main");
   await dialog.getByRole("button", { name: "Save configuration" }).click();
+  await expect(status).toContainText(`example.invalid/e2e/`);
   await fetchOrigin(dialog);
-  await expect(dialog).toContainText("Ready for first publication");
-  await dialog.getByRole("button", { name: "Push", exact: true }).click();
-  await dialog
-    .getByRole("button", { name: "Publish reviewed commit", exact: true })
-    .click();
-  await expect(dialog.locator(".git-sync-summary")).toContainText("Up to date");
+  await expect(status).toContainText("main is not on origin yet");
+  await expect(
+    dialog.getByRole("list", { name: "Not on origin yet" }).locator("li"),
+  ).not.toHaveCount(0);
+  const { bar, changes } = comparison(page);
+  /** Review on the flow what the push sends, then push it from there. */
+  const push = async (first: boolean) => {
+    await dialog.getByRole("button", { name: "Push…", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/[?&]publish=1/);
+    await expect(bar).toContainText("Push to origin");
+    await expect(bar.locator(".branch-chip")).toHaveText([
+      "main",
+      "origin/main",
+    ]);
+    if (first) {
+      await expect(bar).toContainText("First push: creates");
+      await expect(changes.locator(".change-item").first()).toBeVisible();
+    } else {
+      // Only the merge version is sent: it changes nothing the flow shows.
+      await expect(bar).toContainText("1 version");
+      await expect(changes.locator(".comparison-empty")).toHaveText(
+        "No differences",
+      );
+    }
+    await bar.getByRole("button", { name: "Push", exact: true }).click();
+    await expect(bar).toContainText("main pushed to origin/main");
+    await bar.getByRole("button", { name: "Close comparison" }).click();
+    await expect(bar).toBeHidden();
+  };
+  await push(true);
+  const button = page.getByRole("button", {
+    name: "Git synchronization",
+    exact: true,
+  });
+  await expect(button).toContainText("↓0 ↑0");
   const incoming = await (
     await page.request.post(`/api/worktrees/${main.id}/branches`, {
       data: { name: "incoming" },
@@ -581,38 +646,41 @@ test("configure origin, fetch, review first publication, integrate incoming chan
     { data: state },
   );
   expect(pushed.ok()).toBeTruthy();
-  await dialog.getByRole("button", { name: "Reload state" }).click();
+  await button.click();
   await fetchOrigin(dialog);
-  await expect(dialog.locator(".git-sync-summary")).toContainText("Behind");
-  await dialog.getByRole("button", { name: "Pull" }).click();
+  await expect(status).toContainText("origin has 1 new version for main");
+  await expect(
+    dialog.getByRole("list", { name: "New on origin" }).locator("li"),
+  ).toHaveCount(1);
+  await expect(dialog).toContainText("Everything is on origin.");
+  await dialog.getByRole("button", { name: "Pull…", exact: true }).click();
   // Incoming changes open as a merge review on the flow.
   await expect(dialog).toBeHidden();
-  const { bar, changes } = comparison(page);
   await expect(bar.locator(".branch-chip")).toHaveText(["origin/main", "main"]);
-  await expect(changes.locator(".change-item")).toHaveText(/project/);
+  await expect(changes.locator(".change-item")).toHaveText(
+    /Project documentation/,
+  );
   await bar.getByRole("button", { name: "Merge into main" }).click();
   await expect(bar).toContainText("origin/main merged into main");
-  await page
-    .getByRole("button", { name: "Git synchronization", exact: true })
-    .click();
-  await expect(dialog.locator(".git-sync-summary")).toContainText("Ahead");
-  await dialog.getByRole("button", { name: "Push", exact: true }).click();
-  await dialog
-    .getByRole("button", { name: "Publish reviewed commit", exact: true })
-    .click();
-  await expect(dialog.locator(".git-sync-summary")).toContainText("Up to date");
-  // Pull fetches first and opens no empty review when nothing is incoming.
-  await dialog.getByRole("button", { name: "Pull" }).click();
-  await expect(dialog.getByRole("status")).toHaveText(
-    "No incoming changes on origin.",
+  await button.click();
+  await expect(status).toContainText(
+    /main has \d+ versions? that (is|are) not on origin yet/,
   );
   await expect(
-    dialog.getByRole("button", { name: "Apply reviewed merge" }),
-  ).toBeHidden();
-  await page.keyboard.press("Escape");
+    dialog.getByRole("button", { name: "Pull…", exact: true }),
+  ).toHaveCount(0);
+  await push(false);
+  await button.click();
+  await expect(status).toContainText("main is up to date with origin");
+  await expect(dialog).toContainText("Nothing new on origin for main.");
   await expect(
-    page.getByRole("button", { name: "Git synchronization", exact: true }),
-  ).toContainText("↓0 ↑0");
+    dialog.getByRole("button", { name: "Push…", exact: true }),
+  ).toHaveCount(0);
+  // The technical details keep the raw state for whoever needs it.
+  await dialog.getByText("Technical details", { exact: true }).click();
+  await expect(dialog).toContainText("Up to date");
+  await page.keyboard.press("Escape");
+  await expect(button).toContainText("↓0 ↑0");
 });
 
 test("outdated comparison responses cannot replace the latest selection", async ({
@@ -732,43 +800,43 @@ test("closing the dialog during an action neither navigates nor closes the next 
   page,
 }) => {
   const main = await createProject(page);
-  await page.request.post(`/api/worktrees/${main.id}/branches`, {
-    data: { name: "feature/late" },
+  const late = await (
+    await page.request.post(`/api/worktrees/${main.id}/branches`, {
+      data: { name: "feature/late" },
+    })
+  ).json();
+  await change(page, late.id, (b) => {
+    b.flow.nodes[0].params.minimum = 3;
   });
   let hold = false;
   let release = () => {};
   const released = new Promise<void>((resolve) => (release = resolve));
   let started = () => {};
   const holding = new Promise<void>((resolve) => (started = resolve));
-  await page.route(
-    `**/api/worktrees/${main.id}/git/branches`,
-    async (route) => {
-      if (!hold) return route.continue();
-      hold = false;
-      started();
-      await released;
-      await route.continue().catch(() => {});
-    },
-  );
+  await page.route(`**/api/worktrees/${main.id}/git/reviews`, async (route) => {
+    if (!hold) return route.continue();
+    hold = false;
+    started();
+    await released;
+    await route.continue().catch(() => {});
+  });
   const dialog = await openGit(page, "Branches");
   hold = true;
-  await dialog
-    .locator(".git-commit")
-    .filter({ hasText: "feature/late" })
-    .getByRole("button", { name: "Open isolated worktree", exact: true })
+  await branchRow(dialog, "feature/late")
+    .getByRole("button", { name: "Merge into main…", exact: true })
     .click();
   await holding;
-  const aborted = page.waitForEvent("requestfailed", (request) =>
-    request.url().endsWith(`/worktrees/${main.id}/git/branches`),
-  );
   await page.keyboard.press("Escape");
-  await aborted;
   await expect(dialog).toBeHidden();
   await page.getByTitle("New working branch", { exact: true }).click();
-  const next = page.getByRole("dialog", { name: "New working branch" });
+  const next = page.getByRole("dialog", { name: "New branch", exact: true });
   await expect(next).toBeVisible();
+  const reviewed = page.waitForResponse((response) =>
+    response.url().endsWith(`/worktrees/${main.id}/git/reviews`),
+  );
   release();
-  // The closed dialog aborts its refresh; releasing the held route must not affect its successor.
+  await reviewed;
+  // The review proposed after the dialog closed must not open, nor close its successor.
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 500)));
   await expect(next).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/worktrees/${main.id}/history`));
@@ -782,21 +850,25 @@ test("the branches tab creates branches with the shared branch dialog", async ({
   await page
     .getByRole("button", { name: "Branches & synchronization", exact: true })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Project Git workspace" });
+  const dialog = gitDialog(page);
   const close = dialog.getByRole("button", { name: "Close", exact: true });
   await expect(close).toBeFocused();
+  await expect(branchRow(dialog, "main")).toBeVisible();
   await close.focus();
   await page.keyboard.press("Shift+Tab");
+  // Focus stays in the dialog: back from its first control to its last one.
   await expect(
-    dialog.getByRole("button", { name: "New working branch", exact: true }),
+    dialog.getByRole("button", { name: "Actions for main", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(close).toBeFocused();
-  await dialog
-    .getByRole("button", { name: "New working branch", exact: true })
-    .click();
+  const newBranch = dialog.getByRole("button", {
+    name: "New branch",
+    exact: true,
+  });
+  await newBranch.click();
   await expect(dialog).toBeHidden();
-  const create = page.getByRole("dialog", { name: "New working branch" });
+  const create = page.getByRole("dialog", { name: "New branch", exact: true });
   const name = create.getByLabel("Branch name", { exact: true });
   await expect(name).toBeFocused();
   await page.keyboard.press("Escape");
@@ -807,16 +879,18 @@ test("the branches tab creates branches with the shared branch dialog", async ({
   });
   await expect(opener).toBeFocused();
   await openGit(page, "Branches");
-  await dialog
-    .getByRole("button", { name: "New working branch", exact: true })
-    .click();
+  await newBranch.click();
   await name.fill("experiment/");
-  await create.getByRole("button", { name: "Create", exact: true }).click();
+  await create
+    .getByRole("button", { name: "Create and open", exact: true })
+    .click();
   await expect(create.getByRole("alert")).toHaveText(
     en.error_invalid_branch_name,
   );
   await name.fill("experiment/from-git");
-  await create.getByRole("button", { name: "Create", exact: true }).click();
+  await create
+    .getByRole("button", { name: "Create and open", exact: true })
+    .click();
   await expect(create).toBeHidden();
   await expect(toast(page, en.branchCreated)).toBeVisible();
   const workspace = await (await page.request.get("/api/workspace")).json();
@@ -847,9 +921,7 @@ test("the synchronization button reports a failed status check and retries it", 
   await page.unroute("**/git/remote");
   await button.click();
   await expect(button).toBeHidden();
-  await expect(
-    page.getByRole("dialog", { name: "Project Git workspace" }),
-  ).toBeVisible();
+  await expect(gitDialog(page)).toBeVisible();
 });
 
 test("normal node code has a readable SQL diff in the comparison", async ({
