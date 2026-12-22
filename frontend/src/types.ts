@@ -229,6 +229,7 @@ type Capability = "read" | "write";
 export type ConnectorFamily = "database" | "storage";
 export interface Snapshot {
   python_enabled?: boolean;
+  shared_descriptions_revision?: number;
   node_names?: NodeNames;
   partitions?: Record<string, PartitionDescription>;
   role: ProjectRole;
@@ -328,6 +329,8 @@ export interface Connection {
   id: string;
   name: string;
   connector: string;
+  /** Who may edit shared descriptions kept with this connection. */
+  description_editors?: "editors" | "admins";
   /** Parameter values per environment; secrets are masked. */
   environments: Record<string, Record<string, Json>>;
 }
@@ -400,6 +403,7 @@ export interface Workspace {
     environment_details: Environment[];
     connectors: Connector[];
     connections: Connection[];
+    shared_description_counts?: Record<string, number>;
     duckdb_version?: string;
   };
 }

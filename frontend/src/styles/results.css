@@ -383,20 +383,83 @@
   gap: 8px;
 }
 .inline-text.editing {
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
 }
 .inline-text textarea {
   width: 100%;
   font-size: 12px;
 }
-.dataset-description {
+.inline-text.editing textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.inline-text-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.inline-text-actions .spacer {
+  flex: 1;
+}
+.dataset-description {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
   flex: 1;
   font-size: 12px;
+}
+.dataset-description > .muted.small {
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+.dataset-description-body {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  flex: 1;
+}
+.dataset-description .inline-text {
+  justify-content: flex-start;
+}
+.shared-table-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 6px 14px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
+  flex-shrink: 0;
+}
+.shared-table-banner svg {
+  flex: none;
+}
+.shared-table-banner b {
+  font-weight: 650;
+}
+.shared-table-banner .sep {
+  opacity: 0.45;
+}
+.shared-table-banner .spacer {
+  flex: 1;
+}
+.shared-banner-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 11.5px;
+  padding: 0;
+}
+.columns-table td:nth-child(2) {
+  white-space: nowrap;
 }
 .schema-chip {
   display: inline-flex;

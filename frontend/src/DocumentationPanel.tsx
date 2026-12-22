@@ -8,7 +8,10 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import type { InheritedColumns } from "./columnDocumentation";
+import type {
+  InheritedColumns,
+  ResolvedDocumentation,
+} from "./columnDocumentation";
 import GeneratedDocumentation, {
   documentationSections,
 } from "./GeneratedDocumentation";
@@ -292,8 +295,12 @@ export default function DocumentationPanel({
   environment,
   environments,
   inherited,
+  resolved,
+  onRefreshResolved,
 }: {
   inherited?: InheritedColumns;
+  resolved?: ResolvedDocumentation;
+  onRefreshResolved?: () => void;
   readOnly?: boolean;
   snapshot: Snapshot;
   statuses: Statuses;
@@ -308,8 +315,8 @@ export default function DocumentationPanel({
   const language = useLanguage();
   const page = useRef<HTMLElement>(null);
   const documentation = useMemo(
-    () => projectDocumentation(snapshot, statuses, t, inherited),
-    [snapshot, statuses, t, inherited],
+    () => projectDocumentation(snapshot, statuses, t, inherited, resolved),
+    [snapshot, statuses, t, inherited, resolved],
   );
   const entries = useMemo(
     () => (documentation ? outline(documentation, t) : []),
@@ -511,10 +518,12 @@ export default function DocumentationPanel({
               environments={environments}
               worktree={snapshot.worktree.id}
               environment={environment}
+              projectName={documentation.name}
               printing={printing}
               onSaveDocumentation={
                 readOnly || printing ? undefined : onSaveDocumentation
               }
+              onRefreshResolved={onRefreshResolved}
             />
           ) : (
             <p className="doc-empty">{t("docNoNodes")}</p>

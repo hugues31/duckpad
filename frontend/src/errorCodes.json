@@ -34,6 +34,7 @@
     "scenario_disabled": [],
     "scenario_not_found": [],
     "scenario_run_not_found": [],
+    "shared_descriptions_admin_only": ["connection"],
     "ssh_consent_required": ["url"],
     "ssh_key_required": [],
     "target_unavailable": [],

@@ -2,6 +2,9 @@ import {
   inheritedDescription,
   type InheritedColumns,
   type InheritedDescription,
+  type ResolvedColumnText,
+  type ResolvedDocumentation,
+  type ResolvedOutput,
 } from "./columnDocumentation";
 import { exposedSource, nodeInterface } from "./graph";
 import { nodeLabel, templateLabel, type Translate } from "./i18n";
@@ -29,6 +32,12 @@ export interface DocumentedColumn {
   name: string;
   type: string;
   description: string;
+  /** Project-only text in documentation.json, if authored. */
+  projectDescription?: string;
+  /** Set when the column maps to a shared connection resource column. */
+  sourceColumn?: string;
+  /** Resolved three-tier provenance for a connection-backed source column. */
+  resolved?: ResolvedColumnText;
   /** Set when the description comes from an upstream column carried unchanged. */
   inherited?: InheritedDescription;
 }
@@ -38,6 +47,10 @@ export interface DocumentedOutput {
   /** The retained result in the current environment, if the output has run. */
   dataset?: Dataset;
   description: string;
+  /** Project-only dataset description in documentation.json, if authored. */
+  projectDescription?: string;
+  /** Resolved connection resource info and descriptions when this output reads a connection. */
+  resolved?: ResolvedOutput;
   columns: DocumentedColumn[];
   /** Names of the charts and shared views saved on the output. */
   charts: string[];
@@ -223,9 +236,11 @@ export function projectDocumentation(
   statuses: Statuses,
   t: Translate,
   inherited?: InheritedColumns,
+  resolved?: ResolvedDocumentation,
 ): ProjectDocumentation | null {
   const bundle = snapshot.bundle;
   if (!bundle) return null;
+  const effectiveInherited = resolved?.inherited ?? inherited;
   const docs = readableDocumentation(bundle);
   const connections = new Map(
     snapshot.connections.map((connection) => [connection.id, connection]),
@@ -388,27 +403,53 @@ export function projectDocumentation(
           const dataset = statuses.nodes[source.node]?.outputs[source.port];
           const key = outputKey({ node: id, port });
           const descriptions = docs.columns?.[key] || {};
+          const resolvedOutput = resolved?.outputs?.[key];
+          const projectDataset = docs.datasets?.[key] || "";
           return {
             port,
             dataset,
-            description: docs.datasets?.[key] || "",
+            description: resolvedOutput?.dataset.description || projectDataset,
+            ...(resolvedOutput
+              ? {
+                  projectDescription: projectDataset,
+                  resolved: resolvedOutput,
+                }
+              : {}),
             columns: (
               dataset?.columns ||
-              Object.keys({ ...inherited?.[key], ...descriptions }).map(
-                (name) => ({ name, type: "" }),
-              )
+              Object.keys({
+                ...effectiveInherited?.[key],
+                ...resolvedOutput?.columns,
+                ...descriptions,
+              }).map((name) => ({ name, type: "" }))
             ).map((column) => {
-              const upstream = descriptions[column.name]
-                ? undefined
-                : inheritedDescription(
-                    snapshot,
-                    column.name,
-                    inherited?.[key]?.[column.name],
-                    t,
-                  );
+              const sourceColumn = resolvedOutput
+                ? resolvedOutput.all_passthrough
+                  ? column.name
+                  : resolvedOutput.passthrough_columns[column.name]
+                : undefined;
+              const resolvedCol = resolvedOutput?.columns?.[column.name];
+              const upstream =
+                descriptions[column.name] || resolvedCol?.description
+                  ? undefined
+                  : inheritedDescription(
+                      snapshot,
+                      column.name,
+                      effectiveInherited?.[key]?.[column.name],
+                      t,
+                    );
               return {
                 ...column,
-                description: descriptions[column.name] || upstream?.text || "",
+                description:
+                  resolvedCol?.description ||
+                  descriptions[column.name] ||
+                  upstream?.text ||
+                  "",
+                ...(resolvedOutput
+                  ? { projectDescription: descriptions[column.name] || "" }
+                  : {}),
+                ...(sourceColumn ? { sourceColumn } : {}),
+                ...(resolvedCol ? { resolved: resolvedCol } : {}),
                 ...(upstream ? { inherited: upstream } : {}),
               };
             }),

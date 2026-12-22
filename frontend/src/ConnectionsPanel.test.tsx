@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import ConnectionsPanel from "./ConnectionsPanel";
 import type { Workspace } from "./types";
@@ -237,4 +238,65 @@ it("offers a choice parameter's values and shows no value a save would not store
       },
     },
   ]);
+});
+
+it("configures shared description editors and warns before deleting shared descriptions", async () => {
+  const requests: { url: string; method: string; body?: unknown }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      requests.push({
+        url,
+        method: init?.method || "GET",
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      return Promise.resolve(json({}));
+    }),
+  );
+  const withShared = structuredClone(workspace);
+  withShared.catalog.shared_description_counts = { warehouse: 4 };
+  render(
+    <ConnectionsPanel
+      workspace={withShared}
+      refresh={async () => {}}
+      onEditor={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /Warehouse/ }));
+  const policySelect = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Who can edit shared descriptions",
+  });
+  expect(policySelect.value).toBe("editors");
+  fireEvent.change(policySelect, { target: { value: "admins" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  });
+  expect(requests[0].method).toBe("PUT");
+  expect(
+    (requests[0].body as { description_editors?: string }).description_editors,
+  ).toBe("admins");
+
+  // Re-open to test connection deletion confirmation.
+  fireEvent.click(screen.getByRole("button", { name: /Warehouse/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(
+    screen.getByText(
+      /Deleting this connection also removes 4 shared descriptions kept with it and their history/,
+    ),
+  ).toBeTruthy();
+  const confirmDialog = screen.getByRole("dialog", {
+    name: "Delete connection",
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", { name: "Delete" }),
+    );
+  });
+  expect(
+    requests.some(
+      (req) =>
+        req.method === "DELETE" &&
+        req.url.endsWith("/catalog/connection/warehouse"),
+    ),
+  ).toBe(true);
 });

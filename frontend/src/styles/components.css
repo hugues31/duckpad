@@ -505,3 +505,229 @@ a.button {
 .inherited-from code {
   font-size: inherit;
 }
+/* Under a source table or column description: database comment, shared description or project override. */
+.description-origin {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  opacity: 0.85;
+}
+.description-origin svg {
+  flex: none;
+  align-self: center;
+}
+.description-origin .origin-connection {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 2px;
+}
+.description-origin.project {
+  color: var(--accent);
+  opacity: 1;
+}
+.description-origin button.text-button {
+  font-size: inherit;
+  color: inherit;
+  padding: 0;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+}
+.description-origin button.text-button:hover {
+  text-decoration-color: currentColor;
+}
+/* Scope selector inside an inline description editor for connection-backed sources. */
+.description-scope {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  font-size: 12px;
+}
+.description-scope-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  opacity: 0.8;
+}
+.description-scope label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.description-scope label b {
+  font-weight: 650;
+}
+.description-scope label small {
+  display: block;
+  color: var(--muted);
+  opacity: 0.8;
+  font-size: 11px;
+  margin-top: 1px;
+}
+.description-scope input[type="radio"] {
+  margin-top: 2px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.description-scope .scope-reason {
+  color: var(--muted);
+  font-size: 11px;
+  padding-top: 2px;
+}
+/* Bulk share project descriptions modal. */
+.share-descriptions-body {
+  display: grid;
+  gap: 14px;
+}
+.share-descriptions-section {
+  display: grid;
+  gap: 8px;
+}
+.share-descriptions-section h4 {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.share-descriptions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.share-descriptions-list li {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+}
+.share-descriptions-list label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+}
+.share-descriptions-list input[type="checkbox"] {
+  margin-top: 3px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.share-descriptions-list p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.share-conflicts-list {
+  display: grid;
+  gap: 10px;
+}
+.share-conflict-card {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  display: grid;
+  gap: 8px;
+}
+.share-conflict-card legend {
+  font-weight: 650;
+  font-size: 12.5px;
+  padding: 0 4px;
+}
+.share-conflict-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.share-conflict-compare > div {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+.share-conflict-compare p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.share-conflict-choices {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+.share-conflict-choices label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.share-conflict-choices input[type="radio"] {
+  accent-color: var(--accent);
+}
+@media (max-width: 560px) {
+  .share-conflict-compare {
+    grid-template-columns: 1fr;
+  }
+}
+/* Inspector Documentation tab: source resource summary under node notes. */
+.inspector-source-docs {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 8px;
+}
+.inspector-source-docs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inspector-source-docs-head h4 {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.inspector-source-resource {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+}
+.inspector-source-columns {
+  margin: 6px 0 0;
+  display: grid;
+  gap: 8px;
+}
+.inspector-source-column {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.inspector-source-column dt {
+  margin-bottom: 2px;
+}
+.inspector-source-column dd {
+  margin: 0;
+}
+.source-preview-description {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}

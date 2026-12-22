@@ -856,6 +856,7 @@
   .doc-node-open,
   .documentation-actions,
   .doc-output .inline-text :is(button, .muted),
+  .doc-output .description-origin button,
   .doc-output form.inline-text,
   .documentation-page [data-tooltip]::after {
     display: none;
