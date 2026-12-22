@@ -142,6 +142,22 @@ Export table matches columns by name: every input column must exist in the desti
 
 Template authors declare the same fields with the `schema_name(connection)` and `table_name(schema)` parameter types, described in the [SQL templates guide](SQL.md#parameter-values).
 
+### Database comments
+
+When Duckpad reads a database table's schema — during a source run, a table
+preview in the inspector, or browsing database objects — it also reads any
+table, view, and column comments exposed by DuckDB's catalog metadata and caches
+them per environment in the instance database. Displaying pages never queries
+external databases. See [Shared descriptions and database comments](DOCUMENTATION.md#shared-descriptions-and-database-comments)
+for how database comments combine with shared and project descriptions.
+
+| Connector family | Database comments (`COMMENT ON`) |
+| --- | --- |
+| Attached DuckDB files | Supported: table, view, and column comments are read via `duckdb_tables()`, `duckdb_views()`, and `duckdb_columns()`. |
+| PostgreSQL (`postgres`) | Supported: DuckDB's `postgres` extension loads table, view, and column comments from PostgreSQL's `pg_description` catalog into `duckdb_tables()` and `duckdb_columns()` (servers falling back to `information_schema.columns` return none). |
+| Oracle · OraDuck (`oraduck`) | Not exposed by the extension: OraDuck does not currently query `ALL_TAB_COMMENTS` or `ALL_COL_COMMENTS`. Duckpad shows no database comment rather than an error; shared descriptions still apply normally. |
+| SQLite and connectors without comment metadata | None returned; Duckpad displays no database comment and raises no error. |
+
 ## Configure and grant a connection
 
 A connector defines how to reach a type of storage. A connection is a named
@@ -172,6 +188,13 @@ keeps only parameters declared by the selected connector, in every environment.
 To create a connection, use `PUT /api/catalog/connection?create=true` (409 if the
 identifier exists). For updates, use `?create=false` or omit `create` (404 if the
 connection does not exist). Masked secrets in an update retain their stored values.
+
+Each connection also configures **Who can edit shared descriptions**
+(`description_editors`): **Editors of authorized projects** (`"editors"`, the
+default) or **Instance administrators only** (`"admins"`). Shared descriptions,
+their edit history, and cached database comments live with the connection in the
+instance database; deleting a connection removes them too, and the confirmation
+dialog notes this before deleting.
 
 ![Create a server folder connection with separate development and production settings](images/connection.png)
 

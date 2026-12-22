@@ -71,6 +71,59 @@ Edit the child's description to give it a more specific meaning. Clear that
 override to use the upstream text again. Inherited text follows upstream edits
 without a run or an extra Git commit.
 
+## Shared descriptions and database comments
+
+Descriptions for connection-backed sources follow the table or file across
+projects instead of being rewritten in every project. This applies to:
+
+- **Load table** and file loaders (**Load CSV**, **Load Parquet**, **Load XLSX**,
+  **Load JSON**, **Load Delta**) that read through a granted connection;
+- custom SQL source nodes that read a single identifiable connection resource,
+  for columns that pass through unchanged.
+
+Uploaded **Project files** have no connection and keep their descriptions in the
+project files.
+
+For a connection-backed source table, file, or passthrough column, Duckpad
+resolves the displayed text in this order:
+
+1. the text written in the current project (`documentation.json`);
+2. the shared description kept with the connection in the instance database;
+3. the comment stored in the source database (`COMMENT ON`), read when Duckpad
+   discovers the schema (source runs, table previews, and database browsing) and
+   cached in the instance. Viewing pages never queries external databases.
+
+An origin line beneath each description states where it comes from (**Comment in
+the database**, **Shared description**, or **Written in this project**).
+Downstream inheritance (**Inherited from …**) starts from this resolved text.
+Resolved descriptions appear across **Results → Columns**, the
+**Documentation** tab, **Export PDF**, the **Inspector**, column lineage, the
+**Assistant**, and the MCP `read_documentation` and `read_schemas` tools.
+
+When editing a table, file, or passthrough column description, choose where to
+save it:
+
+- **Every project that reads this table** (default): stores the description with
+  the connection so every authorized project reading the same resource sees it
+  immediately without a run or Git commit. The option names other projects you
+  can open that read the resource and counts any remaining ones. Every shared
+  edit keeps its previous text, author, and timestamp in the instance database.
+- **This project only**: saves an override in the current project's
+  `documentation.json`. Select **Use the shared one** (or **Use the database
+  comment**) to remove the project override and return to the shared or database
+  text.
+
+If a connection restricts shared description edits to instance administrators,
+non-admin project editors only see the project scope along with the reason.
+Readers cannot edit project or shared descriptions, and accounts without access
+to a connection cannot read or modify its shared descriptions.
+
+When a project already has local descriptions for a connection-backed source,
+the table banner in **Results → Columns** offers **Share project descriptions**
+to move them to the connection in one step. If a different shared description
+already exists, Duckpad displays both texts side by side and leaves them
+unchanged unless you explicitly choose to replace or adopt the shared one.
+
 ## Export as PDF
 
 **Export PDF** opens the browser's print dialog with a layout made for paper:
