@@ -37,7 +37,6 @@ import {
   type SharedEditContext,
 } from "./OutputDescriptions";
 import { worktreeUrl } from "./navigation";
-import Pager from "./Pager";
 import {
   clock,
   outputKey,
@@ -61,7 +60,6 @@ import { useAsyncAction } from "./useAsyncAction";
 import { usePartitionQuery } from "./worktree";
 import { readableDocumentation } from "./readableDocumentation";
 
-const COLUMNS_PAGE_SIZE = 100;
 const EMPTY_DESCRIPTIONS: Record<string, string> = {};
 const EMPTY_RESOLVED: ResolvedText = {
   description: "",
@@ -108,7 +106,6 @@ export default function ResultsColumns({
   const descriptions = documentation?.columns?.[key] ?? EMPTY_DESCRIPTIONS;
   const projectName = snapshot.bundle?.flow?.name || t("projectDocs");
   const [shareOpen, setShareOpen] = useState(false);
-  const [page, setPage] = useState({ scope: "", offset: 0 });
 
   const endpoint = withQuery(
     `/worktrees/${worktree}/statistics/${encodeURIComponent(target.node)}`,
@@ -154,15 +151,6 @@ export default function ResultsColumns({
     ],
   );
   const filter = useColumnFilter(columns);
-  const pageScope = `${key}\0${filter.query}`;
-  const pageOffset =
-    page.scope === pageScope && page.offset < filter.items.length
-      ? page.offset
-      : 0;
-  const visibleItems =
-    filter.items.length > COLUMNS_PAGE_SIZE
-      ? filter.items.slice(pageOffset, pageOffset + COLUMNS_PAGE_SIZE)
-      : filter.items;
   const schema = info?.schema;
   const changes = schema
     ? schema.added.length + schema.removed.length + schema.retyped.length
@@ -297,15 +285,6 @@ export default function ResultsColumns({
           />
         </div>
         <ColumnFilter filter={filter} />
-        {filter.items.length > COLUMNS_PAGE_SIZE && (
-          <Pager
-            offset={pageOffset}
-            total={filter.items.length}
-            pageSize={COLUMNS_PAGE_SIZE}
-            onOffset={(offset) => setPage({ scope: pageScope, offset })}
-            className="row small muted"
-          />
-        )}
         {schema && (
           <span
             className={`schema-chip ${changes ? "changed" : ""}`}
@@ -459,7 +438,7 @@ export default function ResultsColumns({
             </tr>
           </thead>
           <tbody>
-            {visibleItems.map(({ column, index }) => {
+            {filter.items.map(({ column, index }) => {
               const sourceColumn = resolvedOutput
                 ? resolvedOutput.all_passthrough
                   ? column.name

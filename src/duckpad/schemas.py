@@ -503,9 +503,20 @@ class SharedDescriptionEntry(BaseModel):
 class SharedDescriptionUpdate(BaseModel):
     """One or more shared description updates for a connection-backed resource."""
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid")
     connection: str = Field(min_length=1, max_length=128)
     kind: Literal["table", "file"]
-    schema_name: str = Field(default="", alias="schema", max_length=512)
+    schema_name: str = Field(default="", max_length=512)
     name: str = Field(min_length=1, max_length=1024)
     entries: list[SharedDescriptionEntry] = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_schema_key(cls, data):
+        # FastAPI 0.115 copies Field(alias=...) into Annotated[T, FieldInfo], which
+        # raises Pydantic's UnsupportedFieldAttributeWarning under strict warnings.
+        if isinstance(data, dict) and "schema" in data and "schema_name" not in data:
+            updated = dict(data)
+            updated["schema_name"] = updated.pop("schema")
+            return updated
+        return data

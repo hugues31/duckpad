@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import ResultsColumns from "./ResultsColumns";
@@ -485,7 +486,7 @@ it("renders and filters a 350-column table smoothly with resolved descriptions",
       ),
     ),
   );
-  render(
+  const { container } = render(
     <MemoryRouter>
       <ResultsColumns
         statuses={{ nodes: {}, active: null }}
@@ -506,16 +507,20 @@ it("renders and filters a 350-column table smoothly with resolved descriptions",
       />
     </MemoryRouter>,
   );
-  expect(
-    await screen.findByText("Shared column 0", {}, { timeout: 5000 }),
-  ).toBeTruthy();
-  expect(screen.getByText("1–100 / 350")).toBeTruthy();
-  expect(screen.queryByText("Shared column 349")).toBeNull();
-  fireEvent.click(screen.getByLabelText("Next"));
-  expect(screen.getByText("101–200 / 350")).toBeTruthy();
-  expect(screen.getByText("Shared column 100")).toBeTruthy();
-  const filterInput = screen.getByPlaceholderText("Filter column names");
+  await waitFor(() =>
+    expect(
+      container.querySelector(".columns-table tbody tr")?.textContent,
+    ).toContain("Shared column 0"),
+  );
+  const rows = container.querySelectorAll(".columns-table tbody tr");
+  expect(rows).toHaveLength(350);
+  expect(rows[349]?.textContent).toContain("Shared column 349");
+  const filterInput = container.querySelector<HTMLInputElement>(
+    'input[placeholder="Filter column names"]',
+  )!;
   fireEvent.change(filterInput, { target: { value: "col_349" } });
-  expect(screen.getByText("Shared column 349")).toBeTruthy();
+  const filteredRows = container.querySelectorAll(".columns-table tbody tr");
+  expect(filteredRows).toHaveLength(1);
+  expect(filteredRows[0]?.textContent).toContain("Shared column 349");
   expect(screen.queryByText("Shared column 0")).toBeNull();
-});
+}, 15000);

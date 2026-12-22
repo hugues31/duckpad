@@ -28,6 +28,8 @@ def upgrade():
             "connection_description_editors",
             "description_editors IN ('editors', 'admins')",
         )
+    with op.batch_alter_table("connection") as batch:
+        batch.alter_column("description_editors", server_default=None)
 
     op.create_table(
         "shared_description",
