@@ -44,13 +44,21 @@ def run(
     *,
     setup: bool = True,
     table: tuple[str, str] | None = None,
+    include_comments: bool = False,
 ) -> Record:
     """Prepare one captured connection in a child process, or only load its extensions.
 
     After setup, a database connection lists its schemas and tables, and a storage connection
     checks that a folder root exists. Errors never contain the connection's secrets.
     """
-    payload = {"config": config, "captured": captured, "offline": offline, "setup": setup, "table": table}
+    payload = {
+        "config": config,
+        "captured": captured,
+        "offline": offline,
+        "setup": setup,
+        "table": table,
+        "include_comments": include_comments,
+    }
     timeout = TIMEOUT if setup else INSTALL_TIMEOUT
     try:
         result = subprocess.run(
@@ -111,7 +119,73 @@ def check_extensions(config: Record, connection: Record, offline: Record, secret
     run(config, {"extensions": connection}, offline, secrets, setup=False)
 
 
-def objects(db: SQLCursor, alias: str) -> Record:
+def table_comments(db: SQLCursor, alias: str, schema: str, table: str) -> Record | None:
+    """Read table/view and column comments for one attached object, or None if unsupported."""
+    try:
+        row = db.execute(
+            "SELECT comment FROM duckdb_tables() "
+            "WHERE database_name = ? AND schema_name = ? AND table_name = ? "
+            "AND comment IS NOT NULL AND comment <> '' "
+            "UNION ALL "
+            "SELECT comment FROM duckdb_views() "
+            "WHERE database_name = ? AND schema_name = ? AND view_name = ? "
+            "AND comment IS NOT NULL AND comment <> '' "
+            "LIMIT 1",
+            [alias, schema, table, alias, schema, table],
+        ).fetchone()
+        columns = db.execute(
+            "SELECT column_name, comment FROM duckdb_columns() "
+            "WHERE database_name = ? AND schema_name = ? AND table_name = ? "
+            "AND comment IS NOT NULL AND comment <> ''",
+            [alias, schema, table],
+        ).fetchall()
+    except (duckdb.Error, Problem):
+        return None
+    table_comment = row[0].strip() if row and isinstance(row[0], str) and row[0].strip() else ""
+    return {
+        "table": table_comment,
+        "columns": {
+            str(name): comment.strip()
+            for name, comment in columns
+            if isinstance(comment, str) and comment.strip()
+        },
+    }
+
+
+def all_comments(db: SQLCursor, alias: str) -> Record | None:
+    """Read all non-empty table, view and column comments of an attached database, or None."""
+    try:
+        table_rows = db.execute(
+            "SELECT schema_name, table_name, comment FROM duckdb_tables() "
+            f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
+            "AND comment IS NOT NULL AND comment <> '' "
+            "UNION ALL "
+            "SELECT schema_name, view_name, comment FROM duckdb_views() "
+            f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
+            "AND comment IS NOT NULL AND comment <> ''",
+            [alias, alias],
+        ).fetchall()
+        column_rows = db.execute(
+            "SELECT schema_name, table_name, column_name, comment FROM duckdb_columns() "
+            f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
+            "AND comment IS NOT NULL AND comment <> ''",
+            [alias],
+        ).fetchall()
+    except (duckdb.Error, Problem):
+        return None
+    result: Record = {}
+    for schema, table, comment in table_rows:
+        if isinstance(comment, str) and comment.strip():
+            entry = result.setdefault(str(schema), {}).setdefault(str(table), {"table": "", "columns": {}})
+            entry["table"] = comment.strip()
+    for schema, table, column, comment in column_rows:
+        if isinstance(comment, str) and comment.strip():
+            entry = result.setdefault(str(schema), {}).setdefault(str(table), {"table": "", "columns": {}})
+            entry["columns"][str(column)] = comment.strip()
+    return result
+
+
+def objects(db: SQLCursor, alias: str, *, include_comments: bool = False) -> Record:
     """The schemas and tables of an attached database, without system schemas."""
     schemas = db.execute(
         "SELECT DISTINCT schema_name FROM information_schema.schemata "
@@ -124,17 +198,23 @@ def objects(db: SQLCursor, alias: str) -> Record:
         f"ORDER BY table_schema, table_name LIMIT {MAX_TABLES + 1}",
         [alias],
     ).fetchall()
-    return {
+    result: Record = {
         "schemas": [row[0] for row in schemas],
         "tables": [
             {"schema": schema, "name": name, "view": view} for schema, name, view in tables[:MAX_TABLES]
         ],
         "truncated": len(tables) > MAX_TABLES,
     }
+    if include_comments:
+        result["_comments"] = all_comments(db, alias)
+    return result
 
 
-def table_sample(db, alias, schema, table):
-    return sample(db, f"SELECT * FROM {qi(alias)}.{qi(schema)}.{qi(table)} LIMIT 20")
+def table_sample(db, alias, schema, table, *, include_comments: bool = False):
+    result = sample(db, f"SELECT * FROM {qi(alias)}.{qi(schema)}.{qi(table)} LIMIT 20")
+    if include_comments:
+        result["_comments"] = table_comments(db, alias, schema, table)
+    return result
 
 
 def attached(db: SQLCursor, alias: str) -> bool:
@@ -156,10 +236,11 @@ def main() -> None:
         elif connection["definition"].get("family") == "database":
             if not attached(db, connection["alias"]):
                 raise Problem("The connector setup does not attach a database as {{ alias }}.")
+            include_comments = bool(payload.get("include_comments"))
             result = (
-                table_sample(db, connection["alias"], *payload["table"])
+                table_sample(db, connection["alias"], *payload["table"], include_comments=include_comments)
                 if payload.get("table")
-                else objects(db, connection["alias"])
+                else objects(db, connection["alias"], include_comments=include_comments)
             )
         else:
             root = connection["values"].get("root")

@@ -24,6 +24,8 @@ PARAMETER_TYPES = ("text", "number", "boolean", "file", "choice")
 DESCRIPTIVE_FIELDS = ("label", "description")
 # Databases are attached and read as tables; file storage is a location for file nodes, below its root.
 FAMILIES = ("database", "storage")
+# Who may edit shared descriptions stored with a connection.
+DESCRIPTION_EDITORS = ("editors", "admins")
 # Catalog identifiers.
 NAME = re.compile(r"[A-Za-z][\w-]*")
 
@@ -56,7 +58,7 @@ def check_shape(kind, data):
             capabilities=list,
         )
     else:
-        fields.update(connector=str, environments=dict, secret_fields=list)
+        fields.update(connector=str, environments=dict, secret_fields=list, description_editors=str)
     check_fields(data, fields, kind)
     if kind == "connector":
         for index, parameter in enumerate(data.get("parameters", [])):
@@ -160,6 +162,7 @@ class Catalog:
         return {
             "connectors": self.connectors(),
             "connections": connections,
+            "shared_description_counts": self.store.shared_description_counts(),
             "environments": self.environment_names(),
             "environment_details": self.environments(),
             "duckdb_version": duckdb.__version__,
@@ -281,6 +284,10 @@ class Catalog:
                     for env, values in data["environments"].items()
                 }
             data["secret_fields"] = sorted(set(previous["secret_fields"]) | secret_names(definition))
+            editors = data.get("description_editors", previous.get("description_editors", "editors"))
+            if editors not in DESCRIPTION_EDITORS:
+                raise Problem("Connection description_editors must be editors or admins", 422)
+            data["description_editors"] = editors
             for env, values in data["environments"].items():
                 for key in data["secret_fields"]:
                     if values.get(key) == MASK:

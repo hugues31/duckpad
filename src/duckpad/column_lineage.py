@@ -201,11 +201,30 @@ class ColumnLineage:
 
         visit(root)
         missing = next((s for s in selected.values() if s["status"] != "complete"), None)
+        resolved_steps = deepcopy(list(selected.values()))
+        effective_snapshot = snapshot or self.engine.projects.snapshot(worktree)
+        try:
+            resolved_sources = self.engine.shared_descriptions.resolve_worktree(
+                worktree, environment, effective_snapshot
+            )
+        except Problem:
+            resolved_sources = {}
+        if resolved_sources:
+            for step in resolved_steps:
+                if step.get("description"):
+                    continue
+                entry = (
+                    resolved_sources.get(f"{step['node']}:{step['port']}", {})
+                    .get("columns", {})
+                    .get(step["column"])
+                )
+                if entry and entry.get("description"):
+                    step["description"] = entry["description"]
         return deepcopy(
             {
                 **result,
                 "root": root,
-                "steps": list(selected.values()),
+                "steps": resolved_steps,
                 "complete": missing is None,
                 **(limitation(missing["coverage_category"]) if missing else {}),
             }

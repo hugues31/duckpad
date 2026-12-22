@@ -489,3 +489,23 @@ class SourcePreview(BaseModel):
     types: dict[str, str] | None = None
     sheet: str = ""
     all_varchar: bool = False
+
+
+class SharedDescriptionEntry(BaseModel):
+    """One shared table/file or column description update."""
+
+    model_config = ConfigDict(extra="forbid")
+    target: Literal["resource", "column"]
+    column: str = Field(default="", max_length=512)
+    description: str = Field(default="", max_length=16000)
+
+
+class SharedDescriptionUpdate(BaseModel):
+    """One or more shared description updates for a connection-backed resource."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    connection: str = Field(min_length=1, max_length=128)
+    kind: Literal["table", "file"]
+    schema_name: str = Field(default="", alias="schema", max_length=512)
+    name: str = Field(min_length=1, max_length=1024)
+    entries: list[SharedDescriptionEntry] = Field(min_length=1, max_length=1000)

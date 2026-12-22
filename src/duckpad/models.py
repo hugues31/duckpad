@@ -189,11 +189,90 @@ class Connector(SQLModel, table=True):
 
 class Connection(SQLModel, table=True):
     __tablename__ = "connection"
+    __table_args__ = (
+        CheckConstraint(
+            "description_editors IN ('editors', 'admins')",
+            name="connection_description_editors",
+        ),
+    )
     id: str = Field(primary_key=True)
     name: str
     # A built-in connector or a stored one; built-in definitions come with the release, not the database.
     connector: str = Field(index=True)
     secret_fields: list[str] = Field(sa_type=JSON)
+    # Who may edit shared descriptions kept with this connection: authorized project editors or instance admins only.
+    description_editors: str = Field(default="editors")
+
+
+class SharedDescription(SQLModel, table=True):
+    """A shared table, file or column description kept with its connection in the instance database."""
+
+    __tablename__ = "shared_description"
+    __table_args__ = (
+        CheckConstraint("resource_kind IN ('table', 'file')", name="shared_description_resource_kind"),
+        CheckConstraint("target_kind IN ('resource', 'column')", name="shared_description_target_kind"),
+    )
+    connection: str = Field(primary_key=True, foreign_key="connection.id", ondelete="CASCADE")
+    resource_kind: str = Field(primary_key=True)
+    schema_name: str = Field(primary_key=True)
+    resource_name: str = Field(primary_key=True)
+    target_kind: str = Field(primary_key=True)
+    column_name: str = Field(primary_key=True)
+    description: str
+    updated_by: str | None = Field(default=None, foreign_key="user.id", ondelete="SET NULL")
+    updated_by_name: str
+    updated_at: str
+
+
+class SharedDescriptionHistory(SQLModel, table=True):
+    """Audit trail of every shared description change: previous text, new text, author and timestamp."""
+
+    __tablename__ = "shared_description_history"
+    __table_args__ = (
+        CheckConstraint(
+            "resource_kind IN ('table', 'file')", name="shared_description_history_resource_kind"
+        ),
+        CheckConstraint(
+            "target_kind IN ('resource', 'column')", name="shared_description_history_target_kind"
+        ),
+        Index(
+            "shared_description_history_lookup",
+            "connection",
+            "resource_kind",
+            "schema_name",
+            "resource_name",
+            "changed_at",
+        ),
+    )
+    id: str = Field(primary_key=True)
+    connection: str = Field(foreign_key="connection.id", ondelete="CASCADE", index=True)
+    resource_kind: str
+    schema_name: str
+    resource_name: str
+    target_kind: str
+    column_name: str
+    previous_description: str
+    description: str
+    author_id: str | None = Field(default=None, foreign_key="user.id", ondelete="SET NULL")
+    author_name: str
+    changed_at: str
+
+
+class DatabaseComment(SQLModel, table=True):
+    """Cached table, view and column comments read from an attached database during schema discovery."""
+
+    __tablename__ = "database_comment"
+    __table_args__ = (
+        CheckConstraint("target_kind IN ('resource', 'column')", name="database_comment_target_kind"),
+    )
+    connection: str = Field(primary_key=True, foreign_key="connection.id", ondelete="CASCADE")
+    environment: str = Field(primary_key=True, foreign_key="environment.id", ondelete="CASCADE", index=True)
+    schema_name: str = Field(primary_key=True)
+    table_name: str = Field(primary_key=True)
+    target_kind: str = Field(primary_key=True)
+    column_name: str = Field(primary_key=True)
+    comment: str
+    observed_at: str
 
 
 class Environment(SQLModel, table=True):

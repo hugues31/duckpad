@@ -14,6 +14,7 @@ def project_view(services: Services, user: Record, worktree: str) -> Record:
     result = projects.snapshot(worktree, committed=True, shared=True)
     project = result["worktree"]["project"]
     result["role"] = access.role(user, project)
+    result["shared_descriptions_revision"] = store.shared_descriptions_revision
     # The release's code of every built-in, which a project only holds once it replaces or links it.
     result["builtin_templates"] = dict(builtin_templates.BUILTINS)
     result["python_enabled"] = get_policy(store, project)["enabled"]

@@ -1,4 +1,4 @@
-"""Resolve authored column descriptions through unchanged SQL projections and component ports."""
+"""Resolve authored, shared and database descriptions, and carry them through unchanged SQL projections."""
 
 from __future__ import annotations
 
@@ -14,11 +14,46 @@ if TYPE_CHECKING:
     from .engine import Engine
 
 
-def inherited_columns(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
-    """Map each inherited definition to the column where its nearest override was written."""
-    bundle = snapshot["bundle"]
+def _resource_label(resource: Record) -> str:
+    if resource["kind"] == "table" and resource.get("schema"):
+        return f"{resource['schema']}.{resource['name']}"
+    return resource["name"]
+
+
+def _defined_columns(bundle: Record, resolved_sources: dict[str, Record]) -> dict[str, dict[str, Record]]:
+    """Map `output -> column -> {description, origin, resource?}` for every directly described column."""
     authored = documentation(bundle, "columns")
-    if not any(authored.values()):
+    defined: dict[str, dict[str, Record]] = {}
+    for output, columns in authored.items():
+        for name, text in columns.items():
+            if text:
+                defined.setdefault(output, {})[name] = {"description": text, "origin": "project"}
+    for output, entry in resolved_sources.items():
+        resource = entry["resource"]
+        for name, column in entry.get("columns", {}).items():
+            if column.get("description"):
+                defined.setdefault(output, {})[name] = {
+                    "description": column["description"],
+                    "origin": column["origin"],
+                    "resource": resource,
+                }
+    return defined
+
+
+def inherited_columns(
+    engine: Engine,
+    worktree: str,
+    environment: str,
+    snapshot: Record,
+    *,
+    resolved_sources: dict[str, Record] | None = None,
+) -> Record:
+    """Map each inherited definition to the column where its nearest effective definition sits."""
+    bundle = snapshot["bundle"]
+    if resolved_sources is None:
+        resolved_sources = engine.shared_descriptions.resolve_worktree(worktree, environment, snapshot)
+    defined = _defined_columns(bundle, resolved_sources)
+    if not any(defined.values()):
         return {}
     outputs, steps, boundaries = engine.column_lineage.analysis(worktree, environment, snapshot=snapshot)
     parents = {}
@@ -68,7 +103,7 @@ def inherited_columns(engine: Engine, worktree: str, environment: str, snapshot:
         current = key
         while current not in origins:
             node, port, column = current
-            if authored.get(f"{node}:{port}", {}).get(column):
+            if defined.get(f"{node}:{port}", {}).get(column):
                 origins[current] = current
                 break
             if current not in parents:
@@ -91,28 +126,114 @@ def inherited_columns(engine: Engine, worktree: str, environment: str, snapshot:
     return result
 
 
-def described_columns(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
-    """Output -> column -> its definition as readers see it, with the origin of an inherited one."""
-    authored = documentation(snapshot["bundle"], "columns")
+def resolved_documentation(
+    engine: Engine,
+    worktree: str,
+    environment: str,
+    snapshot: Record,
+    *,
+    user: Record | None = None,
+    include_readers: bool = False,
+) -> Record:
+    """Full resolved documentation payload for the editor and Documentation tab."""
+    bundle = snapshot.get("bundle")
+    if not bundle:
+        return {
+            "revision": snapshot["revision"],
+            "shared_revision": engine.store.shared_descriptions_revision,
+            "outputs": {},
+            "inherited": {},
+        }
+    outputs = engine.shared_descriptions.resolve_worktree(
+        worktree, environment, snapshot, user=user, include_readers=include_readers
+    )
+    defined = _defined_columns(bundle, outputs)
     try:
-        inherited = inherited_columns(engine, worktree, environment, snapshot)
+        inherited = inherited_columns(engine, worktree, environment, snapshot, resolved_sources=outputs)
     except Problem:
-        # Definitions that cannot be analyzed still have the descriptions written on them.
+        inherited = {}
+    enriched_inherited: Record = {}
+    for output_key, cols in inherited.items():
+        for column_name, origin in cols.items():
+            entry = defined.get(f"{origin['node']}:{origin['port']}", {}).get(origin["column"])
+            if not entry:
+                continue
+            enriched_inherited.setdefault(output_key, {})[column_name] = {
+                **origin,
+                "description": entry["description"],
+                "origin": entry["origin"],
+            }
+    return {
+        "revision": snapshot["revision"],
+        "shared_revision": engine.store.shared_descriptions_revision,
+        "outputs": outputs,
+        "inherited": enriched_inherited,
+    }
+
+
+def described_datasets(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
+    """Output -> its resolved dataset description, plus shared/database provenance when applicable."""
+    bundle = snapshot.get("bundle") or {}
+    authored = documentation(bundle, "datasets")
+    try:
+        resolved_sources = engine.shared_descriptions.resolve_worktree(worktree, environment, snapshot)
+    except Problem:
+        resolved_sources = {}
+    result: Record = {}
+    for output, text in authored.items():
+        if text:
+            result[output] = {"description": text}
+    for output, entry in resolved_sources.items():
+        dataset = entry["dataset"]
+        text = dataset.get("description", "")
+        if not text:
+            continue
+        item: Record = {"description": text}
+        if dataset["origin"] in ("shared", "database"):
+            item["source"] = dataset["origin"]
+            item["connection"] = entry["resource"]["connection"]
+            item["resource"] = _resource_label(entry["resource"])
+        result[output] = item
+    return result
+
+
+def described_columns(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
+    """Output -> column -> its definition as readers see it, with inheritance or shared provenance."""
+    bundle = snapshot["bundle"]
+    try:
+        resolved_sources = engine.shared_descriptions.resolve_worktree(worktree, environment, snapshot)
+    except Problem:
+        resolved_sources = {}
+    defined = _defined_columns(bundle, resolved_sources)
+    try:
+        inherited = inherited_columns(
+            engine, worktree, environment, snapshot, resolved_sources=resolved_sources
+        )
+    except Problem:
+        # Definitions that cannot be analyzed still have the descriptions written or shared on them.
         inherited = {}
     result: Record = {}
-    for output in authored.keys() | inherited.keys():
-        for column in authored.get(output, {}).keys() | inherited.get(output, {}).keys():
+    for output in defined.keys() | inherited.keys():
+        for column in defined.get(output, {}).keys() | inherited.get(output, {}).keys():
             origin = inherited.get(output, {}).get(column)
-            text = (
-                authored[f"{origin['node']}:{origin['port']}"][origin["column"]]
-                if origin
-                else authored[output][column]
-            )
-            if text:
-                result.setdefault(output, {})[column] = {
-                    "description": text,
-                    **({"inherited_from": origin} if origin else {}),
-                }
+            if origin:
+                source_entry = defined.get(f"{origin['node']}:{origin['port']}", {}).get(origin["column"])
+                text = source_entry["description"] if source_entry else ""
+                if text:
+                    result.setdefault(output, {})[column] = {
+                        "description": text,
+                        "inherited_from": origin,
+                    }
+            else:
+                direct = defined[output][column]
+                text = direct["description"]
+                if text:
+                    item: Record = {"description": text}
+                    if direct["origin"] in ("shared", "database") and direct.get("resource"):
+                        item["source"] = direct["origin"]
+                        item["connection"] = direct["resource"]["connection"]
+                        item["resource"] = _resource_label(direct["resource"])
+                    result.setdefault(output, {})[column] = item
     return result
 
 

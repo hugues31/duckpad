@@ -22,7 +22,7 @@ from . import models as m
 from .migrations import upgrade
 from .paths import InstancePaths
 from .sealing import MasterKeys, sealed_fields, sealed_with
-from .util import Problem, dumps, from_now, json_default, now
+from .util import Problem, dumps, from_now, json_default, now, uid
 
 MODELS = {
     "assistant_conversation": m.AssistantConversation,
@@ -144,6 +144,7 @@ class Store:
         self.paths = InstancePaths(self.home)
         self.lock = threading.RLock()
         self.configuration_revision = 0
+        self.shared_descriptions_revision = 0
         self._local = threading.local()
         path = self.paths.database
         path.touch(mode=0o600, exist_ok=True)
@@ -457,6 +458,8 @@ class Store:
         with self.session() as session:
             if kind in ("connection", "connector", "environment", "settings"):
                 self.configuration_revision += 1
+            if kind in ("connection", "access", "environment"):
+                self.shared_descriptions_revision += 1
             if kind == "access":
                 reject_unknown_fields(kind, value, {"members", "connections"})
                 session.exec(delete(m.ProjectMember).where(m.ProjectMember.project == key))
@@ -509,6 +512,8 @@ class Store:
         with self.session() as session:
             if kind in ("connection", "connector", "environment", "settings"):
                 self.configuration_revision += 1
+            if kind in ("connection", "environment", "project"):
+                self.shared_descriptions_revision += 1
             row = session.get(MODELS[kind], self._key(kind, key))
             if row is not None:
                 session.delete(row)
@@ -958,6 +963,276 @@ class Store:
                 if state.get("status") == "success" and state.get("outputs"):
                     return {"run": run.id, "outputs": state["outputs"]}
         return None
+
+    def shared_descriptions_for_connections(self, connections):
+        """Every shared description belonging to these connections, in one query."""
+        refs = list(dict.fromkeys(connections))
+        if not refs:
+            return []
+        with self.session() as session:
+            rows = session.exec(
+                select(m.SharedDescription).where(col(m.SharedDescription.connection).in_(refs))
+            )
+            return [row.model_dump() for row in rows]
+
+    def shared_description_counts(self):
+        """Connection ID -> number of shared descriptions kept with that connection."""
+        with self.session() as session:
+            rows = session.exec(
+                select(m.SharedDescription.connection, func.count()).group_by(m.SharedDescription.connection)
+            )
+            return {connection: int(count) for connection, count in rows}
+
+    def shared_description_history(
+        self,
+        connection,
+        *,
+        resource_kind=None,
+        schema_name=None,
+        resource_name=None,
+        limit=100,
+    ):
+        """History of shared description changes, newest first."""
+        statement = select(m.SharedDescriptionHistory).where(
+            m.SharedDescriptionHistory.connection == connection
+        )
+        if resource_kind is not None:
+            statement = statement.where(m.SharedDescriptionHistory.resource_kind == resource_kind)
+        if schema_name is not None:
+            statement = statement.where(m.SharedDescriptionHistory.schema_name == schema_name)
+        if resource_name is not None:
+            statement = statement.where(m.SharedDescriptionHistory.resource_name == resource_name)
+        statement = statement.order_by(
+            m.SharedDescriptionHistory.changed_at.desc(),
+            m.SharedDescriptionHistory.id.desc(),
+        ).limit(max(1, min(limit, 500)))
+        with self.session() as session:
+            return [row.model_dump() for row in session.exec(statement)]
+
+    def save_shared_descriptions(
+        self,
+        connection,
+        resource_kind,
+        schema_name,
+        resource_name,
+        entries,
+        *,
+        author_id,
+        author_name,
+    ):
+        """Upsert or clear shared descriptions for one resource and record every change in history.
+
+        `entries` is an iterable of `(target_kind, column_name, text)` triples. Unchanged texts
+        write no row and no history entry. Returns whether any entry changed.
+        """
+        changed = False
+        stamp = now()
+        with self.transaction() as session:
+            for target_kind, column_name, text in entries:
+                column_key = "" if target_kind == "resource" else column_name
+                cleaned = text.strip()
+                pk = (connection, resource_kind, schema_name, resource_name, target_kind, column_key)
+                existing = session.get(m.SharedDescription, pk)
+                previous = existing.description if existing is not None else ""
+                if cleaned == previous:
+                    continue
+                session.add(
+                    m.SharedDescriptionHistory(
+                        id=uid("sdh_"),
+                        connection=connection,
+                        resource_kind=resource_kind,
+                        schema_name=schema_name,
+                        resource_name=resource_name,
+                        target_kind=target_kind,
+                        column_name=column_key,
+                        previous_description=previous,
+                        description=cleaned,
+                        author_id=author_id,
+                        author_name=author_name,
+                        changed_at=stamp,
+                    )
+                )
+                if cleaned:
+                    session.merge(
+                        m.SharedDescription(
+                            connection=connection,
+                            resource_kind=resource_kind,
+                            schema_name=schema_name,
+                            resource_name=resource_name,
+                            target_kind=target_kind,
+                            column_name=column_key,
+                            description=cleaned,
+                            updated_by=author_id,
+                            updated_by_name=author_name,
+                            updated_at=stamp,
+                        )
+                    )
+                elif existing is not None:
+                    session.delete(existing)
+                changed = True
+            if changed:
+                self.shared_descriptions_revision += 1
+        return changed
+
+    def database_comments_for_connections(self, connections, environment):
+        """Cached database comments of these connections in one environment."""
+        refs = list(dict.fromkeys(connections))
+        if not refs:
+            return []
+        with self.session() as session:
+            rows = session.exec(
+                select(m.DatabaseComment).where(
+                    col(m.DatabaseComment.connection).in_(refs),
+                    m.DatabaseComment.environment == environment,
+                )
+            )
+            return [row.model_dump() for row in rows]
+
+    def replace_table_database_comments(
+        self, connection, environment, schema_name, table_name, table_comment, column_comments
+    ):
+        """Replace cached comments for one attached table/view; no-op when unchanged."""
+        desired = {}
+        if isinstance(table_comment, str) and table_comment.strip():
+            desired[("resource", "")] = table_comment.strip()
+        for name, text in (column_comments or {}).items():
+            if isinstance(text, str) and text.strip():
+                desired[("column", str(name))] = text.strip()
+        with self.transaction() as session:
+            if (
+                session.get(m.Connection, connection) is None
+                or session.get(m.Environment, environment) is None
+            ):
+                return False
+            existing_rows = list(
+                session.exec(
+                    select(m.DatabaseComment).where(
+                        m.DatabaseComment.connection == connection,
+                        m.DatabaseComment.environment == environment,
+                        m.DatabaseComment.schema_name == schema_name,
+                        m.DatabaseComment.table_name == table_name,
+                    )
+                )
+            )
+            current = {(row.target_kind, row.column_name): row.comment for row in existing_rows}
+            if current == desired:
+                return False
+            session.exec(
+                delete(m.DatabaseComment).where(
+                    m.DatabaseComment.connection == connection,
+                    m.DatabaseComment.environment == environment,
+                    m.DatabaseComment.schema_name == schema_name,
+                    m.DatabaseComment.table_name == table_name,
+                )
+            )
+            stamp = now()
+            for (target_kind, column_name), comment in desired.items():
+                session.add(
+                    m.DatabaseComment(
+                        connection=connection,
+                        environment=environment,
+                        schema_name=schema_name,
+                        table_name=table_name,
+                        target_kind=target_kind,
+                        column_name=column_name,
+                        comment=comment,
+                        observed_at=stamp,
+                    )
+                )
+            self.shared_descriptions_revision += 1
+        return True
+
+    def replace_database_comments(self, connection, environment, comments_by_table, *, tables=None):
+        """Replace cached comments for an attached database in one environment.
+
+        When `tables` is None, every table of the database was listed and stale entries for
+        dropped tables are removed. When `tables` is given (a truncated listing), only the listed
+        `(schema, table)` pairs are refreshed.
+        """
+        desired = {}
+        for (schema_name, table_name), entry in comments_by_table.items():
+            table_comment = entry.get("table", "") if isinstance(entry, dict) else ""
+            if isinstance(table_comment, str) and table_comment.strip():
+                desired[(schema_name, table_name, "resource", "")] = table_comment.strip()
+            for column_name, text in (entry.get("columns") or {}).items():
+                if isinstance(text, str) and text.strip():
+                    desired[(schema_name, table_name, "column", str(column_name))] = text.strip()
+        with self.transaction() as session:
+            if (
+                session.get(m.Connection, connection) is None
+                or session.get(m.Environment, environment) is None
+            ):
+                return False
+            if tables is None:
+                existing_rows = list(
+                    session.exec(
+                        select(m.DatabaseComment).where(
+                            m.DatabaseComment.connection == connection,
+                            m.DatabaseComment.environment == environment,
+                        )
+                    )
+                )
+                current = {
+                    (r.schema_name, r.table_name, r.target_kind, r.column_name): r.comment
+                    for r in existing_rows
+                }
+                if current == desired:
+                    return False
+                session.exec(
+                    delete(m.DatabaseComment).where(
+                        m.DatabaseComment.connection == connection,
+                        m.DatabaseComment.environment == environment,
+                    )
+                )
+            else:
+                listed = set(tables)
+                desired = {k: v for k, v in desired.items() if (k[0], k[1]) in listed}
+                existing_rows = [
+                    r
+                    for r in session.exec(
+                        select(m.DatabaseComment).where(
+                            m.DatabaseComment.connection == connection,
+                            m.DatabaseComment.environment == environment,
+                        )
+                    )
+                    if (r.schema_name, r.table_name) in listed
+                ]
+                current = {
+                    (r.schema_name, r.table_name, r.target_kind, r.column_name): r.comment
+                    for r in existing_rows
+                }
+                if current == desired:
+                    return False
+                for row in existing_rows:
+                    session.delete(row)
+                session.flush()
+            stamp = now()
+            for (schema_name, table_name, target_kind, column_name), comment in desired.items():
+                session.add(
+                    m.DatabaseComment(
+                        connection=connection,
+                        environment=environment,
+                        schema_name=schema_name,
+                        table_name=table_name,
+                        target_kind=target_kind,
+                        column_name=column_name,
+                        comment=comment,
+                        observed_at=stamp,
+                    )
+                )
+            self.shared_descriptions_revision += 1
+        return True
+
+    def projects_with_connection(self, connection):
+        """Projects granted `connection`, in creation order."""
+        with self.session() as session:
+            rows = session.exec(
+                select(m.Project)
+                .join(m.ProjectConnection, m.ProjectConnection.project == m.Project.id)
+                .where(m.ProjectConnection.connection == connection)
+                .order_by(literal_column("project.rowid"))
+            )
+            return [self._record("project", row, session) for row in rows]
 
     def close(self):
         self.engine.dispose()

@@ -107,6 +107,7 @@ ROUTE_ACCESS = {
         "GET /api/worktrees/{worktree}/source-files",
         "POST /api/worktrees/{worktree}/lineage",
         "GET /api/worktrees/{worktree}/documentation/inherited-columns",
+        "GET /api/worktrees/{worktree}/documentation/resolved",
         "GET /api/worktrees/{worktree}/lineage/tables",
         "GET /api/worktrees/{worktree}/lineage/columns",
         "GET /api/worktrees/{worktree}/lineage/impact",
@@ -132,6 +133,7 @@ ROUTE_ACCESS = {
     ],
     EDITOR: [
         "PUT /api/worktrees/{worktree}",
+        "PUT /api/worktrees/{worktree}/shared-descriptions",
         "POST /api/worktrees/{worktree}/revert",
         "POST /api/worktrees/{worktree}/extensions/check",
         "POST /api/worktrees/{worktree}/uploads",
