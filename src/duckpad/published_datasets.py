@@ -28,12 +28,13 @@ from sqlglot import exp
 
 from . import variables
 from .access import LEVELS
-from .bundle import bundle_to_files
+from .bundle import bundle_to_files, files_to_bundle
 from .catalog import redact
 from .column_documentation import column_types, described_columns, described_datasets, resolve_sources
 from .components import expand, expand_for
 from .data_catalog import fold_text
 from .datasets import Context, Dataset
+from .execution.launches import launch_scope
 from .execution.samples import LINEAGE_TIMEOUT, reading
 from .graph import output_ports, reachable
 from .node_names import node_name_parts
@@ -148,6 +149,47 @@ class PublishedDatasets:
             return False
         head = "refs/heads/" + main["branch"]
         return self.projects.versioning.ancestor(main["path"], run["commit"], head)
+
+    def replaced(
+        self,
+        worktree: str,
+        environment: str,
+        target: str | None = None,
+        ancestors: bool = False,
+        *,
+        job: Record | None = None,
+        commit: str | None = None,
+    ) -> list[Record]:
+        """The datasets that a run launched now would replace if it succeeds.
+
+        A Job passes the `commit` it would run, and `job` with the branch it targets, if any.
+        """
+        branch = self.projects.get(worktree)
+        records = self.store.published_datasets(branch["project"])
+        run = {
+            "project": branch["project"],
+            "worktree": worktree,
+            "environment": environment,
+            "job": job,
+            "commit": commit,
+        }
+        if not records or not self.feeds(run):
+            return []
+        bundle = (
+            files_to_bundle(self.projects.revision_files(branch["path"], commit))
+            if commit
+            else self.projects.snapshot(worktree)["bundle"]
+        )
+        if bundle is None:
+            return []
+        nodes, edges, boundaries = expand_for(bundle, environment)
+        scope = launch_scope(nodes, edges, target, ancestors)
+        return [
+            {"id": record["id"], "name": record["name"]}
+            for record in records
+            if (source := output_ports(nodes, boundaries, record["node"]).get(record["port"]))
+            and source[0] in scope
+        ]
 
     # Updating copies
 

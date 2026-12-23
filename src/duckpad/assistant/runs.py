@@ -62,6 +62,9 @@ def proposal(deps, environment="", node="", snapshot=None):
             "confirm_before_run": settings["confirm_before_run"],
             "variables": variables.used(snapshot["bundle"], nodes, scope, environment),
             "exports": exports,
+            "published_datasets": services.engine.published_datasets.replaced(
+                worktree, environment, node or None
+            ),
             "python_nodes": [
                 {"node": key, "label": nodes[key].get("label", key)}
                 for key in sorted(scope)

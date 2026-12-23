@@ -101,6 +101,17 @@ def router(ctx: Context) -> APIRouter:
         return Encoded(datasets.publish(request.state.user, project, data), status_code=201)
 
     @api.get(
+        "/api/worktrees/{worktree}/published-datasets",
+        response_model=None,
+        dependencies=[Depends(worktree_role("reader"))],
+    )
+    def replaced_datasets(
+        worktree: str, environment: str, node: str | None = None, ancestors: bool = False
+    ) -> list[Record]:
+        """The datasets that a run of this scope would replace."""
+        return datasets.replaced(worktree, environment, node, ancestors)
+
+    @api.get(
         "/api/worktrees/{worktree}/publication",
         response_model=None,
         dependencies=[Depends(worktree_role("reader"))],

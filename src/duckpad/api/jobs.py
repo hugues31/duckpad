@@ -37,6 +37,14 @@ def router(ctx: Context) -> APIRouter:
         return jobs.scope_nodes(job["project"], jobs.current_commit(job))
 
     @api.get(
+        "/api/jobs/{slug}/published-datasets",
+        response_model=None,
+        dependencies=[Depends(job_role("reader"))],
+    )
+    def job_published_datasets(slug: str) -> list[Record]:
+        return jobs.replaced_datasets(jobs.get(slug))
+
+    @api.get(
         "/api/projects/{project}/jobs", response_model=None, dependencies=[Depends(project_role("reader"))]
     )
     def list_jobs(project: str) -> list[Record]:

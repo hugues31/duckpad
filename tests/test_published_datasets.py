@@ -798,3 +798,26 @@ def test_the_directory_of_copies_is_private(instance):
     for directory in (file.parent, file.parent.parent):
         assert directory.stat().st_mode & 0o777 == 0o700
     assert Path(instance.store.paths.published) == file.parent.parent
+
+
+def test_a_confirmation_names_the_datasets_a_run_would_replace(instance):
+    main, named = instance.main, [{"id": "order_margin", "name": "Order margin"}]
+    assert instance.publish().is_success
+
+    def replaced(path, actor="reader"):
+        return instance.call("GET", path, actor=actor)
+
+    scope = f"/worktrees/{main}/published-datasets?environment="
+    assert replaced(scope + "prod") == named
+    assert replaced(scope + "prod&node=orders") == named
+    assert replaced(scope + "dev") == []
+    feature = instance.projects.branch(main, "feature")["id"]
+    assert replaced(f"/worktrees/{feature}/published-datasets?environment=prod") == []
+
+    instance.job("nightly")
+    instance.job("branch", ref="feature")
+    instance.job("development", environment="dev")
+    assert replaced("/jobs/nightly/published-datasets") == named
+    assert replaced("/jobs/branch/published-datasets") == []
+    assert replaced("/jobs/development/published-datasets") == []
+    assert instance.request("GET", "/jobs/nightly/published-datasets", actor="outsider").status_code == 404
