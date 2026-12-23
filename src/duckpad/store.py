@@ -41,6 +41,7 @@ MODELS = {
     "run": m.Run,
     "artifact": m.Artifact,
     "export_result": m.ExportResult,
+    "published_dataset": m.PublishedDataset,
     "settings": m.Setting,
     "ssh_key": m.SSHKey,
     "git_consent": m.GitConsent,
@@ -621,6 +622,15 @@ class Store:
                 )
             ]
 
+    def published_datasets(self, project=None):
+        """Published datasets of one project, or of the instance, by name."""
+        with self.session() as session:
+            query = select(m.PublishedDataset)
+            if project is not None:
+                query = query.where(m.PublishedDataset.project == project)
+            rows = session.exec(query.order_by(func.lower(m.PublishedDataset.name), m.PublishedDataset.id))
+            return [self._record("published_dataset", row, session) for row in rows]
+
     def scenarios(self, project=None):
         statement = select(m.Scenario).order_by(literal_column("rowid"))
         if project is not None:
@@ -964,6 +974,35 @@ class Store:
                 state = run.snapshot.get("nodes", {}).get(node, {})
                 if state.get("status") == "success" and state.get("outputs"):
                     return {"run": run.id, "outputs": state["outputs"]}
+        return None
+
+    def latest_node_run(self, worktree, environment, node, *, dataset=None, limit=100):
+        """The latest finished run that includes a node, or None.
+
+        With `dataset`, a (port, result generation) pair, only a successful run counts whose
+        node computed or kept that generation.
+        """
+        with self.session() as session:
+            statement = (
+                select(m.Run)
+                .where(
+                    m.Run.worktree == worktree,
+                    m.Run.environment == environment,
+                    col(m.Run.status).not_in(("preparing", "running", "canceling")),
+                )
+                .order_by(col(m.Run.started).desc(), col(m.Run.id).desc())
+                .limit(limit)
+            )
+            for run in session.exec(statement):
+                state = run.snapshot.get("nodes", {}).get(node)
+                if state is None:
+                    continue
+                if dataset is not None:
+                    port, generation = dataset
+                    output = state.get("outputs", {}).get(port, {})
+                    if run.status != "success" or output.get("id") != generation:
+                        continue
+                return self._record("run", run, session)
         return None
 
     def shared_descriptions_for_connections(self, connections):

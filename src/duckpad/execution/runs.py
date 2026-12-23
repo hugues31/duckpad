@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from contextvars import copy_context
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import duckdb
 
@@ -26,6 +26,10 @@ from .journal import RunJournal, execution_outcome
 from .launches import LaunchPlanner
 from .nodes import NodeExecutor
 from .values import RunValues
+
+if TYPE_CHECKING:
+    from ..published_datasets import PublishedDatasets, Staging
+    from .launches import Execution
 
 logger = logging.getLogger(__name__)
 # Expiring runs scans every retained reference, so it waits for this many excess runs.
@@ -53,6 +57,8 @@ class Runner:
         )
         self.nodes = NodeExecutor(store, projects, pool, exports, fingerprints, lock, self.journal)
         self.values = RunValues(fingerprints, lock, self.journal)
+        # Set by the engine, which publishes the results of successful runs to their readers.
+        self.publisher: PublishedDatasets | None = None
         self.threads: list[threading.Thread] = []
         self.closing = False
 
@@ -194,6 +200,7 @@ class Runner:
             return
         run, secrets, context = execution.run, execution.secrets, execution.context
         started = time.monotonic()
+        staging: Staging | None = None
         try:
             assert context.db is not None
             execution.cursor = context.db.cursor()
@@ -221,7 +228,10 @@ class Runner:
                 self.nodes.execute_nodes(
                     execution, [k for k in execution.order if k not in execution.value_phase]
                 )
-            run["status"] = execution_outcome(execution)
+            outcome = execution_outcome(execution)
+            if outcome == "success":
+                staging = self._stage_datasets(execution)
+            run["status"] = outcome
         except Exception as error:
             run.update(
                 failure(redact(str(error), secrets), error_detail(error)),
@@ -236,15 +246,23 @@ class Runner:
                 # A concurrent interrupt of this closed cursor is ignored.
                 with suppress(duckdb.Error, Problem):
                     execution.cursor.close()
-            with self.lock:
-                try:
-                    if execution.canceled:
-                        run["status"] = "canceled"
-                    run.update(finished=now(), duration=time.monotonic() - started)
-                    self.journal.persist(run, secrets)
-                finally:
-                    self.active.pop(context.worktree, None)
-                    self.journal.partitions.pop(run["id"], None)
+            try:
+                with self.lock:
+                    try:
+                        if execution.canceled:
+                            run["status"] = "canceled"
+                        if staging and self.publisher and run["status"] != "success":
+                            self.publisher.abandon(staging, run)
+                        run.update(finished=now(), duration=time.monotonic() - started)
+                        self.journal.persist(run, secrets)
+                        if staging and self.publisher:
+                            # The stored record, whose secrets are masked, describes the copies.
+                            self.publisher.commit(staging, cast(Record, self.store.get("run", run["id"])))
+                    finally:
+                        self.active.pop(context.worktree, None)
+                        self.journal.partitions.pop(run["id"], None)
+            finally:
+                self._release_datasets(staging, run)
 
             # Disk-backed retention runs after releasing the engine-wide admission lock.
             try:
@@ -257,6 +275,35 @@ class Runner:
                 )
             except Exception:
                 logger.exception("Cannot expire old execution history")
+
+    def _stage_datasets(self, execution: Execution) -> Staging | None:
+        """Write the new copies of the published datasets a successful run computed."""
+        run, phase = execution.run, execution.run.get("phase")
+
+        def announce() -> None:
+            run["phase"] = "publishing"
+            self.journal.persist(run, execution.secrets)
+
+        try:
+            return self.publisher.stage(execution, announce) if self.publisher else None
+        except Exception:
+            # Readers keep their copies; the results of the run are complete.
+            if not execution.canceled:
+                logger.exception("Cannot update the published datasets of run %s", run["id"])
+            return None
+        finally:
+            run["phase"] = phase
+
+    def _release_datasets(self, staging: Staging | None, run: Record) -> None:
+        if self.publisher is None:
+            return
+        try:
+            if staging:
+                self.publisher.release(staging)
+            if run["status"] == "success" and self.publisher.feeds(run):
+                self.publisher.fill_waiting(run["project"])
+        except Exception:
+            logger.exception("Cannot finish updating the published datasets of run %s", run["id"])
 
     def close(self) -> None:
         """Cancel active runs and wait for their workers."""

@@ -164,6 +164,8 @@ def router(ctx: Context) -> APIRouter:
         with engine.exclusive(project):
             engine.reset_project(project)
             removed = projects.delete_records(project)
+        # Readers of its published datasets stop before their files go away.
+        engine.published_datasets.copies.discard(project)
         projects.delete_files(project, *removed)
         return {"ok": True}
 

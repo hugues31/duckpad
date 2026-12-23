@@ -28,6 +28,7 @@ from .execution.samples import Sample
 from .extensions import MAX_UPLOAD_BYTES, core_catalog, database_config, install, runtime
 from .partition_results import PartitionResults
 from .projects import Projects
+from .published_datasets import PublishedDatasets
 from .shared_descriptions import SharedDescriptions
 from .store import Store
 from .templates import URI
@@ -82,6 +83,8 @@ class Engine:
         self.column_lineage = ColumnLineage(self)
         self.shared_descriptions = SharedDescriptions(self)
         self.data_catalog = DataCatalog(self)
+        self.published_datasets = PublishedDatasets(self)
+        self.runs.publisher = self.published_datasets
         self.runs.journal.recover()
 
     def context(self, worktree: str, environment: str, create: bool = False) -> Context:
@@ -538,4 +541,5 @@ class Engine:
         try:
             self.runs.close()
         finally:
+            self.published_datasets.close()
             self.pool.close()

@@ -154,6 +154,16 @@ class KeptResult(BaseModel):
     duration: float | None = None
 
 
+class DatasetUpdate(BaseModel):
+    """What became of the copy of a published dataset that reads one of the node's outputs."""
+
+    id: str
+    name: str
+    status: Literal["updated", "unchanged", "failed"]
+    error: str | None = None
+    error_detail: ErrorDetail | None = None
+
+
 class NodeRun(BaseModel):
     """What a run did with one node."""
 
@@ -171,6 +181,7 @@ class NodeRun(BaseModel):
     error: str | None = None
     error_detail: ErrorDetail | None = None
     results: list[ExecutionResult] = []
+    published_datasets: list[DatasetUpdate] = []
     external_outcome: ExternalOutcome | None = None
     # Parameter -> the variable bound to it.
     variables: dict[str, str] = {}
@@ -235,7 +246,7 @@ class RunConnection(BaseModel):
 class Run(RunSummary):
     """A run with its nodes, variables and the connections it used."""
 
-    phase: Literal["values", "consumers"] | None
+    phase: Literal["values", "consumers", "publishing"] | None
     # Name -> type and value of each variable the run used, as `/variables/scope` describes them.
     variables: dict[str, dict[str, Any]]
     partitions: RunPartitions | None
@@ -315,6 +326,7 @@ NODE_FIELDS = (
     "error",
     "error_detail",
     "results",
+    "published_datasets",
     "external_outcome",
     "variables",
     "references",

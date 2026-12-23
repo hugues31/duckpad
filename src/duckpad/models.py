@@ -471,6 +471,33 @@ class ExportResult(SQLModel, table=True):
     started: str
 
 
+class PublishedDataset(SQLModel, table=True):
+    """An output offered to readers: who reads it, which columns, and the copy of its rows."""
+
+    __tablename__ = "published_dataset"
+    __table_args__ = (
+        CheckConstraint("access IN ('members', 'everyone')", name="published_dataset_access"),
+        UniqueConstraint("project", "node", "port", name="published_dataset_output"),
+    )
+    # The immutable instance-wide identifier is the primary key.
+    id: str = Field(primary_key=True)
+    project: str = Field(foreign_key="project.id", ondelete="CASCADE")
+    node: str
+    port: str
+    name: str
+    access: str
+    # The columns someone chose to show or to exclude. Any other column of the output appeared
+    # since: it stays excluded until someone shows it.
+    shown: list[str] = Field(sa_type=JSON)
+    hidden: list[str] = Field(sa_type=JSON)
+    created: str
+    revision: str
+    # The current copy: its file, its columns and the run that produced it; None until the first one.
+    data: dict | None = Field(default=None, sa_type=JSON)
+    # Why the latest update could not be written; the previous copy stays readable.
+    failure: dict | None = Field(default=None, sa_type=JSON)
+
+
 class Setting(SQLModel, table=True):
     __tablename__ = "setting"
     id: str = Field(primary_key=True)
