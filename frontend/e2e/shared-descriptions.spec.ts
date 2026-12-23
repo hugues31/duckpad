@@ -238,7 +238,9 @@ test("shared descriptions follow a table across projects, resolve three tiers, a
     await expect(banner).toContainText("Sales warehouse");
     await expect(banner).toContainText("sales.orders");
     await expect(banner).toContainText("read by 2 projects");
-    await expect(banner.getByText(/Open in catalog/i)).toHaveCount(0);
+    await expect(
+      banner.getByRole("link", { name: /Open in catalog/i }),
+    ).toBeVisible();
 
     // Verify tier 3 (DB comment) and tier 2 (shared description) in both Results and Inspector preview.
     await expect(results.getByText("Unique order identifier.")).toBeVisible();

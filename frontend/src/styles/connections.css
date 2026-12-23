@@ -108,13 +108,23 @@
   color: var(--muted);
   font-size: 11px;
 }
-.environment-policy {
+.environment-policies {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+.environment-policy {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 10px;
   color: var(--muted);
   font-size: 12px;
+}
+.environment-policy.catalog {
+  color: var(--accent);
+  font-weight: 600;
 }
 .field .environment-color {
   width: 72px;

@@ -5,7 +5,7 @@ Timestamps are text of one fixed width (see `util.timestamp`): SQL compares and 
 
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, Column, ForeignKeyConstraint, Index, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, Column, ForeignKeyConstraint, Index, UniqueConstraint, text
 from sqlmodel import Field, SQLModel
 
 
@@ -277,10 +277,70 @@ class DatabaseComment(SQLModel, table=True):
 
 class Environment(SQLModel, table=True):
     __tablename__ = "environment"
+    __table_args__ = (
+        Index(
+            "environment_feeds_catalog_unique",
+            "feeds_catalog",
+            unique=True,
+            sqlite_where=text("feeds_catalog = 1"),
+        ),
+    )
     id: str = Field(primary_key=True)
     label: str
     color: str
     confirm_before_run: bool
+    feeds_catalog: bool = False
+
+
+class CatalogConnectionState(SQLModel, table=True):
+    """Last schema discovery status of a connection in one environment."""
+
+    __tablename__ = "catalog_connection_state"
+    connection: str = Field(primary_key=True, foreign_key="connection.id", ondelete="CASCADE")
+    environment: str = Field(primary_key=True, foreign_key="environment.id", ondelete="CASCADE", index=True)
+    refreshed_at: str | None = None
+    truncated: bool = False
+    last_error: str | None = None
+    last_error_at: str | None = None
+
+
+class CatalogTable(SQLModel, table=True):
+    """Cached tables and views discovered for a database connection in one environment."""
+
+    __tablename__ = "catalog_table"
+    connection: str = Field(primary_key=True, foreign_key="connection.id", ondelete="CASCADE")
+    environment: str = Field(primary_key=True, foreign_key="environment.id", ondelete="CASCADE", index=True)
+    schema_name: str = Field(primary_key=True)
+    table_name: str = Field(primary_key=True)
+    is_view: bool = False
+    observed_at: str
+
+
+class CatalogColumn(SQLModel, table=True):
+    """Cached column names, order and types for a connection table or storage file."""
+
+    __tablename__ = "catalog_column"
+    __table_args__ = (
+        CheckConstraint("resource_kind IN ('table', 'file')", name="catalog_column_resource_kind"),
+        Index(
+            "catalog_column_resource_order",
+            "connection",
+            "environment",
+            "resource_kind",
+            "schema_name",
+            "resource_name",
+            "ordinal",
+        ),
+    )
+    connection: str = Field(primary_key=True, foreign_key="connection.id", ondelete="CASCADE")
+    environment: str = Field(primary_key=True, foreign_key="environment.id", ondelete="CASCADE", index=True)
+    resource_kind: str = Field(primary_key=True)
+    schema_name: str = Field(primary_key=True)
+    resource_name: str = Field(primary_key=True)
+    column_name: str = Field(primary_key=True)
+    ordinal: int
+    data_type: str
+    observed_at: str
 
 
 class ConnectionEnvironment(SQLModel, table=True):

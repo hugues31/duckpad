@@ -281,7 +281,7 @@ it("shows the shared-table banner, three-tier origin lines, and save scope choic
   expect(await screen.findByText("Descriptions follow the table")).toBeTruthy();
   expect(screen.getByText("sales.orders")).toBeTruthy();
   expect(screen.getByText("read by 3 projects")).toBeTruthy();
-  expect(screen.queryByText(/Open in catalog/i)).toBeNull();
+  expect(screen.getByRole("link", { name: "Open in catalog" })).toBeTruthy();
 
   // Three-tier origin lines appear under dataset and columns.
   expect(screen.getByText("One row per confirmed order.")).toBeTruthy();
@@ -642,4 +642,46 @@ it("resets an open column draft when switching to another node with the same col
   expect(
     screen.queryByRole("textbox", { name: "Column documentation: order_id" }),
   ).toBeNull();
+});
+
+it("links the shared table banner directly to the resource in the Catalog", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes("/documentation/resolved")
+          ? sharedOrdersResolved()
+          : { outputs: [] },
+      ),
+    ),
+  );
+  render(
+    <MemoryRouter>
+      <ResultsColumns
+        statuses={{ nodes: {}, active: null }}
+        snapshot={
+          {
+            worktree: { id: "tree" },
+            revision: "r1",
+            connections: [{ id: "warehouse", name: "Sales warehouse" }],
+            bundle: { flow: { name: "Orders" }, documentation: {} },
+          } as unknown as Snapshot
+        }
+        environment="prod"
+        target={{ node: "orders", port: "result" }}
+        dataset={{
+          ...dataset,
+          node: "orders",
+          columns: [{ name: "order_id", type: "VARCHAR" }],
+        }}
+        canEdit={false}
+        onSaveDocumentation={async () => undefined}
+        onColumn={() => {}}
+      />
+    </MemoryRouter>,
+  );
+  const link = await screen.findByRole("link", { name: "Open in catalog" });
+  expect(link.getAttribute("href")).toBe(
+    "/catalog?connection=warehouse&kind=table&schema=sales&name=orders",
+  );
 });

@@ -10,6 +10,7 @@ import {
   type PageHandle,
   type WorkspaceTab,
 } from "./navigation";
+import CatalogPage from "./pages/CatalogPage";
 import JobsPage from "./pages/JobsPage";
 import DocumentationPage from "./pages/DocumentationPage";
 import FlowPage from "./pages/FlowPage";
@@ -42,6 +43,7 @@ const tabPages: Record<WorkspaceTab, ComponentType> = {
 export const pageRoutes: RouteObject[] = [
   { index: true, handle: { area: "home" }, Component: HomePage },
   page("projects", { area: "projects" }, ProjectsPage),
+  page("catalog", { area: "catalog" }, CatalogPage),
   ...userSettingsSections.map(([section]) =>
     page(
       userSettingsUrl(section).slice(1),
@@ -129,10 +131,12 @@ export function signInReturn(value: string | null): string | null {
   if (!area || area === "notFound" || area === "home") return null;
   const query = new URLSearchParams();
   const projectPage = area === "projectSettings" || area === "jobs";
+  const catalogParams = new Set(["connection", "kind", "schema", "name", "q"]);
   for (const [key, value] of url.searchParams) {
     if (
       (key === "environment" && (area === "pipelines" || projectPage)) ||
-      (key === "worktree" && projectPage)
+      (key === "worktree" && projectPage) ||
+      (area === "catalog" && catalogParams.has(key))
     )
       query.set(key, value);
   }

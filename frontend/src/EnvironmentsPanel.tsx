@@ -1,10 +1,11 @@
-import { Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { Library, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, send } from "./api";
 import { useT } from "./i18n";
 import { ConfirmModal, ModalForm } from "./modals";
 import { toast } from "./toasts";
 import type { Environment } from "./types";
+import { fill } from "./variables";
 
 export default function EnvironmentsPanel({
   environments,
@@ -37,6 +38,7 @@ export default function EnvironmentsPanel({
                 label: "",
                 color: "#31a878",
                 confirm_before_run: false,
+                feeds_catalog: false,
               },
               true,
             )
@@ -60,14 +62,22 @@ export default function EnvironmentsPanel({
             <div className="grow">
               <strong>{environment.label}</strong>
               <code>{environment.id}</code>
-              <span className="environment-policy">
-                {environment.confirm_before_run && <ShieldCheck size={14} />}
-                {t(
-                  environment.confirm_before_run
-                    ? "confirmEveryRun"
-                    : "runWithoutConfirmation",
+              <div className="environment-policies">
+                <span className="environment-policy">
+                  {environment.confirm_before_run && <ShieldCheck size={14} />}
+                  {t(
+                    environment.confirm_before_run
+                      ? "confirmEveryRun"
+                      : "runWithoutConfirmation",
+                  )}
+                </span>
+                {environment.feeds_catalog && (
+                  <span className="environment-policy catalog">
+                    <Library size={14} aria-hidden="true" />
+                    {t("feedsTheCatalog")}
+                  </span>
                 )}
-              </span>
+              </div>
             </div>
             <button
               className="button secondary small"
@@ -103,7 +113,10 @@ export default function EnvironmentsPanel({
               creating
                 ? "/environments"
                 : `/environments/${encodeURIComponent(editing.id)}`,
-              send(editing, creating ? "POST" : "PUT"),
+              send(
+                { ...editing, feeds_catalog: Boolean(editing.feeds_catalog) },
+                creating ? "POST" : "PUT",
+              ),
             );
             await refresh();
           }}
@@ -167,6 +180,35 @@ export default function EnvironmentsPanel({
                 {t("confirmEveryRun")}
               </label>
               <p className="muted small">{t("environmentConfirmationHint")}</p>
+              <label className="environment-toggle">
+                <input
+                  type="checkbox"
+                  disabled={pending}
+                  checked={Boolean(editing.feeds_catalog)}
+                  onChange={(event) =>
+                    setEditing({
+                      ...editing,
+                      feeds_catalog: event.target.checked,
+                    })
+                  }
+                />
+                {t("feedsTheCatalog")}
+              </label>
+              {(() => {
+                const currentCatalogEnv = environments.find(
+                  (item) => item.feeds_catalog && item.id !== editing.id,
+                );
+                if (editing.feeds_catalog && currentCatalogEnv) {
+                  return (
+                    <p className="notice warning small">
+                      {fill(t("feedsCatalogReplaceHint"), {
+                        name: currentCatalogEnv.label,
+                      })}
+                    </p>
+                  );
+                }
+                return <p className="muted small">{t("feedsCatalogHint")}</p>;
+              })()}
               {creating && (
                 <p className="muted small">{t("environmentConnectionHint")}</p>
               )}
@@ -193,6 +235,11 @@ export default function EnvironmentsPanel({
             <strong>{deleting.label}</strong> ({deleting.id})
           </p>
           <p>{t("deleteEnvironmentHint")}</p>
+          {deleting.feeds_catalog && (
+            <p className="notice warning" role="alert">
+              {t("deleteCatalogEnvironmentWarning")}
+            </p>
+          )}
         </ConfirmModal>
       )}
     </section>

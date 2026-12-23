@@ -4,6 +4,7 @@ import Select from "./Select";
 import {
   HelpCircle,
   Layers,
+  Library,
   Plus,
   Workflow,
   Settings2,
@@ -22,6 +23,7 @@ import { useWorktree } from "./worktree";
 
 const RAIL = [
   ["pipelines", Workflow],
+  ["catalog", Library],
   ["instanceSettings", Settings2],
 ] as const;
 
@@ -74,20 +76,26 @@ export default function TopBar({
           <DuckMark size={30} />
         </Link>
         <div className="rail-main">
-          {RAIL.filter(([key]) => key === "pipelines" || instanceAdmin).map(
-            ([key, Icon]) => (
-              <Link
-                to={key === "pipelines" ? pipelineUrl : "/instance-settings"}
-                key={key}
-                className={`rail-button ${area === key ? "active" : ""}`}
-                title={t(key)}
-                aria-label={t(key)}
-                aria-current={area === key ? "page" : undefined}
-              >
-                <Icon size={21} />
-              </Link>
-            ),
-          )}
+          {RAIL.filter(
+            ([key]) => key !== "instanceSettings" || instanceAdmin,
+          ).map(([key, Icon]) => (
+            <Link
+              to={
+                key === "pipelines"
+                  ? pipelineUrl
+                  : key === "catalog"
+                    ? "/catalog"
+                    : "/instance-settings"
+              }
+              key={key}
+              className={`rail-button ${area === key ? "active" : ""}`}
+              title={t(key)}
+              aria-label={t(key)}
+              aria-current={area === key ? "page" : undefined}
+            >
+              <Icon size={21} />
+            </Link>
+          ))}
         </div>
         <button
           className="rail-button"

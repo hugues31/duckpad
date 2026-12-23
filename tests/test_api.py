@@ -852,7 +852,7 @@ def test_environment_metadata_preserves_connections_and_survives_catalog_reload(
     settings = {"label": " Production ", "color": "#123abc", "confirm_before_run": True}
     response = client.put("/api/environments/prod", json=settings)
     assert response.status_code == 200, response.text
-    environment = {**settings, "label": "Production", "id": "prod"}
+    environment = {**settings, "label": "Production", "id": "prod", "feeds_catalog": True}
     assert response.json()["environment_details"][1] == environment
     assert response.json()["connections"] == original["connections"]
     assert client.get(f"/api/worktrees/{worktree}").json()["commit"] == before

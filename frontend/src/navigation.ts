@@ -40,6 +40,7 @@ export const projectSettingsSections = [
 export type Area =
   | "home"
   | "projects"
+  | "catalog"
   | "jobs"
   | "pipelines"
   | "instanceSettings"
@@ -102,6 +103,26 @@ export function projectPageUrl(
 /** The page where editors review a run that an agent asks for. */
 export const runApprovalUrl = (id: string) =>
   `/run-approvals/${encodeURIComponent(id)}`;
+
+/** A table, view or storage file targeted by a Catalog URL. */
+export interface CatalogResourceRef {
+  connection: string;
+  kind: "table" | "file";
+  schema?: string;
+  name: string;
+}
+
+/** Open the instance Catalog, optionally focused on one table or file. */
+export function catalogUrl(target?: CatalogResourceRef) {
+  if (!target) return "/catalog";
+  const query = new URLSearchParams({
+    connection: target.connection,
+    kind: target.kind,
+    ...(target.schema ? { schema: target.schema } : {}),
+    name: target.name,
+  }).toString();
+  return `/catalog?${query}`;
+}
 
 export const SSO_RETURN_KEY = "duckpad-sign-in-return";
 

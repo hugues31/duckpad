@@ -26,7 +26,7 @@ from ..partition_filters import filter_statements
 from ..projection import standalone_volatile_query
 from ..projects import Projects
 from ..set_stages import capture_stages
-from ..shared_descriptions import database_tables_in_node
+from ..shared_descriptions import database_tables_in_node, storage_file_outputs_in_node
 from ..sql_errors import SqlSourceError
 from ..store import Store
 from ..types import Record
@@ -299,11 +299,13 @@ class NodeExecutor:
         if check_failure is not None:
             raise Problem(check_failure or "An execution check reported an error")
         if staged and not execution.canceled:
-            self._capture_database_comments(execution, node)
+            self._capture_database_comments(execution, node, staged)
         return staged
 
-    def _capture_database_comments(self, execution: Execution, node: Record) -> None:
-        """Cache database comments for tables read by this source node while already attached."""
+    def _capture_database_comments(
+        self, execution: Execution, node: Record, staged: dict[str, Dataset]
+    ) -> None:
+        """Cache database comments and discovered column schemas while sources are attached."""
         cursor = execution.cursor
         if cursor is None:
             return
@@ -323,8 +325,35 @@ class NodeExecutor:
                         comments.get("table", ""),
                         comments.get("columns", {}),
                     )
+                columns = connection_probe.table_columns(cursor, alias, schema_name, table_name)
+                if columns:
+                    self.store.save_catalog_resource_columns(
+                        connection_id,
+                        execution.context.environment,
+                        "table",
+                        schema_name,
+                        table_name,
+                        columns,
+                    )
             except Exception:
-                # Missing comment support in a driver must never fail or delay a source run.
+                # Missing metadata support in a driver must never fail or delay a source run.
+                continue
+        for output_port, connection_id, file_path in storage_file_outputs_in_node(node, execution.captured):
+            if execution.canceled:
+                return
+            dataset = staged.get(output_port)
+            if dataset is None or not dataset.columns:
+                continue
+            try:
+                self.store.save_catalog_resource_columns(
+                    connection_id,
+                    execution.context.environment,
+                    "file",
+                    "",
+                    file_path,
+                    dataset.columns,
+                )
+            except Exception:
                 continue
 
     def materialize_output(
