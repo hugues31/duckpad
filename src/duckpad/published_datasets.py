@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -91,10 +92,12 @@ def unique_key(statement: Record) -> list[str] | None:
         tree = sqlglot.parse_one(statement["sql"], read="duckdb")
     except sqlglot.errors.SqlglotError:
         return None
-    if not isinstance(tree, exp.Select) or tree.args.get("joins") or tree.args.get("where"):
+    # Any other clause, a subquery or a sample could leave out some rows of the output.
+    clauses = {name for name, value in tree.args.items() if value} - {"order"}
+    if not isinstance(tree, exp.Select) or clauses != {"expressions", "from_", "group", "having"}:
         return None
-    group, having = tree.args.get("group"), tree.args.get("having")
-    if group is None or having is None or not isinstance(having.this, exp.GT):
+    source, group, having = tree.args["from_"].this, tree.args["group"], tree.args["having"]
+    if not isinstance(source, exp.Table) or source.args.get("sample") or not isinstance(having.this, exp.GT):
         return None
     counted, bound = having.this.left, having.this.right
     if not isinstance(counted, exp.Count) or not isinstance(counted.this, exp.Star) or bound.name != "1":
@@ -242,6 +245,7 @@ class PublishedDatasets:
             return None
         announce()
         staging = Staging(run["project"])
+        created = {record["id"]: record["created"] for record in records}
         try:
             staging.locks.enter_context(self.updating(sources, lambda: execution.canceled))
             for identity, source in sources.items():
@@ -249,7 +253,10 @@ class PublishedDatasets:
                 record = self.store.get("published_dataset", identity)
                 if execution.canceled:
                     break
-                if record and not (record["data"] and record["data"]["started"] >= run["started"]):
+                if record is None or record["created"] != created[identity]:
+                    # Unpublished meanwhile, and maybe published again for another output.
+                    continue
+                if not (record["data"] and record["data"]["started"] >= run["started"]):
                     staging.updates.append(self._stage(execution, record, source))
         except BaseException:
             self.release(staging)
@@ -339,12 +346,18 @@ class PublishedDatasets:
         finally:
             staging.locks.close()
 
-    def fill_waiting(self, project: str) -> None:
+    def fill_waiting(self, run: Record) -> None:
         """Copy the results of a run that ended while someone was publishing its output."""
-        for record in self.store.published_datasets(project):
-            if record["data"] is None:
-                with self.updating([record["id"]]):
-                    self._refresh(record["id"])
+        waiting = [
+            record["id"]
+            for record in self.store.published_datasets(run["project"])
+            # A copy that could not be written waits for the next run.
+            if record["data"] is None and record["failure"] is None
+        ]
+        if waiting and self.feeds(run):
+            for identity in waiting:
+                with self.updating([identity]):
+                    self._refresh(identity)
 
     @staticmethod
     def _shown(record: Record, dataset: Dataset) -> list[Record]:
@@ -511,13 +524,15 @@ class PublishedDatasets:
         )
         self._replace(record, data=jsonable({**result, **provenance}), failure=None)
 
-    def _replace(self, record: Record, **changes: Any) -> bool:
-        """Change a dataset whose lock is held, and delete the copy this replaces.
+    def _replace(self, record: Record, expected: str | None = None, **changes: Any) -> bool:
+        """Change a dataset, and delete the copy this replaces. A new copy needs its lock.
 
-        False when it was unpublished meanwhile, or its project deleted.
+        False when it was unpublished meanwhile, or is no longer at the `expected` revision.
         """
         with self.store.transaction():
             current = self.store.get("published_dataset", record["id"])
+            if current is not None and expected not in (None, current["revision"]):
+                current = None
             if current is not None:
                 self.store.put("published_dataset", record["id"], {**current, **changes})
         if "data" in changes:
@@ -553,8 +568,10 @@ class PublishedDatasets:
             project = projects.get(record["project"])
             if project is None and record["access"] != "everyone":
                 continue
-            if terms and not all(term in self._searched(record) for term in terms):
-                continue
+            if terms:
+                searched = self._searched(record)
+                if not all(term in searched for term in terms):
+                    continue
             result.append(
                 {
                     "id": record["id"],
@@ -623,9 +640,9 @@ class PublishedDatasets:
                     "tag",
                     "job",
                     "launch_values",
-                    "tests",
                 )
             }
+            | {"tests": self._public_tests(record) if role is None else data["tests"]}
             if data
             else None,
             "failure": {"at": broken["at"]} if broken else None,
@@ -656,6 +673,18 @@ class PublishedDatasets:
             ],
         )
         return result
+
+    @staticmethod
+    def _public_tests(record: Record) -> list[Record]:
+        """The tests whose name, such as `email_present`, tells no excluded column."""
+
+        def words(name: str) -> str:
+            return "_" + re.sub(r"[\W_]+", "_", name.casefold()).strip("_") + "_"
+
+        data = record["data"]
+        known = {*record["hidden"], *(column["name"] for column in data["available"])}
+        excluded = [words(name) for name in known - set(record["shown"])]
+        return [test for test in data["tests"] if not any(name in words(test["name"]) for name in excluded)]
 
     def _main(self, project: Record) -> Record:
         return self.projects.snapshot(project["main"], committed=True)
@@ -1006,11 +1035,14 @@ class PublishedDatasets:
             if current["bundle"] is None:
                 raise Problem("Project files are invalid", 422, current["diagnostics"])
             bundle = current["bundle"]
-            section = {**documentation(bundle, "datasets")}
-            section.pop(output, None)
+            docs = bundle["documentation"]
+            section = docs.setdefault("datasets", {}) if isinstance(docs, dict) else None
+            if not isinstance(section, dict):
+                raise Problem("documentation.json: fix the datasets section before describing an entry", 422)
             if text:
                 section[output] = text
-            bundle["documentation"] = {**(bundle.get("documentation") or {}), "datasets": section}
+            else:
+                section.pop(output, None)
             self.projects.write(project["main"], current["revision"], bundle_to_files(bundle))
 
     def update(self, user: Record, identity: str, changes: Any) -> Record:
@@ -1020,10 +1052,12 @@ class PublishedDatasets:
         at once when its result is still there; otherwise the next run brings it.
         """
         self.get(user, identity, "editor")
-        with self.updating([identity]):
+        stale = Problem("This dataset changed; reload before saving", 409)
+        # Only the columns depend on the copy: closing a dataset never waits for a run writing it.
+        with self.updating([identity] if changes.shown is not None else []):
             record = self.get(user, identity, "editor")
             if record["revision"] != changes.revision:
-                raise Problem("This dataset changed; reload before saving", 409)
+                raise stale
             changed: Record = {"revision": uid()}
             if changes.name is not None:
                 changed["name"] = changes.name
@@ -1032,8 +1066,9 @@ class PublishedDatasets:
                 changed["access"] = changes.access
             if changes.shown is not None:
                 changed.update(self._choose(record, changes.shown, changes.hidden or []))
-            if not self._replace(record, **changed):
-                raise Problem("Published dataset not found", 404, {"code": "published_dataset_not_found"})
+            if not self._replace(record, changes.revision, **changed):
+                self.get(user, identity, "editor")
+                raise stale
             logger.info(
                 "Published dataset %s changed by %s: %s",
                 identity,

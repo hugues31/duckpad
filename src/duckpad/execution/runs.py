@@ -300,8 +300,8 @@ class Runner:
         try:
             if staging:
                 self.publisher.release(staging)
-            if run["status"] == "success" and self.publisher.feeds(run):
-                self.publisher.fill_waiting(run["project"])
+            if run["status"] == "success":
+                self.publisher.fill_waiting(run)
         except Exception:
             logger.exception("Cannot finish updating the published datasets of run %s", run["id"])
 

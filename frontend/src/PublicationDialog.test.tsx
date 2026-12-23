@@ -179,6 +179,32 @@ it("changes a published output, keeping a new column excluded until it is ticked
   ]);
 });
 
+it("leaves the columns out of a change of access, which then never waits for a run", async () => {
+  answer = {
+    ...proposal,
+    dataset: {
+      id: "order_margin",
+      name: "Order margin",
+      access: "everyone",
+      shown: ["order_id"],
+      hidden: ["email"],
+      revision: "r1",
+    },
+  };
+  const onClose = open();
+  fireEvent.change(await screen.findByRole("combobox", { name: /Access/ }), {
+    target: { value: "members" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(sent("PATCH")).toEqual([
+    [
+      "/published-datasets/order_margin",
+      { revision: "r1", name: "Order margin", access: "members" },
+    ],
+  ]);
+});
+
 it("unpublishes only after a confirmation", async () => {
   answer = {
     ...proposal,

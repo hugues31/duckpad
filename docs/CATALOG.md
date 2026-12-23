@@ -90,8 +90,9 @@ Renaming the node changes nothing. Deleting it, or renaming its output in the
 code, shows a warning. Once the output no longer exists on `main`, the dataset
 keeps its last copy and its page says that no run updates it any more.
 
-**Publication → Unpublish** deletes the copy at once, along with the readers'
-access. Deleting the project deletes the copies of its datasets.
+Closing a dataset opened to everyone takes effect at once, even while a run
+updates it. **Publication → Unpublish** deletes the copy at once, along with the
+readers' access. Deleting the project deletes the copies of its datasets.
 
 ## Read a published dataset
 
@@ -102,8 +103,9 @@ copy as CSV, or as Parquet to keep the column types.
 
 Project members also find **Open in Flow**, the reason of a failed update and the
 columns that are excluded. Other accounts never receive the project name, its
-flow, SQL, lineage, node names or the names of excluded columns. A launch value is
-visible to every reader: do not use one to pass confidential information.
+flow, SQL, lineage, node names or the names of excluded columns; a test named after
+an excluded column, such as `email_present`, is left out of their page. A launch
+value is visible to every reader: do not use one to pass confidential information.
 
 ## Tables, views, and file storage
 

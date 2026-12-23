@@ -29,16 +29,22 @@ interface Output {
   port: string;
 }
 
+const sameNames = (left: string[], right: string[]) =>
+  left.length === right.length && left.every((name) => right.includes(name));
+
 /** Publish an output, or change how it is published once it is. */
 export default function PublicationDialog({
   output,
   label,
   onClose,
+  onUnpublished,
 }: {
   output: Output;
   /** The name of the output, proposed for the dataset. */
   label: string;
   onClose: () => void;
+  /** Leave a page that shows the dataset, which no longer exists. */
+  onUnpublished?: () => void;
 }) {
   const t = useT();
   const proposal = useApiResource<PublicationProposal>(
@@ -79,6 +85,7 @@ export default function PublicationDialog({
       label={label}
       proposal={data}
       onClose={onClose}
+      onUnpublished={onUnpublished}
     />
   );
 }
@@ -112,12 +119,14 @@ function PublicationForm({
   label,
   proposal,
   onClose,
+  onUnpublished,
 }: {
   title: string;
   output: Output;
   label: string;
   proposal: PublicationProposal;
   onClose: () => void;
+  onUnpublished?: () => void;
 }) {
   const t = useT();
   const navigate = useNavigate();
@@ -140,6 +149,14 @@ function PublicationForm({
       shown: columns.map((c) => c.name).filter((c) => shown.includes(c)),
       hidden: columns.map((c) => c.name).filter((c) => !shown.includes(c)),
     };
+    // Changing columns can wait for a run that writes the copy; a name or an access never does.
+    const chosen =
+      known &&
+      !(
+        dataset &&
+        sameNames(choice.shown, dataset.shown) &&
+        sameNames(choice.hidden, dataset.hidden)
+      );
     let saved: PublishedDataset;
     try {
       saved = await (dataset
@@ -150,7 +167,7 @@ function PublicationForm({
                 revision: dataset.revision,
                 name: name.trim(),
                 access,
-                ...(known ? choice : {}),
+                ...(chosen ? choice : {}),
               },
               "PATCH",
             ),
@@ -191,7 +208,10 @@ function PublicationForm({
         id={dataset.id}
         name={dataset.name}
         onClose={() => setUnpublishing(false)}
-        onDone={onClose}
+        onDone={() => {
+          onClose();
+          onUnpublished?.();
+        }}
       />
     );
   return (

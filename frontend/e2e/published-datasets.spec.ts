@@ -265,6 +265,9 @@ test("an output of main is published, updated by a prod run and read by people o
     await expect(
       toast(page, "Order margin is no longer published"),
     ).toBeVisible();
+    // The page leaves the dataset instead of reporting it as missing.
+    await expect(page).not.toHaveURL(/dataset=/);
+    await expect(page.getByRole("alert")).toHaveCount(0);
   } finally {
     await reader.close();
     await page.request.delete(`/api/projects/${project}`);

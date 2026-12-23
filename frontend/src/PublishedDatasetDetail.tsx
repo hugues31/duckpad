@@ -16,7 +16,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { ActionMenu } from "./ActionMenu";
 import { apiUrl, withQuery } from "./api";
 import DataGrid from "./DataGrid";
@@ -59,6 +59,7 @@ export default function PublishedDatasetDetail({
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
+  const [, setSearchParams] = useSearchParams();
   const { data, project, columns } = dataset;
   const environment =
     dataset.environment?.label ?? dataset.environment_name ?? "";
@@ -162,6 +163,16 @@ export default function PublishedDatasetDetail({
           }}
           label={dataset.name}
           onClose={() => setEditing(false)}
+          onUnpublished={() =>
+            setSearchParams(
+              (current) => {
+                const next = new URLSearchParams(current);
+                next.delete("dataset");
+                return next;
+              },
+              { replace: true },
+            )
+          }
         />
       )}
     </section>

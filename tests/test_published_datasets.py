@@ -18,6 +18,7 @@ from duckpad import published_copies, published_datasets
 from duckpad.app import create_app
 from duckpad.backup import create_backup, restore_backup
 from duckpad.bundle import bundle_to_files
+from duckpad.published_datasets import unique_key
 from duckpad.schemas import JobLaunch
 from duckpad.util import Problem
 
@@ -363,7 +364,8 @@ def test_a_dataset_open_to_everyone_shows_nothing_else_of_its_project(instance):
             "templates/ledger.sql": "-- @output result\nSELECT 1 AS id;",
             "templates/orders.sql": ORDERS.replace(
                 "-- @output result", "-- @input ledger\n-- @output result"
-            ).replace("t(i);", "t(i) CROSS JOIN {{ ledger }};"),
+            ).replace("t(i);", "t(i) CROSS JOIN {{ ledger }};")
+            + "-- @test email_present\nSELECT order_id FROM {{ result }} WHERE email IS NULL;\n",
         }
     )
     instance.publish(access="everyone")
@@ -374,8 +376,19 @@ def test_a_dataset_open_to_everyone_shows_nothing_else_of_its_project(instance):
     ]
     view = instance.view("outsider")
     assert view["project"] is None and view["role"] is None and view["data"]["count"] == 3
+    # The name of a test can tell an excluded column.
+    assert [test["name"] for test in view["data"]["tests"]] == ["order_id_unique"]
+    assert [t["name"] for t in instance.view()["data"]["tests"]] == ["order_id_unique", "email_present"]
     exposed = json.dumps([view, instance.rows("outsider")])
-    for private in ("Customer margin", instance.project, instance.main, "secret_ledger", "orders", "SELECT"):
+    for private in (
+        "Customer margin",
+        instance.project,
+        instance.main,
+        "secret_ledger",
+        "orders",
+        "SELECT",
+        "email",
+    ):
         assert private not in exposed
     for path in (
         f"/worktrees/{instance.main}",
@@ -454,18 +467,26 @@ def test_descriptions_wait_for_the_data_they_describe(instance):
     assert shown() == ("One row per order.", "In cents.")
 
 
-def test_the_dialog_saves_its_description_on_main_and_a_search_finds_it(instance):
+def test_the_dialog_saves_its_description_on_main_and_a_search_finds_it(instance, monkeypatch):
+    # An entry that Duckpad cannot read stays as it was written.
+    kept = {"other:result": {"text": "Kept."}}
+    instance.write(**{"documentation.json": json.dumps({"datasets": kept})})
     instance.run()
     view = instance.publish(description="Margin of every shipped parcel.").json()
     assert view["description"] == "Margin of every shipped parcel."
     files = instance.projects.snapshot(instance.main)["files"]
     assert json.loads(files["documentation.json"])["datasets"] == {
-        "orders:result": "Margin of every shipped parcel."
+        **kept,
+        "orders:result": "Margin of every shipped parcel.",
     }
     # A valid result that counts is copied when the output is published.
     assert view["data"]["count"] == 3
     for query, found in (("PARCEL margin", 1), ("amount", 1), ("email", 0), ("order_margin", 1)):
         assert len(instance.call("GET", f"/published-datasets?q={query}")) == found, query
+    # The words of a search read the meaning of a dataset once.
+    read, searched = [], instance.datasets._searched
+    monkeypatch.setattr(instance.datasets, "_searched", lambda record: read.append(1) or searched(record))
+    assert instance.call("GET", "/published-datasets?q=order margin amount") and len(read) == 1
 
 
 def test_publishing_copies_only_a_result_that_counts(instance):
@@ -530,6 +551,98 @@ def test_a_failed_write_keeps_the_copy_and_never_fails_the_run(instance, monkeyp
     assert instance.call("GET", "/published-datasets")[0]["failed"]
     assert instance.run()["nodes"]["orders"]["published_datasets"][0]["status"] == "updated"
     assert instance.view()["failure"] is None
+
+
+def test_a_first_copy_that_cannot_be_written_waits_for_the_next_run(instance, monkeypatch):
+    instance.publish()
+    writes = []
+
+    def full(*arguments):
+        writes.append(arguments)
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(published_copies.shutil, "copyfileobj", full)
+        run = instance.run()
+        # The thread of the run also looks for datasets published while it was ending.
+        for thread in list(instance.engine.runs.threads):
+            thread.join(30)
+    assert len(writes) == 1 and instance.view()["failure"]["run"] == run["id"]
+    instance.run()
+    assert instance.view()["failure"] is None and instance.rows()["count"] == 3
+
+
+def test_closing_a_dataset_never_waits_for_a_run_that_writes_it(instance, monkeypatch):
+    monkeypatch.setattr(published_datasets, "UPDATE_WAIT", 0.5)
+    instance.publish(access="everyone")
+    instance.run()
+    entered, release = threading.Event(), threading.Event()
+    write = published_datasets.write_copy
+
+    def held(*arguments):
+        entered.set()
+        assert release.wait(30)
+        write(*arguments)
+
+    monkeypatch.setattr(published_datasets, "write_copy", held)
+    launched = instance.engine.launch(instance.main, "prod")
+    try:
+        assert entered.wait(30)
+        closed = instance.change(access="members")
+        assert closed.status_code == 200, closed.text
+        rows = instance.request("GET", "/published-datasets/order_margin/rows", actor="outsider")
+        assert rows.status_code == 404
+        # Columns depend on the copy that the run is writing.
+        busy = instance.change(shown=["order_id"], hidden=["email", "amount", "huge"])
+        assert busy.status_code == 409 and busy.json()["detail"]["code"] == "published_dataset_busy"
+    finally:
+        release.set()
+    run = join_run(instance.store, launched["id"])
+    view = instance.view()
+    assert view["data"]["run"] == run["id"] and view["access"] == "members"
+
+
+def test_a_run_never_fills_an_identifier_published_again_for_another_output(instance, monkeypatch):
+    nodes = [{"id": name, "template": "orders", "params": {}} for name in ("orders", "other")]
+    instance.write(**{"flow.json": flow(instance.project, *nodes)})
+    instance.publish()
+    stage, updating = instance.datasets.stage, instance.datasets.updating
+
+    def published_again(datasets, canceled=None):
+        if canceled is not None:
+            monkeypatch.setattr(instance.datasets, "updating", updating)
+            instance.request("DELETE", "/published-datasets/order_margin")
+            assert instance.publish(node="other").status_code == 201
+        return updating(datasets, canceled)
+
+    monkeypatch.setattr(instance.datasets, "updating", published_again)
+    updates = []
+
+    def staged(execution, announce):
+        staging = stage(execution, announce)
+        updates.extend(staging.updates)
+        return staging
+
+    monkeypatch.setattr(instance.engine.runs.publisher, "stage", staged)
+    run = instance.run()
+    assert updates == [] and "published_datasets" not in run["nodes"]["orders"]
+
+
+@pytest.mark.parametrize(
+    ("sql", "key"),
+    [
+        ("SELECT k, count(*) FROM t GROUP BY k HAVING count(*) > 1 ORDER BY k", ["k"]),
+        ("SELECT a, b FROM t GROUP BY a, b HAVING count(*) > 1", ["a", "b"]),
+        ("SELECT k FROM t WHERE active GROUP BY k HAVING count(*) > 1", None),
+        ("SELECT k FROM (SELECT * FROM t WHERE active) GROUP BY k HAVING count(*) > 1", None),
+        ("WITH t AS (SELECT * FROM u LIMIT 5) SELECT k FROM t GROUP BY k HAVING count(*) > 1", None),
+        ("SELECT k FROM t TABLESAMPLE 1% GROUP BY k HAVING count(*) > 1", None),
+        ("SELECT k FROM t GROUP BY k HAVING count(*) > 1 LIMIT 0", None),
+        ("SELECT k FROM t GROUP BY k HAVING count(*) > 2", None),
+    ],
+)
+def test_only_a_test_of_every_row_proves_a_key(sql, key):
+    assert unique_key({"sql": sql}) == key
 
 
 def test_readers_finish_on_the_copy_a_run_replaces(instance):
