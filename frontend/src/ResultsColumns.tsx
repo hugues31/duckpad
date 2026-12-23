@@ -5,6 +5,7 @@ import {
   Folder,
   GitCompareArrows,
   GitBranch,
+  Library,
   Loader2,
   Share2,
 } from "lucide-react";
@@ -39,7 +40,7 @@ import {
   type SaveDocumentation,
   type SharedEditContext,
 } from "./OutputDescriptions";
-import { worktreeUrl } from "./navigation";
+import { catalogUrl, worktreeUrl } from "./navigation";
 import {
   clock,
   outputKey,
@@ -402,6 +403,18 @@ export default function ResultsColumns({
               )}
             </button>
           )}
+          <Link
+            to={catalogUrl({
+              connection: resource.connection,
+              kind: resource.kind,
+              schema: resource.schema,
+              name: resource.name,
+            })}
+            className="text-button shared-banner-action"
+          >
+            <Library size={12} aria-hidden="true" />
+            {t("openInCatalog")}
+          </Link>
         </div>
       )}
       {(compute.error || loaded.error) && (

@@ -412,6 +412,7 @@ export interface Environment {
   label: string;
   color: string;
   confirm_before_run: boolean;
+  feeds_catalog?: boolean;
 }
 export interface Column {
   name: string;

@@ -1,0 +1,408 @@
+import {
+  AlertCircle,
+  Database,
+  Loader2,
+  RefreshCw,
+  Search,
+  Settings2,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { api, send, withQuery } from "../api";
+import CatalogDetail from "../CatalogDetail";
+import {
+  CatalogFolderBrowserModal,
+  CatalogHistoryModal,
+  CatalogOverridesModal,
+} from "../CatalogModals";
+import CatalogSidebar from "../CatalogSidebar";
+import { useSharedDescriptionsVersion } from "../columnDocumentation";
+import type {
+  CatalogConnectionSummary,
+  CatalogOverview,
+  CatalogResourceDetail,
+  CatalogResourceKind,
+} from "../dataCatalogTypes";
+import { useT } from "../i18n";
+import type { CatalogResourceRef } from "../navigation";
+import { toast } from "../toasts";
+import { useApiResource } from "../useApiResource";
+import { fill } from "../variables";
+
+function firstResource(
+  connections: CatalogConnectionSummary[],
+): CatalogResourceRef | null {
+  for (const conn of connections) {
+    const first = conn.resources[0];
+    if (first) {
+      return {
+        connection: conn.id,
+        kind: first.kind,
+        schema: first.schema,
+        name: first.name,
+      };
+    }
+  }
+  return null;
+}
+
+export default function CatalogPage() {
+  const t = useT();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const sharedVersion = useSharedDescriptionsVersion();
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [inspectingFile, setInspectingFile] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [overridesOpen, setOverridesOpen] = useState(false);
+  const [browsingConnection, setBrowsingConnection] =
+    useState<CatalogConnectionSummary | null>(null);
+
+  const urlQuery = searchParams.get("q") || "";
+  const [queryInput, setQueryInput] = useState(urlQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(urlQuery);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(queryInput.trim());
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [queryInput]);
+
+  const urlSelection = useMemo<CatalogResourceRef | null>(() => {
+    const connection = searchParams.get("connection");
+    const name = searchParams.get("name");
+    const kind = searchParams.get("kind");
+    if (!connection || !name || (kind !== "table" && kind !== "file")) {
+      return null;
+    }
+    return {
+      connection,
+      kind: kind as CatalogResourceKind,
+      schema: searchParams.get("schema") || "",
+      name,
+    };
+  }, [searchParams]);
+
+  const overviewEndpoint = withQuery("/data-catalog", {
+    q: debouncedQuery || undefined,
+  });
+  const overview = useApiResource<CatalogOverview>(overviewEndpoint, {
+    refresh: `${refreshTick}:${sharedVersion}`,
+  });
+
+  const connections = useMemo(
+    () => overview.data?.connections ?? [],
+    [overview.data?.connections],
+  );
+
+  // Use the URL target when present, otherwise fall back to the first visible resource.
+  const selected = useMemo<CatalogResourceRef | null>(() => {
+    if (urlSelection) {
+      if (
+        !overview.data ||
+        connections.some((conn) => conn.id === urlSelection.connection)
+      ) {
+        return urlSelection;
+      }
+    }
+    return firstResource(connections);
+  }, [urlSelection, overview.data, connections]);
+
+  const selectResource = useCallback(
+    (target: CatalogResourceRef) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set("connection", target.connection);
+          next.set("kind", target.kind);
+          if (target.schema) next.set("schema", target.schema);
+          else next.delete("schema");
+          next.set("name", target.name);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const detailEndpoint = selected
+    ? withQuery("/data-catalog/resource", {
+        connection: selected.connection,
+        kind: selected.kind,
+        schema: selected.schema || "",
+        name: selected.name,
+      })
+    : null;
+  const detail = useApiResource<CatalogResourceDetail>(detailEndpoint, {
+    refresh: `${refreshTick}:${sharedVersion}`,
+  });
+
+  const matchedColumns = useMemo(() => {
+    if (!selected || !debouncedQuery) return undefined;
+    const conn = connections.find((c) => c.id === selected.connection);
+    const item = conn?.resources.find(
+      (r) =>
+        r.kind === selected.kind &&
+        r.schema === (selected.schema || "") &&
+        r.name === selected.name,
+    );
+    return item?.matched_columns;
+  }, [selected, debouncedQuery, connections]);
+
+  const reload = useCallback(() => {
+    setRefreshTick((n) => n + 1);
+  }, []);
+
+  const handleRefreshConnection = useCallback(
+    async (connectionId: string) => {
+      setRefreshingId(connectionId);
+      try {
+        const result = await api<{ table_count: number }>(
+          `/data-catalog/connections/${encodeURIComponent(connectionId)}/refresh`,
+          { method: "POST" },
+        );
+        toast.success(
+          fill(t("catalogRefreshedSuccess"), { count: result.table_count }),
+        );
+      } catch (error) {
+        toast.error(error);
+      } finally {
+        setRefreshingId(null);
+        reload();
+      }
+    },
+    [reload, t],
+  );
+
+  const handleInspectFile = useCallback(async () => {
+    if (!selected || selected.kind !== "file") return;
+    setInspectingFile(true);
+    try {
+      await api(
+        `/data-catalog/connections/${encodeURIComponent(selected.connection)}/files/inspect`,
+        send({ path: selected.name }, "POST"),
+      );
+      toast.success(t("catalogFileInspected"));
+      reload();
+    } catch (error) {
+      toast.error(error);
+    } finally {
+      setInspectingFile(false);
+    }
+  }, [selected, reload, t]);
+
+  const firstUnrefreshedDb = useMemo(
+    () =>
+      connections.find(
+        (c) => c.family === "database" && c.resources.length === 0,
+      ),
+    [connections],
+  );
+
+  const hasEnvironment = Boolean(overview.data?.environment);
+
+  return (
+    <main className="catalog-page" aria-labelledby="catalog-heading">
+      <div className="catalog-content">
+        <header className="catalog-header">
+          <div>
+            <span className="eyebrow">{t("workspace")}</span>
+            <h1 id="catalog-heading">{t("catalog")}</h1>
+            <p className="catalog-subtitle">{t("catalogSubtitle")}</p>
+          </div>
+          <label className="catalog-search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              value={queryInput}
+              placeholder={t("catalogSearchPlaceholder")}
+              aria-label={t("catalogSearchPlaceholder")}
+              onChange={(event) => setQueryInput(event.target.value)}
+            />
+            {queryInput && (
+              <button
+                type="button"
+                className="icon"
+                aria-label={t("clearSearch")}
+                onClick={() => {
+                  setQueryInput("");
+                  setDebouncedQuery("");
+                }}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </label>
+        </header>
+
+        {overview.error && (
+          <p className="notice error" role="alert">
+            {overview.error}
+          </p>
+        )}
+
+        {overview.data && !overview.data.environment && (
+          <div className="notice warning catalog-env-banner" role="status">
+            <AlertCircle size={16} aria-hidden="true" />
+            <div className="grow">
+              <strong>{t("catalogNoEnvironmentTitle")}</strong>
+              <p>
+                {t(
+                  overview.data.is_admin
+                    ? "catalogNoEnvironmentAdmin"
+                    : "catalogNoEnvironmentMember",
+                )}
+              </p>
+            </div>
+            {overview.data.is_admin && (
+              <Link
+                to="/instance-settings/environments"
+                className="button secondary small"
+              >
+                <Settings2 size={14} aria-hidden="true" />
+                {t("catalogChooseEnvironment")}
+              </Link>
+            )}
+          </div>
+        )}
+
+        {overview.pending && !overview.data ? (
+          <div className="catalog-loading">
+            <Loader2 size={18} className="spin" aria-hidden="true" />
+            <span>{t("loading")}</span>
+          </div>
+        ) : (
+          <div className="catalog-layout">
+            <CatalogSidebar
+              connections={connections}
+              hasEnvironment={hasEnvironment}
+              query={debouncedQuery}
+              selected={selected}
+              refreshingId={refreshingId}
+              onSelect={selectResource}
+              onRefreshConnection={(id) => void handleRefreshConnection(id)}
+              onBrowseConnection={(conn) => setBrowsingConnection(conn)}
+            />
+            <div className="catalog-main">
+              {detail.error ? (
+                <section className="catalog-empty-panel">
+                  <p className="notice error" role="alert">
+                    {detail.error}
+                  </p>
+                </section>
+              ) : detail.data ? (
+                <CatalogDetail
+                  key={`${detail.data.connection.id}:${detail.data.resource.kind}:${detail.data.resource.schema}:${detail.data.resource.name}`}
+                  detail={detail.data}
+                  matchedColumns={matchedColumns}
+                  onChanged={reload}
+                  onInspectFile={
+                    detail.data.resource.kind === "file"
+                      ? handleInspectFile
+                      : undefined
+                  }
+                  inspectingFile={inspectingFile}
+                  onOpenHistory={() => setHistoryOpen(true)}
+                  onOpenOverrides={() => setOverridesOpen(true)}
+                />
+              ) : detail.pending && selected ? (
+                <section className="catalog-empty-panel">
+                  <Loader2 size={18} className="spin" aria-hidden="true" />
+                  <span className="muted">{t("loading")}</span>
+                </section>
+              ) : (
+                <section className="catalog-empty-panel">
+                  <Database size={32} aria-hidden="true" />
+                  <h2>
+                    {t(
+                      debouncedQuery
+                        ? "noSearchResults"
+                        : connections.length === 0
+                          ? "catalogEmptyNoConnectionsTitle"
+                          : "catalogEmptySelectTitle",
+                    )}
+                  </h2>
+                  <p className="muted">
+                    {t(
+                      debouncedQuery
+                        ? "catalogSearchEmptyHint"
+                        : connections.length === 0
+                          ? overview.data?.is_admin
+                            ? "catalogEmptyAdminHint"
+                            : "catalogEmptyMemberHint"
+                          : "catalogEmptySelectHint",
+                    )}
+                  </p>
+                  {!debouncedQuery && firstUnrefreshedDb && hasEnvironment && (
+                    <button
+                      type="button"
+                      className="button primary small"
+                      disabled={refreshingId === firstUnrefreshedDb.id}
+                      onClick={() =>
+                        void handleRefreshConnection(firstUnrefreshedDb.id)
+                      }
+                    >
+                      <RefreshCw
+                        size={13}
+                        className={
+                          refreshingId === firstUnrefreshedDb.id
+                            ? "spin"
+                            : undefined
+                        }
+                        aria-hidden="true"
+                      />
+                      {fill(t("catalogRefreshConnection"), {
+                        connection: firstUnrefreshedDb.name,
+                      })}
+                    </button>
+                  )}
+                  {!debouncedQuery &&
+                    connections.length === 0 &&
+                    overview.data?.is_admin && (
+                      <Link
+                        to="/instance-settings/connections"
+                        className="button primary small"
+                      >
+                        {t("connections")}
+                      </Link>
+                    )}
+                </section>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {historyOpen && detail.data && (
+        <CatalogHistoryModal
+          detail={detail.data}
+          onRestored={reload}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
+      {overridesOpen && detail.data && (
+        <CatalogOverridesModal
+          detail={detail.data}
+          onClose={() => setOverridesOpen(false)}
+        />
+      )}
+      {browsingConnection && (
+        <CatalogFolderBrowserModal
+          connection={browsingConnection}
+          onSelectFile={(fullPath) =>
+            selectResource({
+              connection: browsingConnection.id,
+              kind: "file",
+              schema: "",
+              name: fullPath,
+            })
+          }
+          onClose={() => setBrowsingConnection(null)}
+        />
+      )}
+    </main>
+  );
+}

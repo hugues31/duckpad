@@ -4,6 +4,7 @@
     "branch_exists": [],
     "branch_protected": [],
     "branch_unmerged": ["branch"],
+    "catalog_environment_missing": [],
     "confirmation_required": ["environments", "variables"],
     "connection_exists": [],
     "connection_missing": [],
