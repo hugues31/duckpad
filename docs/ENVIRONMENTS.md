@@ -22,7 +22,8 @@ New environments start with empty connection values. Configure them in
 **Connections** before running. Deleting an environment requires confirmation,
 removes its connection values and clears cached results, but preserves execution
 history. Deleting the environment that feeds the catalog warns that the catalog
-will stop receiving updates until another environment is chosen. Active runs
+will stop receiving updates until another environment is chosen; published
+datasets keep their last copy. Active runs
 must finish or be stopped first. At least one environment must remain.
 
 The confirmation option applies to workspace pipeline/node and browser Job

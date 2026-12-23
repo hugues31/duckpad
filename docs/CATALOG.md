@@ -1,16 +1,19 @@
 # Data Catalog
 
-The **Catalog** page gives everyone on the instance one place to browse the
-tables, views, and files of shared connections, see how well their columns are
-documented, check which projects read them, and maintain shared descriptions.
+The **Catalog** page gives everyone on the instance one place to read the
+datasets that projects publish, browse the tables, views, and files of shared
+connections, see how well their columns are documented, check which projects read
+them, and maintain shared descriptions.
 
-Open **Catalog** from the top navigation rail, or follow **Open in catalog**
-from the shared table banner in **Results → Columns**.
+Open **Catalog** from the top navigation rail, follow **Open in catalog** from
+the shared table banner in **Results → Columns**, or select the **Published**
+badge of an output in **Results**.
 
 ## Catalog environment
 
-The catalog reads schemas from the single environment marked **Feeds the
-catalog** in **Instance settings → Environments**:
+The catalog reads schemas, and takes the data of published datasets, from the
+single environment marked **Feeds the catalog** in **Instance settings →
+Environments**:
 
 - Only one environment can carry this setting at a time. Enabling it on another
   environment automatically removes it from the previous one.
@@ -20,6 +23,87 @@ catalog** in **Instance settings → Environments**:
   longer have an active source environment until another one is chosen.
 
 See [Environments](ENVIRONMENTS.md) for environment settings.
+
+## Publish an output
+
+An ordinary result lives in memory for one branch and environment, and disappears
+when the server restarts. Publishing an output gives its readers a durable copy.
+
+Select the node on the canvas, then **Publish** in **Results**:
+
+- **Name** also gives the identifier, such as `order_margin` for *Order margin*.
+  The identifier is unique on the instance and never changes; the name can.
+- **Access** is **Project members**, or **Everyone on this instance**: every
+  account then reads the shown columns, but nothing else of the project.
+- **Description** is saved with the project on `main`, like any
+  [output description](DOCUMENTATION.md).
+- **Columns** are all shown by default. A column you untick is never written to
+  the copy.
+- **Ready for readers who cannot ask you** lists what a reader would miss: a
+  description, described columns, a passing test that proves what identifies a
+  row, and a successful run. It never prevents publishing.
+
+The output must exist on `main`: from another branch, the dialog asks to merge
+first. An output split into [partitions](PARTITIONS.md) has no single result; the
+dialog names the node that collects them, which can be published.
+
+If `main` already holds a valid result that would count, it is copied at once.
+Otherwise the page reads **Waiting for the next prod run**.
+
+### Which runs update a dataset
+
+A run replaces the copy only if all of this is true:
+
+1. It runs in the environment that feeds the catalog.
+2. It runs a version of `main`: from the `main` branch, or by a [Job](JOBS.md)
+   that targets `main` or a tag whose commit is in its history. A run or a Job of
+   another branch never counts, even on the same commit.
+3. It succeeded. Warnings are accepted; a failed, partially failed or canceled
+   run leaves every copy and its date unchanged.
+4. It computed the output, or kept its valid result.
+5. It started after the run that produced the current copy.
+
+When the environment asks for a confirmation, it names the datasets that the run
+would replace, for the flow, a Job, a scenario and the run request of an agent.
+
+Readers see the previous copy until the new one is complete; a page or an export
+in progress finishes on the copy it started with. If a copy cannot be written, the
+run still succeeds and readers keep the previous data: the failure appears on the
+dataset page, in the node's **Log** and in the server log.
+
+### Columns over time
+
+- Excluding a column rewrites the copy before the change is confirmed. If that
+  fails, nothing changes.
+- A column that appears after the publication stays excluded. The dataset page
+  names it to project members, who can show it in **Publication**.
+- A column shown again comes back at once if the result is still in memory, or
+  with the next update.
+
+A corrected description shows immediately while `main` still computes the data in
+the same way. If the computation changed too, the new descriptions wait for the
+next update, so that readers never see them beside older data.
+
+### Rename, remove or unpublish
+
+Renaming the node changes nothing. Deleting it, or renaming its output in the
+code, shows a warning. Once the output no longer exists on `main`, the dataset
+keeps its last copy and its page says that no run updates it any more.
+
+**Publication → Unpublish** deletes the copy at once, along with the readers'
+access. Deleting the project deletes the copies of its datasets.
+
+## Read a published dataset
+
+**Published datasets** lists what you can read, above the connections. A dataset
+page shows its description, columns, data and tests, and the origin of its last
+update: date, run, version, Job and launch values. **Export** downloads the whole
+copy as CSV, or as Parquet to keep the column types.
+
+Project members also find **Open in Flow**, the reason of a failed update and the
+columns that are excluded. Other accounts never receive the project name, its
+flow, SQL, lineage, node names or the names of excluded columns. A launch value is
+visible to every reader: do not use one to pass confidential information.
 
 ## Tables, views, and file storage
 
@@ -55,13 +139,21 @@ Selecting a table, view, or file shows:
 
 ## Search
 
-The search box in the header filters tables, views, and files by resource name,
-column name, and description text (both shared descriptions and cached database
-comments), ignoring case and accents.
+The search box in the header filters published datasets, tables, views, and files
+by name, column name, and description text (both shared descriptions and cached
+database comments), ignoring case and accents. An excluded column of a dataset is
+never searched.
 
 ## Visibility and permissions
 
 - Every signed-in account can open **Catalog**.
+- A published dataset is visible to the members of its project, and to every
+  account once it is open to everyone. For anyone else, its page and its API
+  answer as if it did not exist.
+- Project **Editors** publish, unpublish, rename and choose columns, including on
+  a dataset open to everyone. Only a project **Admin** opens one to everyone.
+- These settings belong to the instance, not to the project files: merging a
+  branch never opens data or shows a column.
 - Instance administrators see all connections. Members only see connections
   granted to projects they can open.
 - **Read by** and project override notices name only projects the account can
