@@ -103,7 +103,8 @@ export default function ResultsLog({
       ? `/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(fullNode)}`
       : null,
     {
-      refresh: JSON.stringify(result),
+      // A node ends before its run, which can still update a published dataset.
+      refresh: JSON.stringify([result, statuses.active?.id === runId]),
     },
   );
   const view = partition.manifest
