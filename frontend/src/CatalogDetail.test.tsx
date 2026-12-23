@@ -1,0 +1,134 @@
+// @vitest-environment happy-dom
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import CatalogDetail from "./CatalogDetail";
+import type { CatalogResourceDetail } from "./dataCatalogTypes";
+
+const apiMock = vi.fn();
+
+vi.mock("./api", () => ({
+  api: (...args: unknown[]) => apiMock(...args),
+  send: (body: unknown, method = "POST") => ({ method, body }),
+  withQuery: (path: string) => path,
+}));
+
+afterEach(() => {
+  cleanup();
+  apiMock.mockReset();
+});
+
+it("keeps a newly opened column editor open when an earlier column save resolves", async () => {
+  let resolveFirstSave!: () => void;
+  apiMock.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveFirstSave = resolve;
+      }),
+  );
+
+  const detail: CatalogResourceDetail = {
+    connection: {
+      id: "sample",
+      name: "Sample folder",
+      connector: "folder",
+      connector_name: "Server folder",
+      family: "storage",
+      description_editors: "editors",
+      can_edit: true,
+      edit_reason: null,
+      refreshed_at: null,
+      truncated: false,
+      last_error: null,
+      last_error_at: null,
+    },
+    environment: {
+      id: "prod",
+      label: "Production",
+      color: "red",
+      confirm_before_run: false,
+      feeds_catalog: true,
+    },
+    resource: { kind: "file", schema: "", name: "orders.csv", is_view: false },
+    description: {
+      text: "",
+      origin: null,
+      shared_description: "",
+      database_comment: "",
+      updated_by_name: null,
+      updated_at: null,
+    },
+    last_edited: null,
+    column_count: 2,
+    described_count: 0,
+    columns: [
+      {
+        ordinal: 1,
+        name: "amount",
+        type: "BIGINT",
+        description: "",
+        origin: null,
+        shared_description: "",
+        database_comment: "",
+        updated_by_name: null,
+        updated_at: null,
+      },
+      {
+        ordinal: 2,
+        name: "status",
+        type: "VARCHAR",
+        description: "",
+        origin: null,
+        shared_description: "",
+        database_comment: "",
+        updated_by_name: null,
+        updated_at: null,
+      },
+    ],
+    read_by: { readers: [], hidden_project_count: 0 },
+    overrides: { items: [], hidden_project_count: 0 },
+  };
+
+  render(
+    <MemoryRouter>
+      <CatalogDetail
+        detail={detail}
+        onChanged={vi.fn()}
+        onOpenHistory={vi.fn()}
+        onOpenOverrides={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit description · amount" }),
+  );
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Edit description of amount" }),
+    { target: { value: "Order total" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+  // Start editing the next column before the first save finishes.
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit description · status" }),
+  );
+  expect(
+    screen.getByRole("textbox", { name: "Edit description of status" }),
+  ).toBeTruthy();
+
+  await act(async () => {
+    resolveFirstSave();
+  });
+
+  // The status column editor must remain mounted and focused for editing.
+  expect(
+    screen.getByRole("textbox", { name: "Edit description of status" }),
+  ).toBeTruthy();
+});

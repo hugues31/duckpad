@@ -46,7 +46,7 @@ const CatalogColumnRow = memo(function CatalogColumnRow({
   editing: boolean;
   highlighted: boolean;
   onStartEdit: (name: string) => void;
-  onCancelEdit: () => void;
+  onCancelEdit: (name: string) => void;
   onSave: (name: string, text: string) => Promise<void>;
 }) {
   const t = useT();
@@ -62,7 +62,7 @@ const CatalogColumnRow = memo(function CatalogColumnRow({
 
   async function commit() {
     const ok = await saveAction.run(() => onSave(column.name, draft));
-    if (ok) onCancelEdit();
+    if (ok) onCancelEdit(column.name);
   }
 
   return (
@@ -90,7 +90,7 @@ const CatalogColumnRow = memo(function CatalogColumnRow({
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
-                  onCancelEdit();
+                  onCancelEdit(column.name);
                 } else if (
                   event.key === "Enter" &&
                   (event.metaKey || event.ctrlKey)
@@ -118,7 +118,7 @@ const CatalogColumnRow = memo(function CatalogColumnRow({
                 type="button"
                 className="button secondary small"
                 disabled={saveAction.pending}
-                onClick={onCancelEdit}
+                onClick={() => onCancelEdit(column.name)}
               >
                 {t("cancel")}
               </button>
@@ -289,8 +289,8 @@ export default function CatalogDetail({
     setEditingColumn(name);
   }, []);
 
-  const handleCancelEditColumn = useCallback(() => {
-    setEditingColumn(null);
+  const handleCancelEditColumn = useCallback((name: string) => {
+    setEditingColumn((current) => (current === name ? null : current));
   }, []);
 
   const envId = detail.environment?.id;
