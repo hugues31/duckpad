@@ -19,6 +19,7 @@ import ExportDownload, { type ExportDownloadState } from "./ExportDownload";
 import { countLabel, useT } from "./i18n";
 import { worktreeUrl } from "./navigation";
 import { failureMessage } from "./problems";
+import { publishedDatasetUrl } from "./publishedDatasets";
 import { clock, seconds } from "./results";
 import type {
   ExecutionResult,
@@ -259,6 +260,27 @@ export default function ResultsLog({
       message: error ? errorSummary(error) : t(state.status),
       aside: t(state.status),
     });
+  for (const dataset of state.published_datasets ?? [])
+    if (dataset.status !== "unchanged")
+      entries.push({
+        kind: "step",
+        level: dataset.status === "failed" ? "warning" : "success",
+        time: run.finished ?? undefined,
+        message: (
+          <>
+            {t(
+              dataset.status === "failed"
+                ? "logDatasetFailed"
+                : "logDatasetUpdated",
+            )}{" "}
+            <Link className="text-button" to={publishedDatasetUrl(dataset.id)}>
+              {dataset.name}
+            </Link>
+          </>
+        ),
+        detail:
+          dataset.status === "failed" ? failureMessage(t, dataset) : undefined,
+      });
   const counts = {
     all: entries.length,
     messages: messages.length,

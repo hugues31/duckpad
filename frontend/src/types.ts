@@ -372,6 +372,8 @@ export interface RunPlan {
   variables: Run["variables"];
   python_nodes: { node: string; label: string }[];
   exports: { node: string; label: string; connections: string[] }[];
+  /** The published datasets it replaces; absent in requests of earlier releases. */
+  published_datasets?: { id: string; name: string }[];
 }
 /** An agent's run request as its reviewers see it. */
 export interface RunApproval {
@@ -539,6 +541,15 @@ export interface NodeRun {
   error_detail?: ErrorDetail | null;
   results?: ExecutionResult[];
   external_outcome?: ExternalOutcome;
+  /** What the run did to the published datasets that read this node. */
+  published_datasets?: {
+    id: string;
+    name: string;
+    /** `unchanged`: the copy already held this result. */
+    status: "updated" | "unchanged" | "failed";
+    error?: string | null;
+    error_detail?: ErrorDetail | null;
+  }[];
   /** Parameter -> the variable bound to it. */
   variables?: Record<string, string>;
   /** Parameter -> the variables its expression references. */
@@ -647,7 +658,7 @@ export interface RunConnection {
 }
 /** A run with its nodes, variables and the connections it used. */
 export interface Run extends RunSummary {
-  phase: "values" | "consumers" | null;
+  phase: "values" | "consumers" | "publishing" | null;
   variables: Record<string, VariableValue & { type: string | null }>;
   partitions: {
     phase: "values" | "consumers" | "finished" | "failed";

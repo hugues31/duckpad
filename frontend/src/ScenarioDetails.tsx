@@ -7,6 +7,7 @@ import { scheduleSummary } from "./cronSchedule";
 import { useLanguage, useT } from "./i18n";
 import { ConfirmModal, Modal, ModalForm } from "./modals";
 import { worktreeUrl } from "./navigation";
+import ReplacedDatasets from "./ReplacedDatasets";
 import RunRequester from "./RunRequester";
 import {
   activeScenario,
@@ -308,6 +309,11 @@ export function ScenarioDetails({
               </li>
             ))}
           </ul>
+          <ReplacedDatasets
+            paths={[...new Set(scenario.steps.map((step) => step.job))].map(
+              (job) => `/jobs/${job}/published-datasets`,
+            )}
+          />
         </ConfirmModal>
       )}
       {runId && <StepRunModal runId={runId} onClose={() => setRunId(null)} />}

@@ -25,6 +25,12 @@ import type { RemoteStatus } from "./gitTypes";
 import { useT } from "./i18n";
 import { translatedError } from "./problems";
 import { worktreeUrl } from "./navigation";
+import {
+  hasOutput,
+  publishedDatasetUrl,
+  usePublishedDatasetsVersion,
+  type PublishedOutput,
+} from "./publishedDatasets";
 import type {
   PartitionContext,
   PartitionEntry,
@@ -38,6 +44,7 @@ import type {
   Bundle,
   Diagnostic,
   Environment,
+  Project,
   Run,
   Snapshot,
   Statuses,
@@ -45,6 +52,7 @@ import type {
 import { useApiResource } from "./useApiResource";
 import { useRunFailure } from "./useRunFailure";
 import { useWorktreeSnapshot } from "./useWorktreeSnapshot";
+import { fill } from "./variables";
 import { rememberChange, revertChange, type History } from "./worktreeHistory";
 
 /** The working branch opened by the URL, with the actions that change it. */
@@ -76,6 +84,8 @@ export interface Worktree {
   dismissRunFailure(): void;
   /** The configured origin and sync status shared by the toolbar and Code tab. */
   gitRemote: { data: RemoteStatus | null; error: string; reload: () => void };
+  /** The outputs of the project that people read in the catalog. */
+  published: PublishedOutput[];
   /** Reload the snapshot after a change; a failed read is left to polling. */
   refresh: () => Promise<void>;
   /** Wait for saves already started by the canvas or an editor. */
@@ -119,6 +129,7 @@ export interface Worktree {
 }
 
 const WorktreeContext = createContext<Worktree | null>(null);
+const NO_OUTPUTS: PublishedOutput[] = [];
 
 /** What this session saved last on a branch, and the revisions shown before it. */
 interface Saved {
@@ -203,6 +214,13 @@ export function WorktreeProvider({
       return refreshWorkspace();
     },
   });
+  const publishedVersion = usePublishedDatasetsVersion();
+  const { data: published } = useApiResource<PublishedOutput[]>(
+    snapshot
+      ? `/projects/${encodeURIComponent(snapshot.worktree.project)}/published-datasets`
+      : null,
+    { refresh: publishedVersion, keepDataOnError: true },
+  );
   const {
     data: remote,
     error: remoteError,
@@ -606,6 +624,7 @@ export function WorktreeProvider({
       runDiagnostics: validation.worktree === id ? validation.diagnostics : [],
       runFailure,
       dismissRunFailure: () => trackRun(null),
+      published: published ?? NO_OUTPUTS,
       canEdit,
       saving: saves > 0,
       starting,
@@ -691,6 +710,7 @@ export function WorktreeProvider({
     validation,
     runFailure,
     trackRun,
+    published,
     saves,
     remote,
     remoteError,
@@ -698,6 +718,7 @@ export function WorktreeProvider({
     gitChanged,
     partition,
   ]);
+  useLostOutputWarning(snapshot, published ?? NO_OUTPUTS, workspace?.projects);
   // A run launched here says once how it ended, wherever the user went meanwhile.
   const reported = useRef("");
   const runEverything = value?.run;
@@ -738,6 +759,47 @@ export function WorktreeProvider({
       {children}
     </WorktreeContext.Provider>
   );
+}
+
+/**
+ * Warn when a published output disappears from the branch on screen: its node
+ * was deleted, or its code renames or removes the output.
+ */
+function useLostOutputWarning(
+  snapshot: Snapshot | null,
+  published: PublishedOutput[],
+  projects: Project[] | undefined,
+) {
+  const t = useT();
+  const navigate = useNavigate();
+  const seen = useRef<{ worktree: string; outputs: Set<string> }>({
+    worktree: "",
+    outputs: new Set(),
+  });
+  useEffect(() => {
+    if (!snapshot) return;
+    const { id, project } = snapshot.worktree;
+    if (seen.current.worktree !== id)
+      seen.current = { worktree: id, outputs: new Set() };
+    const { outputs } = seen.current;
+    const main = projects?.find((item) => item.id === project)?.main === id;
+    for (const { id: dataset, name, node, port } of published) {
+      const present = hasOutput(snapshot, node, port);
+      if (present) outputs.add(dataset);
+      // Unreadable code says nothing yet: the next version of the files will.
+      else if (present === false && outputs.delete(dataset))
+        toast.warning(fill(t("publishedOutputLost"), { name }), {
+          description: t(
+            main ? "publishedOutputLostMain" : "publishedOutputLostBranch",
+          ),
+          key: `published:${dataset}`,
+          action: {
+            label: t("openInCatalog"),
+            run: () => void navigate(publishedDatasetUrl(dataset)),
+          },
+        });
+    }
+  }, [snapshot, published, projects, t, navigate]);
 }
 
 export function useWorktree() {

@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   ChartColumn,
   Clock,
   Columns3,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useRef, useState } from "react";
+import { Link } from "react-router";
 import { withQuery } from "./api";
 import { DatasetPicker } from "./DatasetPicker";
 import type { PreviewState } from "./draftPreview";
@@ -31,6 +33,7 @@ import { displayNodeName } from "./nodeNames";
 import { PartitionStrip } from "./PartitionControls";
 import type { PartitionPage } from "./partitions";
 import { failureMessage } from "./problems";
+import { publishedDatasetUrl } from "./publishedDatasets";
 import type { FailingRows } from "./results";
 import ResultsChart from "./ResultsChart";
 import ResultsColumns from "./ResultsColumns";
@@ -38,6 +41,7 @@ import ResultsData from "./ResultsData";
 import ResultsLog from "./ResultsLog";
 import ResultsTests, { declaredTests } from "./ResultsTests";
 import { loadSample, sampleFits, sampleKey, storeSample } from "./samples";
+import { useShell } from "./shell";
 import type {
   Documentation,
   FlowEdge,
@@ -245,6 +249,7 @@ export default function ResultsPanel({
     port: target.input ? ports[0] || "result" : target.port,
   }).node;
   const worktree = useOptionalWorktree();
+  const { openModal } = useShell();
   const collector =
     snapshot.partitions?.[environment]?.nodes[producer]?.collect.length;
   const baseResult = statuses.nodes[producer];
@@ -418,6 +423,12 @@ export default function ResultsPanel({
   };
   // A single dataset needs no selector: name the input it comes from.
   const onlyInput = !ports.length && inputs.length === 1 ? inputs[0] : null;
+  // The shown output, as people read it in the catalog.
+  const published = worktree?.published.find(
+    (output) => output.node === target.node && output.port === target.port,
+  );
+  const publishable =
+    !readOnly && !target.input && ports.includes(target.port) && !published;
   // The tabs of the shown dataset start over on another output, environment or partition.
   const datasetKey = `${outputKey(target)}:${environment}:${JSON.stringify(partition)}`;
   return (
@@ -482,6 +493,16 @@ export default function ResultsPanel({
               </span>
             )
           )}
+          {published && (
+            <Link
+              className="published-pill"
+              to={publishedDatasetUrl(published.id)}
+              title={`${published.name} · ${t("openInCatalog")}`}
+            >
+              <BadgeCheck size={12} aria-hidden="true" />
+              {t("published")}
+            </Link>
+          )}
           {result?.error && dataset && (
             <span className="results-failure" title={failureMessage(t, result)}>
               {t("lastRunFailed")}
@@ -511,6 +532,24 @@ export default function ResultsPanel({
               {dataset.count.toLocaleString()} {t("rows")} · {columns.length}{" "}
               {t("columns")}
             </span>
+          )}
+          {publishable && (
+            <button
+              className="button secondary small results-publish"
+              title={t("publishHint")}
+              onClick={() =>
+                openModal({
+                  kind: "publication",
+                  worktree: snapshot.worktree.id,
+                  node: target.node,
+                  port: target.port,
+                  label: ports.length > 1 ? `${label} ${target.port}` : label,
+                })
+              }
+            >
+              <BadgeCheck size={14} aria-hidden="true" />
+              <span>{t("publish")}</span>
+            </button>
           )}
           {exportNode && (
             <ExportDownloadButton

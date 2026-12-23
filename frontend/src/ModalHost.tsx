@@ -39,6 +39,8 @@ import { useApiResource } from "./useApiResource";
 import { useAutosavedDraft } from "./useAutosavedDraft";
 import { useInputColumns } from "./useInputColumns";
 import { useSaveShortcut } from "./useSaveShortcut";
+import PublicationDialog from "./PublicationDialog";
+import ReplacedDatasets from "./ReplacedDatasets";
 import { ScopeVariables } from "./VariableFields";
 import { useWorktree } from "./worktree";
 
@@ -99,6 +101,7 @@ type WorktreeModal = { worktree: string } & (
       node?: string;
       options?: PartitionLaunchOptions;
     }
+  | { kind: "publication"; node: string; port: string; label: string }
   | { kind: "conflict"; conflict: string }
   | { kind: "combinedResolution"; conflict: string }
   | {
@@ -318,6 +321,15 @@ function WorktreeDialog({
                       : "runFlow",
                 )}
           </p>
+          <ReplacedDatasets
+            paths={[
+              withQuery(`/worktrees/${modal.worktree}/published-datasets`, {
+                environment: modal.environment.id,
+                node: modal.node,
+                ancestors: modal.options?.ancestors,
+              }),
+            ]}
+          />
           <PartitionRunSummary options={modal.options} node={modal.node} />
           <ScopeVariables
             worktree={modal.worktree}
@@ -326,6 +338,19 @@ function WorktreeDialog({
             ancestors={modal.options?.ancestors}
           />
         </ConfirmModal>
+      );
+    case "publication":
+      return (
+        <PublicationDialog
+          output={{
+            worktree: modal.worktree,
+            project: snapshot.worktree.project,
+            node: modal.node,
+            port: modal.port,
+          }}
+          label={modal.label}
+          onClose={onClose}
+        />
       );
     case "conflict":
     case "combinedResolution": {

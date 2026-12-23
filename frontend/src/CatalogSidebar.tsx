@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  BadgeCheck,
   Database,
   Eye,
   FileText,
@@ -22,6 +23,7 @@ import type {
 } from "./dataCatalogTypes";
 import { useLanguage, useT } from "./i18n";
 import type { CatalogResourceRef } from "./navigation";
+import type { PublishedDatasetSummary } from "./publishedDatasets";
 import { fill } from "./variables";
 
 const VIRTUAL_THRESHOLD = 120;
@@ -80,7 +82,78 @@ function resourceKey(
   return `${connectionId}\0${resource.kind}\0${resource.schema || ""}\0${resource.name}`;
 }
 
+/** The datasets that projects publish, listed before the tables they may come from. */
+function PublishedDatasets({
+  datasets,
+  selected,
+  onSelect,
+}: {
+  datasets: PublishedDatasetSummary[];
+  selected: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const t = useT();
+  if (!datasets.length) return null;
+  return (
+    <section
+      className="catalog-published"
+      aria-labelledby="catalog-published-title"
+    >
+      <div className="catalog-sidebar-section-head">
+        <h2 className="eyebrow" id="catalog-published-title">
+          {t("publishedDatasets")}
+        </h2>
+        <span className="catalog-section-count">{datasets.length}</span>
+      </div>
+      <div className="catalog-published-list">
+        {datasets.map((dataset) => {
+          const active = dataset.id === selected;
+          const state = dataset.failed
+            ? t("datasetStateFailed")
+            : dataset.waiting
+              ? t("datasetStateWaiting")
+              : "";
+          return (
+            <button
+              key={dataset.id}
+              type="button"
+              className={`catalog-resource-row ${active ? "active" : ""}`}
+              aria-current={active ? "true" : undefined}
+              title={[dataset.name, state].filter(Boolean).join(" — ")}
+              onClick={() => onSelect(dataset.id)}
+            >
+              {state ? (
+                <AlertTriangle
+                  size={14}
+                  className="catalog-resource-icon warn"
+                  aria-hidden="true"
+                />
+              ) : (
+                <BadgeCheck
+                  size={14}
+                  className="catalog-resource-icon"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="catalog-resource-name">{dataset.name}</span>
+              {state && <span className="sr-only">{state}</span>}
+              {dataset.project && (
+                <span className="catalog-published-project">
+                  {dataset.project.name}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export default function CatalogSidebar({
+  datasets,
+  selectedDataset,
+  onSelectDataset,
   connections,
   hasEnvironment,
   query,
@@ -90,6 +163,9 @@ export default function CatalogSidebar({
   onRefreshConnection,
   onBrowseConnection,
 }: {
+  datasets: PublishedDatasetSummary[];
+  selectedDataset: string | null;
+  onSelectDataset: (id: string) => void;
   connections: CatalogConnectionSummary[];
   hasEnvironment: boolean;
   query: string;
@@ -480,7 +556,12 @@ export default function CatalogSidebar({
   }
 
   return (
-    <aside className="catalog-sidebar" aria-label={t("catalogConnections")}>
+    <aside className="catalog-sidebar" aria-label={t("catalogContents")}>
+      <PublishedDatasets
+        datasets={datasets}
+        selected={selectedDataset}
+        onSelect={onSelectDataset}
+      />
       <div className="catalog-sidebar-section-head">
         <span className="eyebrow">{t("connections")}</span>
         <span className="catalog-section-count">{visibleConnectionsCount}</span>

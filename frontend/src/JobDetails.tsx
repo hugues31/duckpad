@@ -10,6 +10,7 @@ import { ConfirmModal, Modal } from "./modals";
 import { worktreeUrl } from "./navigation";
 import { displayNodeName, type NodeNames } from "./nodeNames";
 import RunProgress from "./RunProgress";
+import ReplacedDatasets from "./ReplacedDatasets";
 import RunRequester from "./RunRequester";
 import { useWorkspace } from "./shell";
 import type { Environment, Project, Run } from "./types";
@@ -318,6 +319,7 @@ export function JobDetails({
           <p>
             {job.name} · {version(job.target)}
           </p>
+          <ReplacedDatasets paths={[`/jobs/${job.slug}/published-datasets`]} />
           {confirmation.failedPartitions && (
             <p>
               {t("partitionRunFailed")} · {t("partitionFreshLaunch")} ·{" "}
