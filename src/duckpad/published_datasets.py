@@ -275,11 +275,7 @@ class PublishedDatasets:
                 )
             columns = self._shown(record, dataset)
             current = record["data"]
-            if (
-                current
-                and current["generation"] == dataset.id
-                and {c["name"] for c in current["columns"]} == {c["name"] for c in columns}
-            ):
+            if current and self._holds(record, dataset, columns):
                 # The run kept the result that the copy already holds.
                 entry["status"] = "unchanged"
                 update.data = {**current, **self._result(dataset, columns, source)}
@@ -361,6 +357,16 @@ class PublishedDatasets:
                 {"code": "published_columns_missing"},
             )
         return columns
+
+    def _holds(self, record: Record, dataset: Dataset, columns: list[Record]) -> bool:
+        """Whether the current copy, if its file is still there, has these columns of a result."""
+        current = record["data"]
+        return (
+            current is not None
+            and current["generation"] == dataset.id
+            and {c["name"] for c in current["columns"]} == {c["name"] for c in columns}
+            and self.copies.exists(record["project"], current)
+        )
 
     @staticmethod
     def _result(dataset: Dataset, columns: list[Record], source: tuple[str, str]) -> Record:
@@ -485,11 +491,7 @@ class PublishedDatasets:
             return
         try:
             columns = self._shown(record, dataset)
-            if (
-                current
-                and current["generation"] == dataset.id
-                and {c["name"] for c in current["columns"]} == {c["name"] for c in columns}
-            ):
+            if self._holds(record, dataset, columns):
                 return
             with reading(context, [dataset], LINEAGE_TIMEOUT) as cursor:
                 file = self._write(cursor, context, dataset, columns, record["project"])

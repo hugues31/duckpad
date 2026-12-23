@@ -196,6 +196,9 @@ class PublishedCopies:
                 self.sessions[project] = session
             return session
 
+    def exists(self, project: str, copy: Record) -> bool:
+        return self.session(project).path(copy["id"]).is_file()
+
     @contextmanager
     def reading(
         self, project: str, copy: str, timeout: float = READ_TIMEOUT

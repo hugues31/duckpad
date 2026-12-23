@@ -495,6 +495,20 @@ def test_a_kept_result_refreshes_the_date_without_writing_the_copy_again(instanc
     assert instance.copy_files() == [file]
 
 
+def test_a_run_that_keeps_its_result_restores_a_missing_copy(instance):
+    instance.publish()
+    instance.run()
+    (file,) = instance.copy_files()
+    file.unlink()
+    refused = instance.request("GET", "/published-datasets/order_margin/rows")
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "published_copy_missing"
+    run = instance.run(reuse=True)
+    assert run["kept_results"] == 1
+    assert run["nodes"]["orders"]["published_datasets"][0]["status"] == "updated"
+    assert instance.rows()["count"] == 3
+
+
 def test_a_failed_write_keeps_the_copy_and_never_fails_the_run(instance, monkeypatch):
     instance.publish(access="everyone")
     first = instance.run()
