@@ -100,6 +100,12 @@ export const sections = [
         title: "Document a project",
         description: "Explain a project, its nodes, output tables and columns.",
       },
+      {
+        slug: "catalog",
+        title: "Data Catalog",
+        description:
+          "Browse connection tables and files, search descriptions, review history, and import or export CSV/XLSX.",
+      },
     ],
   },
   {
