@@ -306,7 +306,7 @@ function DataPreview({ id, data }: { id: string; data: PublishedData }) {
   const current = page.data ?? shown;
   return (
     <div className="published-section">
-      <h3 id="published-data-title">{t("results_data")}</h3>
+      <h3>{t("results_data")}</h3>
       {page.error && (
         <p className="notice error" role="alert">
           {page.error}
@@ -318,6 +318,7 @@ function DataPreview({ id, data }: { id: string; data: PublishedData }) {
             columns={current.columns}
             rows={current.rows}
             offset={current.offset}
+            label={t("results_data")}
           />
           <div className="preview-footer">
             <span />
