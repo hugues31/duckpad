@@ -132,3 +132,61 @@ it("keeps a newly opened column editor open when an earlier column save resolves
     screen.getByRole("textbox", { name: "Edit description of status" }),
   ).toBeTruthy();
 });
+
+it("displays the origin badge for shared resource descriptions", () => {
+  const detail: CatalogResourceDetail = {
+    connection: {
+      id: "wh",
+      name: "Sales warehouse",
+      connector: "native",
+      connector_name: "DuckDB file",
+      family: "database",
+      description_editors: "editors",
+      can_edit: false,
+      edit_reason: "project_role",
+      refreshed_at: null,
+      truncated: false,
+      last_error: null,
+      last_error_at: null,
+    },
+    environment: {
+      id: "prod",
+      label: "Production",
+      color: "#e05252",
+      confirm_before_run: true,
+      feeds_catalog: true,
+    },
+    resource: { kind: "table", schema: "main", name: "orders", is_view: false },
+    description: {
+      text: "Order ledger.",
+      origin: "shared",
+      shared_description: "Order ledger.",
+      database_comment: "",
+      updated_by_name: "admin",
+      updated_at: "2026-12-23T10:00:00+00:00",
+    },
+    last_edited: {
+      author_name: "admin",
+      updated_at: "2026-12-23T10:00:00+00:00",
+    },
+    column_count: 0,
+    described_count: 0,
+    columns: [],
+    read_by: { readers: [], hidden_project_count: 0 },
+    overrides: { items: [], hidden_project_count: 0 },
+  };
+
+  render(
+    <MemoryRouter>
+      <CatalogDetail
+        detail={detail}
+        onChanged={vi.fn()}
+        onOpenHistory={vi.fn()}
+        onOpenOverrides={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByText("Order ledger.")).toBeTruthy();
+  expect(screen.getByText("Shared")).toBeTruthy();
+});

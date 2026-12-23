@@ -5,6 +5,7 @@ import { useT } from "./i18n";
 import { ConfirmModal, ModalForm } from "./modals";
 import { toast } from "./toasts";
 import type { Environment } from "./types";
+import { fill } from "./variables";
 
 export default function EnvironmentsPanel({
   environments,
@@ -200,10 +201,9 @@ export default function EnvironmentsPanel({
                 if (editing.feeds_catalog && currentCatalogEnv) {
                   return (
                     <p className="notice warning small">
-                      {t("feedsCatalogReplaceHint").replace(
-                        "{name}",
-                        currentCatalogEnv.label,
-                      )}
+                      {fill(t("feedsCatalogReplaceHint"), {
+                        name: currentCatalogEnv.label,
+                      })}
                     </p>
                   );
                 }

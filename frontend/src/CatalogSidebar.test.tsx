@@ -79,3 +79,40 @@ it("virtualizes 5,000 tables cleanly, keeps cached list with refresh error, and 
     name: "table_0001",
   });
 });
+
+it("gives each storage connection's browse button a distinct accessible name", () => {
+  const storage = (id: string, name: string): CatalogConnectionSummary => ({
+    id,
+    name,
+    connector: "folder",
+    connector_name: "Server folder",
+    family: "storage",
+    description_editors: "editors",
+    can_edit: true,
+    edit_reason: null,
+    refreshed_at: null,
+    truncated: false,
+    last_error: null,
+    last_error_at: null,
+    resources: [],
+  });
+
+  const onBrowse = vi.fn();
+  render(
+    <CatalogSidebar
+      connections={[storage("s1", "Finance files"), storage("s2", "HR files")]}
+      hasEnvironment={true}
+      query=""
+      selected={null}
+      refreshingId={null}
+      onSelect={vi.fn()}
+      onRefreshConnection={vi.fn()}
+      onBrowseConnection={onBrowse}
+    />,
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Browse folders… · HR files" }),
+  );
+  expect(onBrowse).toHaveBeenCalledWith(expect.objectContaining({ id: "s2" }));
+});

@@ -156,6 +156,18 @@ export default function CatalogPage() {
     setRefreshTick((n) => n + 1);
   }, []);
 
+  const setDetailData = detail.setData;
+  const refreshSelected = useCallback(async () => {
+    setRefreshTick((n) => n + 1);
+    if (!detailEndpoint) return;
+    try {
+      const fresh = await api<CatalogResourceDetail>(detailEndpoint);
+      setDetailData(fresh);
+    } catch {
+      // The tick above triggers the normal resource reload with error handling.
+    }
+  }, [detailEndpoint, setDetailData]);
+
   const handleRefreshConnection = useCallback(
     async (connectionId: string) => {
       setRefreshingId(connectionId);
@@ -298,7 +310,7 @@ export default function CatalogPage() {
                   key={`${detail.data.connection.id}:${detail.data.resource.kind}:${detail.data.resource.schema}:${detail.data.resource.name}`}
                   detail={detail.data}
                   matchedColumns={matchedColumns}
-                  onChanged={reload}
+                  onChanged={refreshSelected}
                   onInspectFile={
                     detail.data.resource.kind === "file"
                       ? handleInspectFile
@@ -379,7 +391,7 @@ export default function CatalogPage() {
       {historyOpen && detail.data && (
         <CatalogHistoryModal
           detail={detail.data}
-          onRestored={reload}
+          onRestored={refreshSelected}
           onClose={() => setHistoryOpen(false)}
         />
       )}

@@ -295,6 +295,7 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
     const textarea = page.getByLabel("Edit description of currency");
     await textarea.fill("ISO 4217 currency code (e.g. EUR).");
     await page.getByRole("button", { name: "Save" }).click();
+    await expect(textarea).toBeHidden();
     await expect(
       page.getByText("ISO 4217 currency code (e.g. EUR)."),
     ).toBeVisible();
@@ -302,10 +303,10 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
     await page
       .getByRole("button", { name: "Edit description · currency" })
       .click();
-    await page
-      .getByLabel("Edit description of currency")
-      .fill("Updated currency note.");
+    const secondTextarea = page.getByLabel("Edit description of currency");
+    await secondTextarea.fill("Updated currency note.");
     await page.getByRole("button", { name: "Save" }).click();
+    await expect(secondTextarea).toBeHidden();
     await expect(page.getByText("Updated currency note.")).toBeVisible();
 
     await page.getByRole("button", { name: "History" }).click();
@@ -316,13 +317,16 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
       .getByRole("button", { name: "Restore previous" })
       .first()
       .click();
+    await expect(page.getByText("Description restored.")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(
       page.getByText("ISO 4217 currency code (e.g. EUR)."),
     ).toBeVisible();
 
     // 6. Folder-by-folder storage browsing + file schema inspection.
-    await page.getByRole("button", { name: "Browse folders…" }).click();
+    await page
+      .getByRole("button", { name: "Browse folders… · Northstar sample data" })
+      .click();
     await page.getByRole("button", { name: "reports/" }).click();
     await page.getByRole("button", { name: "2026/" }).click();
     await page.getByRole("button", { name: "quarterly.csv" }).click();
@@ -337,9 +341,11 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
       "Search tables, columns and descriptions…",
     );
     await searchInput.fill("VAT EXCLUDED");
-    await expect(page.getByRole("button", { name: /^orders\b/ })).toBeVisible();
+    const ordersResult = page.getByRole("button", { name: /^orders\b/ });
+    await expect(ordersResult).toBeVisible();
+    await ordersResult.click();
     await searchInput.fill("");
-    await page.getByRole("button", { name: /^orders\b/ }).click();
+    await expect(page.getByRole("heading", { name: "orders" })).toBeVisible();
 
     // Import edited CSV for main.orders (leaving absent columns unchanged).
     const importCsv = [

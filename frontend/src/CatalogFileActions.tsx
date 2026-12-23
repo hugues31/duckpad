@@ -10,7 +10,6 @@ import { ActionMenu } from "./ActionMenu";
 import { api, saveBlob, send, withQuery } from "./api";
 import {
   catalogCsv,
-  catalogIssueLocation,
   catalogWorkbook,
   planCatalogImport,
   readCatalogFile,
@@ -18,6 +17,7 @@ import {
   type CatalogImportScopeTarget,
   type ParsedCatalogFile,
 } from "./catalogFiles";
+import { issueLocation } from "./variableFiles";
 import { notifySharedDescriptionsChanged } from "./columnDocumentation";
 import type {
   CatalogConnectionMeta,
@@ -207,7 +207,7 @@ export function CatalogImportButton({
     x: number;
     y: number;
   } | null>(null);
-  const [scope, setScope] = useState<"resource" | "connection">(
+  const scopeRef = useRef<"resource" | "connection">(
     target ? "resource" : "connection",
   );
   const [opened, setOpened] = useState<{
@@ -219,7 +219,7 @@ export function CatalogImportButton({
   } | null>(null);
 
   function pickFile(nextScope: "resource" | "connection") {
-    setScope(nextScope);
+    scopeRef.current = nextScope;
     input.current?.click();
   }
 
@@ -294,15 +294,16 @@ export function CatalogImportButton({
           const file = event.target.files?.[0];
           event.target.value = "";
           if (!file) return;
+          const activeScope = scopeRef.current;
           if (!/\.(csv|xlsx)$/i.test(file.name)) {
             setOpened({
               name: file.name,
-              scope,
+              scope: activeScope,
               error: t("importUnsupportedFile"),
             });
             return;
           }
-          const activeTarget = scope === "resource" ? target : undefined;
+          const activeTarget = activeScope === "resource" ? target : undefined;
           try {
             const [current, parsed] = await Promise.all([
               api<CatalogExportResponse>(
@@ -310,11 +311,16 @@ export function CatalogImportButton({
               ),
               readCatalogFile(file, connection.family, t, activeTarget),
             ]);
-            setOpened({ name: file.name, scope, current, file: parsed });
+            setOpened({
+              name: file.name,
+              scope: activeScope,
+              current,
+              file: parsed,
+            });
           } catch (error) {
             setOpened({
               name: file.name,
-              scope,
+              scope: activeScope,
               error: fill(t("importFileFailed"), {
                 file: file.name,
                 error: (error as Error).message,
@@ -344,7 +350,7 @@ function CatalogIssueList({ issues }: { issues: CatalogImportIssue[] }) {
       {issues.slice(0, SHOWN_ISSUES).map((issue, index) => (
         <li key={index}>
           {issue.row !== undefined && (
-            <strong>{catalogIssueLocation(issue, t)}</strong>
+            <strong>{issueLocation(issue, t)}</strong>
           )}
           {issue.message}
         </li>

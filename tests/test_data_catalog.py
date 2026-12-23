@@ -635,3 +635,120 @@ def test_scale_5000_tables_and_300_columns_stay_fast(env):
     assert len(detail["columns"]) == 320
     assert detail["described_count"] == 1
     assert elapsed_detail < 1.0
+
+
+def test_multi_connection_project_search_invalidation_and_history_current(env):
+    """A project reading both a database table and a storage file appears under both connections,
+    search reflects newly committed project resources without matching overridden DB comments,
+    and history returns authoritative current descriptions alongside entries.
+    """
+    _app, client, services, _tmp, _db, _st = env
+    assert client.post("/api/data-catalog/connections/warehouse/refresh").status_code == 200
+
+    # One project reads BOTH warehouse.sales.orders and storage/orders.csv on main.
+    combined_bundle = {
+        "flow": {
+            "name": "Combined",
+            "nodes": [
+                {
+                    "id": "orders",
+                    "label": "Orders table",
+                    "template": "load_table",
+                    "params": {"connection": "warehouse", "schema": "sales", "table": "orders"},
+                    "position": {"x": 0, "y": 0},
+                },
+                {
+                    "id": "orders_csv",
+                    "label": "Orders file",
+                    "template": "load_csv",
+                    "params": {"connection": "storage", "file": "orders.csv"},
+                    "position": {"x": 200, "y": 0},
+                },
+            ],
+            "edges": [],
+        },
+        "templates": dict(BUILTINS),
+        "components": {},
+        "documentation": {
+            "columns": {
+                "orders:result": {"amount": "Warehouse override"},
+                "orders_csv:result": {"amount": "Storage override"},
+            }
+        },
+    }
+    wt = create_project(client, services, "Combined", combined_bundle, ["warehouse", "storage"])
+
+    # Warm the search index before committing another storage file to the project.
+    initial_search = client.get("/api/data-catalog", params={"q": "orders.csv"}).json()
+    st_initial = next(c for c in initial_search["connections"] if c["id"] == "storage")
+    assert [r["name"] for r in st_initial["resources"]] == ["orders.csv"]
+
+    # Both connections report Combined as a reader and surface its overrides.
+    wh_detail = client.get(
+        "/api/data-catalog/resource",
+        params={"connection": "warehouse", "kind": "table", "schema": "sales", "name": "orders"},
+    ).json()
+    st_detail = client.get(
+        "/api/data-catalog/resource",
+        params={"connection": "storage", "kind": "file", "schema": "", "name": "orders.csv"},
+    ).json()
+    assert [r["project_name"] for r in wh_detail["read_by"]["readers"]] == ["Combined"]
+    assert [o["project_description"] for o in wh_detail["overrides"]["items"]] == ["Warehouse override"]
+    assert [r["project_name"] for r in st_detail["read_by"]["readers"]] == ["Combined"]
+    assert [o["project_description"] for o in st_detail["overrides"]["items"]] == ["Storage override"]
+
+    # Commit a new storage file node on main; search immediately discovers it.
+    snap = services.projects.snapshot(wt["id"])
+    updated = copy.deepcopy(combined_bundle)
+    updated["flow"]["nodes"].append(
+        {
+            "id": "q4_csv",
+            "label": "Q4 file",
+            "template": "load_csv",
+            "params": {"connection": "storage", "file": "archive/2026/q4.csv"},
+            "position": {"x": 400, "y": 0},
+        }
+    )
+    services.projects.write(wt["id"], snap["revision"], bundle_to_files(updated))
+    after_commit = client.get("/api/data-catalog", params={"q": "q4.csv"}).json()
+    st_after = next(c for c in after_commit["connections"] if c["id"] == "storage")
+    assert [r["name"] for r in st_after["resources"]] == ["archive/2026/q4.csv"]
+
+    # Replacing a DB comment with a shared description stops search matching the replaced DB text.
+    assert (
+        client.put(
+            "/api/data-catalog/descriptions",
+            json={
+                "connection": "warehouse",
+                "kind": "table",
+                "schema": "sales",
+                "name": "orders",
+                "entries": [{"target": "column", "column": "amount", "description": "Net order total."}],
+            },
+        ).status_code
+        == 200
+    )
+    stale_search = client.get("/api/data-catalog", params={"q": "cafe resume"}).json()
+    wh_stale = next(c for c in stale_search["connections"] if c["id"] == "warehouse")
+    assert wh_stale["resources"] == []
+
+    # History returns current shared descriptions alongside audit entries.
+    hist = client.get(
+        "/api/data-catalog/history",
+        params={"connection": "warehouse", "kind": "table", "schema": "sales", "name": "orders"},
+    ).json()
+    assert hist["current"]["columns"]["amount"] == "Net order total."
+
+    # Refreshing when bulk column metadata is unavailable preserves previously cached columns.
+    services.store.save_catalog_database_schema(
+        "warehouse",
+        "prod",
+        [{"schema": "sales", "name": "orders", "view": False}],
+        None,
+        truncated=False,
+    )
+    preserved = client.get(
+        "/api/data-catalog/resource",
+        params={"connection": "warehouse", "kind": "table", "schema": "sales", "name": "orders"},
+    ).json()
+    assert len(preserved["columns"]) == 7

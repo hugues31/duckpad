@@ -51,7 +51,7 @@ class DataCatalog:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
         self._lock = RLock()
-        self._search_cache_key: tuple[str, int, int, int] | None = None
+        self._search_cache_key: tuple[str, int, int, int, frozenset[ResourceKey]] | None = None
         self._search_index: dict[str, list[_SearchEntry]] = {}
 
     def catalog_environment(self) -> Record | None:
@@ -162,13 +162,16 @@ class DataCatalog:
             return self.engine.store.all("project")
         return self.engine.store.projects_with_connection(connection_id)
 
-    def _validate_local_roots(self, connection_id: str, captured: Record) -> None:
+    def _validate_local_roots(self, user: Record, connection_id: str, captured: Record) -> None:
         """Validate local filesystem roots, allowing sample/resource folders of granted projects."""
         if not self.engine.isolated:
             return
+        projects = self._projects_for_connection(connection_id)
+        if user["role"] != "admin" and self.engine.enforce_access:
+            visible = self._visible_projects_map(user)
+            projects = [project for project in projects if project["id"] in visible]
         granted_resources = [
-            self.engine.store.paths.resources(project["id"]).resolve()
-            for project in self._projects_for_connection(connection_id)
+            self.engine.store.paths.resources(project["id"]).resolve() for project in projects
         ]
 
         def validate_path(path: Path) -> None:
@@ -203,12 +206,18 @@ class DataCatalog:
         result: dict[str, set[ResourceKey]] = {cid: set() for cid in connection_ids}
         if not environment_id or not connection_ids:
             return result
+        cid_set = set(connection_ids)
+        unique_projects: dict[str, Record] = {}
         for cid in connection_ids:
             for project in self._projects_for_connection(cid):
-                details = self.engine.shared_descriptions.worktree_source_details(
-                    project["main"], environment_id, project["id"], {cid}
-                )
-                result[cid].update(details.keys())
+                unique_projects.setdefault(project["id"], project)
+        for project in unique_projects.values():
+            details = self.engine.shared_descriptions.worktree_source_details(
+                project["main"], environment_id, project["id"]
+            )
+            for rkey in details:
+                if rkey.connection in cid_set:
+                    result[rkey.connection].add(rkey)
         return result
 
     def _connection_resources(
@@ -364,18 +373,21 @@ class DataCatalog:
     def _ensure_search_index(self, environment_id: str | None) -> dict[str, list[_SearchEntry]]:
         """Build or reuse a folded search index across all connections for fast interactive search."""
         store = self.engine.store
+        all_connections = store.all("connection")
+        conn_ids = [c["id"] for c in all_connections]
+        project_resources = self._project_resources_by_connection(conn_ids, environment_id)
+        project_fingerprint = frozenset().union(*project_resources.values())
         cache_key = (
             environment_id or "",
             store.catalog_revision,
             store.shared_descriptions_revision,
             store.configuration_revision,
+            project_fingerprint,
         )
         with self._lock:
             if self._search_cache_key == cache_key:
                 return self._search_index
 
-        all_connections = store.all("connection")
-        conn_ids = [c["id"] for c in all_connections]
         conn_names = {c["id"]: c["name"] for c in all_connections}
         family_by_id = {
             c["id"]: (self.engine.catalog.connector(c["connector"]) or {}).get("family") or "database"
@@ -392,7 +404,6 @@ class DataCatalog:
         comment_rows = (
             store.database_comments_for_connections(conn_ids, environment_id) if environment_id else []
         )
-        project_resources = self._project_resources_by_connection(conn_ids, environment_id)
 
         # Gather all known resources per connection.
         resources_set: dict[str, set[tuple[ResourceKind, str, str]]] = {cid: set() for cid in conn_ids}
@@ -401,9 +412,11 @@ class DataCatalog:
             if family_by_id.get(cid) == "database":
                 resources_set[cid].add(("table", row["schema_name"], row["table_name"]))
 
-        # Per-resource text buffers.
+        # Per-resource text buffers. Shared descriptions take precedence over database comments.
         res_texts: dict[tuple[str, str, str, str], list[str]] = {}
+        shared_res_present: set[tuple[str, str, str, str]] = set()
         col_texts: dict[tuple[str, str, str, str], dict[str, list[str]]] = {}
+        shared_col_present: set[tuple[tuple[str, str, str, str], str]] = set()
         col_canonical: dict[tuple[str, str, str, str], dict[str, str]] = {}
 
         for row in cached_cols:
@@ -428,12 +441,14 @@ class DataCatalog:
             resources_set.setdefault(cid, set()).add((kind, row["schema_name"], row["resource_name"]))
             if row["target_kind"] == "resource":
                 if row["description"]:
+                    shared_res_present.add(rkey)
                     res_texts.setdefault(rkey, []).append(row["description"])
             else:
                 ckey = identifier_key(row["column_name"])
                 col_canonical.setdefault(rkey, {}).setdefault(ckey, row["column_name"])
                 parts = col_texts.setdefault(rkey, {}).setdefault(ckey, [row["column_name"]])
                 if row["description"]:
+                    shared_col_present.add((rkey, ckey))
                     parts.append(row["description"])
 
         for row in comment_rows:
@@ -443,13 +458,13 @@ class DataCatalog:
             rkey = (cid, "table", row["schema_name"], row["table_name"])
             resources_set.setdefault(cid, set()).add(("table", row["schema_name"], row["table_name"]))
             if row["target_kind"] == "resource":
-                if row["comment"]:
+                if row["comment"] and rkey not in shared_res_present:
                     res_texts.setdefault(rkey, []).append(row["comment"])
             else:
                 ckey = identifier_key(row["column_name"])
                 col_canonical.setdefault(rkey, {}).setdefault(ckey, row["column_name"])
                 parts = col_texts.setdefault(rkey, {}).setdefault(ckey, [row["column_name"]])
-                if row["comment"]:
+                if row["comment"] and (rkey, ckey) not in shared_col_present:
                     parts.append(row["comment"])
 
         for cid, rkeys in project_resources.items():
@@ -555,6 +570,58 @@ class DataCatalog:
             raise Problem("Specify a file path under the connection", 422)
         return ResourceKey(connection["id"], "file", "", cleaned)
 
+    @staticmethod
+    def _resolve_columns(
+        cached_cols: list[Record],
+        shared_cols: dict[str, Record],
+        db_cols: dict[str, str],
+    ) -> list[Record]:
+        """Order cached columns + described extras and resolve shared descriptions over DB comments."""
+        sh_by_key = {identifier_key(col): (col, row) for col, row in shared_cols.items()}
+        db_by_key = {identifier_key(col): (col, text) for col, text in db_cols.items()}
+
+        ordered: list[tuple[str, str]] = []
+        seen_keys: set[str] = set()
+        for col in cached_cols:
+            ckey = identifier_key(col["column_name"])
+            if ckey not in seen_keys:
+                seen_keys.add(ckey)
+                ordered.append((col["column_name"], col["data_type"]))
+        extras: list[str] = []
+        for col_name in [*shared_cols.keys(), *db_cols.keys()]:
+            ckey = identifier_key(col_name)
+            if ckey not in seen_keys:
+                seen_keys.add(ckey)
+                extras.append(col_name)
+        ordered.extend((col_name, "") for col_name in sorted(extras, key=lambda s: (s.casefold(), s)))
+
+        columns: list[Record] = []
+        for ordinal, (col_name, data_type) in enumerate(ordered, start=1):
+            ckey = identifier_key(col_name)
+            sh_row = shared_cols.get(col_name) or (sh_by_key[ckey][1] if ckey in sh_by_key else None)
+            sh_text = sh_row["description"] if sh_row else ""
+            db_text = db_cols.get(col_name) or (db_by_key[ckey][1] if ckey in db_by_key else "")
+            if sh_text:
+                text, origin = sh_text, "shared"
+            elif db_text:
+                text, origin = db_text, "database"
+            else:
+                text, origin = "", None
+            columns.append(
+                {
+                    "ordinal": ordinal,
+                    "name": col_name,
+                    "type": data_type,
+                    "description": text,
+                    "origin": origin,
+                    "shared_description": sh_text,
+                    "database_comment": db_text,
+                    "updated_by_name": sh_row["updated_by_name"] if sh_row else None,
+                    "updated_at": sh_row["updated_at"] if sh_row else None,
+                }
+            )
+        return columns
+
     def _assemble_resource_columns(
         self,
         connection_id: str,
@@ -563,21 +630,9 @@ class DataCatalog:
     ) -> tuple[Record, list[Record], Record | None]:
         """Build resolved resource description, ordered column rows, and latest edit metadata."""
         store = self.engine.store
-        shared_rows = [
-            row
-            for row in store.shared_descriptions_for_connections([connection_id])
-            if row["resource_kind"] == rkey.kind
-            and row["schema_name"] == rkey.schema
-            and row["resource_name"] == rkey.name
-        ]
+        shared_rows = store.shared_descriptions_for_resource(connection_id, rkey.kind, rkey.schema, rkey.name)
         comment_rows = (
-            [
-                row
-                for row in store.database_comments_for_connections([connection_id], environment_id)
-                if rkey.kind == "table"
-                and row["schema_name"] == rkey.schema
-                and row["table_name"] == rkey.name
-            ]
+            store.database_comments_for_resource(connection_id, environment_id, rkey.schema, rkey.name)
             if environment_id and rkey.kind == "table"
             else []
         )
@@ -627,50 +682,7 @@ class DataCatalog:
             "updated_by_name": shared_res["updated_by_name"] if shared_res else None,
             "updated_at": shared_res["updated_at"] if shared_res else None,
         }
-
-        sh_by_key = {identifier_key(col): (col, row) for col, row in shared_cols.items()}
-        db_by_key = {identifier_key(col): (col, text) for col, text in db_cols.items()}
-
-        ordered: list[tuple[str, str]] = []
-        seen_keys: set[str] = set()
-        for col in cached_cols:
-            ckey = identifier_key(col["column_name"])
-            if ckey not in seen_keys:
-                seen_keys.add(ckey)
-                ordered.append((col["column_name"], col["data_type"]))
-        extras: list[str] = []
-        for col_name in [*shared_cols.keys(), *db_cols.keys()]:
-            ckey = identifier_key(col_name)
-            if ckey not in seen_keys:
-                seen_keys.add(ckey)
-                extras.append(col_name)
-        ordered.extend((col_name, "") for col_name in sorted(extras, key=lambda s: (s.casefold(), s)))
-
-        columns: list[Record] = []
-        for ordinal, (col_name, data_type) in enumerate(ordered, start=1):
-            ckey = identifier_key(col_name)
-            sh_row = shared_cols.get(col_name) or (sh_by_key[ckey][1] if ckey in sh_by_key else None)
-            sh_text = sh_row["description"] if sh_row else ""
-            db_text = db_cols.get(col_name) or (db_by_key[ckey][1] if ckey in db_by_key else "")
-            if sh_text:
-                text, origin = sh_text, "shared"
-            elif db_text:
-                text, origin = db_text, "database"
-            else:
-                text, origin = "", None
-            columns.append(
-                {
-                    "ordinal": ordinal,
-                    "name": col_name,
-                    "type": data_type,
-                    "description": text,
-                    "origin": origin,
-                    "shared_description": sh_text,
-                    "database_comment": db_text,
-                    "updated_by_name": sh_row["updated_by_name"] if sh_row else None,
-                    "updated_at": sh_row["updated_at"] if sh_row else None,
-                }
-            )
+        columns = self._resolve_columns(cached_cols, shared_cols, db_cols)
         return description_info, columns, last_edited
 
     def detail(self, user: Record, connection_id: str, kind: str, schema: str, name: str) -> Record:
@@ -683,12 +695,12 @@ class DataCatalog:
         states = self.engine.store.catalog_connection_states([connection_id], env_id) if env_id else {}
         conn_info = self._connection_info(user, connection, visible_projects, states.get(connection_id))
 
-        is_view = False
-        if env_id and rkey.kind == "table":
-            for tbl in self.engine.store.catalog_tables_for_connections([connection_id], env_id):
-                if tbl["schema_name"] == rkey.schema and tbl["table_name"] == rkey.name:
-                    is_view = bool(tbl["is_view"])
-                    break
+        cached_table = (
+            self.engine.store.catalog_table(connection_id, env_id, rkey.schema, rkey.name)
+            if env_id and rkey.kind == "table"
+            else None
+        )
+        is_view = bool(cached_table["is_view"]) if cached_table else False
 
         description_info, columns, last_edited = self._assemble_resource_columns(connection_id, env_id, rkey)
         col_lookup = {identifier_key(col["name"]): col for col in columns}
@@ -701,7 +713,7 @@ class DataCatalog:
         if env_id:
             for project in self._projects_for_connection(connection_id):
                 source_map = self.engine.shared_descriptions.worktree_source_details(
-                    project["main"], env_id, project["id"], {connection_id}
+                    project["main"], env_id, project["id"]
                 )
                 bindings = source_map.get(rkey)
                 if not bindings:
@@ -806,6 +818,44 @@ class DataCatalog:
             },
         }
 
+    def store_database_discovery(
+        self, connection_id: str, environment_id: str, result: Record
+    ) -> Record | None:
+        """Persist tables, columns and comments returned by `connection_probe.objects`."""
+        comments = result.pop("_comments", None)
+        columns_map = result.pop("_columns", None)
+        columns_by_table = (
+            {
+                (schema_name, table_name): cols
+                for schema_name, tables_map in columns_map.items()
+                for table_name, cols in tables_map.items()
+            }
+            if columns_map is not None
+            else None
+        )
+        state = self.engine.store.save_catalog_database_schema(
+            connection_id,
+            environment_id,
+            result.get("tables", []),
+            columns_by_table,
+            truncated=bool(result.get("truncated")),
+        )
+        if comments is not None:
+            comments_by_table = {
+                (schema_name, table_name): entry
+                for schema_name, tables_map in comments.items()
+                for table_name, entry in tables_map.items()
+            }
+            listed_tables = (
+                [(item["schema"], item["name"]) for item in result.get("tables", [])]
+                if result.get("truncated")
+                else None
+            )
+            self.engine.store.replace_database_comments(
+                connection_id, environment_id, comments_by_table, tables=listed_tables
+            )
+        return state
+
     def refresh_connection(self, user: Record, connection_id: str) -> Record:
         """On-demand schema refresh for one database connection in the catalog environment."""
         _connection, definition = self.require_connection_visible(user, connection_id)
@@ -819,7 +869,7 @@ class DataCatalog:
         try:
             captured_map, secrets = self.engine.catalog.capture([connection_id], env_id)
             captured = captured_map[connection_id]
-            self._validate_local_roots(connection_id, captured)
+            self._validate_local_roots(user, connection_id, captured)
             imports = self.engine.store.get("settings", "offline_extensions", {})
             try:
                 result = connection_probe.run(
@@ -845,34 +895,7 @@ class DataCatalog:
             self.engine.store.record_catalog_refresh_error(connection_id, env_id, message)
             raise Problem(message, error.status, error.detail) from None
 
-        comments = result.pop("_comments", None)
-        columns_map = result.pop("_columns", None)
-        columns_by_table = {
-            (schema_name, table_name): cols
-            for schema_name, tables_map in (columns_map or {}).items()
-            for table_name, cols in tables_map.items()
-        }
-        state = self.engine.store.save_catalog_database_schema(
-            connection_id,
-            env_id,
-            result.get("tables", []),
-            columns_by_table,
-            truncated=bool(result.get("truncated")),
-        )
-        if comments is not None:
-            comments_by_table = {
-                (schema_name, table_name): entry
-                for schema_name, tables_map in comments.items()
-                for table_name, entry in tables_map.items()
-            }
-            listed_tables = (
-                [(item["schema"], item["name"]) for item in result.get("tables", [])]
-                if result.get("truncated")
-                else None
-            )
-            self.engine.store.replace_database_comments(
-                connection_id, env_id, comments_by_table, tables=listed_tables
-            )
+        state = self.store_database_discovery(connection_id, env_id, result)
         return {
             "connection": connection_id,
             "environment": env_id,
@@ -890,7 +913,7 @@ class DataCatalog:
             raise Problem(f"Connection {connection_id} is not a file storage location", 422)
         captured_map, secrets = self.engine.catalog.capture([connection_id], env_id)
         captured = captured_map[connection_id]
-        self._validate_local_roots(connection_id, captured)
+        self._validate_local_roots(user, connection_id, captured)
         try:
             listed = storage_listing.level(captured, path, prefix)
         except Problem as error:
@@ -930,7 +953,7 @@ class DataCatalog:
             raise Problem("Choose a file below the connection root", 422)
         captured_map, secrets = self.engine.catalog.capture([connection_id], env_id)
         captured = captured_map[connection_id]
-        self._validate_local_roots(connection_id, captured)
+        self._validate_local_roots(user, connection_id, captured)
         imports = self.engine.store.get("settings", "offline_extensions", {})
         result = connection_probe.run(
             self.engine.pool.connections.probe_config(),
@@ -994,8 +1017,22 @@ class DataCatalog:
             resource_name=rkey.name,
             limit=limit,
         )
+        shared_rows = self.engine.store.shared_descriptions_for_resource(
+            rkey.connection, rkey.kind, rkey.schema, rkey.name
+        )
+        current_resource = ""
+        current_columns: dict[str, str] = {}
+        for row in shared_rows:
+            if row["target_kind"] == "resource":
+                current_resource = row["description"]
+            else:
+                current_columns[row["column_name"]] = row["description"]
         return {
             "entries": entries,
+            "current": {
+                "resource": current_resource,
+                "columns": current_columns,
+            },
             "can_edit": can_edit,
             "edit_reason": edit_reason,
         }
@@ -1052,12 +1089,12 @@ class DataCatalog:
                     (col["resource_kind"], col["schema_name"], col["resource_name"]), []
                 ).append(col)
 
-            shared_by_res: dict[tuple[str, str, str], dict[str, str]] = {}
+            shared_by_res: dict[tuple[str, str, str], dict[str, Record]] = {}
             for row in shared_rows:
                 if row["target_kind"] == "column" and row["description"]:
                     shared_by_res.setdefault(
                         (row["resource_kind"], row["schema_name"], row["resource_name"]), {}
-                    )[row["column_name"]] = row["description"]
+                    )[row["column_name"]] = row
 
             comments_by_res: dict[tuple[str, str, str], dict[str, str]] = {}
             for row in comment_rows:
@@ -1069,48 +1106,23 @@ class DataCatalog:
             rows = []
             for item in resource_items:
                 key = (item["kind"], item["schema"], item["name"])
-                sh_map = shared_by_res.get(key, {})
-                db_map = comments_by_res.get(key, {})
-                sh_by_key = {identifier_key(c): text for c, text in sh_map.items()}
-                db_by_key = {identifier_key(c): text for c, text in db_map.items()}
-                ordered: list[tuple[str, str]] = []
-                seen: set[str] = set()
-                for col in cols_by_res.get(key, ()):
-                    ckey = identifier_key(col["column_name"])
-                    if ckey not in seen:
-                        seen.add(ckey)
-                        ordered.append((col["column_name"], col["data_type"]))
-                extras = [
-                    col_name
-                    for col_name in [*sh_map.keys(), *db_map.keys()]
-                    if identifier_key(col_name) not in seen
-                ]
-                for col_name in sorted(dict.fromkeys(extras), key=lambda s: (s.casefold(), s)):
-                    ckey = identifier_key(col_name)
-                    if ckey not in seen:
-                        seen.add(ckey)
-                        ordered.append((col_name, ""))
-                for col_name, dtype in ordered:
-                    ckey = identifier_key(col_name)
-                    sh_text = sh_map.get(col_name) or sh_by_key.get(ckey, "")
-                    db_text = db_map.get(col_name) or db_by_key.get(ckey, "")
-                    if sh_text:
-                        text, origin = sh_text, "shared"
-                    elif db_text:
-                        text, origin = db_text, "database"
-                    else:
-                        text, origin = "", ""
+                resolved_cols = self._resolve_columns(
+                    cols_by_res.get(key, []),
+                    shared_by_res.get(key, {}),
+                    comments_by_res.get(key, {}),
+                )
+                for col in resolved_cols:
                     rows.append(
                         {
                             "kind": item["kind"],
                             "schema": item["schema"],
                             "resource": item["name"],
-                            "column": col_name,
-                            "type": dtype,
-                            "description": text,
-                            "origin": origin,
-                            "shared_description": sh_text,
-                            "database_comment": db_text,
+                            "column": col["name"],
+                            "type": col["type"],
+                            "description": col["description"],
+                            "origin": col["origin"] or "",
+                            "shared_description": col["shared_description"],
+                            "database_comment": col["database_comment"],
                         }
                     )
             scope = "connection"

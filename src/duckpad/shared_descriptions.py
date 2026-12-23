@@ -536,10 +536,6 @@ class SharedDescriptions:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
         self._lock = RLock()
-        # (worktree, revision, environment, config_rev) -> frozenset[ResourceKey]
-        self._project_resources_cache: OrderedDict[tuple[str, str, str, int], frozenset[ResourceKey]] = (
-            OrderedDict()
-        )
         # (worktree, revision, environment, config_rev) -> dict[ResourceKey, list[Record]]
         self._worktree_source_details_cache: OrderedDict[
             tuple[str, str, str, int], dict[ResourceKey, list[Record]]
@@ -563,38 +559,12 @@ class SharedDescriptions:
             return False, "admins_only"
         return True, None
 
-    def _worktree_resources(
-        self, worktree: str, environment: str, project: str, granted: set[str]
-    ) -> frozenset[ResourceKey]:
+    def _worktree_resources(self, worktree: str, environment: str, project: str) -> frozenset[ResourceKey]:
         """Cached set of resources read by a project's worktree in `environment`."""
-        try:
-            snapshot = self.engine.projects.snapshot(worktree, committed=True, shared=True)
-        except Problem:
-            return frozenset()
-        bundle = snapshot.get("bundle")
-        if not bundle:
-            return frozenset()
-        cache_key = (
-            worktree,
-            snapshot["revision"],
-            environment,
-            self.engine.store.configuration_revision,
-        )
-        with self._lock:
-            cached = self._project_resources_cache.get(cache_key)
-            if cached is not None:
-                self._project_resources_cache.move_to_end(cache_key)
-                return cached
-        extracted, _ = _extract_source_queries(self.engine, worktree, environment, bundle, granted)
-        resources = frozenset(resource for resource, _, _ in extracted.values())
-        with self._lock:
-            self._project_resources_cache[cache_key] = resources
-            while len(self._project_resources_cache) > 256:
-                self._project_resources_cache.popitem(last=False)
-        return resources
+        return frozenset(self.worktree_source_details(worktree, environment, project).keys())
 
     def worktree_source_details(
-        self, worktree: str, environment: str, project: str, granted: set[str]
+        self, worktree: str, environment: str, project: str
     ) -> dict[ResourceKey, list[Record]]:
         """Cached per-resource source node bindings and local project overrides for a worktree."""
         try:
@@ -615,40 +585,44 @@ class SharedDescriptions:
             if cached is not None:
                 self._worktree_source_details_cache.move_to_end(cache_key)
                 return cached
-        extracted, _ = _extract_source_queries(self.engine, worktree, environment, bundle, granted)
-        proj_datasets = documentation(bundle, "datasets")
-        proj_columns = documentation(bundle, "columns")
-        flow_nodes = {
-            node["id"]: node
-            for node in (bundle.get("flow") or {}).get("nodes", [])
-            if isinstance(node, dict) and isinstance(node.get("id"), str)
-        }
-        details: dict[ResourceKey, list[Record]] = {}
-        for output_key, (resource, tree, source_table) in extracted.items():
-            node_id, _, output_port = output_key.rpartition(":")
-            proj_ds = proj_datasets.get(output_key, "")
-            proj_cols = proj_columns.get(output_key, {})
-            all_pass, passthrough = _source_passthrough(tree, source_table, list(proj_cols.keys()), set())
-            mapped_col_overrides: dict[str, str] = {}
-            for out_col, text in proj_cols.items():
-                if not text:
-                    continue
-                src_col = out_col if all_pass else passthrough.get(out_col)
-                if src_col:
-                    mapped_col_overrides[src_col] = text
-            root_id = node_id.split("/", 1)[0]
-            raw_node = flow_nodes.get(root_id, {})
-            label = raw_node.get("label") if isinstance(raw_node.get("label"), str) else ""
-            node_label = label.strip() or node_id
-            details.setdefault(resource, []).append(
-                {
-                    "node_id": node_id,
-                    "node_label": node_label,
-                    "output_port": output_port,
-                    "project_dataset_description": proj_ds,
-                    "project_column_descriptions": mapped_col_overrides,
-                }
-            )
+        granted = self.granted_connections(project)
+        if not granted:
+            details: dict[ResourceKey, list[Record]] = {}
+        else:
+            extracted, _ = _extract_source_queries(self.engine, worktree, environment, bundle, granted)
+            proj_datasets = documentation(bundle, "datasets")
+            proj_columns = documentation(bundle, "columns")
+            flow_nodes = {
+                node["id"]: node
+                for node in (bundle.get("flow") or {}).get("nodes", [])
+                if isinstance(node, dict) and isinstance(node.get("id"), str)
+            }
+            details = {}
+            for output_key, (resource, tree, source_table) in extracted.items():
+                node_id, _, output_port = output_key.rpartition(":")
+                proj_ds = proj_datasets.get(output_key, "")
+                proj_cols = proj_columns.get(output_key, {})
+                all_pass, passthrough = _source_passthrough(tree, source_table, list(proj_cols.keys()), set())
+                mapped_col_overrides: dict[str, str] = {}
+                for out_col, text in proj_cols.items():
+                    if not text:
+                        continue
+                    src_col = out_col if all_pass else passthrough.get(out_col)
+                    if src_col:
+                        mapped_col_overrides[src_col] = text
+                root_id = node_id.split("/", 1)[0]
+                raw_node = flow_nodes.get(root_id, {})
+                label = raw_node.get("label") if isinstance(raw_node.get("label"), str) else ""
+                node_label = label.strip() or node_id
+                details.setdefault(resource, []).append(
+                    {
+                        "node_id": node_id,
+                        "node_label": node_label,
+                        "output_port": output_port,
+                        "project_dataset_description": proj_ds,
+                        "project_column_descriptions": mapped_col_overrides,
+                    }
+                )
         with self._lock:
             self._worktree_source_details_cache[cache_key] = details
             while len(self._worktree_source_details_cache) > 256:
@@ -686,9 +660,7 @@ class SharedDescriptions:
                     for r in conn_resources:
                         readers[r].append(project)
                     continue
-                proj_resources = self._worktree_resources(
-                    project["main"], environment, project["id"], {conn_id}
-                )
+                proj_resources = self._worktree_resources(project["main"], environment, project["id"])
                 for r in conn_resources:
                     if r in proj_resources:
                         readers[r].append(project)

@@ -123,6 +123,10 @@ export interface CatalogHistoryEntry {
 
 export interface CatalogHistoryResponse {
   entries: CatalogHistoryEntry[];
+  current?: {
+    resource: string;
+    columns: Record<string, string>;
+  };
   can_edit: boolean;
   edit_reason: "admins_only" | "project_role" | null;
 }

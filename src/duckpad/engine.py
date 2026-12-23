@@ -390,32 +390,21 @@ class Engine:
             if listed is None:
                 raise
             result = listed
-        comments = result.pop("_comments", None)
-        columns_map = result.pop("_columns", None)
         if table is None:
-            columns_by_table = {
-                (schema_name, table_name): cols
-                for schema_name, tables_map in (columns_map or {}).items()
-                for table_name, cols in tables_map.items()
-            }
-            self.store.save_catalog_database_schema(
-                reference,
-                environment,
-                result.get("tables", []),
-                columns_by_table,
-                truncated=bool(result.get("truncated")),
-            )
-        elif result.get("columns"):
-            self.store.save_catalog_resource_columns(
-                reference,
-                environment,
-                "table",
-                table[0],
-                table[1],
-                result["columns"],
-            )
-        if comments is not None:
-            if table is not None:
+            self.data_catalog.store_database_discovery(reference, environment, result)
+        else:
+            comments = result.pop("_comments", None)
+            result.pop("_columns", None)
+            if result.get("columns"):
+                self.store.save_catalog_resource_columns(
+                    reference,
+                    environment,
+                    "table",
+                    table[0],
+                    table[1],
+                    result["columns"],
+                )
+            if comments is not None:
                 self.store.replace_table_database_comments(
                     reference,
                     environment,
@@ -423,20 +412,6 @@ class Engine:
                     table[1],
                     comments.get("table", ""),
                     comments.get("columns", {}),
-                )
-            else:
-                comments_by_table = {
-                    (schema_name, table_name): entry
-                    for schema_name, tables_map in comments.items()
-                    for table_name, entry in tables_map.items()
-                }
-                listed_tables = (
-                    [(item["schema"], item["name"]) for item in result.get("tables", [])]
-                    if result.get("truncated")
-                    else None
-                )
-                self.store.replace_database_comments(
-                    reference, environment, comments_by_table, tables=listed_tables
                 )
         return result
 

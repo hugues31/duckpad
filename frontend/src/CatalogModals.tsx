@@ -8,7 +8,7 @@ import {
   Search,
   Workflow,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { api, send, withQuery } from "./api";
 import { notifySharedDescriptionsChanged } from "./columnDocumentation";
@@ -51,12 +51,29 @@ export function CatalogHistoryModal({
   const history = useApiResource<CatalogHistoryResponse>(endpoint, {
     refresh: refreshTick,
   });
-  const dateFormat = new Intl.DateTimeFormat(language, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  const dateFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat(language, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    [language],
+  );
 
   function currentSharedText(entry: CatalogHistoryEntry): string {
+    const serverCurrent = history.data?.current;
+    if (serverCurrent) {
+      if (entry.target_kind === "resource") {
+        return serverCurrent.resource;
+      }
+      if (Object.hasOwn(serverCurrent.columns, entry.column_name)) {
+        return serverCurrent.columns[entry.column_name];
+      }
+      const match = Object.entries(serverCurrent.columns).find(
+        ([name]) => name.toLowerCase() === entry.column_name.toLowerCase(),
+      );
+      return match?.[1] ?? "";
+    }
     if (entry.target_kind === "resource") {
       return detail.description.shared_description;
     }

@@ -11,6 +11,7 @@ import type {
 import type { Translate } from "./i18n";
 import type { ConnectorFamily } from "./types";
 import { fill } from "./variables";
+import { issueLocation } from "./variableFiles";
 import {
   readXlsx,
   writeXlsx,
@@ -255,16 +256,6 @@ function normalizePath(path: string): string {
     .join("/");
 }
 
-export function catalogIssueLocation(
-  issue: Omit<CatalogImportIssue, "message">,
-  t: Translate,
-): string {
-  if (issue.row === undefined) return "";
-  return issue.sheet === undefined
-    ? fill(t("importRow"), { row: issue.row })
-    : fill(t("importSheetRow"), { sheet: issue.sheet, row: issue.row });
-}
-
 type FieldName = "schema" | "resource" | "column" | "description" | "info";
 
 function matchHeader(
@@ -389,6 +380,7 @@ export function readCatalogTables(
     table.rows.slice(start + 1).forEach((row, offset) => {
       if (!activeColumns.some((i) => row[i])) return;
       const where = { sheet: table.name, row: start + offset + 2 };
+      let invalidCell = false;
       const checkCell = (index: number | undefined, colLabel: string) => {
         if (index === undefined) return null;
         const cell = row[index] ?? null;
@@ -400,6 +392,7 @@ export function readCatalogTables(
               value: cell.value,
             }),
           });
+          invalidCell = true;
           return null;
         }
         if (cell?.type === "formula") {
@@ -407,6 +400,7 @@ export function readCatalogTables(
             ...where,
             message: fill(t("importFormula"), { column: colLabel }),
           });
+          invalidCell = true;
           return null;
         }
         return cell;
@@ -419,20 +413,7 @@ export function readCatalogTables(
       );
       const columnCell = checkCell(fieldIndex.column, "column");
       const descCell = checkCell(fieldIndex.description, "description");
-      if (
-        (fieldIndex.schema !== undefined &&
-          (row[fieldIndex.schema]?.type === "error" ||
-            row[fieldIndex.schema]?.type === "formula")) ||
-        (fieldIndex.resource !== undefined &&
-          (row[fieldIndex.resource]?.type === "error" ||
-            row[fieldIndex.resource]?.type === "formula")) ||
-        (fieldIndex.column !== undefined &&
-          (row[fieldIndex.column]?.type === "error" ||
-            row[fieldIndex.column]?.type === "formula")) ||
-        (fieldIndex.description !== undefined &&
-          (row[fieldIndex.description]?.type === "error" ||
-            row[fieldIndex.description]?.type === "formula"))
-      ) {
+      if (invalidCell) {
         return;
       }
 
@@ -515,7 +496,7 @@ export function readCatalogTables(
             column: schema
               ? `${schema}.${resource}.${column}`
               : `${resource}.${column}`,
-            location: catalogIssueLocation(previous, t),
+            location: issueLocation(previous, t),
           }),
         });
         return;

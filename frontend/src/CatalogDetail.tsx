@@ -432,12 +432,17 @@ export default function CatalogDetail({
                   <Pencil size={13} aria-hidden="true" />
                 </button>
               )}
-              {detail.description.origin === "database" && (
+              {detail.description.origin === "database" ? (
                 <span className="catalog-origin-label inline">
                   <MessageSquareText size={12} aria-hidden="true" />
                   <span>{t("originDatabaseComment")}</span>
                 </span>
-              )}
+              ) : detail.description.origin === "shared" ? (
+                <span className="catalog-origin-label inline">
+                  <ConnectionIcon size={12} aria-hidden="true" />
+                  <span>{t("catalogOriginShared")}</span>
+                </span>
+              ) : null}
             </div>
           )}
         </div>

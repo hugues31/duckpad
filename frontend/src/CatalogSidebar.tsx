@@ -401,6 +401,7 @@ export default function CatalogSidebar({
             <button
               type="button"
               className="text-button"
+              aria-label={`${t("catalogRefreshSchema")} · ${connection.name}`}
               disabled={refreshingId === connection.id}
               onClick={() => onRefreshConnection(connection.id)}
             >
@@ -417,6 +418,7 @@ export default function CatalogSidebar({
           key={row.key}
           type="button"
           className="catalog-browse-trigger"
+          aria-label={`${t("catalogBrowseFolders")} · ${connection.name}`}
           onClick={() => onBrowseConnection(connection)}
         >
           <FolderOpen size={13} aria-hidden="true" />
