@@ -597,3 +597,84 @@ it("renders documentation entries of another shape as undocumented", () => {
   expect(screen.getByRole("heading", { level: 1, name: "Sales" })).toBeTruthy();
   expect(screen.queryByText("Written by a later release")).toBeNull();
 });
+
+it("displays resolved shared and database descriptions in Documentation and PDF print", () => {
+  const resolved = {
+    revision: "rev1",
+    shared_revision: 2,
+    outputs: {
+      "orders:result": {
+        resource: {
+          connection: "lake",
+          connection_name: "Data lake",
+          kind: "file" as const,
+          schema: "",
+          name: "orders.csv",
+          can_edit_shared: true,
+          edit_reason: null,
+          project_count: 2,
+          other_projects: [{ id: "p2", name: "Finance" }],
+          hidden_other_projects: 0,
+        },
+        all_passthrough: true,
+        passthrough_columns: {},
+        dataset: {
+          description: "Raw order file shared across teams.",
+          origin: "shared" as const,
+          project_description: "",
+          shared_description: "Raw order file shared across teams.",
+          database_comment: "",
+        },
+        columns: {
+          order_id: {
+            source_column: "order_id",
+            description: "Primary identifier from the database.",
+            origin: "database" as const,
+            project_description: "",
+            shared_description: "",
+            database_comment: "Primary identifier from the database.",
+          },
+          amount: {
+            source_column: "amount",
+            description: "Project-specific gross total.",
+            origin: "project" as const,
+            project_description: "Project-specific gross total.",
+            shared_description: "Shared net amount.",
+            database_comment: "",
+          },
+        },
+      },
+    },
+    inherited: {},
+  };
+  const { container } = render(panel({ statuses: ran, resolved }));
+  expect(screen.getByText("Raw order file shared across teams.")).toBeTruthy();
+  expect(
+    screen.getByText("Primary identifier from the database."),
+  ).toBeTruthy();
+  expect(screen.getByText("Project-specific gross total.")).toBeTruthy();
+  expect(screen.getByText(/Shared description ·/)).toBeTruthy();
+  expect(screen.getByText("Comment in the database")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Use the shared one" }),
+  ).toBeTruthy();
+  // During PDF print, descriptions and origin lines stay visible while interactive buttons hide.
+  act(() => {
+    window.dispatchEvent(new Event("beforeprint"));
+  });
+  expect(screen.getByText("Raw order file shared across teams.")).toBeTruthy();
+  expect(
+    screen.getByText("Primary identifier from the database."),
+  ).toBeTruthy();
+  expect(
+    container
+      .querySelector("button")
+      ?.textContent?.includes("Use the shared one") ?? false,
+  ).toBe(false);
+  expect(
+    screen.queryByRole("button", { name: "Use the shared one" }),
+  ).toBeNull();
+  act(() => {
+    window.dispatchEvent(new Event("afterprint"));
+  });
+});

@@ -8,7 +8,14 @@ import {
   Eye,
   Variable,
 } from "lucide-react";
-import { Fragment, memo, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router";
 import { NodeIcon } from "./CanvasNode";
 import { ColumnFilter, FOLDED_SCHEMA, useColumnFilter } from "./columnFilter";
@@ -21,10 +28,14 @@ import {
   type Translate,
   type TranslationKey,
 } from "./i18n";
+import { EMPTY_RESOLVED, type SharedResourceInfo } from "./columnDocumentation";
 import {
   ColumnDescription,
   DatasetDescription,
+  saveSharedColumnDescription,
+  sharedDatasetEditContext,
   type SaveDocumentation,
+  type SharedEditContext,
 } from "./OutputDescriptions";
 import MarkdownText from "./MarkdownText";
 import { worktreeUrl } from "./navigation";
@@ -32,6 +43,7 @@ import { colorClass } from "./nodeAppearance";
 import PipelineDiagram from "./PipelineDiagram";
 import {
   nodeAnchor,
+  type DocumentedColumn,
   type DocumentedLink,
   type DocumentedNode,
   type DocumentedOutput,
@@ -59,8 +71,10 @@ const TEST_STATUS = {
 interface Context {
   worktree: string;
   environment: string;
+  projectName: string;
   /** Everything is unfolded while the page prints. */
   printing: boolean;
+  resolvedStale?: boolean;
   onSaveDocumentation?: SaveDocumentation;
 }
 
@@ -142,11 +156,63 @@ function Output({
     ? output.columns
     : filter.items.map(({ column }) => column);
   const key = outputKey({ node, port: output.port });
+  const resolvedOutput = output.resolved;
+  const handleSaveSharedColumn = useCallback(
+    async (
+      sourceColumn: string,
+      outputColumn: string,
+      hasProjectDescription: boolean,
+      text: string,
+    ) => {
+      if (!resolvedOutput) return;
+      await saveSharedColumnDescription({
+        worktree: context.worktree,
+        resource: resolvedOutput.resource,
+        outputKey: key,
+        sourceColumn,
+        outputColumn,
+        text,
+        hasProjectDescription,
+        onSaveDocumentation: context.onSaveDocumentation,
+      });
+    },
+    [context, key, resolvedOutput],
+  );
+  const handleUseSharedColumn = useCallback(
+    async (outputColumn: string) => {
+      if (!context.onSaveDocumentation) return;
+      await context.onSaveDocumentation((docs) => {
+        delete docs.columns?.[key]?.[outputColumn];
+      });
+    },
+    [context, key],
+  );
   const descriptionProps = {
     output: key,
     renderText: descriptionMarkdown,
     onSave: context.onSaveDocumentation,
   };
+  const datasetShared = useMemo(
+    () =>
+      sharedDatasetEditContext({
+        worktree: context.worktree,
+        outputKey: key,
+        resolvedOutput,
+        projectName: context.projectName,
+        hasProjectDescription: Boolean(output.projectDescription),
+        onSaveDocumentation: context.onSaveDocumentation,
+        stale: context.resolvedStale,
+      }),
+    [
+      context.worktree,
+      context.projectName,
+      context.onSaveDocumentation,
+      context.resolvedStale,
+      key,
+      resolvedOutput,
+      output.projectDescription,
+    ],
+  );
   return (
     <details
       className="doc-output"
@@ -193,7 +259,11 @@ function Output({
           )}
         </span>
       </summary>
-      <DatasetDescription {...descriptionProps} value={output.description} />
+      <DatasetDescription
+        {...descriptionProps}
+        value={output.projectDescription ?? output.description}
+        shared={datasetShared}
+      />
       {(!!output.charts.length || !!output.views.length) && (
         <p className="doc-saved">
           {output.charts.map((name) => (
@@ -224,23 +294,21 @@ function Output({
                 </thead>
                 <tbody>
                   {columns.map((column) => (
-                    <tr key={column.name}>
-                      <td>
-                        <code>{column.name}</code>
-                      </td>
-                      <td>{column.type ? <code>{column.type}</code> : "—"}</td>
-                      <td>
-                        <ColumnDescription
-                          {...descriptionProps}
-                          column={column.name}
-                          value={column.inherited ? "" : column.description}
-                          inherited={column.inherited}
-                          linkOrigin={(node, name) => (
-                            <a href={"#" + nodeAnchor(node)}>{name}</a>
-                          )}
-                        />
-                      </td>
-                    </tr>
+                    <DocumentedColumnRow
+                      key={column.name}
+                      column={column}
+                      outputKey={key}
+                      projectName={context.projectName}
+                      resource={
+                        column.sourceColumn
+                          ? resolvedOutput?.resource
+                          : undefined
+                      }
+                      resolvedStale={context.resolvedStale}
+                      onSave={context.onSaveDocumentation}
+                      onSaveSharedColumn={handleSaveSharedColumn}
+                      onUseSharedColumn={handleUseSharedColumn}
+                    />
                   ))}
                 </tbody>
               </table>
@@ -255,6 +323,96 @@ function Output({
     </details>
   );
 }
+
+const linkDocOrigin = (node: string, name: string) => (
+  <a href={"#" + nodeAnchor(node)}>{name}</a>
+);
+
+const DocumentedColumnRow = memo(function DocumentedColumnRow({
+  column,
+  outputKey: key,
+  projectName,
+  resource,
+  resolvedStale,
+  onSave,
+  onSaveSharedColumn,
+  onUseSharedColumn,
+}: {
+  column: DocumentedColumn;
+  outputKey: string;
+  projectName: string;
+  resource?: SharedResourceInfo;
+  resolvedStale?: boolean;
+  onSave?: SaveDocumentation;
+  onSaveSharedColumn: (
+    sourceColumn: string,
+    outputColumn: string,
+    hasProjectDescription: boolean,
+    text: string,
+  ) => Promise<void>;
+  onUseSharedColumn: (outputColumn: string) => Promise<void>;
+}) {
+  const colShared: SharedEditContext | undefined = useMemo(
+    () =>
+      resource && column.sourceColumn
+        ? {
+            resource,
+            resolved: column.resolved || EMPTY_RESOLVED,
+            projectName,
+            stale: resolvedStale,
+            onSaveShared:
+              onSave && resource.can_edit_shared
+                ? (text: string) =>
+                    onSaveSharedColumn(
+                      column.sourceColumn!,
+                      column.name,
+                      Boolean(column.projectDescription),
+                      text,
+                    )
+                : undefined,
+            onUseShared: onSave
+              ? () => onUseSharedColumn(column.name)
+              : undefined,
+          }
+        : undefined,
+    [
+      resource,
+      resolvedStale,
+      column.sourceColumn,
+      column.resolved,
+      column.name,
+      column.projectDescription,
+      projectName,
+      onSave,
+      onSaveSharedColumn,
+      onUseSharedColumn,
+    ],
+  );
+  return (
+    <tr>
+      <td>
+        <code>{column.name}</code>
+      </td>
+      <td>{column.type ? <code>{column.type}</code> : "—"}</td>
+      <td>
+        <ColumnDescription
+          output={key}
+          renderText={descriptionMarkdown}
+          onSave={onSave}
+          column={column.name}
+          value={
+            column.inherited
+              ? ""
+              : (column.projectDescription ?? column.description)
+          }
+          shared={colShared}
+          inherited={colShared ? undefined : column.inherited}
+          linkOrigin={linkDocOrigin}
+        />
+      </td>
+    </tr>
+  );
+});
 
 function NodeSection({
   node,

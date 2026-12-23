@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { withQuery } from "./api";
+import { notifySharedDescriptionsChanged } from "./columnDocumentation";
 import { typeParts } from "./parameterType";
 import type { DatabaseObjects, FlowNode, Parameter, Snapshot } from "./types";
 import { useApiResource } from "./useApiResource";
@@ -36,6 +38,9 @@ export function useDatabaseObjects(
         )
       : null,
   );
+  useEffect(() => {
+    if (objects.data) notifySharedDescriptionsChanged();
+  }, [objects.data]);
   const objectNames = (parameter: { name: string; type: string }) => {
     if (!listedConnection) return undefined;
     const { base } = typeParts(parameter);

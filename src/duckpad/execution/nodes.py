@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import duckdb
 from sqlglot import exp
 
-from .. import project_extensions, variables
+from .. import connection_probe, project_extensions, variables
 from ..catalog import redact
 from ..data_preparation import failure_hint
 from ..datasets import Context, Dataset
@@ -26,6 +26,7 @@ from ..partition_filters import filter_statements
 from ..projection import standalone_volatile_query
 from ..projects import Projects
 from ..set_stages import capture_stages
+from ..shared_descriptions import database_tables_in_node
 from ..sql_errors import SqlSourceError
 from ..store import Store
 from ..types import Record
@@ -297,7 +298,34 @@ class NodeExecutor:
 
         if check_failure is not None:
             raise Problem(check_failure or "An execution check reported an error")
+        if staged and not execution.canceled:
+            self._capture_database_comments(execution, node)
         return staged
+
+    def _capture_database_comments(self, execution: Execution, node: Record) -> None:
+        """Cache database comments for tables read by this source node while already attached."""
+        cursor = execution.cursor
+        if cursor is None:
+            return
+        for connection_id, alias, schema_name, table_name in database_tables_in_node(
+            node, execution.captured
+        ):
+            if execution.canceled:
+                return
+            try:
+                comments = connection_probe.table_comments(cursor, alias, schema_name, table_name)
+                if comments is not None:
+                    self.store.replace_table_database_comments(
+                        connection_id,
+                        execution.context.environment,
+                        schema_name,
+                        table_name,
+                        comments.get("table", ""),
+                        comments.get("columns", {}),
+                    )
+            except Exception:
+                # Missing comment support in a driver must never fail or delay a source run.
+                continue
 
     def materialize_output(
         self,

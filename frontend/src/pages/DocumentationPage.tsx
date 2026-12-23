@@ -1,4 +1,4 @@
-import { useInheritedColumns } from "../columnDocumentation";
+import { useResolvedDocumentation } from "../columnDocumentation";
 import DocumentationPanel from "../DocumentationPanel";
 import { useWorkspace } from "../shell";
 import { useLoadedWorktree } from "../worktree";
@@ -10,11 +10,16 @@ export default function DocumentationPage() {
   const { snapshot, statuses, environment, canEdit, save } =
     useLoadedWorktree();
   useWorktreeUndo();
-  const inherited = useInheritedColumns(snapshot, environment, statuses);
+  const { data: resolved, stale: resolvedStale } = useResolvedDocumentation(
+    snapshot,
+    environment,
+    statuses,
+  );
   if (!snapshot.bundle) return <InvalidProject />;
   return (
     <DocumentationPanel
-      inherited={inherited}
+      resolved={resolved}
+      resolvedStale={resolvedStale}
       statuses={statuses}
       environment={environment}
       environments={workspace.catalog.environment_details}

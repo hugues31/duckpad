@@ -335,7 +335,7 @@ def test_shape_validation_preserves_unknown_metadata_and_json_values(services):
         "environments": {"dev": {"options": None}},
     }
     catalog.save("connection", copy.deepcopy(connection), create=True)
-    assert catalog.public()["connections"] == [connection]
+    assert catalog.public()["connections"] == [{**connection, "description_editors": "editors"}]
 
 
 @pytest.mark.parametrize("changes", [{"parameters": [None]}, {"extensions": [None]}, {"init_sql": 3}])

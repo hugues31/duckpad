@@ -27,6 +27,7 @@ from .execution.samples import Sample
 from .extensions import MAX_UPLOAD_BYTES, core_catalog, database_config, install, runtime
 from .partition_results import PartitionResults
 from .projects import Projects
+from .shared_descriptions import SharedDescriptions
 from .store import Store
 from .templates import URI
 from .types import Record, RunToken
@@ -78,6 +79,7 @@ class Engine:
         self.drafts = DraftPreviews(store, projects, catalog, self.pool, self.lock, self.active)
         self.drafts.partitions = self.partitions
         self.column_lineage = ColumnLineage(self)
+        self.shared_descriptions = SharedDescriptions(self)
         self.runs.journal.recover()
 
     def context(self, worktree: str, environment: str, create: bool = False) -> Context:
@@ -364,15 +366,48 @@ class Engine:
         try:
             # A new attachment lists the tables created since a session attached the database:
             # attached catalogs, such as PostgreSQL's, are cached.
-            return connection_probe.run(
-                self.pool.connections.probe_config(), captured, imports, secrets, table=table
+            result = connection_probe.run(
+                self.pool.connections.probe_config(),
+                captured,
+                imports,
+                secrets,
+                table=table,
+                include_comments=True,
             )
         except Problem:
             # A database file that a session attached is locked: list the session's attachment.
-            listed = self._session_objects(worktree, environment, connection["alias"], table)
+            listed = self._session_objects(
+                worktree, environment, connection["alias"], table, include_comments=True
+            )
             if listed is None:
                 raise
-            return listed
+            result = listed
+        comments = result.pop("_comments", None)
+        if comments is not None:
+            if table is not None:
+                self.store.replace_table_database_comments(
+                    reference,
+                    environment,
+                    table[0],
+                    table[1],
+                    comments.get("table", ""),
+                    comments.get("columns", {}),
+                )
+            else:
+                comments_by_table = {
+                    (schema_name, table_name): entry
+                    for schema_name, tables_map in comments.items()
+                    for table_name, entry in tables_map.items()
+                }
+                listed_tables = (
+                    [(item["schema"], item["name"]) for item in result.get("tables", [])]
+                    if result.get("truncated")
+                    else None
+                )
+                self.store.replace_database_comments(
+                    reference, environment, comments_by_table, tables=listed_tables
+                )
+        return result
 
     def connection_files(
         self, worktree: str, reference: str, environment: str, path: str = "", prefix: str = ""
@@ -395,7 +430,13 @@ class Engine:
             raise Problem(redact(str(error), secrets), error.status) from None
 
     def _session_objects(
-        self, worktree: str, environment: str, alias: str, table: tuple[str, str] | None = None
+        self,
+        worktree: str,
+        environment: str,
+        alias: str,
+        table: tuple[str, str] | None = None,
+        *,
+        include_comments: bool = False,
     ) -> Record | None:
         """The schemas and tables of a session's attachment, if a session attached the database."""
         context = self.pool.find(worktree, environment)
@@ -406,9 +447,9 @@ class Engine:
             if not connection_probe.attached(cursor, alias):
                 return None
             return (
-                connection_probe.table_sample(cursor, alias, *table)
+                connection_probe.table_sample(cursor, alias, *table, include_comments=include_comments)
                 if table
-                else connection_probe.objects(cursor, alias)
+                else connection_probe.objects(cursor, alias, include_comments=include_comments)
             )
         except (duckdb.Error, Problem):
             return None

@@ -15,7 +15,7 @@ from starlette.background import BackgroundTask
 
 from .. import column_impact, lineage_models, row_impact, schema_impact, schemas, table_lineage
 from ..artifacts import CHUNK_SIZE
-from ..column_documentation import inherited_columns
+from ..column_documentation import inherited_columns, resolved_documentation
 from ..execution.launch import launch_worktree
 from ..execution.samples import Sample
 from ..partition_storage import run_manifest
@@ -77,6 +77,42 @@ def router(ctx: Context) -> APIRouter:
                 "revision": snapshot["revision"],
                 "columns": inherited_columns(engine, worktree, environment, snapshot),
             }
+        )
+
+    @api.get(
+        "/api/worktrees/{worktree}/documentation/resolved",
+        response_model=None,
+        dependencies=[Depends(worktree_role("reader"))],
+    )
+    def get_resolved_documentation(worktree: str, request: Request, environment: str = "dev") -> Encoded:
+        snapshot = services.projects.snapshot(worktree, committed=True)
+        return Encoded(
+            resolved_documentation(
+                engine,
+                worktree,
+                environment,
+                snapshot,
+                user=request.state.user,
+                include_readers=True,
+            )
+        )
+
+    @api.put(
+        "/api/worktrees/{worktree}/shared-descriptions",
+        response_model=None,
+        dependencies=[Depends(worktree_role("editor"))],
+    )
+    def save_shared_descriptions(
+        worktree: str, data: schemas.SharedDescriptionUpdate, request: Request
+    ) -> Record:
+        return engine.shared_descriptions.save(
+            worktree,
+            request.state.user,
+            connection=data.connection,
+            kind=data.kind,
+            schema=data.schema_name,
+            name=data.name,
+            entries=[(entry.target, entry.column, entry.description) for entry in data.entries],
         )
 
     @api.get(

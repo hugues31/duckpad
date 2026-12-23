@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import RunContext
 
 from .. import builtin_templates, variables
-from ..column_documentation import column_types, described_columns
+from ..column_documentation import column_types, described_columns, described_datasets, resolve_sources
 from ..components import expand_for
 from ..execution.aggregates import Measure
 from ..execution.samples import Sample
@@ -560,7 +560,13 @@ def read_documentation(
     elif section == "effective_columns":
         branch.require_results()
         engine = ctx.deps.services.engine
-        described = described_columns(engine, branch.worktree, branch.environment, snapshot)
+        sources = resolve_sources(engine, branch.worktree, branch.environment, snapshot)
+        described = described_columns(
+            engine, branch.worktree, branch.environment, snapshot, resolved_sources=sources
+        )
+        datasets = described_datasets(
+            engine, branch.worktree, branch.environment, snapshot, resolved_sources=sources
+        )
         types = column_types(engine, branch.worktree, branch.environment, snapshot)
         items = []
         for output in sorted(described):
@@ -576,7 +582,7 @@ def read_documentation(
                         "port": port,
                         "column": column,
                         **({"type": kind} if kind else {}),
-                        "dataset_description": documentation(bundle, "datasets").get(output, ""),
+                        "dataset_description": datasets.get(output, {}).get("description", ""),
                         **entry,
                     }
                 )
@@ -586,10 +592,11 @@ def read_documentation(
             for k, v in documentation(bundle, "nodes").items()
         ]
     elif section == "datasets":
-        # An output is documented under node:port.
+        # An output is documented under node:port, resolving project, shared and database descriptions.
+        datasets = described_datasets(ctx.deps.services.engine, branch.worktree, branch.environment, snapshot)
         items = [
-            {"id": k, "node_name": node_name(bundle, k.rpartition(":")[0]), "description": v}
-            for k, v in documentation(bundle, "datasets").items()
+            {"id": k, "node_name": node_name(bundle, k.rpartition(":")[0]), **entry}
+            for k, entry in datasets.items()
         ]
     else:
         items = [{"id": k, "description": v} for k, v in documentation(bundle, section).items()]
@@ -667,13 +674,20 @@ def read_schemas(
         ]
     snapshot = branch.snapshot()
     bundle = snapshot["bundle"]
-    datasets = documentation(bundle, "datasets")
-    described = described_columns(engine, branch.worktree, branch.environment, snapshot)
+    sources = resolve_sources(engine, branch.worktree, branch.environment, snapshot)
+    datasets = described_datasets(
+        engine, branch.worktree, branch.environment, snapshot, resolved_sources=sources
+    )
+    described = described_columns(
+        engine, branch.worktree, branch.environment, snapshot, resolved_sources=sources
+    )
     for item in items:
         output = f"{item['node']}:{item['port']}"
         item["node_name"] = node_name(bundle, item["node"])
-        if datasets.get(output):
-            item["description"] = datasets[output]
+        if ds_entry := datasets.get(output):
+            item["description"] = ds_entry["description"]
+            if "source" in ds_entry:
+                item["description_source"] = ds_entry["source"]
         count, end = len(item["columns"]), column_offset + MAX_COLUMNS
         item.update(
             columns=item["columns"][column_offset:end],
@@ -683,6 +697,8 @@ def read_schemas(
         for column in item["columns"]:
             if entry := described.get(output, {}).get(column["name"]):
                 column["description"] = entry["description"]
+                if "source" in entry:
+                    column["description_source"] = entry["source"]
     return page(items, offset)
 
 

@@ -2,6 +2,7 @@ import { BookOpen, Code2, Info, Settings2 } from "lucide-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router";
 import { retainedConflict, withQuery } from "./api";
+import { useResolvedDocumentation } from "./columnDocumentation";
 import ConnectionOnboarding from "./ConnectionOnboarding";
 import { containsPython, type NodeInterface } from "./graph";
 import { nodeLabel, useT } from "./i18n";
@@ -166,6 +167,13 @@ export default function Inspector({
       return persist();
   }, panel);
   const worktree = snapshot.worktree.id;
+  const {
+    data: resolvedDoc,
+    stale: resolvedStale,
+    refresh: refreshResolved,
+  } = useResolvedDocumentation(snapshot, environment, statuses);
+  const primaryPort = signature.outputs[0] || "result";
+  const resolvedOutput = resolvedDoc?.outputs?.[`${fullNode}:${primaryPort}`];
   const inputColumns = useInputColumns(
     snapshot,
     fullNode,
@@ -425,6 +433,8 @@ export default function Inspector({
                 params={previewParams}
                 csv={csvSource}
                 tableUrl={tablePreviewUrl}
+                resolvedOutput={resolvedOutput}
+                onTableLoaded={refreshResolved}
                 onTypes={(types) => setParameter("types", types)}
               />
             )}
@@ -492,7 +502,11 @@ export default function Inspector({
           <NodeDocumentation
             snapshot={snapshot}
             fullNode={fullNode}
+            port={primaryPort}
+            resolvedOutput={resolvedOutput}
+            resolvedStale={resolvedStale}
             onSave={onSaveDocumentation}
+            onOpenColumns={() => onResults("columns")}
           />
         )}
       </div>

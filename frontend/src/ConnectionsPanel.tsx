@@ -53,6 +53,7 @@ export default function ConnectionsPanel({
               id: "",
               name: "",
               connector: "folder",
+              description_editors: "editors",
               environments: Object.fromEntries(
                 catalog.environments.map((e) => [e, {}]),
               ),
