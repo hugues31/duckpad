@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import RunContext
 
 from .. import builtin_templates, variables
-from ..column_documentation import column_types, described_columns, described_datasets
+from ..column_documentation import column_types, described_columns, described_datasets, resolve_sources
 from ..components import expand_for
 from ..execution.aggregates import Measure
 from ..execution.samples import Sample
@@ -560,8 +560,13 @@ def read_documentation(
     elif section == "effective_columns":
         branch.require_results()
         engine = ctx.deps.services.engine
-        described = described_columns(engine, branch.worktree, branch.environment, snapshot)
-        datasets = described_datasets(engine, branch.worktree, branch.environment, snapshot)
+        sources = resolve_sources(engine, branch.worktree, branch.environment, snapshot)
+        described = described_columns(
+            engine, branch.worktree, branch.environment, snapshot, resolved_sources=sources
+        )
+        datasets = described_datasets(
+            engine, branch.worktree, branch.environment, snapshot, resolved_sources=sources
+        )
         types = column_types(engine, branch.worktree, branch.environment, snapshot)
         items = []
         for output in sorted(described):
@@ -669,8 +674,13 @@ def read_schemas(
         ]
     snapshot = branch.snapshot()
     bundle = snapshot["bundle"]
-    datasets = described_datasets(engine, branch.worktree, branch.environment, snapshot)
-    described = described_columns(engine, branch.worktree, branch.environment, snapshot)
+    sources = resolve_sources(engine, branch.worktree, branch.environment, snapshot)
+    datasets = described_datasets(
+        engine, branch.worktree, branch.environment, snapshot, resolved_sources=sources
+    )
+    described = described_columns(
+        engine, branch.worktree, branch.environment, snapshot, resolved_sources=sources
+    )
     for item in items:
         output = f"{item['node']}:{item['port']}"
         item["node_name"] = node_name(bundle, item["node"])

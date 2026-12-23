@@ -738,3 +738,72 @@ def test_wide_table_350_columns_resolves_smoothly(tmp_path):
         assert cols["col_030"]["origin"] == "shared"
         assert len(cols) == 125
         assert elapsed < 2.0, f"Resolving 350-column table took {elapsed:.2f}s"
+
+
+def test_column_target_requires_non_empty_column_name(env):
+    _, client, services, _ = env
+    tree = create_project(services, "Validation", load_table_bundle())
+
+    for bad_name in ("", "   "):
+        resp = client.put(
+            f"/api/worktrees/{tree['id']}/shared-descriptions",
+            json={
+                "connection": "warehouse",
+                "kind": "table",
+                "schema": "sales",
+                "name": "orders",
+                "entries": [{"target": "column", "column": bad_name, "description": "Invalid."}],
+            },
+        )
+        assert resp.status_code == 422, resp.text
+    assert services.store.shared_descriptions_for_connections(["warehouse"]) == []
+
+
+def test_partial_catalog_comment_failure_keeps_supported_comments(tmp_path):
+    db_path = make_duckdb_warehouse(tmp_path)
+
+    class ViewsUnsupportedCursor:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def execute(self, sql, params=None):
+            if "duckdb_views()" in sql:
+                raise duckdb.Error("views catalog not supported by driver")
+            return self._inner.execute(sql, params)
+
+    class AllUnsupportedCursor:
+        def execute(self, _sql, _params=None):
+            raise duckdb.Error("catalog comments unsupported")
+
+    with duckdb.connect() as db:
+        db.execute(f"ATTACH '{db_path}' AS wh (READ_ONLY)")
+        wrapped = ViewsUnsupportedCursor(db)
+        one = connection_probe.table_comments(wrapped, "wh", "sales", "orders")
+        assert one is not None
+        assert one["table"] == "DB orders table comment."
+        assert one["columns"]["order_id"] == "DB order_id comment."
+
+        everything = connection_probe.all_comments(wrapped, "wh")
+        assert everything is not None
+        assert everything["sales"]["orders"]["table"] == "DB orders table comment."
+        assert everything["sales"]["orders"]["columns"]["amount"] == "DB amount comment."
+
+        assert connection_probe.table_comments(AllUnsupportedCursor(), "wh", "sales", "orders") is None
+        assert connection_probe.all_comments(AllUnsupportedCursor(), "wh") is None
+
+
+def test_readers_count_projects_when_access_enforcement_is_disabled(env):
+    _, client, services, _ = env
+    tree_a = create_project(services, "Open A", load_table_bundle(), connections=())
+    create_project(services, "Open B", load_table_bundle(), connections=())
+
+    previous = services.engine.enforce_access
+    services.engine.enforce_access = False
+    try:
+        resolved = client.get(f"/api/worktrees/{tree_a['id']}/documentation/resolved?environment=dev").json()
+    finally:
+        services.engine.enforce_access = previous
+
+    resource = resolved["outputs"]["orders:result"]["resource"]
+    assert resource["project_count"] == 2
+    assert [item["name"] for item in resource["other_projects"]] == ["Open B"]

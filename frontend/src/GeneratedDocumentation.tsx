@@ -28,14 +28,12 @@ import {
   type Translate,
   type TranslationKey,
 } from "./i18n";
-import {
-  saveSharedDescriptions,
-  type ResolvedText,
-  type SharedResourceInfo,
-} from "./columnDocumentation";
+import { EMPTY_RESOLVED, type SharedResourceInfo } from "./columnDocumentation";
 import {
   ColumnDescription,
   DatasetDescription,
+  saveSharedColumnDescription,
+  sharedDatasetEditContext,
   type SaveDocumentation,
   type SharedEditContext,
 } from "./OutputDescriptions";
@@ -76,17 +74,9 @@ interface Context {
   projectName: string;
   /** Everything is unfolded while the page prints. */
   printing: boolean;
+  resolvedStale?: boolean;
   onSaveDocumentation?: SaveDocumentation;
-  onRefreshResolved?: () => void;
 }
-
-const EMPTY_RESOLVED: ResolvedText = {
-  description: "",
-  origin: null,
-  project_description: "",
-  shared_description: "",
-  database_comment: "",
-};
 
 /** The sections of the generated reference, in page order, with their sizes. */
 export function documentationSections(documentation: ProjectDocumentation) {
@@ -175,15 +165,16 @@ function Output({
       text: string,
     ) => {
       if (!resolvedOutput) return;
-      await saveSharedDescriptions(context.worktree, resolvedOutput.resource, [
-        { target: "column", column: sourceColumn, description: text },
-      ]);
-      if (hasProjectDescription && context.onSaveDocumentation) {
-        await context.onSaveDocumentation((docs) => {
-          delete docs.columns?.[key]?.[outputColumn];
-        });
-      }
-      context.onRefreshResolved?.();
+      await saveSharedColumnDescription({
+        worktree: context.worktree,
+        resource: resolvedOutput.resource,
+        outputKey: key,
+        sourceColumn,
+        outputColumn,
+        text,
+        hasProjectDescription,
+        onSaveDocumentation: context.onSaveDocumentation,
+      });
     },
     [context, key, resolvedOutput],
   );
@@ -193,7 +184,6 @@ function Output({
       await context.onSaveDocumentation((docs) => {
         delete docs.columns?.[key]?.[outputColumn];
       });
-      context.onRefreshResolved?.();
     },
     [context, key],
   );
@@ -202,37 +192,27 @@ function Output({
     renderText: descriptionMarkdown,
     onSave: context.onSaveDocumentation,
   };
-  const datasetShared: SharedEditContext | undefined = resolvedOutput
-    ? {
-        resource: resolvedOutput.resource,
-        resolved: resolvedOutput.dataset,
+  const datasetShared = useMemo(
+    () =>
+      sharedDatasetEditContext({
+        worktree: context.worktree,
+        outputKey: key,
+        resolvedOutput,
         projectName: context.projectName,
-        onSaveShared:
-          context.onSaveDocumentation && resolvedOutput.resource.can_edit_shared
-            ? async (text: string) => {
-                await saveSharedDescriptions(
-                  context.worktree,
-                  resolvedOutput.resource,
-                  [{ target: "resource", column: "", description: text }],
-                );
-                if (output.projectDescription) {
-                  await context.onSaveDocumentation!((docs) => {
-                    delete docs.datasets?.[key];
-                  });
-                }
-                context.onRefreshResolved?.();
-              }
-            : undefined,
-        onUseShared: context.onSaveDocumentation
-          ? async () => {
-              await context.onSaveDocumentation!((docs) => {
-                delete docs.datasets?.[key];
-              });
-              context.onRefreshResolved?.();
-            }
-          : undefined,
-      }
-    : undefined;
+        hasProjectDescription: Boolean(output.projectDescription),
+        onSaveDocumentation: context.onSaveDocumentation,
+        stale: context.resolvedStale,
+      }),
+    [
+      context.worktree,
+      context.projectName,
+      context.onSaveDocumentation,
+      context.resolvedStale,
+      key,
+      resolvedOutput,
+      output.projectDescription,
+    ],
+  );
   return (
     <details
       className="doc-output"
@@ -324,6 +304,7 @@ function Output({
                           ? resolvedOutput?.resource
                           : undefined
                       }
+                      resolvedStale={context.resolvedStale}
                       onSave={context.onSaveDocumentation}
                       onSaveSharedColumn={handleSaveSharedColumn}
                       onUseSharedColumn={handleUseSharedColumn}
@@ -352,6 +333,7 @@ const DocumentedColumnRow = memo(function DocumentedColumnRow({
   outputKey: key,
   projectName,
   resource,
+  resolvedStale,
   onSave,
   onSaveSharedColumn,
   onUseSharedColumn,
@@ -360,6 +342,7 @@ const DocumentedColumnRow = memo(function DocumentedColumnRow({
   outputKey: string;
   projectName: string;
   resource?: SharedResourceInfo;
+  resolvedStale?: boolean;
   onSave?: SaveDocumentation;
   onSaveSharedColumn: (
     sourceColumn: string,
@@ -376,6 +359,7 @@ const DocumentedColumnRow = memo(function DocumentedColumnRow({
             resource,
             resolved: column.resolved || EMPTY_RESOLVED,
             projectName,
+            stale: resolvedStale,
             onSaveShared:
               onSave && resource.can_edit_shared
                 ? (text: string) =>
@@ -393,6 +377,7 @@ const DocumentedColumnRow = memo(function DocumentedColumnRow({
         : undefined,
     [
       resource,
+      resolvedStale,
       column.sourceColumn,
       column.resolved,
       column.name,

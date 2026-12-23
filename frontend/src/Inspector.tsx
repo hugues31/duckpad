@@ -167,8 +167,11 @@ export default function Inspector({
       return persist();
   }, panel);
   const worktree = snapshot.worktree.id;
-  const { data: resolvedDoc, refresh: refreshResolved } =
-    useResolvedDocumentation(snapshot, environment, statuses);
+  const {
+    data: resolvedDoc,
+    stale: resolvedStale,
+    refresh: refreshResolved,
+  } = useResolvedDocumentation(snapshot, environment, statuses);
   const primaryPort = signature.outputs[0] || "result";
   const resolvedOutput = resolvedDoc?.outputs?.[`${fullNode}:${primaryPort}`];
   const inputColumns = useInputColumns(
@@ -501,8 +504,8 @@ export default function Inspector({
             fullNode={fullNode}
             port={primaryPort}
             resolvedOutput={resolvedOutput}
+            resolvedStale={resolvedStale}
             onSave={onSaveDocumentation}
-            onRefreshResolved={refreshResolved}
             onOpenColumns={() => onResults("columns")}
           />
         )}

@@ -119,34 +119,48 @@ def check_extensions(config: Record, connection: Record, offline: Record, secret
     run(config, {"extensions": connection}, offline, secrets, setup=False)
 
 
-def table_comments(db: SQLCursor, alias: str, schema: str, table: str) -> Record | None:
-    """Read table/view and column comments for one attached object, or None if unsupported."""
+def _comment_query(db: SQLCursor, sql: str, params: list[str]) -> list[tuple[object, ...]] | None:
     try:
-        row = db.execute(
-            "SELECT comment FROM duckdb_tables() "
-            "WHERE database_name = ? AND schema_name = ? AND table_name = ? "
-            "AND comment IS NOT NULL AND comment <> '' "
-            "UNION ALL "
-            "SELECT comment FROM duckdb_views() "
-            "WHERE database_name = ? AND schema_name = ? AND view_name = ? "
-            "AND comment IS NOT NULL AND comment <> '' "
-            "LIMIT 1",
-            [alias, schema, table, alias, schema, table],
-        ).fetchone()
-        columns = db.execute(
-            "SELECT column_name, comment FROM duckdb_columns() "
-            "WHERE database_name = ? AND schema_name = ? AND table_name = ? "
-            "AND comment IS NOT NULL AND comment <> ''",
-            [alias, schema, table],
-        ).fetchall()
+        return db.execute(sql, params).fetchall()
     except (duckdb.Error, Problem):
         return None
-    table_comment = row[0].strip() if row and isinstance(row[0], str) and row[0].strip() else ""
+
+
+def table_comments(db: SQLCursor, alias: str, schema: str, table: str) -> Record | None:
+    """Read table/view and column comments for one attached object, or None if unsupported."""
+    table_rows = _comment_query(
+        db,
+        "SELECT comment FROM duckdb_tables() "
+        "WHERE database_name = ? AND schema_name = ? AND table_name = ? "
+        "AND comment IS NOT NULL AND comment <> '' LIMIT 1",
+        [alias, schema, table],
+    )
+    view_rows = _comment_query(
+        db,
+        "SELECT comment FROM duckdb_views() "
+        "WHERE database_name = ? AND schema_name = ? AND view_name = ? "
+        "AND comment IS NOT NULL AND comment <> '' LIMIT 1",
+        [alias, schema, table],
+    )
+    columns = _comment_query(
+        db,
+        "SELECT column_name, comment FROM duckdb_columns() "
+        "WHERE database_name = ? AND schema_name = ? AND table_name = ? "
+        "AND comment IS NOT NULL AND comment <> ''",
+        [alias, schema, table],
+    )
+    if table_rows is None and view_rows is None and columns is None:
+        return None
+    table_comment = ""
+    for row in [*(table_rows or []), *(view_rows or [])]:
+        if row and isinstance(row[0], str) and row[0].strip():
+            table_comment = row[0].strip()
+            break
     return {
         "table": table_comment,
         "columns": {
             str(name): comment.strip()
-            for name, comment in columns
+            for name, comment in (columns or [])
             if isinstance(comment, str) and comment.strip()
         },
     }
@@ -154,31 +168,35 @@ def table_comments(db: SQLCursor, alias: str, schema: str, table: str) -> Record
 
 def all_comments(db: SQLCursor, alias: str) -> Record | None:
     """Read all non-empty table, view and column comments of an attached database, or None."""
-    try:
-        table_rows = db.execute(
-            "SELECT schema_name, table_name, comment FROM duckdb_tables() "
-            f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
-            "AND comment IS NOT NULL AND comment <> '' "
-            "UNION ALL "
-            "SELECT schema_name, view_name, comment FROM duckdb_views() "
-            f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
-            "AND comment IS NOT NULL AND comment <> ''",
-            [alias, alias],
-        ).fetchall()
-        column_rows = db.execute(
-            "SELECT schema_name, table_name, column_name, comment FROM duckdb_columns() "
-            f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
-            "AND comment IS NOT NULL AND comment <> ''",
-            [alias],
-        ).fetchall()
-    except (duckdb.Error, Problem):
+    table_rows = _comment_query(
+        db,
+        "SELECT schema_name, table_name, comment FROM duckdb_tables() "
+        f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
+        "AND comment IS NOT NULL AND comment <> ''",
+        [alias],
+    )
+    view_rows = _comment_query(
+        db,
+        "SELECT schema_name, view_name, comment FROM duckdb_views() "
+        f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
+        "AND comment IS NOT NULL AND comment <> ''",
+        [alias],
+    )
+    column_rows = _comment_query(
+        db,
+        "SELECT schema_name, table_name, column_name, comment FROM duckdb_columns() "
+        f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
+        "AND comment IS NOT NULL AND comment <> ''",
+        [alias],
+    )
+    if table_rows is None and view_rows is None and column_rows is None:
         return None
     result: Record = {}
-    for schema, table, comment in table_rows:
+    for schema, table, comment in [*(table_rows or []), *(view_rows or [])]:
         if isinstance(comment, str) and comment.strip():
             entry = result.setdefault(str(schema), {}).setdefault(str(table), {"table": "", "columns": {}})
             entry["table"] = comment.strip()
-    for schema, table, column, comment in column_rows:
+    for schema, table, column, comment in column_rows or []:
         if isinstance(comment, str) and comment.strip():
             entry = result.setdefault(str(schema), {}).setdefault(str(table), {"table": "", "columns": {}})
             entry["columns"][str(column)] = comment.strip()

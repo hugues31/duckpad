@@ -8,6 +8,7 @@ import {
 } from "react";
 import { moveMenuFocus } from "./ActionMenu";
 import { withQuery } from "./api";
+import { useSharedDescriptionsVersion } from "./columnDocumentation";
 import { ColumnFilter, useColumnFilter } from "./columnFilter";
 import { countLabel, useT } from "./i18n";
 import {
@@ -66,6 +67,7 @@ export type ColumnOrigins = {
 
 export function useColumnOrigins(target: LineageTarget) {
   const { id, environment, snapshot, statuses } = useLoadedWorktree();
+  const sharedVersion = useSharedDescriptionsVersion();
   return useApiResource<ColumnOrigins>(
     withQuery(`/worktrees/${id}/lineage/columns`, {
       node: target.node,
@@ -76,6 +78,8 @@ export function useColumnOrigins(target: LineageTarget) {
     {
       refresh: JSON.stringify([
         snapshot.revision,
+        snapshot.shared_descriptions_revision ?? 0,
+        sharedVersion,
         statuses.nodes?.[target.node]?.outputs,
       ]),
     },

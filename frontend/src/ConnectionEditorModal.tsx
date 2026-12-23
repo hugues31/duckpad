@@ -412,10 +412,14 @@ export default function ConnectionEditorModal({
           confirmLabel={t("delete")}
           onClose={() => setDeleting(false)}
           onConfirm={async () => {
-            await api(
-              `/catalog/connection/${encodeURIComponent(selected.id)}`,
-              { method: "DELETE" },
-            );
+            try {
+              await api(
+                `/catalog/connection/${encodeURIComponent(selected.id)}`,
+                { method: "DELETE" },
+              );
+            } catch (error) {
+              throw translatedError(t, error);
+            }
             toast.success(
               t("connectionDeleted").replace("{name}", selected.name),
             );

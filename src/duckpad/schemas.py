@@ -499,6 +499,12 @@ class SharedDescriptionEntry(BaseModel):
     column: str = Field(default="", max_length=512)
     description: str = Field(default="", max_length=16000)
 
+    @model_validator(mode="after")
+    def require_column_name(self):
+        if self.target == "column" and not self.column.strip():
+            raise ValueError("Specify a column name")
+        return self
+
 
 class SharedDescriptionUpdate(BaseModel):
     """One or more shared description updates for a connection-backed resource."""

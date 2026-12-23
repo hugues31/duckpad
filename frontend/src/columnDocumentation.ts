@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { api, send, withQuery } from "./api";
 import type { Translate } from "./i18n";
 import { displayNodeName } from "./nodeNames";
@@ -29,6 +29,14 @@ export interface ResolvedText {
   shared_description: string;
   database_comment: string;
 }
+
+export const EMPTY_RESOLVED: ResolvedText = {
+  description: "",
+  origin: null,
+  project_description: "",
+  shared_description: "",
+  database_comment: "",
+};
 
 export interface ResolvedColumnText extends ResolvedText {
   source_column: string;
@@ -64,12 +72,75 @@ export interface SharedDescriptionEntryPayload {
   description: string;
 }
 
-export function saveSharedDescriptions(
+let sharedDescriptionsVersion = 0;
+const sharedDescriptionsListeners = new Set<() => void>();
+
+/** Notify mounted documentation and lineage views that shared descriptions or DB comments changed. */
+export function notifySharedDescriptionsChanged() {
+  sharedDescriptionsVersion += 1;
+  for (const listener of sharedDescriptionsListeners) listener();
+}
+
+export function useSharedDescriptionsVersion(): number {
+  return useSyncExternalStore(
+    (listener) => {
+      sharedDescriptionsListeners.add(listener);
+      return () => {
+        sharedDescriptionsListeners.delete(listener);
+      };
+    },
+    () => sharedDescriptionsVersion,
+  );
+}
+
+/** Combine a live project text from `snapshot` with cached shared/database fallbacks without flicker. */
+export function resolveLiveText(
+  projectValue: string,
+  resolved: ResolvedText,
+  stale = false,
+): ResolvedText {
+  const project = projectValue.trim();
+  if (!stale && !project && resolved.origin === "project") {
+    return resolved;
+  }
+  const shared = resolved.shared_description;
+  const database = resolved.database_comment;
+  if (project) {
+    return {
+      description: project,
+      origin: "project",
+      project_description: project,
+      shared_description: shared,
+      database_comment: database,
+    };
+  }
+  if (shared) {
+    return {
+      description: shared,
+      origin: "shared",
+      project_description: "",
+      shared_description: shared,
+      database_comment: database,
+    };
+  }
+  if (database) {
+    return {
+      description: database,
+      origin: "database",
+      project_description: "",
+      shared_description: "",
+      database_comment: database,
+    };
+  }
+  return EMPTY_RESOLVED;
+}
+
+export async function saveSharedDescriptions(
   worktree: string,
   resource: SharedResourceInfo,
   entries: SharedDescriptionEntryPayload[],
 ) {
-  return api<{ changed: boolean; shared_revision: number }>(
+  const response = await api<{ changed: boolean; shared_revision: number }>(
     `/worktrees/${encodeURIComponent(worktree)}/shared-descriptions`,
     send(
       {
@@ -82,6 +153,8 @@ export function saveSharedDescriptions(
       "PUT",
     ),
   );
+  notifySharedDescriptionsChanged();
+  return response;
 }
 
 export function resourceDisplayName(resource: SharedResourceInfo): string {
@@ -138,7 +211,7 @@ export function useResolvedDocumentation(
   environment: string,
   statuses: Statuses,
 ) {
-  const [localVersion, setLocalVersion] = useState(0);
+  const localVersion = useSharedDescriptionsVersion();
   const hasDescriptions =
     Object.keys(readableDocumentation(snapshot.bundle).columns || {}).length >
     0;
@@ -165,21 +238,9 @@ export function useResolvedDocumentation(
       ]),
     },
   );
-  const refresh = useCallback(() => {
-    setLocalVersion((value) => value + 1);
-  }, []);
-  const data =
-    result.data?.revision === snapshot.revision ? result.data : undefined;
-  return { data, refresh };
-}
-
-export function useInheritedColumns(
-  snapshot: Snapshot,
-  environment: string,
-  statuses: Statuses,
-) {
-  return useResolvedDocumentation(snapshot, environment, statuses).data
-    ?.inherited;
+  const data = result.data ?? undefined;
+  const stale = Boolean(data && data.revision !== snapshot.revision);
+  return { data, stale, refresh: notifySharedDescriptionsChanged };
 }
 
 /** A definition a column takes from the upstream column it carries unchanged. */
@@ -201,10 +262,9 @@ export function inheritedDescription(
 ): InheritedDescription | undefined {
   if (!origin) return;
   const text =
-    origin.description ||
     readableDocumentation(snapshot.bundle).columns?.[outputKey(origin)]?.[
       origin.column
-    ];
+    ] || origin.description;
   if (!text) return;
   const name = displayNodeName(
     snapshot.node_names?.[origin.node],

@@ -171,14 +171,27 @@ def resolved_documentation(
     }
 
 
-def described_datasets(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
+def resolve_sources(engine: Engine, worktree: str, environment: str, snapshot: Record) -> dict[str, Record]:
+    """Resolve connection-backed source descriptions, falling back to empty on errors."""
+    try:
+        return engine.shared_descriptions.resolve_worktree(worktree, environment, snapshot)
+    except Problem:
+        return {}
+
+
+def described_datasets(
+    engine: Engine,
+    worktree: str,
+    environment: str,
+    snapshot: Record,
+    *,
+    resolved_sources: dict[str, Record] | None = None,
+) -> Record:
     """Output -> its resolved dataset description, plus shared/database provenance when applicable."""
     bundle = snapshot.get("bundle") or {}
     authored = documentation(bundle, "datasets")
-    try:
-        resolved_sources = engine.shared_descriptions.resolve_worktree(worktree, environment, snapshot)
-    except Problem:
-        resolved_sources = {}
+    if resolved_sources is None:
+        resolved_sources = resolve_sources(engine, worktree, environment, snapshot)
     result: Record = {}
     for output, text in authored.items():
         if text:
@@ -197,13 +210,18 @@ def described_datasets(engine: Engine, worktree: str, environment: str, snapshot
     return result
 
 
-def described_columns(engine: Engine, worktree: str, environment: str, snapshot: Record) -> Record:
+def described_columns(
+    engine: Engine,
+    worktree: str,
+    environment: str,
+    snapshot: Record,
+    *,
+    resolved_sources: dict[str, Record] | None = None,
+) -> Record:
     """Output -> column -> its definition as readers see it, with inheritance or shared provenance."""
     bundle = snapshot["bundle"]
-    try:
-        resolved_sources = engine.shared_descriptions.resolve_worktree(worktree, environment, snapshot)
-    except Problem:
-        resolved_sources = {}
+    if resolved_sources is None:
+        resolved_sources = resolve_sources(engine, worktree, environment, snapshot)
     defined = _defined_columns(bundle, resolved_sources)
     try:
         inherited = inherited_columns(

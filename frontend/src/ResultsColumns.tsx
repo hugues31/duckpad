@@ -20,6 +20,7 @@ import { Link } from "react-router";
 import { api, withQuery } from "./api";
 import { ColumnFilter, useColumnFilter } from "./columnFilter";
 import {
+  EMPTY_RESOLVED,
   inheritedDescription,
   resourceDisplayName,
   saveSharedDescriptions,
@@ -33,6 +34,8 @@ import { countLabel, useT } from "./i18n";
 import {
   ColumnDescription,
   DatasetDescription,
+  saveSharedColumnDescription,
+  sharedDatasetEditContext,
   type SaveDocumentation,
   type SharedEditContext,
 } from "./OutputDescriptions";
@@ -61,13 +64,6 @@ import { usePartitionQuery } from "./worktree";
 import { readableDocumentation } from "./readableDocumentation";
 
 const EMPTY_DESCRIPTIONS: Record<string, string> = {};
-const EMPTY_RESOLVED: ResolvedText = {
-  description: "",
-  origin: null,
-  project_description: "",
-  shared_description: "",
-  database_comment: "",
-};
 
 /**
  * The columns of a dataset with their type and description, shown at once, and
@@ -99,8 +95,11 @@ export default function ResultsColumns({
   const worktree = snapshot.worktree.id;
   const key = outputKey(target);
   const documentation = readableDocumentation(snapshot.bundle);
-  const { data: resolvedDoc, refresh: refreshResolved } =
-    useResolvedDocumentation(snapshot, environment, statuses);
+  const { data: resolvedDoc, stale: resolvedStale } = useResolvedDocumentation(
+    snapshot,
+    environment,
+    statuses,
+  );
   const resolvedOutput = resolvedDoc?.outputs?.[key];
   const inherited = resolvedDoc?.inherited?.[key];
   const descriptions = documentation?.columns?.[key] ?? EMPTY_DESCRIPTIONS;
@@ -194,59 +193,54 @@ export default function ResultsColumns({
     return items;
   }, [resolvedOutput, documentation?.datasets, key, descriptions, t]);
 
-  const datasetShared: SharedEditContext | undefined = resolvedOutput
-    ? {
-        resource: resolvedOutput.resource,
-        resolved: resolvedOutput.dataset,
+  const inheritedByColumn = useMemo(() => {
+    if (!inherited) return undefined;
+    const map: Record<string, InheritedDescription> = {};
+    for (const [name, origin] of Object.entries(inherited)) {
+      const desc = inheritedDescription(snapshot, name, origin, t);
+      if (desc) map[name] = desc;
+    }
+    return map;
+  }, [snapshot, inherited, t]);
+
+  const datasetShared = useMemo(
+    () =>
+      sharedDatasetEditContext({
+        worktree,
+        outputKey: key,
+        resolvedOutput,
         projectName,
-        onSaveShared:
-          canEdit && resolvedOutput.resource.can_edit_shared
-            ? async (text: string) => {
-                await saveSharedDescriptions(
-                  worktree,
-                  resolvedOutput.resource,
-                  [{ target: "resource", column: "", description: text }],
-                );
-                if (documentation?.datasets?.[key]) {
-                  await onSaveDocumentation((docs) => {
-                    delete docs.datasets?.[key];
-                  });
-                }
-                refreshResolved();
-              }
-            : undefined,
-        onUseShared: canEdit
-          ? async () => {
-              await onSaveDocumentation((docs) => {
-                delete docs.datasets?.[key];
-              });
-              refreshResolved();
-            }
-          : undefined,
-      }
-    : undefined;
+        hasProjectDescription: Boolean(documentation?.datasets?.[key]),
+        onSaveDocumentation: canEdit ? onSaveDocumentation : undefined,
+        stale: resolvedStale,
+      }),
+    [
+      worktree,
+      key,
+      resolvedOutput,
+      projectName,
+      documentation?.datasets,
+      canEdit,
+      onSaveDocumentation,
+      resolvedStale,
+    ],
+  );
 
   const handleSaveSharedColumn = useCallback(
     async (sourceColumn: string, outputColumn: string, text: string) => {
       if (!resolvedOutput) return;
-      await saveSharedDescriptions(worktree, resolvedOutput.resource, [
-        { target: "column", column: sourceColumn, description: text },
-      ]);
-      if (descriptions[outputColumn]) {
-        await onSaveDocumentation((docs) => {
-          delete docs.columns?.[key]?.[outputColumn];
-        });
-      }
-      refreshResolved();
+      await saveSharedColumnDescription({
+        worktree,
+        resource: resolvedOutput.resource,
+        outputKey: key,
+        sourceColumn,
+        outputColumn,
+        text,
+        hasProjectDescription: Boolean(descriptions[outputColumn]),
+        onSaveDocumentation,
+      });
     },
-    [
-      resolvedOutput,
-      worktree,
-      descriptions,
-      onSaveDocumentation,
-      key,
-      refreshResolved,
-    ],
+    [resolvedOutput, worktree, key, descriptions, onSaveDocumentation],
   );
 
   const handleUseSharedColumn = useCallback(
@@ -254,9 +248,8 @@ export default function ResultsColumns({
       await onSaveDocumentation((docs) => {
         delete docs.columns?.[key]?.[outputColumn];
       });
-      refreshResolved();
     },
-    [onSaveDocumentation, key, refreshResolved],
+    [onSaveDocumentation, key],
   );
 
   const linkOrigin = useCallback(
@@ -448,15 +441,10 @@ export default function ResultsColumns({
               const colInherited =
                 resolvedOutput && sourceColumn
                   ? undefined
-                  : inheritedDescription(
-                      snapshot,
-                      column.name,
-                      inherited?.[column.name],
-                      t,
-                    );
+                  : inheritedByColumn?.[column.name];
               return (
                 <ColumnRow
-                  key={column.name}
+                  key={`${key}:${column.name}`}
                   index={index}
                   column={column}
                   outputKey={key}
@@ -467,6 +455,7 @@ export default function ResultsColumns({
                   resource={sourceColumn ? resolvedOutput?.resource : undefined}
                   sourceColumn={sourceColumn}
                   resolvedCol={resolvedCol}
+                  resolvedStale={resolvedStale}
                   inherited={colInherited}
                   statistics={statistics?.columns[column.name]}
                   showStatistics={Boolean(statistics)}
@@ -506,7 +495,6 @@ export default function ResultsColumns({
                 }
               });
             }
-            refreshResolved();
             toast.success(t("shareDescriptionsDone"));
           }}
         />
@@ -526,6 +514,7 @@ const ColumnRow = memo(function ColumnRow({
   resource,
   sourceColumn,
   resolvedCol,
+  resolvedStale,
   inherited,
   statistics,
   showStatistics,
@@ -546,6 +535,7 @@ const ColumnRow = memo(function ColumnRow({
   resource?: SharedResourceInfo;
   sourceColumn?: string;
   resolvedCol?: ResolvedText;
+  resolvedStale?: boolean;
   inherited?: InheritedDescription;
   statistics?: ColumnStatistics;
   showStatistics: boolean;
@@ -568,6 +558,7 @@ const ColumnRow = memo(function ColumnRow({
             resource,
             resolved: resolvedCol || EMPTY_RESOLVED,
             projectName,
+            stale: resolvedStale,
             onSaveShared:
               canEdit && resource.can_edit_shared
                 ? (text: string) =>
@@ -582,6 +573,7 @@ const ColumnRow = memo(function ColumnRow({
       resource,
       sourceColumn,
       resolvedCol,
+      resolvedStale,
       projectName,
       canEdit,
       onSaveSharedColumn,

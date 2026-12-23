@@ -38,7 +38,7 @@ from .templates import (
     render_path,
 )
 from .types import Connections, Record
-from .util import Problem, digest, literal, qi
+from .util import Problem, literal, qi
 from .value_types import base_type, type_argument
 
 if TYPE_CHECKING:
@@ -142,7 +142,6 @@ def _connection_meta(engine: Engine, reference: str, environment: str) -> Record
         "family": family,
         "description_editors": connection.get("description_editors", "editors"),
         "root": root if isinstance(root, str) else "",
-        "alias": "conn_" + digest(reference)[:12],
     }
 
 
@@ -432,18 +431,14 @@ def database_tables_in_node(node: Record, captured: Connections) -> list[tuple[s
     return found
 
 
-def _node_bindings(
+def _extract_source_queries(
     engine: Engine,
     worktree: str,
     environment: str,
     bundle: Record,
     granted: set[str],
-    *,
-    known_schemas: dict[tuple[str, str], list[str]] | None = None,
-    resource_columns: dict[ResourceKey, set[str]] | None = None,
-    analyze_columns: bool = True,
-) -> tuple[dict[str, OutputBinding], dict[str, Record]]:
-    """Map `node:port` -> `OutputBinding` for every source output backed by a granted connection."""
+) -> tuple[dict[str, tuple[ResourceKey, exp.Expression, exp.Table]], dict[str, Record]]:
+    """Expand the flow and parse every single-resource source query once."""
     computed = engine.pool.computed(worktree, environment, bundle)
     try:
         nodes, _, _ = expand_for(bundle, environment, computed=computed, tolerant=True)
@@ -457,7 +452,7 @@ def _node_bindings(
     if not meta_by_ref:
         return {}, {}
 
-    bindings: dict[str, OutputBinding] = {}
+    extracted: dict[str, tuple[ResourceKey, exp.Expression, exp.Table]] = {}
     for key, node in nodes.items():
         if node.get("language") == "python" or node.get("muted") or node.get("error"):
             continue
@@ -480,22 +475,12 @@ def _node_bindings(
                 continue
             if not isinstance(tree, (exp.Query, exp.Pivot)):
                 continue
-            extracted = _extract_single_resource(tree, conn_tokens, file_tokens)
-            if extracted is None:
+            found = _extract_single_resource(tree, conn_tokens, file_tokens)
+            if found is None:
                 continue
-            resource, source_table = extracted
-            if analyze_columns:
-                known = (known_schemas or {}).get((key, output), [])
-                extra = (resource_columns or {}).get(resource, set())
-                all_pass, passthrough = _source_passthrough(tree, source_table, known, extra)
-            else:
-                all_pass, passthrough = True, {}
-            bindings[f"{key}:{output}"] = OutputBinding(
-                resource=resource,
-                all_passthrough=all_pass,
-                passthrough=passthrough,
-            )
-    return bindings, meta_by_ref
+            resource, source_table = found
+            extracted[f"{key}:{output}"] = (resource, tree, source_table)
+    return extracted, meta_by_ref
 
 
 class SharedDescriptions:
@@ -549,10 +534,8 @@ class SharedDescriptions:
             if cached is not None:
                 self._project_resources_cache.move_to_end(cache_key)
                 return cached
-        bindings, _ = _node_bindings(
-            self.engine, worktree, environment, bundle, granted, analyze_columns=False
-        )
-        resources = frozenset(binding.resource for binding in bindings.values())
+        extracted, _ = _extract_source_queries(self.engine, worktree, environment, bundle, granted)
+        resources = frozenset(resource for resource, _, _ in extracted.values())
         with self._lock:
             self._project_resources_cache[cache_key] = resources
             while len(self._project_resources_cache) > 256:
@@ -578,7 +561,11 @@ class SharedDescriptions:
 
         result: dict[ResourceKey, Record] = {}
         for conn_id, conn_resources in by_connection.items():
-            projects = self.engine.store.projects_with_connection(conn_id)
+            projects = (
+                self.engine.store.projects_with_connection(conn_id)
+                if self.engine.enforce_access
+                else self.engine.store.all("project")
+            )
             readers: dict[ResourceKey, list[Record]] = {r: [] for r in conn_resources}
             for project in projects:
                 if project["id"] == current_project:
@@ -636,14 +623,12 @@ class SharedDescriptions:
                     for port, dataset in ports.items():
                         known_schemas[(node_id, port)] = [c["name"] for c in dataset.columns]
 
-        # First pass without column analysis discovers which connections & resources are used.
-        preliminary, meta_by_ref = _node_bindings(
-            self.engine, worktree, environment, bundle, granted, analyze_columns=False
-        )
-        if not preliminary:
+        # Expand and parse source queries once, then load shared descriptions and DB comments in bulk.
+        extracted, meta_by_ref = _extract_source_queries(self.engine, worktree, environment, bundle, granted)
+        if not extracted:
             return {}
 
-        conn_ids = sorted({b.resource.connection for b in preliminary.values()})
+        conn_ids = sorted({resource.connection for resource, _, _ in extracted.values()})
         shared_rows = self.engine.store.shared_descriptions_for_connections(conn_ids)
         comment_rows = self.engine.store.database_comments_for_connections(conn_ids, environment)
 
@@ -670,19 +655,18 @@ class SharedDescriptions:
                 db_columns.setdefault(rkey, {})[row["column_name"]] = row["comment"]
                 resource_col_names.setdefault(rkey, set()).add(row["column_name"])
 
-        # Second pass runs SQL passthrough analysis with all known columns from schemas, shared & DB.
-        bindings, meta_by_ref = _node_bindings(
-            self.engine,
-            worktree,
-            environment,
-            bundle,
-            granted,
-            known_schemas=known_schemas,
-            resource_columns=resource_col_names,
-            analyze_columns=True,
-        )
-        if not bindings:
-            return {}
+        # Reuse the parsed ASTs for passthrough analysis with all known schema, shared, and DB columns.
+        bindings: dict[str, OutputBinding] = {}
+        for output_key, (resource, tree, source_table) in extracted.items():
+            node_id, _, port = output_key.rpartition(":")
+            known = known_schemas.get((node_id, port), [])
+            extra = resource_col_names.get(resource, set())
+            all_pass, passthrough = _source_passthrough(tree, source_table, known, extra)
+            bindings[output_key] = OutputBinding(
+                resource=resource,
+                all_passthrough=all_pass,
+                passthrough=passthrough,
+            )
 
         readers = (
             self._readers_for_resources({b.resource for b in bindings.values()}, environment, project, user)
@@ -817,6 +801,9 @@ class SharedDescriptions:
                     {"code": "shared_descriptions_admin_only", "connection": conn["name"]},
                 )
             raise Problem("Your project role does not allow this action", 403)
+        for target_kind, column_name, _ in entries:
+            if target_kind == "column" and not column_name.strip():
+                raise Problem("Specify a column name", 422)
         changed = self.engine.store.save_shared_descriptions(
             connection,
             kind,

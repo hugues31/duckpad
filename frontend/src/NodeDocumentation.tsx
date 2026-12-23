@@ -4,14 +4,13 @@ import { useSaveShortcut } from "./useSaveShortcut";
 import { retainedConflict } from "./api";
 import {
   resourceDisplayName,
-  saveSharedDescriptions,
   type ResolvedOutput,
 } from "./columnDocumentation";
 import DescriptionOriginLine from "./DescriptionOrigin";
 import { useT } from "./i18n";
 import {
   DatasetDescription,
-  type SharedEditContext,
+  sharedDatasetEditContext,
 } from "./OutputDescriptions";
 import { outputKey } from "./results";
 import { useIdleSave, useRevisionDraft } from "./useRevisionDraft";
@@ -27,19 +26,19 @@ export default function NodeDocumentation({
   fullNode,
   port = "result",
   resolvedOutput,
+  resolvedStale,
   onSave,
-  onRefreshResolved,
   onOpenColumns,
 }: {
   snapshot: Snapshot;
   fullNode: string;
   port?: string;
   resolvedOutput?: ResolvedOutput;
+  resolvedStale?: boolean;
   onSave: (
     change: (documentation: Documentation) => void,
     base: Snapshot,
   ) => Promise<Snapshot>;
-  onRefreshResolved?: () => void;
   onOpenColumns?: () => void;
 }) {
   const t = useT();
@@ -79,37 +78,19 @@ export default function NodeDocumentation({
 
   const key = outputKey({ node: fullNode, port });
   const projectName = snapshot.bundle?.flow?.name || t("projectDocs");
-  const datasetShared: SharedEditContext | undefined = resolvedOutput
-    ? {
-        resource: resolvedOutput.resource,
-        resolved: resolvedOutput.dataset,
-        projectName,
-        onSaveShared:
-          editable && resolvedOutput.resource.can_edit_shared
-            ? async (text: string) => {
-                await saveSharedDescriptions(
-                  snapshot.worktree.id,
-                  resolvedOutput.resource,
-                  [{ target: "resource", column: "", description: text }],
-                );
-                if (docs.datasets?.[key]) {
-                  await onSave((value) => {
-                    delete value.datasets?.[key];
-                  }, snapshot);
-                }
-                onRefreshResolved?.();
-              }
-            : undefined,
-        onUseShared: editable
-          ? async () => {
-              await onSave((value) => {
-                delete value.datasets?.[key];
-              }, snapshot);
-              onRefreshResolved?.();
-            }
-          : undefined,
-      }
+  const saveProjectDocs = editable
+    ? (change: (documentation: Documentation) => void) =>
+        onSave(change, snapshot)
     : undefined;
+  const datasetShared = sharedDatasetEditContext({
+    worktree: snapshot.worktree.id,
+    outputKey: key,
+    resolvedOutput,
+    projectName,
+    hasProjectDescription: Boolean(docs.datasets?.[key]),
+    onSaveDocumentation: saveProjectDocs,
+    stale: resolvedStale,
+  });
 
   const describedColumns = resolvedOutput
     ? Object.entries(resolvedOutput.columns).filter(
@@ -153,28 +134,39 @@ export default function NodeDocumentation({
             <span>{resourceDisplayName(resolvedOutput.resource)}</span>
           </p>
           <DatasetDescription
+            key={key}
             output={key}
             value={docs.datasets?.[key] || ""}
             shared={datasetShared}
-            onSave={editable ? (change) => onSave(change, snapshot) : undefined}
+            onSave={saveProjectDocs}
           />
           {describedColumns.length > 0 && (
-            <dl className="inspector-source-columns">
-              {describedColumns.slice(0, 12).map(([colName, col]) => (
-                <div key={colName} className="inspector-source-column">
-                  <dt>
-                    <code>{colName}</code>
-                  </dt>
-                  <dd>
-                    <div>{col.description}</div>
-                    <DescriptionOriginLine
-                      resource={resolvedOutput.resource}
-                      resolved={col}
-                    />
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            <>
+              <dl className="inspector-source-columns">
+                {describedColumns.slice(0, 12).map(([colName, col]) => (
+                  <div key={colName} className="inspector-source-column">
+                    <dt>
+                      <code>{colName}</code>
+                    </dt>
+                    <dd>
+                      <div>{col.description}</div>
+                      <DescriptionOriginLine
+                        resource={resolvedOutput.resource}
+                        resolved={col}
+                      />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {describedColumns.length > 12 && (
+                <p className="muted small">
+                  {t("moreMessages").replace(
+                    "{count}",
+                    String(describedColumns.length - 12),
+                  )}
+                </p>
+              )}
+            </>
           )}
         </section>
       )}

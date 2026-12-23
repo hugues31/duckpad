@@ -1,8 +1,11 @@
 import { Pencil } from "lucide-react";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import {
   formatOtherProjects,
+  resolveLiveText,
+  saveSharedDescriptions,
   type InheritedDescription,
+  type ResolvedOutput,
   type ResolvedText,
   type SharedResourceInfo,
 } from "./columnDocumentation";
@@ -21,8 +24,86 @@ export interface SharedEditContext {
   resource: SharedResourceInfo;
   resolved: ResolvedText;
   projectName: string;
+  stale?: boolean;
   onSaveShared?: (text: string) => Promise<unknown>;
   onUseShared?: () => Promise<unknown>;
+}
+
+/** Build shared dataset editing callbacks without duplicating save/override cleanup across views. */
+export function sharedDatasetEditContext({
+  worktree,
+  outputKey,
+  resolvedOutput,
+  projectName,
+  hasProjectDescription,
+  onSaveDocumentation,
+  stale,
+}: {
+  worktree: string;
+  outputKey: string;
+  resolvedOutput?: ResolvedOutput;
+  projectName: string;
+  hasProjectDescription: boolean;
+  onSaveDocumentation?: SaveDocumentation;
+  stale?: boolean;
+}): SharedEditContext | undefined {
+  if (!resolvedOutput) return undefined;
+  return {
+    resource: resolvedOutput.resource,
+    resolved: resolvedOutput.dataset,
+    projectName,
+    stale,
+    onSaveShared:
+      onSaveDocumentation && resolvedOutput.resource.can_edit_shared
+        ? async (text: string) => {
+            await saveSharedDescriptions(worktree, resolvedOutput.resource, [
+              { target: "resource", column: "", description: text },
+            ]);
+            if (hasProjectDescription) {
+              await onSaveDocumentation((docs) => {
+                delete docs.datasets?.[outputKey];
+              });
+            }
+          }
+        : undefined,
+    onUseShared: onSaveDocumentation
+      ? async () => {
+          await onSaveDocumentation((docs) => {
+            delete docs.datasets?.[outputKey];
+          });
+        }
+      : undefined,
+  };
+}
+
+/** Save a shared column description and clear any local project override for that column. */
+export async function saveSharedColumnDescription({
+  worktree,
+  resource,
+  outputKey,
+  sourceColumn,
+  outputColumn,
+  text,
+  hasProjectDescription,
+  onSaveDocumentation,
+}: {
+  worktree: string;
+  resource: SharedResourceInfo;
+  outputKey: string;
+  sourceColumn: string;
+  outputColumn: string;
+  text: string;
+  hasProjectDescription: boolean;
+  onSaveDocumentation?: SaveDocumentation;
+}) {
+  await saveSharedDescriptions(worktree, resource, [
+    { target: "column", column: sourceColumn, description: text },
+  ]);
+  if (hasProjectDescription && onSaveDocumentation) {
+    await onSaveDocumentation((docs) => {
+      delete docs.columns?.[outputKey]?.[outputColumn];
+    });
+  }
 }
 
 interface DescriptionProps {
@@ -123,6 +204,7 @@ function InlineText({
   onSave?: (text: string) => Promise<unknown>;
 }) {
   const t = useT();
+  const scopeName = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const [scope, setScope] = useState<"shared" | "project">("shared");
   const { pending, error, run } = useAsyncAction();
@@ -138,26 +220,31 @@ function InlineText({
     }
   }, []);
 
-  const displayedText = shared
-    ? shared.resolved.description
+  const effectiveResolved = shared
+    ? resolveLiveText(value, shared.resolved, shared.stale)
+    : undefined;
+  const displayedText = effectiveResolved
+    ? effectiveResolved.description
     : value || fallback || "";
   const content = renderText ? renderText(displayedText) : displayedText;
   const canEditShared = Boolean(
     shared?.resource.can_edit_shared && shared.onSaveShared,
   );
   const hasFallback = Boolean(
-    shared &&
-    shared.resolved.origin === "project" &&
-    (shared.resolved.shared_description || shared.resolved.database_comment),
+    effectiveResolved &&
+    effectiveResolved.origin === "project" &&
+    (effectiveResolved.shared_description ||
+      effectiveResolved.database_comment),
   );
-  const projectOnlySubtitle = shared
-    ? (shared.resolved.shared_description
-        ? t("saveScopeReplacesShared")
-        : shared.resolved.database_comment
-          ? t("saveScopeReplacesDatabase")
-          : t("saveScopeProjectOnly")
-      ).replace("{project}", shared.projectName)
-    : "";
+  const projectOnlySubtitle =
+    shared && effectiveResolved
+      ? (effectiveResolved.shared_description
+          ? t("saveScopeReplacesShared")
+          : effectiveResolved.database_comment
+            ? t("saveScopeReplacesDatabase")
+            : t("saveScopeProjectOnly")
+        ).replace("{project}", shared.projectName)
+      : "";
 
   const runUseShared = () => {
     if (!shared?.onUseShared) return;
@@ -175,10 +262,10 @@ function InlineText({
     return (
       <>
         {content}
-        {shared && shared.resolved.origin && (
+        {shared && effectiveResolved?.origin && (
           <DescriptionOriginLine
             resource={shared.resource}
-            resolved={shared.resolved}
+            resolved={effectiveResolved}
           />
         )}
       </>
@@ -240,7 +327,7 @@ function InlineText({
                 <label>
                   <input
                     type="radio"
-                    name={`scope-${label}`}
+                    name={scopeName}
                     checked={scope === "shared"}
                     disabled={pending}
                     onChange={() => setScope("shared")}
@@ -259,7 +346,7 @@ function InlineText({
                 <label>
                   <input
                     type="radio"
-                    name={`scope-${label}`}
+                    name={scopeName}
                     checked={scope === "project"}
                     disabled={pending}
                     onChange={() => setScope("project")}
@@ -273,12 +360,7 @@ function InlineText({
             ) : (
               <>
                 <label>
-                  <input
-                    type="radio"
-                    name={`scope-${label}`}
-                    checked
-                    readOnly
-                  />
+                  <input type="radio" name={scopeName} checked readOnly />
                   <span>
                     <b>{t("saveScopeThisProject")}</b>
                     <small>{projectOnlySubtitle}</small>
@@ -308,7 +390,7 @@ function InlineText({
               onClick={runUseShared}
             >
               {t(
-                shared.resolved.shared_description
+                effectiveResolved?.shared_description
                   ? "useSharedDescription"
                   : "useDatabaseComment",
               )}
@@ -344,17 +426,21 @@ function InlineText({
           aria-label={`${t("edit")}: ${label}`}
           onClick={() => {
             editing.current = true;
-            setScope(canEditShared ? "shared" : "project");
+            // Default to shared scope except when editing an existing project override of a shared text.
+            const editingOverride =
+              effectiveResolved?.origin === "project" &&
+              Boolean(effectiveResolved.shared_description);
+            setScope(canEditShared && !editingOverride ? "shared" : "project");
             setDraft(shared ? displayedText : value);
           }}
         >
           <Pencil size={12} />
         </button>
       </div>
-      {shared && shared.resolved.origin && (
+      {shared && effectiveResolved?.origin && (
         <DescriptionOriginLine
           resource={shared.resource}
-          resolved={shared.resolved}
+          resolved={effectiveResolved}
           pending={pending}
           onUseFallback={
             hasFallback && shared.onUseShared ? runUseShared : undefined

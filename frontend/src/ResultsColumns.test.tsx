@@ -524,3 +524,122 @@ it("renders and filters a 350-column table smoothly with resolved descriptions",
   expect(filteredRows[0]?.textContent).toContain("Shared column 349");
   expect(screen.queryByText("Shared column 0")).toBeNull();
 }, 15000);
+
+it("defaults to project scope when editing a project override that replaces a shared description", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes("/documentation/resolved")
+          ? sharedOrdersResolved()
+          : { outputs: [] },
+      ),
+    ),
+  );
+  render(
+    <MemoryRouter>
+      <ResultsColumns
+        statuses={{ nodes: {}, active: null }}
+        snapshot={
+          {
+            worktree: { id: "tree" },
+            revision: "r1",
+            connections: [{ id: "warehouse", name: "Warehouse" }],
+            bundle: {
+              flow: { name: "Sales" },
+              documentation: {
+                columns: {
+                  "orders:result": { amount: "Project gross amount." },
+                },
+              },
+            },
+          } as unknown as Snapshot
+        }
+        environment="dev"
+        target={{ node: "orders", port: "result" }}
+        dataset={{
+          ...dataset,
+          node: "orders",
+          columns: [
+            { name: "status", type: "VARCHAR" },
+            { name: "amount", type: "DOUBLE" },
+          ],
+        }}
+        canEdit
+        onSaveDocumentation={async () => undefined}
+        onColumn={() => {}}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByText("Project gross amount.")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit: Column documentation: amount" }),
+  );
+  expect(
+    screen.getByRole<HTMLInputElement>("radio", {
+      name: /This project only/,
+    }).checked,
+  ).toBe(true);
+});
+
+it("resets an open column draft when switching to another node with the same column name", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ outputs: [] })),
+  );
+  const snapshot = {
+    worktree: { id: "tree" },
+    revision: "r1",
+    bundle: { flow: { name: "Sales" }, documentation: {} },
+  } as unknown as Snapshot;
+  const props = {
+    statuses: { nodes: {}, active: null },
+    snapshot,
+    environment: "dev",
+    canEdit: true,
+    onSaveDocumentation: async () => undefined,
+    onColumn: () => {},
+  };
+  const { rerender } = render(
+    <MemoryRouter>
+      <ResultsColumns
+        {...props}
+        target={{ node: "orders", port: "result" }}
+        dataset={{
+          ...dataset,
+          node: "orders",
+          columns: [{ name: "order_id", type: "VARCHAR" }],
+        }}
+      />
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Edit: Column documentation: order_id",
+    }),
+  );
+  const textarea = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Column documentation: order_id",
+  });
+  fireEvent.change(textarea, { target: { value: "Orders draft" } });
+
+  rerender(
+    <MemoryRouter>
+      <ResultsColumns
+        {...props}
+        target={{ node: "order_lines", port: "result" }}
+        dataset={{
+          ...dataset,
+          node: "order_lines",
+          columns: [{ name: "order_id", type: "VARCHAR" }],
+        }}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(
+    screen.queryByRole("textbox", { name: "Column documentation: order_id" }),
+  ).toBeNull();
+});

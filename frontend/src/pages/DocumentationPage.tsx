@@ -10,7 +10,7 @@ export default function DocumentationPage() {
   const { snapshot, statuses, environment, canEdit, save } =
     useLoadedWorktree();
   useWorktreeUndo();
-  const { data: resolved, refresh } = useResolvedDocumentation(
+  const { data: resolved, stale: resolvedStale } = useResolvedDocumentation(
     snapshot,
     environment,
     statuses,
@@ -19,7 +19,7 @@ export default function DocumentationPage() {
   return (
     <DocumentationPanel
       resolved={resolved}
-      onRefreshResolved={refresh}
+      resolvedStale={resolvedStale}
       statuses={statuses}
       environment={environment}
       environments={workspace.catalog.environment_details}

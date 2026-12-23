@@ -296,11 +296,11 @@ export default function DocumentationPanel({
   environments,
   inherited,
   resolved,
-  onRefreshResolved,
+  resolvedStale,
 }: {
   inherited?: InheritedColumns;
   resolved?: ResolvedDocumentation;
-  onRefreshResolved?: () => void;
+  resolvedStale?: boolean;
   readOnly?: boolean;
   snapshot: Snapshot;
   statuses: Statuses;
@@ -520,10 +520,10 @@ export default function DocumentationPanel({
               environment={environment}
               projectName={documentation.name}
               printing={printing}
+              resolvedStale={resolvedStale}
               onSaveDocumentation={
                 readOnly || printing ? undefined : onSaveDocumentation
               }
-              onRefreshResolved={onRefreshResolved}
             />
           ) : (
             <p className="doc-empty">{t("docNoNodes")}</p>
