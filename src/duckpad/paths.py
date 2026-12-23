@@ -52,6 +52,15 @@ class InstancePaths:
         path = self.artifacts / "partitions" / worktree
         return path / digest(environment) if environment is not None else path
 
+    @property
+    def published(self) -> Path:
+        """The copies that readers of published datasets query, one DuckDB file per copy."""
+        return self.home / "published"
+
+    def published_project(self, project: str) -> Path:
+        """The copies of one project: its reading session opens no other directory."""
+        return self.published / project
+
     def project(self, project: str) -> Path:
         """The main Git repository of a project."""
         return self.home / "projects" / project

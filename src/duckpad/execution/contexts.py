@@ -550,8 +550,10 @@ class ContextPool:
         temporary.mkdir(exist_ok=True)
         if connections is None:
             # Results that a stopped server was moving between workers are gone with their context.
-            for leftover in temporary.glob("handoff-*"):
-                leftover.unlink(missing_ok=True)
+            # So are the copies of published datasets it was writing.
+            for pattern in ("handoff-*", "publish_*"):
+                for leftover in temporary.glob(pattern):
+                    leftover.unlink(missing_ok=True)
             # So are the files its workers spilled.
             for leftover in temporary.glob("duckdb_temp_*"):
                 pid = leftover.name.split("_")[2]

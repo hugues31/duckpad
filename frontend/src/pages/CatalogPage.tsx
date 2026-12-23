@@ -26,6 +26,12 @@ import type {
 } from "../dataCatalogTypes";
 import { useT } from "../i18n";
 import type { CatalogResourceRef } from "../navigation";
+import PublishedDatasetDetail from "../PublishedDatasetDetail";
+import {
+  usePublishedDatasetsVersion,
+  type PublishedDataset,
+  type PublishedDatasetSummary,
+} from "../publishedDatasets";
 import { toast } from "../toasts";
 import { useApiResource } from "../useApiResource";
 import { fill } from "../variables";
@@ -51,6 +57,7 @@ export default function CatalogPage() {
   const t = useT();
   const [searchParams, setSearchParams] = useSearchParams();
   const sharedVersion = useSharedDescriptionsVersion();
+  const publishedVersion = usePublishedDatasetsVersion();
   const [refreshTick, setRefreshTick] = useState(0);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [inspectingFile, setInspectingFile] = useState(false);
@@ -97,8 +104,39 @@ export default function CatalogPage() {
     [overview.data?.connections],
   );
 
+  const datasetList = useApiResource<PublishedDatasetSummary[]>(
+    withQuery("/published-datasets", { q: debouncedQuery || undefined }),
+    { refresh: `${refreshTick}:${publishedVersion}` },
+  );
+  const datasets = useMemo(() => datasetList.data ?? [], [datasetList.data]);
+  const datasetsLoaded = !!datasetList.data || !!datasetList.error;
+  // Published datasets come first: without a target in the URL, the first one opens.
+  const selectedDataset =
+    searchParams.get("dataset") ||
+    (urlSelection ? null : (datasets[0]?.id ?? null));
+  const dataset = useApiResource<PublishedDataset>(
+    selectedDataset
+      ? `/published-datasets/${encodeURIComponent(selectedDataset)}`
+      : null,
+    { refresh: `${refreshTick}:${publishedVersion}` },
+  );
+  const selectDataset = useCallback(
+    (id: string) =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams({ dataset: id });
+          const q = prev.get("q");
+          if (q) next.set("q", q);
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
+
   // Use the URL target when present, otherwise fall back to the first visible resource.
   const selected = useMemo<CatalogResourceRef | null>(() => {
+    if (selectedDataset || !datasetsLoaded) return null;
     if (urlSelection) {
       if (
         !overview.data ||
@@ -108,13 +146,20 @@ export default function CatalogPage() {
       }
     }
     return firstResource(connections);
-  }, [urlSelection, overview.data, connections]);
+  }, [
+    selectedDataset,
+    datasetsLoaded,
+    urlSelection,
+    overview.data,
+    connections,
+  ]);
 
   const selectResource = useCallback(
     (target: CatalogResourceRef) => {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
+          next.delete("dataset");
           next.set("connection", target.connection);
           next.set("kind", target.kind);
           if (target.schema) next.set("schema", target.schema);
@@ -250,9 +295,9 @@ export default function CatalogPage() {
           </label>
         </header>
 
-        {overview.error && (
+        {(overview.error || datasetList.error) && (
           <p className="notice error" role="alert">
-            {overview.error}
+            {overview.error || datasetList.error}
           </p>
         )}
 
@@ -289,6 +334,9 @@ export default function CatalogPage() {
         ) : (
           <div className="catalog-layout">
             <CatalogSidebar
+              datasets={datasets}
+              selectedDataset={selectedDataset}
+              onSelectDataset={selectDataset}
               connections={connections}
               hasEnvironment={hasEnvironment}
               query={debouncedQuery}
@@ -299,7 +347,26 @@ export default function CatalogPage() {
               onBrowseConnection={(conn) => setBrowsingConnection(conn)}
             />
             <div className="catalog-main">
-              {detail.error ? (
+              {selectedDataset ? (
+                dataset.data ? (
+                  <PublishedDatasetDetail
+                    key={dataset.data.id}
+                    dataset={dataset.data}
+                  />
+                ) : (
+                  <section className="catalog-empty-panel">
+                    {dataset.error ? (
+                      <p className="notice error" role="alert">
+                        {dataset.error}
+                      </p>
+                    ) : (
+                      <span className="muted" role="status">
+                        {t("loading")}
+                      </span>
+                    )}
+                  </section>
+                )
+              ) : detail.error ? (
                 <section className="catalog-empty-panel">
                   <p className="notice error" role="alert">
                     {detail.error}

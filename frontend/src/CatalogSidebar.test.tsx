@@ -39,6 +39,9 @@ it("virtualizes 5,000 tables cleanly, keeps cached list with refresh error, and 
 
   render(
     <CatalogSidebar
+      datasets={[]}
+      selectedDataset={null}
+      onSelectDataset={vi.fn()}
       connections={connections}
       hasEnvironment={true}
       query=""
@@ -100,6 +103,9 @@ it("gives each storage connection's browse button a distinct accessible name", (
   const onBrowse = vi.fn();
   render(
     <CatalogSidebar
+      datasets={[]}
+      selectedDataset={null}
+      onSelectDataset={vi.fn()}
       connections={[storage("s1", "Finance files"), storage("s2", "HR files")]}
       hasEnvironment={true}
       query=""

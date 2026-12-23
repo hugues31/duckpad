@@ -68,6 +68,7 @@ export default function DataGrid({
   offset = 0,
   reveal,
   choice,
+  label,
   header,
   cell,
   children,
@@ -79,6 +80,8 @@ export default function DataGrid({
   reveal?: string;
   /** Names the reader's choice of columns: another one starts from its first column. */
   choice?: string;
+  /** Names a table without buttons, whose scrolling area then takes the keyboard focus. */
+  label?: string;
   header?: (column: Column) => ReactNode;
   cell?: RenderCell;
   children?: ReactNode;
@@ -157,6 +160,7 @@ export default function DataGrid({
     <div
       className="data-scroll"
       ref={scroller}
+      {...(label && { role: "region", "aria-label": label, tabIndex: 0 })}
       onScroll={(event) => {
         const element = event.currentTarget;
         // Only the reader's scrolling releases the revealed column.

@@ -410,7 +410,9 @@ test("capture the results panel: samples, columns, tests, log and chart", async 
   await expect(panel.locator(".preview-footer")).toContainText("1–10 / 10");
   await capture(page, "results-failing-rows", panel);
   await panel.getByRole("tab", { name: /^Log/ }).click();
-  await expect(panel.locator(".log-timeline")).toContainText("Published");
+  await expect(panel.locator(".log-timeline")).toContainText(
+    "Result available",
+  );
   await capture(page, "results-log", panel);
   // The report output of Regional revenue has the Revenue by region chart,
   // shown whole in a taller results panel.

@@ -146,6 +146,51 @@ it("offers a download before any run only for Python nodes without outputs", asy
   expect(await screen.findByRole("button", { name: /Download/ })).toBeTruthy();
 });
 
+it("reloads once its run ends, which updates published datasets after the last node", async () => {
+  const node = {
+    label: "Orders",
+    status: "success",
+    finished: "2026-01-01T00:00:01+00:00",
+    results: [],
+    outputs: {},
+    statements: [],
+  };
+  let ended = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      json({
+        run: { ...run, status: ended ? "success" : "running" },
+        node: ended
+          ? {
+              ...node,
+              published_datasets: [
+                { id: "orders", name: "Paid orders", status: "updated" },
+              ],
+            }
+          : node,
+      }),
+    ),
+  );
+  const log = (active: object | null) => (
+    <MemoryRouter>
+      <Log
+        {...logProps}
+        exportNode={false}
+        download={false}
+        result={{ result_run: "run" } as NodeResult}
+        statuses={{ nodes: {}, active } as unknown as Statuses}
+      />
+    </MemoryRouter>
+  );
+  const { rerender } = render(log({ id: "run" }));
+  expect(await screen.findByText("Result available")).toBeTruthy();
+  expect(screen.queryByText(/Paid orders/)).toBeNull();
+  ended = true;
+  rerender(log(null));
+  expect(await screen.findByText(/Paid orders/)).toBeTruthy();
+});
+
 it("shows a Python traceback once, in a code block, and its summary in the timeline", async () => {
   const traceback =
     'Traceback (most recent call last):\n  File "nodes/boom.py", line 7, in run\n    raise ValueError("boom")\nValueError: boom\n';

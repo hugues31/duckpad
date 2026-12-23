@@ -13,6 +13,10 @@ timestamps it stored as seconds since the epoch to text and the password hashes
 to strings that name their parameters. `0003_scenario_idempotency` moves the
 webhook delivery identifiers of scenario runs to `scenario_idempotency`, so that
 webhooks and scenario launches follow the replay rule of Job idempotency keys.
+`0004_shared_descriptions` stores the shared descriptions of connection
+resources and who may edit them, `0005_data_catalog` the environment that feeds
+the catalog and the cached schemas, and `0006_published_datasets` the
+[published datasets](#published-datasets).
 
 Startup upgrades the database of an earlier release to the current revision, in
 one transaction. Before that, it copies the database with SQLite's backup API to
@@ -81,6 +85,38 @@ Built-in connector definitions come with the release and are not stored: the
 built-in ones. A connection can name a built-in connector without a stored row,
 so its connector identifier has no database foreign key.
 
+## Published datasets
+
+`published_dataset`, keyed by its instance-wide identifier, belongs to a project
+and names one output of its `main` branch by node and port. It stores what must
+not travel with a merge: the name, the access and the lists of shown and hidden
+columns. `data` describes the current copy: its file, row count, columns and
+types, and the run, commit, branch or tag, Job, launch values and test results it
+comes from, so that the page stays complete once that run has expired from the
+history. `failure` holds the last update that failed. Descriptions stay in the
+project files.
+
+Each copy is one immutable DuckDB file, `published/<project>/copy_<id>.duckdb` in
+the instance directory, with only the shown columns, their exact types and the row
+order of the result. Files are readable by the server account only, and outside
+the paths granted to the [isolated workers](ARCHITECTURE.md#authorization-and-execution-isolation)
+that run the SQL and Python of projects.
+
+- **Update.** At the end of a successful run, its worker writes the shown columns
+  to a file of its own temporary directory. The server copies that file, waits for
+  the disk to hold it (`fsync`) and renames it into place. Once the run is stored
+  as finished, one transaction switches all its datasets to their new copies; if
+  it fails, they all keep the previous ones. A replaced file is deleted after its
+  last reader.
+- **Restart.** Copies are read again after a restart. Startup deletes the files
+  that no row names, left by a server that stopped during an update.
+- **Reading.** A separate worker, started for the first reader of a project, opens
+  only the copies of that project, read-only, and stops after five idle minutes.
+- **Size.** An instance holds one compressed copy of each dataset, and a second
+  one for as long as an update or a reader needs it.
+- **Backup.** `duckpad backup` includes the copies, and `duckpad restore` brings
+  them back with the database that names them.
+
 ## Data model
 
 ```mermaid
@@ -109,6 +145,7 @@ erDiagram
     worktree ||--o{ conflict : retains
     worktree ||--o{ run : executes
     project ||--o{ scenario : schedules
+    project ||--o{ published_dataset : publishes
     scenario ||--o{ scenario_run : records
     scenario ||--o{ scenario_idempotency : replays
     scenario_run ||--o{ scenario_idempotency : admitted_by
@@ -178,6 +215,20 @@ erDiagram
         string request_hash
         string run FK
         string expires
+    }
+    published_dataset {
+        string id PK
+        string project FK
+        string node
+        string port
+        string name
+        string access
+        json shown
+        json hidden
+        string created
+        string revision
+        json data
+        json failure
     }
     setting {
         string id PK
@@ -256,7 +307,7 @@ or setting a new password increments: every session of the account then ends.
 
 Project/worktree deletion cascades to owned metadata, including conflicts, runs,
 artifacts, latest export results and access links. Project deletion also removes
-its remote and consents. Shared connections and accounts
+its remote, consents and published datasets with their copies. Shared connections and accounts
 survive. Deleting a user cascades to sessions, keys, tokens, memberships,
 consents, app authorizations and the run requests of its agents.
 Updating a row uses ORM updates rather than SQLite `INSERT OR REPLACE`, which

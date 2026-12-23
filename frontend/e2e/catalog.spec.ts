@@ -170,7 +170,7 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
         await page.request.put("/api/catalog/connection?create=true", {
           data: {
             id: storageConnId,
-            name: "Northstar sample data",
+            name: "Catalog test files",
             connector: "folder",
             environments: {
               dev: { root: storageRoot },
@@ -325,7 +325,7 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
 
     // 6. Folder-by-folder storage browsing + file schema inspection.
     await page
-      .getByRole("button", { name: "Browse folders… · Northstar sample data" })
+      .getByRole("button", { name: "Browse folders… · Catalog test files" })
       .click();
     await page.getByRole("button", { name: "reports/" }).click();
     await page.getByRole("button", { name: "2026/" }).click();
@@ -341,7 +341,8 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
       "Search tables, columns and descriptions…",
     );
     await searchInput.fill("VAT EXCLUDED");
-    const ordersResult = page.getByRole("button", { name: /^orders\b/ });
+    // Example projects of other specs list an orders.csv file.
+    const ordersResult = page.getByTitle("orders", { exact: true });
     await expect(ordersResult).toBeVisible();
     await ordersResult.click();
     await searchInput.fill("");

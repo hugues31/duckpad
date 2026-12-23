@@ -58,7 +58,9 @@ export default function RunProgress({ run }: { run: ActiveRun }) {
       ? t("calculatingValues")
       : phase === "consumers"
         ? t("runningConsumers")
-        : "",
+        : phase === "publishing"
+          ? t("publishingDatasets")
+          : "",
     partitions?.active_keys?.length
       ? `${t("running")}: ${partitions.active_keys.map((key) => String(key.value)).join(", ")}`
       : "",

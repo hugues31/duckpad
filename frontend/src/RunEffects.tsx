@@ -1,22 +1,32 @@
 import { useT } from "./i18n";
+import { ReplacedDatasetNames } from "./ReplacedDatasets";
 import type { RunPlan } from "./types";
 import { VariableValues } from "./VariableFields";
 
 /**
- * What a person must know before approving a run: the variables it uses, the
- * Python it executes and the writes it cannot undo.
+ * What a person must know before approving a run: the published datasets it
+ * replaces, the variables it uses, the Python it executes and the writes it
+ * cannot undo.
  */
 export default function RunEffects({
   plan,
 }: {
   plan: Partial<
-    Pick<RunPlan, "environment" | "variables" | "python_nodes" | "exports">
+    Pick<
+      RunPlan,
+      | "environment"
+      | "variables"
+      | "python_nodes"
+      | "exports"
+      | "published_datasets"
+    >
   >;
 }) {
   const t = useT();
   const environment = plan.environment || "";
   return (
     <>
+      <ReplacedDatasetNames datasets={plan.published_datasets ?? []} />
       {!!Object.keys(plan.variables || {}).length && (
         <>
           <h4>

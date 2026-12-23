@@ -34,7 +34,7 @@ const REASONS = {
  * remounts when another node is selected, and removing the frame would cancel
  * a download in progress.
  */
-function startDownload(url: string, onError: (body: string) => void) {
+export function startDownload(url: string, onError: (body: string) => void) {
   let frame = document.querySelector<HTMLIFrameElement>(
     "iframe.export-download-frame",
   );

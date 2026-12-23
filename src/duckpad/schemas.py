@@ -561,3 +561,39 @@ class CatalogImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     connection: str = Field(min_length=1, max_length=128)
     resources: list[CatalogImportResource] = Field(min_length=1, max_length=5000)
+
+
+class PublishedColumns(BaseModel):
+    """The columns of an output that someone chose to show and to exclude."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+    shown: list[str] = Field(min_length=1, max_length=10_000)
+    hidden: list[str] = Field(default_factory=list, max_length=10_000)
+
+
+class NewPublishedDataset(PublishedColumns):
+    # Agents and queries name a dataset by this identifier, which never changes.
+    id: str = Field(pattern=r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$", max_length=80)
+    name: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    node: str = Field(min_length=1, max_length=512)
+    port: str = Field(default="result", min_length=1, max_length=128)
+    access: Literal["members", "everyone"] = "members"
+    # Saved with the project when it differs from the output's current description.
+    description: str | None = Field(default=None, max_length=10_000)
+
+
+class PublishedDatasetChanges(BaseModel):
+    """Only the fields that are present change; `shown` and `hidden` change together."""
+
+    model_config = ConfigDict(extra="forbid")
+    revision: str
+    name: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"\S")
+    access: Literal["members", "everyone"] | None = None
+    shown: list[str] | None = Field(default=None, min_length=1, max_length=10_000)
+    hidden: list[str] | None = Field(default=None, max_length=10_000)
+
+    @model_validator(mode="after")
+    def choose_columns_together(self):
+        if (self.shown is None) != (self.hidden is None):
+            raise ValueError("Send the shown and the hidden columns together")
+        return self

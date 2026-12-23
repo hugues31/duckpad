@@ -122,6 +122,18 @@ class Jobs:
             self.projects.get(job["worktree"])["path"], "rev-parse", "HEAD"
         )
 
+    def replaced_datasets(self, job):
+        """The published datasets that a successful run launched now would replace."""
+        target = job["target"]
+        commit = target.get("commit") or self.resolve(job["project"], "branch", target["branch"])[1]
+        return self.engine.published_datasets.replaced(
+            job["worktree"],
+            job["environment"],
+            job["scope"],
+            job={"branch": target.get("branch")},
+            commit=commit,
+        )
+
     def retain_commit(self, job, commit):
         # A moved/deleted tag and Git garbage collection must not erase an accepted version.
         # Internal refs are not branches and are never published by remote branch operations.

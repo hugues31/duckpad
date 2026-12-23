@@ -52,6 +52,19 @@ Job name, requested tag, executed commit, requester, token name and node logs.
 Deleting a Job keeps its run history and results available in **History**. The
 **Open results** link in a historical Job run still opens its retained checkout.
 
+## Published datasets
+
+A successful run of a Job updates the [published datasets](CATALOG.md#publish-an-output)
+of its project when the Job runs in the environment that feeds the catalog and
+targets `main`, or a tag whose commit is in the history of `main`. The dataset page
+then names the Job, its version and its launch values. A tag Job that runs an older
+version publishes the data of that version, with the descriptions it had.
+
+A Job on another branch never updates a dataset, even if its commit is already in
+`main`: use one for acceptance runs without changing what readers see. When its
+environment asks for a confirmation, launching a Job or a scenario from the
+interface names the datasets it would replace.
+
 For external schedulers, API tokens and the `duckpad run` command, see
 [Automate Jobs and scenarios](AUTOMATION.md).
 

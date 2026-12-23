@@ -312,10 +312,11 @@ folders are created. Existing archives are never overwritten, and the command
 prints the final size. Rebuildable Python caches are excluded by default; use
 `--include-python-cache` to include them. Offline DuckDB extensions are always kept.
 
-The archive includes the database, projects, Git history, uploads and local
-master key. It is unencrypted and owner-readable on POSIX. Keep external keys,
-secret sources and external data separately. Symbolic links are preserved,
-not followed. Avoid external edits and other maintenance during backup.
+The archive includes the database, projects, Git history, uploads, the copies of
+[published datasets](CATALOG.md#publish-an-output) and the local master key. It
+is unencrypted and owner-readable on POSIX. Keep external keys, secret sources
+and external data separately. Symbolic links are preserved, not followed. Avoid
+external edits and other maintenance during backup.
 
 To restore a trusted archive, stop Duckpad and move any existing instance aside
 (or empty its directory, for example a mounted volume):

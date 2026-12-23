@@ -307,7 +307,9 @@ test("the result summary opens the matching tab of the results panel", async ({
   await expect(summary.locator(".badge")).toHaveText("Valid");
   await expect(results.locator(".results-header .badge")).toHaveText("Valid");
   await summary.getByRole("button", { name: /^Run at / }).click();
-  await expect(results.locator(".log-timeline")).toContainText("Published");
+  await expect(results.locator(".log-timeline")).toContainText(
+    "Result available",
+  );
 });
 
 test("input choices use the names shown on the canvas", async ({ page }) => {

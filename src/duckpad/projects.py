@@ -306,6 +306,7 @@ class Projects:
     def delete_files(self, project_id: str, worktrees: list[Record], artifacts: list[Record]) -> None:
         self.discard(worktrees, artifacts)
         shutil.rmtree(self.store.paths.resources(project_id), ignore_errors=True)
+        shutil.rmtree(self.store.paths.published_project(project_id), ignore_errors=True)
 
     def open_worktree(
         self,
@@ -607,17 +608,25 @@ class Projects:
             self.cached(self.commit_files, key, files)
         return dict(files)
 
-    def snapshot(self, worktree_id: str, committed: bool = False, *, shared: bool = False) -> Record:
+    def snapshot(
+        self,
+        worktree_id: str,
+        committed: bool = False,
+        *,
+        shared: bool = False,
+        commit: str | None = None,
+    ) -> Record:
         """Files of a worktree with their revision, the base of a later save.
 
+        `commit` reads that version of the repository instead of the worktree's own files.
         Committed files are read without a lock. Working files are read under the repository
         lock, so they never mix two parts of a save. Revisions are kept in memory only.
         `shared` returns the cached definitions themselves, for callers that only serialize
         them: the interface polls this snapshot, and copying a large bundle dominated its cost.
         """
-        if committed:
+        if committed or commit:
             worktree = self.get(worktree_id)
-            commit = self.git(worktree["path"], "rev-parse", "HEAD")
+            commit = commit or self.git(worktree["path"], "rev-parse", "HEAD")
             files = self.revision_files(worktree["path"], commit)
             revision = self.cached(self.commit_revisions, (worktree["path"], commit))
             if revision is None:

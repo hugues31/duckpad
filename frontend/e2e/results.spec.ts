@@ -548,7 +548,7 @@ test("the log keeps the export execution and download alongside its input data",
   await expect(timeline).toContainText("source ← Enrich orders");
   await expect(timeline).toContainText("Computed output orders");
   await expect(timeline).toContainText("Computed output overview");
-  await expect(timeline).toContainText("Published");
+  await expect(timeline).toContainText("Result available");
   await panel.locator(".executed-sql summary").click();
   await expect(panel.locator(".executed-sql .monaco-editor")).toBeVisible();
   // The canvas is centered on Paid orders; bring the export back into view.
