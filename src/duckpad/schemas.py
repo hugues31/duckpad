@@ -442,6 +442,7 @@ class EnvironmentSettings(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
     confirm_before_run: StrictBool = False
+    feeds_catalog: StrictBool | None = None
 
     @field_validator("label")
     @classmethod
@@ -526,3 +527,37 @@ class SharedDescriptionUpdate(BaseModel):
             updated["schema_name"] = updated.pop("schema")
             return updated
         return data
+
+
+class CatalogFileInspect(BaseModel):
+    """Inspect a single file under a storage connection to cache its column schema."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=1024)
+
+
+class CatalogImportResource(BaseModel):
+    """Shared description updates for one resource in a bulk catalog import."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["table", "file"]
+    schema_name: str = Field(default="", max_length=512)
+    name: str = Field(min_length=1, max_length=1024)
+    entries: list[SharedDescriptionEntry] = Field(min_length=1, max_length=5000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_schema_key(cls, data):
+        if isinstance(data, dict) and "schema" in data and "schema_name" not in data:
+            updated = dict(data)
+            updated["schema_name"] = updated.pop("schema")
+            return updated
+        return data
+
+
+class CatalogImportRequest(BaseModel):
+    """Atomic batch import of shared descriptions for a table or an entire connection."""
+
+    model_config = ConfigDict(extra="forbid")
+    connection: str = Field(min_length=1, max_length=128)
+    resources: list[CatalogImportResource] = Field(min_length=1, max_length=5000)

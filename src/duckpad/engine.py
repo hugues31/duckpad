@@ -15,6 +15,7 @@ from . import connection_probe, project_extensions, storage_listing
 from .access import Access
 from .catalog import Catalog, redact
 from .column_lineage import ColumnLineage
+from .data_catalog import DataCatalog
 from .datasets import Context
 from .execution.aggregates import Measure
 from .execution.contexts import ContextPool, automatic_resources
@@ -80,6 +81,7 @@ class Engine:
         self.drafts.partitions = self.partitions
         self.column_lineage = ColumnLineage(self)
         self.shared_descriptions = SharedDescriptions(self)
+        self.data_catalog = DataCatalog(self)
         self.runs.journal.recover()
 
     def context(self, worktree: str, environment: str, create: bool = False) -> Context:
@@ -373,16 +375,45 @@ class Engine:
                 secrets,
                 table=table,
                 include_comments=True,
+                include_columns=(table is None),
             )
         except Problem:
             # A database file that a session attached is locked: list the session's attachment.
             listed = self._session_objects(
-                worktree, environment, connection["alias"], table, include_comments=True
+                worktree,
+                environment,
+                connection["alias"],
+                table,
+                include_comments=True,
+                include_columns=(table is None),
             )
             if listed is None:
                 raise
             result = listed
         comments = result.pop("_comments", None)
+        columns_map = result.pop("_columns", None)
+        if table is None:
+            columns_by_table = {
+                (schema_name, table_name): cols
+                for schema_name, tables_map in (columns_map or {}).items()
+                for table_name, cols in tables_map.items()
+            }
+            self.store.save_catalog_database_schema(
+                reference,
+                environment,
+                result.get("tables", []),
+                columns_by_table,
+                truncated=bool(result.get("truncated")),
+            )
+        elif result.get("columns"):
+            self.store.save_catalog_resource_columns(
+                reference,
+                environment,
+                "table",
+                table[0],
+                table[1],
+                result["columns"],
+            )
         if comments is not None:
             if table is not None:
                 self.store.replace_table_database_comments(
@@ -437,6 +468,7 @@ class Engine:
         table: tuple[str, str] | None = None,
         *,
         include_comments: bool = False,
+        include_columns: bool = False,
     ) -> Record | None:
         """The schemas and tables of a session's attachment, if a session attached the database."""
         context = self.pool.find(worktree, environment)
@@ -449,12 +481,37 @@ class Engine:
             return (
                 connection_probe.table_sample(cursor, alias, *table, include_comments=include_comments)
                 if table
-                else connection_probe.objects(cursor, alias, include_comments=include_comments)
+                else connection_probe.objects(
+                    cursor, alias, include_comments=include_comments, include_columns=include_columns
+                )
             )
         except (duckdb.Error, Problem):
             return None
         finally:
             cursor.close()
+
+    def session_objects_for_environment(
+        self,
+        environment: str,
+        alias: str,
+        *,
+        include_comments: bool = False,
+        include_columns: bool = False,
+    ) -> Record | None:
+        """Fallback for catalog refresh when an open session already holds a lock on a DuckDB file."""
+        for context in self.pool.all():
+            if context.environment != environment:
+                continue
+            listed = self._session_objects(
+                context.worktree,
+                environment,
+                alias,
+                include_comments=include_comments,
+                include_columns=include_columns,
+            )
+            if listed is not None:
+                return listed
+        return None
 
     def check_project_extension(self, worktree: str, name: str, source: str) -> Record:
         self.projects.get(worktree)

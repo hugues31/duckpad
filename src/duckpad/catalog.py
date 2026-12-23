@@ -180,14 +180,29 @@ class Catalog:
             raise Problem("Unknown environment", 404)
         return environment
 
+    def catalog_environment(self):
+        """The single environment configured to feed the catalog, or None."""
+        for item in self.environments():
+            if item.get("feeds_catalog"):
+                return item
+        return None
+
     def save_environment(self, data, *, create=False):
-        with self.store.transaction():
+        with self.store.transaction() as session:
             identity = data["id"]
-            if create and self.store.get("environment", identity) is not None:
+            existing = self.store.get("environment", identity)
+            if create and existing is not None:
                 raise Problem("An environment with this identifier already exists", 409)
-            if not create:
-                self.environment(identity)
-            self.store.put("environment", identity, data)
+            if not create and existing is None:
+                raise Problem("Unknown environment", 404)
+            record = dict(data)
+            if record.get("feeds_catalog") is None:
+                record["feeds_catalog"] = False if create else bool(existing.get("feeds_catalog", False))
+            else:
+                record["feeds_catalog"] = bool(record["feeds_catalog"])
+            if record["feeds_catalog"]:
+                self.store.clear_catalog_environment(except_id=identity, session=session)
+            self.store.put("environment", identity, record)
             if create:
                 for connection in self.store.all("connection"):
                     connection["environments"][identity] = {}

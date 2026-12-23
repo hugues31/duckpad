@@ -14,12 +14,13 @@ from pathlib import Path
 
 import duckdb
 
+from . import storage_listing
 from .catalog import redact, setup_connections
 from .project_extensions import EXPLICIT_LOADING
 from .source_files import sample
 from .templates import URI
 from .types import Connections, Record, SQLCursor
-from .util import Problem, qi
+from .util import Problem, literal, qi
 
 TIMEOUT = 30
 # Loading extensions alone may first download them from their repository.
@@ -45,6 +46,8 @@ def run(
     setup: bool = True,
     table: tuple[str, str] | None = None,
     include_comments: bool = False,
+    include_columns: bool = False,
+    file_schema: str | None = None,
 ) -> Record:
     """Prepare one captured connection in a child process, or only load its extensions.
 
@@ -58,6 +61,8 @@ def run(
         "setup": setup,
         "table": table,
         "include_comments": include_comments,
+        "include_columns": include_columns,
+        "file_schema": file_schema,
     }
     timeout = TIMEOUT if setup else INSTALL_TIMEOUT
     try:
@@ -203,7 +208,124 @@ def all_comments(db: SQLCursor, alias: str) -> Record | None:
     return result
 
 
-def objects(db: SQLCursor, alias: str, *, include_comments: bool = False) -> Record:
+def all_columns(db: SQLCursor, alias: str) -> dict[str, dict[str, list[Record]]] | None:
+    """Read column names, ordinals and types for every user table and view of an attached database."""
+    rows = _comment_query(
+        db,
+        "SELECT table_schema, table_name, column_name, ordinal_position, data_type "
+        "FROM information_schema.columns "
+        f"WHERE table_catalog = ? AND NOT ({SYSTEM_SCHEMAS.replace('schema_name', 'table_schema')}) "
+        "ORDER BY table_schema, table_name, ordinal_position",
+        [alias],
+    )
+    if rows is None:
+        rows = _comment_query(
+            db,
+            "SELECT schema_name, table_name, column_name, column_index, data_type "
+            "FROM duckdb_columns() "
+            f"WHERE database_name = ? AND NOT ({SYSTEM_SCHEMAS}) "
+            "ORDER BY schema_name, table_name, column_index",
+            [alias],
+        )
+    if rows is None:
+        return None
+    result: dict[str, dict[str, list[Record]]] = {}
+    for schema_name, table_name, column_name, ordinal, data_type in rows:
+        cols = result.setdefault(str(schema_name), {}).setdefault(str(table_name), [])
+        cols.append(
+            {
+                "name": str(column_name),
+                "ordinal": int(ordinal) if isinstance(ordinal, int) else len(cols) + 1,
+                "type": str(data_type or ""),
+            }
+        )
+    return result
+
+
+def table_columns(db: SQLCursor, alias: str, schema: str, table: str) -> list[Record] | None:
+    """Read column names, ordinals and types for one attached table or view."""
+    rows = _comment_query(
+        db,
+        "SELECT column_name, ordinal_position, data_type "
+        "FROM information_schema.columns "
+        "WHERE table_catalog = ? AND table_schema = ? AND table_name = ? "
+        "ORDER BY ordinal_position",
+        [alias, schema, table],
+    )
+    if rows:
+        return [
+            {
+                "name": str(column_name),
+                "ordinal": int(ordinal) if isinstance(ordinal, int) else index,
+                "type": str(data_type or ""),
+            }
+            for index, (column_name, ordinal, data_type) in enumerate(rows, start=1)
+        ]
+    try:
+        described = db.execute(
+            f"DESCRIBE SELECT * FROM {qi(alias)}.{qi(schema)}.{qi(table)} LIMIT 0"
+        ).fetchall()
+    except (duckdb.Error, Problem):
+        return None
+    return [
+        {"name": str(row[0]), "ordinal": index, "type": str(row[1] or "")}
+        for index, row in enumerate(described, start=1)
+    ]
+
+
+def inspect_storage_file(db: SQLCursor, connection: Record, relative_path: str) -> Record:
+    """Read column names and types for one file below a storage connection's root."""
+    clean = storage_listing.folder_path(relative_path)
+    if not clean:
+        raise Problem("Choose a file below the connection root", 422)
+    root = connection["values"].get("root")
+    if not isinstance(root, str) or not root:
+        raise Problem(
+            f"Connection {connection['name']} has no root in this environment: enter an absolute path",
+            422,
+        )
+    if URI.match(root):
+        target = f"{root.rstrip('/')}/{clean}"
+    else:
+        base = Path(root).expanduser().resolve()
+        resolved = (base / clean).resolve()
+        if not resolved.is_relative_to(base):
+            raise Problem("Choose a file below the connection root", 422)
+        if not resolved.is_file():
+            raise Problem("This file does not exist on the Duckpad server", 404)
+        target = str(resolved)
+    suffix = Path(clean).suffix.lower()
+    lit = literal(target)
+    if suffix in (".parquet", ".pq"):
+        query = f"SELECT * FROM read_parquet({lit}) LIMIT 0"
+    elif suffix in (".csv", ".tsv"):
+        query = f"SELECT * FROM read_csv_auto({lit}) LIMIT 0"
+    elif suffix in (".json", ".ndjson", ".jsonl"):
+        query = f"SELECT * FROM read_json_auto({lit}) LIMIT 0"
+    elif suffix == ".xlsx":
+        query = f"SELECT * FROM read_xlsx({lit}) LIMIT 0"
+    else:
+        query = f"SELECT * FROM {lit} LIMIT 0"
+    try:
+        described = db.execute(f"DESCRIBE {query}").fetchall()
+    except duckdb.Error as error:
+        raise Problem(f"Could not read schema of {clean}: {error}", 422) from None
+    return {
+        "path": clean,
+        "columns": [
+            {"ordinal": index, "name": str(row[0]), "type": str(row[1] or "")}
+            for index, row in enumerate(described, start=1)
+        ],
+    }
+
+
+def objects(
+    db: SQLCursor,
+    alias: str,
+    *,
+    include_comments: bool = False,
+    include_columns: bool = False,
+) -> Record:
     """The schemas and tables of an attached database, without system schemas."""
     schemas = db.execute(
         "SELECT DISTINCT schema_name FROM information_schema.schemata "
@@ -225,6 +347,8 @@ def objects(db: SQLCursor, alias: str, *, include_comments: bool = False) -> Rec
     }
     if include_comments:
         result["_comments"] = all_comments(db, alias)
+    if include_columns:
+        result["_columns"] = all_columns(db, alias)
     return result
 
 
@@ -255,16 +379,25 @@ def main() -> None:
             if not attached(db, connection["alias"]):
                 raise Problem("The connector setup does not attach a database as {{ alias }}.")
             include_comments = bool(payload.get("include_comments"))
+            include_columns = bool(payload.get("include_columns"))
             result = (
                 table_sample(db, connection["alias"], *payload["table"], include_comments=include_comments)
                 if payload.get("table")
-                else objects(db, connection["alias"], include_comments=include_comments)
+                else objects(
+                    db,
+                    connection["alias"],
+                    include_comments=include_comments,
+                    include_columns=include_columns,
+                )
             )
         else:
             root = connection["values"].get("root")
             if isinstance(root, str) and root and not URI.match(root) and not Path(root).is_dir():
                 raise Problem(f"The root folder does not exist on the Duckpad server: {root}")
-            result = {"root": root}
+            if payload.get("file_schema"):
+                result = inspect_storage_file(db, connection, str(payload["file_schema"]))
+            else:
+                result = {"root": root}
     print(json.dumps(result))
 
 

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import URL, and_, delete, event, func, literal_column, or_
+from sqlalchemy import URL, and_, delete, event, func, insert, literal_column, or_, update
 from sqlalchemy import select as sql_select
 from sqlmodel import Session, col, create_engine, select
 
@@ -145,6 +145,7 @@ class Store:
         self.lock = threading.RLock()
         self.configuration_revision = 0
         self.shared_descriptions_revision = 0
+        self.catalog_revision = 0
         self._local = threading.local()
         path = self.paths.database
         path.touch(mode=0o600, exist_ok=True)
@@ -514,6 +515,7 @@ class Store:
                 self.configuration_revision += 1
             if kind in ("connection", "environment", "project"):
                 self.shared_descriptions_revision += 1
+                self.catalog_revision += 1
             row = session.get(MODELS[kind], self._key(kind, key))
             if row is not None:
                 session.delete(row)
@@ -1233,6 +1235,414 @@ class Store:
                 .order_by(literal_column("project.rowid"))
             )
             return [self._record("project", row, session) for row in rows]
+
+    def clear_catalog_environment(self, *, except_id=None, session=None):
+        """Unset `feeds_catalog` on all environments except `except_id` inside the active transaction."""
+
+        def _clear(active):
+            statement = update(m.Environment).where(col(m.Environment.feeds_catalog).is_(True))
+            if except_id is not None:
+                statement = statement.where(m.Environment.id != except_id)
+            active.exec(statement.values(feeds_catalog=False))
+            active.flush()
+
+        if session is not None:
+            _clear(session)
+        else:
+            with self.transaction() as active:
+                _clear(active)
+        self.configuration_revision += 1
+        self.catalog_revision += 1
+
+    def catalog_connection_states(self, connections, environment):
+        """Cached refresh state for each connection in `environment`."""
+        refs = list(dict.fromkeys(connections))
+        if not refs or not environment:
+            return {}
+        with self.session() as session:
+            rows = session.exec(
+                select(m.CatalogConnectionState).where(
+                    col(m.CatalogConnectionState.connection).in_(refs),
+                    m.CatalogConnectionState.environment == environment,
+                )
+            )
+            return {row.connection: row.model_dump() for row in rows}
+
+    def catalog_tables_for_connections(self, connections, environment):
+        """Cached tables and views of `connections` in `environment`."""
+        refs = list(dict.fromkeys(connections))
+        if not refs or not environment:
+            return []
+        with self.session() as session:
+            rows = session.execute(
+                sql_select(
+                    col(m.CatalogTable.connection),
+                    col(m.CatalogTable.environment),
+                    col(m.CatalogTable.schema_name),
+                    col(m.CatalogTable.table_name),
+                    col(m.CatalogTable.is_view),
+                    col(m.CatalogTable.observed_at),
+                )
+                .where(
+                    col(m.CatalogTable.connection).in_(refs),
+                    col(m.CatalogTable.environment) == environment,
+                )
+                .order_by(
+                    col(m.CatalogTable.connection),
+                    col(m.CatalogTable.schema_name),
+                    col(m.CatalogTable.table_name),
+                )
+            )
+            return [
+                {
+                    "connection": connection,
+                    "environment": env_id,
+                    "schema_name": schema_name,
+                    "table_name": table_name,
+                    "is_view": bool(is_view),
+                    "observed_at": observed_at,
+                }
+                for connection, env_id, schema_name, table_name, is_view, observed_at in rows
+            ]
+
+    def catalog_columns_for_connections(self, connections, environment):
+        """Cached columns of `connections` in `environment`, ordered by resource and ordinal."""
+        refs = list(dict.fromkeys(connections))
+        if not refs or not environment:
+            return []
+        with self.session() as session:
+            rows = session.execute(
+                sql_select(
+                    col(m.CatalogColumn.connection),
+                    col(m.CatalogColumn.environment),
+                    col(m.CatalogColumn.resource_kind),
+                    col(m.CatalogColumn.schema_name),
+                    col(m.CatalogColumn.resource_name),
+                    col(m.CatalogColumn.column_name),
+                    col(m.CatalogColumn.ordinal),
+                    col(m.CatalogColumn.data_type),
+                    col(m.CatalogColumn.observed_at),
+                )
+                .where(
+                    col(m.CatalogColumn.connection).in_(refs),
+                    col(m.CatalogColumn.environment) == environment,
+                )
+                .order_by(
+                    col(m.CatalogColumn.connection),
+                    col(m.CatalogColumn.resource_kind),
+                    col(m.CatalogColumn.schema_name),
+                    col(m.CatalogColumn.resource_name),
+                    col(m.CatalogColumn.ordinal),
+                )
+            )
+            return [
+                {
+                    "connection": connection,
+                    "environment": env_id,
+                    "resource_kind": resource_kind,
+                    "schema_name": schema_name,
+                    "resource_name": resource_name,
+                    "column_name": column_name,
+                    "ordinal": ordinal,
+                    "data_type": data_type,
+                    "observed_at": observed_at,
+                }
+                for (
+                    connection,
+                    env_id,
+                    resource_kind,
+                    schema_name,
+                    resource_name,
+                    column_name,
+                    ordinal,
+                    data_type,
+                    observed_at,
+                ) in rows
+            ]
+
+    def catalog_columns_for_resource(
+        self, connection, environment, resource_kind, schema_name, resource_name
+    ):
+        """Cached columns of a single table or storage file in ordinal order."""
+        if not environment:
+            return []
+        with self.session() as session:
+            rows = session.exec(
+                select(m.CatalogColumn)
+                .where(
+                    m.CatalogColumn.connection == connection,
+                    m.CatalogColumn.environment == environment,
+                    m.CatalogColumn.resource_kind == resource_kind,
+                    m.CatalogColumn.schema_name == schema_name,
+                    m.CatalogColumn.resource_name == resource_name,
+                )
+                .order_by(m.CatalogColumn.ordinal)
+            )
+            return [row.model_dump() for row in rows]
+
+    def catalog_column_counts(self, connections, environment):
+        """`(connection, resource_kind, schema_name, resource_name) -> column count` via SQL GROUP BY."""
+        refs = list(dict.fromkeys(connections))
+        if not refs or not environment:
+            return {}
+        with self.session() as session:
+            rows = session.execute(
+                sql_select(
+                    col(m.CatalogColumn.connection),
+                    col(m.CatalogColumn.resource_kind),
+                    col(m.CatalogColumn.schema_name),
+                    col(m.CatalogColumn.resource_name),
+                    func.count(),
+                )
+                .where(
+                    col(m.CatalogColumn.connection).in_(refs),
+                    col(m.CatalogColumn.environment) == environment,
+                )
+                .group_by(
+                    col(m.CatalogColumn.connection),
+                    col(m.CatalogColumn.resource_kind),
+                    col(m.CatalogColumn.schema_name),
+                    col(m.CatalogColumn.resource_name),
+                )
+            )
+            return {(conn, kind, schema, name): int(count) for conn, kind, schema, name, count in rows}
+
+    def save_catalog_database_schema(
+        self, connection, environment, tables, columns_by_table, *, truncated=False
+    ):
+        """Persist a database connection's refreshed table list and columns in one transaction."""
+        stamp = now()
+        with self.transaction() as session:
+            if (
+                session.get(m.Connection, connection) is None
+                or session.get(m.Environment, environment) is None
+            ):
+                return None
+            state = m.CatalogConnectionState(
+                connection=connection,
+                environment=environment,
+                refreshed_at=stamp,
+                truncated=bool(truncated),
+                last_error=None,
+                last_error_at=None,
+            )
+            session.merge(state)
+            session.exec(
+                delete(m.CatalogTable).where(
+                    m.CatalogTable.connection == connection,
+                    m.CatalogTable.environment == environment,
+                )
+            )
+            seen_tables: set[tuple[str, str]] = set()
+            table_rows = []
+            for item in tables:
+                key = (str(item["schema"]), str(item["name"]))
+                if key in seen_tables:
+                    continue
+                seen_tables.add(key)
+                table_rows.append(
+                    {
+                        "connection": connection,
+                        "environment": environment,
+                        "schema_name": key[0],
+                        "table_name": key[1],
+                        "is_view": bool(item.get("view", False)),
+                        "observed_at": stamp,
+                    }
+                )
+            if table_rows:
+                session.execute(insert(m.CatalogTable), table_rows)
+            if not truncated:
+                session.exec(
+                    delete(m.CatalogColumn).where(
+                        m.CatalogColumn.connection == connection,
+                        m.CatalogColumn.environment == environment,
+                        m.CatalogColumn.resource_kind == "table",
+                    )
+                )
+            else:
+                for schema_name, table_name in seen_tables:
+                    session.exec(
+                        delete(m.CatalogColumn).where(
+                            m.CatalogColumn.connection == connection,
+                            m.CatalogColumn.environment == environment,
+                            m.CatalogColumn.resource_kind == "table",
+                            m.CatalogColumn.schema_name == schema_name,
+                            m.CatalogColumn.resource_name == table_name,
+                        )
+                    )
+            col_rows = []
+            for (schema_name, table_name), cols in (columns_by_table or {}).items():
+                if truncated and (schema_name, table_name) not in seen_tables:
+                    continue
+                seen_cols: set[str] = set()
+                for index, col_info in enumerate(cols, start=1):
+                    col_name = str(col_info.get("name", ""))
+                    if not col_name or col_name in seen_cols:
+                        continue
+                    seen_cols.add(col_name)
+                    col_rows.append(
+                        {
+                            "connection": connection,
+                            "environment": environment,
+                            "resource_kind": "table",
+                            "schema_name": str(schema_name),
+                            "resource_name": str(table_name),
+                            "column_name": col_name,
+                            "ordinal": int(col_info.get("ordinal", index)),
+                            "data_type": str(col_info.get("type", "")),
+                            "observed_at": stamp,
+                        }
+                    )
+            if col_rows:
+                session.execute(insert(m.CatalogColumn), col_rows)
+            self.catalog_revision += 1
+            return state.model_dump()
+
+    def record_catalog_refresh_error(self, connection, environment, message):
+        """Record a failed schema refresh while preserving the last successful table list and date."""
+        stamp = now()
+        with self.transaction() as session:
+            if (
+                session.get(m.Connection, connection) is None
+                or session.get(m.Environment, environment) is None
+            ):
+                return None
+            existing = session.get(m.CatalogConnectionState, (connection, environment))
+            state = m.CatalogConnectionState(
+                connection=connection,
+                environment=environment,
+                refreshed_at=existing.refreshed_at if existing is not None else None,
+                truncated=existing.truncated if existing is not None else False,
+                last_error=message,
+                last_error_at=stamp,
+            )
+            session.merge(state)
+            self.catalog_revision += 1
+            return state.model_dump()
+
+    def save_catalog_resource_columns(
+        self,
+        connection,
+        environment,
+        resource_kind,
+        schema_name,
+        resource_name,
+        columns,
+        *,
+        is_view=False,
+    ):
+        """Cache columns for one table or storage file discovered during a run, preview or inspect."""
+        stamp = now()
+        with self.transaction() as session:
+            if (
+                session.get(m.Connection, connection) is None
+                or session.get(m.Environment, environment) is None
+            ):
+                return False
+            if resource_kind == "table" and (
+                session.get(m.CatalogTable, (connection, environment, schema_name, resource_name)) is None
+            ):
+                session.add(
+                    m.CatalogTable(
+                        connection=connection,
+                        environment=environment,
+                        schema_name=schema_name,
+                        table_name=resource_name,
+                        is_view=bool(is_view),
+                        observed_at=stamp,
+                    )
+                )
+            session.exec(
+                delete(m.CatalogColumn).where(
+                    m.CatalogColumn.connection == connection,
+                    m.CatalogColumn.environment == environment,
+                    m.CatalogColumn.resource_kind == resource_kind,
+                    m.CatalogColumn.schema_name == schema_name,
+                    m.CatalogColumn.resource_name == resource_name,
+                )
+            )
+            seen_cols: set[str] = set()
+            col_rows = []
+            for index, col_info in enumerate(columns, start=1):
+                col_name = str(col_info.get("name", ""))
+                if not col_name or col_name in seen_cols:
+                    continue
+                seen_cols.add(col_name)
+                col_rows.append(
+                    {
+                        "connection": connection,
+                        "environment": environment,
+                        "resource_kind": resource_kind,
+                        "schema_name": schema_name,
+                        "resource_name": resource_name,
+                        "column_name": col_name,
+                        "ordinal": int(col_info.get("ordinal", index)),
+                        "data_type": str(col_info.get("type", "")),
+                        "observed_at": stamp,
+                    }
+                )
+            if col_rows:
+                session.execute(insert(m.CatalogColumn), col_rows)
+            self.catalog_revision += 1
+            return True
+
+    def save_shared_descriptions_batch(self, connection, resource_entries, *, author_id, author_name):
+        """Atomically save shared description updates across multiple resources of one connection.
+
+        `resource_entries` is an iterable of `(resource_kind, schema_name, resource_name, entries)`
+        where each `entries` item is `(target_kind, column_name, text)`. Returns count of changed
+        entries.
+        """
+        changed = 0
+        stamp = now()
+        with self.transaction() as session:
+            for resource_kind, schema_name, resource_name, entries in resource_entries:
+                for target_kind, column_name, text in entries:
+                    column_key = "" if target_kind == "resource" else column_name
+                    cleaned = text.strip()
+                    pk = (connection, resource_kind, schema_name, resource_name, target_kind, column_key)
+                    existing = session.get(m.SharedDescription, pk)
+                    previous = existing.description if existing is not None else ""
+                    if cleaned == previous:
+                        continue
+                    session.add(
+                        m.SharedDescriptionHistory(
+                            id=uid("sdh_"),
+                            connection=connection,
+                            resource_kind=resource_kind,
+                            schema_name=schema_name,
+                            resource_name=resource_name,
+                            target_kind=target_kind,
+                            column_name=column_key,
+                            previous_description=previous,
+                            description=cleaned,
+                            author_id=author_id,
+                            author_name=author_name,
+                            changed_at=stamp,
+                        )
+                    )
+                    if cleaned:
+                        session.merge(
+                            m.SharedDescription(
+                                connection=connection,
+                                resource_kind=resource_kind,
+                                schema_name=schema_name,
+                                resource_name=resource_name,
+                                target_kind=target_kind,
+                                column_name=column_key,
+                                description=cleaned,
+                                updated_by=author_id,
+                                updated_by_name=author_name,
+                                updated_at=stamp,
+                            )
+                        )
+                    elif existing is not None:
+                        session.delete(existing)
+                    changed += 1
+            if changed:
+                self.shared_descriptions_revision += 1
+        return changed
 
     def close(self):
         self.engine.dispose()
