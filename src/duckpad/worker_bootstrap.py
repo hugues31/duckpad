@@ -26,6 +26,11 @@ def main():
             raise RuntimeError(
                 "Cannot prioritize the execution worker for out-of-memory termination"
             ) from error
+        if ceiling := policy.get("memory_ceiling"):
+            # DuckDB's own limit leaves out some buffers, such as those of one very long text.
+            import resource
+
+            resource.setrlimit(resource.RLIMIT_DATA, (ceiling, ceiling))
     runtime = Path(__file__).parent
     # Project environments keep the worker's modules in duckpad/_runtime, out of the public SDK.
     package = runtime.parent if runtime.name == "_runtime" else runtime

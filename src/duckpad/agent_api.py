@@ -14,7 +14,7 @@ from starlette.routing import Route
 
 from . import agent_tools, mcp_server, oauth
 from .api.http import problem_response
-from .auth import BEARER_PREFIXES, OAUTH_TOKEN_PREFIX
+from .auth import BEARER_PREFIXES, CATALOG_ONLY, OAUTH_TOKEN_PREFIX
 from .uploads import limited_body
 from .util import Problem
 
@@ -99,9 +99,17 @@ class AgentAPI:
                 if not self.calls[key]:
                     del self.calls[key]
 
+    def opened(self, token):
+        """The tools a token opens: all of them, or those that read published datasets."""
+        return agent_tools.CATALOG_TOOLS if self.context.auth.catalog_only(token) else self.tools
+
+    def require_opened(self, token, name):
+        if self.context.auth.catalog_only(token) and name not in agent_tools.CATALOG_TOOLS:
+            raise Problem(CATALOG_ONLY, 403)
+
     def listing(self, token):
         self.context.auth.check_api_token(token)
-        return [tool.public() for tool in self.tools.values()]
+        return [tool.public() for tool in self.opened(token).values()]
 
     async def mcp(self, scope, receive, send):
         """Streamable HTTP MCP for API tokens and apps: the tools of /tools, without a client bridge."""
@@ -123,11 +131,14 @@ class AgentAPI:
         async def call(name, arguments):
             return await self.dispatch(token, name, arguments, base)
 
-        await mcp_server.serve_http(mcp_server.server(listing, call), scope, receive, send)
+        catalog_only = await run_in_threadpool(self.context.auth.catalog_only, token)
+        instructions = mcp_server.CATALOG_INSTRUCTIONS if catalog_only else mcp_server.INSTRUCTIONS
+        await mcp_server.serve_http(mcp_server.server(listing, call, instructions), scope, receive, send)
 
     def call(self, token, name, arguments):
         hidden = agent_tools.secrets(self.context, token)
         try:
+            self.require_opened(token, name)
             if name not in self.tools:
                 raise Problem("Unknown agent tool", 404)
             result = self.tools[name].call(self.context, token, arguments, hidden)
@@ -156,6 +167,8 @@ class AgentAPI:
         async def call(name: str, request: Request):
             await limited_body(MAX_REQUEST, "request")(request)
             token = bearer(request)
+            # Refused by the token itself, like any other route: HTTP 403, not a tool's answer.
+            await run_in_threadpool(self.require_opened, token, name)
             try:
                 data = await request.json()
             except ValueError:

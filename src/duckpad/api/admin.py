@@ -63,6 +63,14 @@ def router(ctx: Context) -> APIRouter:
     def save_sql_resources(data: schemas.SQLResources) -> Record:
         return engine.configure_sql_resources(data.model_dump())
 
+    @api.get("/api/agent-sql", response_model=None, dependencies=[Depends(instance_admin)])
+    def agent_sql() -> Record:
+        return engine.agent_catalog.settings()
+
+    @api.put("/api/agent-sql", response_model=None, dependencies=[Depends(instance_admin)])
+    def save_agent_sql(data: schemas.AgentSQL) -> Record:
+        return engine.agent_catalog.configure(data.enabled)
+
     @api.get("/api/extensions/runtime", response_model=None, dependencies=[Depends(instance_admin)])
     def extension_runtime() -> Record:
         return engine.extension_runtime()

@@ -50,12 +50,12 @@ class LoginSession(SQLModel, table=True):
 
 class APIToken(SQLModel, table=True):
     __tablename__ = "api_token"
-    __table_args__ = (CheckConstraint("scope IN ('full', 'agent')", name="api_token_scope"),)
+    __table_args__ = (CheckConstraint("scope IN ('full', 'agent', 'catalog')", name="api_token_scope"),)
     id: str = Field(primary_key=True)
     user: str = Field(foreign_key="user.id", ondelete="CASCADE", index=True)
     hash: str = Field(unique=True)
     name: str
-    # The whole API with the account's roles, or only the agent API.
+    # The whole API with the account's roles, only the agent API, or only its catalog tools.
     scope: str
     created: str
     expires: str | None = None

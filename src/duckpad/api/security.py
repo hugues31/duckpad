@@ -43,7 +43,8 @@ def admit(request: Request, auth: Auth) -> dict[str, str] | None:
         scheme, _, bearer = request.headers.get("authorization", "").partition(" ")
         request.state.token_name = None
         if scheme.lower() == "bearer" and bearer.startswith(BEARER_PREFIXES):
-            # Apps' tokens, and API tokens created for agents, only open the agent API.
+            # Apps' tokens, and API tokens created for agents, only open the agent API, which
+            # decides the tools they may call.
             agent = request.url.path.startswith(oauth.AGENT_PREFIX)
             audience = None
             if agent and bearer.startswith(OAUTH_TOKEN_PREFIX):

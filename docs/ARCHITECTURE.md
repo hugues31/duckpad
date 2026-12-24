@@ -36,6 +36,7 @@ Paths below are relative to `src/duckpad/`.
 | `engine.py`, `execution/`, `datasets.py`, `materialize.py` | Admission, workers, cancellation, publication, previews and invalidation |
 | `published_datasets.py`, `published_copies.py` | Outputs offered to catalog readers: which runs update them, who reads what, their files and reading workers |
 | `lineage.py`, `trace/`, `sqlast.py`, `partition_lineage.py` | SQL analysis and provenance over retained execution data |
+| `agent_catalog.py`, `catalog_sql.py` | What agents find and read in published datasets: search, provenance, and the check and sealed worker of the SQL they write |
 | `sandbox.py`, `sql_worker.py` | JSON RPC, worker processes and filesystem restrictions |
 | `extensions.py`, `project_extensions.py` | Instance imports and versioned project requirements |
 | `jobs.py`, `automation.py` | Reviewed execution targets and the versioned automation API |
@@ -288,10 +289,18 @@ handshake routes are public, as are the OAuth registration, token and revocation
 endpoints, where apps present their own credentials. Access tokens that apps
 receive through OAuth (`dpo_`) are refused outside `/api/agent` and on any other
 origin than the one they were issued for; see [external agents](MCP.md#web-apps-and-oauth).
-API tokens created with the agent-only access are refused outside `/api/agent`
-too. The runs that agents request there are stored by `run_approvals.py`, and
-decided by a signed-in Editor of the branch through `/api/run-approvals`, which
-no token can call.
+API tokens created with the agent-only or catalog-only access are refused outside
+`/api/agent` too, where `catalog` ones only open the tools of `assistant/catalog.py`.
+The runs that agents request there are stored by `run_approvals.py`, and decided by
+a signed-in Editor of the branch through `/api/run-approvals`, which no token can
+call.
+
+The SQL that agents write on published datasets passes two independent barriers.
+`catalog_sql.py` reads it with DuckDB's own parser and accepts one `SELECT` whose
+relations, functions and clauses are all on its lists. Each accepted query then runs
+in a worker of its own, which opens only the copies it names, read-only, with
+external access off and its configuration locked, under limits on time, memory and
+response size.
 
 Worktree execution and result operations require an explicit environment:
 

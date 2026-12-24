@@ -103,7 +103,9 @@ def router(ctx: Context) -> APIRouter:
 
     @api.post("/api/oauth/authorization", response_model=None, dependencies=[Depends(NO_TOKEN)])
     def decide(data: schemas.OAuthDecision, request: Request) -> Record:
-        return service.decide(data.query, oauth.origin(request), signed_in(request), data.approve)
+        return service.decide(
+            data.query, oauth.origin(request), signed_in(request), data.approve, data.access
+        )
 
     # Authorized apps of an account, like its API tokens.
 

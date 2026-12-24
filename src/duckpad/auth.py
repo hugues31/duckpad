@@ -15,8 +15,9 @@ from .util import Problem, from_now, now, timestamp, uid
 SESSION_LIFETIME = 7 * 24 * 3600
 API_TOKEN_PREFIX = "dpk_"
 # What an API token opens: the whole API with its account's roles, or only the agent API.
-API_TOKEN_SCOPES = ("full", "agent")
+API_TOKEN_SCOPES = ("full", "agent", "catalog")
 AGENT_ONLY = "This token only works with the agent API"
+CATALOG_ONLY = "This token only reads published datasets, with the catalog tools of the agent API"
 # Access tokens that apps receive through OAuth (see `oauth`); they only open the agent API.
 OAUTH_TOKEN_PREFIX = "dpo_"
 BEARER_PREFIXES = (API_TOKEN_PREFIX, OAUTH_TOKEN_PREFIX)
@@ -449,8 +450,8 @@ class Auth:
                 or (user.get("oidc") and not self.store.get("settings", "oidc", {}).get("enabled"))
             ):
                 raise Problem("Authentication required", 401)
-            if token["scope"] == "agent" and not agent:
-                raise Problem(AGENT_ONLY, 403)
+            if token["scope"] != "full" and not agent:
+                raise Problem(CATALOG_ONLY if token["scope"] == "catalog" else AGENT_ONLY, 403)
             if token["last_used"] is None or token["last_used"] <= from_now(-60):
                 token["last_used"] = current
                 self.store.put("api_token", token["id"], token)
@@ -482,6 +483,17 @@ class Auth:
                 or urlsplit(client["id"] if client["document"] else client["redirect_uris"][0]).netloc
             )
             return self.public(user), name
+
+    def catalog_only(self, secret):
+        """Whether a bearer token only opens the catalog tools of the agent API."""
+        if secret.startswith(OAUTH_TOKEN_PREFIX):
+            token = self.store.get("oauth_token", session_key(secret))
+            record = self.store.get("oauth_grant", token["grant"]) if token else None
+        else:
+            record = self.store.find_api_token(session_key(secret))
+        if not record:
+            raise Problem("Authentication required", 401)
+        return "catalog" in record["scope"].split()
 
     def credential(self, secret):
         """A stable key for what a bearer token belongs to: its API token, or the app's authorization.

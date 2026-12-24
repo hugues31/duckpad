@@ -559,15 +559,20 @@ class PublishedDatasets:
                 raise Problem("Your project role does not allow this action", 403)
         return record
 
+    def readable(self, user: Record) -> list[tuple[Record, Record | None]]:
+        """The datasets an account may read, by name, each with its project for its members."""
+        projects = {project["id"]: project for project in self.store.visible_projects(user)}
+        return [
+            (record, projects.get(record["project"]))
+            for record in self.store.published_datasets()
+            if record["project"] in projects or record["access"] == "everyone"
+        ]
+
     def listing(self, user: Record, query: str = "") -> list[Record]:
         """The datasets an account may read, by name; `query` also searches what they mean."""
-        projects = {project["id"]: project for project in self.store.visible_projects(user)}
         terms = fold_text(query).split()
         result = []
-        for record in self.store.published_datasets():
-            project = projects.get(record["project"])
-            if project is None and record["access"] != "everyone":
-                continue
+        for record, project in self.readable(user):
             if terms:
                 searched = self._searched(record)
                 if not all(term in searched for term in terms):
@@ -593,13 +598,13 @@ class PublishedDatasets:
     def _searched(self, record: Record) -> str:
         """The folded text that a catalog search reads: nothing about an excluded column."""
         meaning = self.definitions(record)
-        columns = self._readable(record)
+        columns = self.columns(record)
         texts = [record["id"], record["name"], meaning["description"]]
         texts += [part for c in columns for part in (c["name"], meaning["columns"].get(c["name"], ""))]
         return fold_text(" ".join(texts))
 
     @staticmethod
-    def _readable(record: Record) -> list[Record]:
+    def columns(record: Record) -> list[Record]:
         """The columns readers get: those of the copy that are still shown."""
         shown = set(record["shown"])
         return [column for column in (record["data"] or {}).get("columns", []) if column["name"] in shown]
@@ -613,7 +618,7 @@ class PublishedDatasets:
         role = self.role(user, record["project"])
         meaning = self.definitions(record)
         data, broken = record["data"], record["failure"]
-        columns = self._readable(record)
+        columns = self.columns(record)
         environment = data["environment"] if data else None
         if environment is None and (feeding := self.engine.catalog.catalog_environment()):
             environment = feeding["id"]
@@ -642,7 +647,7 @@ class PublishedDatasets:
                     "launch_values",
                 )
             }
-            | {"tests": self._public_tests(record) if role is None else data["tests"]}
+            | {"tests": self.tests(user, record)}
             if data
             else None,
             "failure": {"at": broken["at"]} if broken else None,
@@ -673,6 +678,12 @@ class PublishedDatasets:
             ],
         )
         return result
+
+    def tests(self, user: Record, record: Record) -> list[Record]:
+        """The tests of the copy's data that an account may see, with their status."""
+        if self.role(user, record["project"]) is None:
+            return self._public_tests(record)
+        return record["data"]["tests"]
 
     @staticmethod
     def _public_tests(record: Record) -> list[Record]:
@@ -1119,7 +1130,7 @@ class PublishedDatasets:
 
     # Reading
 
-    def _reading(self, user: Record, identity: str, read: Callable[[Record, Record, list[Record]], T]) -> T:
+    def read(self, user: Record, identity: str, read: Callable[[Record, Record, list[Record]], T]) -> T:
         """Read the current copy, again if it is replaced between its choice and its opening."""
         for _ in range(3):
             record = self.get(user, identity)
@@ -1130,7 +1141,7 @@ class PublishedDatasets:
                     {"code": "published_dataset_waiting"},
                 )
             try:
-                return read(record, record["data"], self._readable(record))
+                return read(record, record["data"], self.columns(record))
             except MissingCopy:
                 continue
         raise Problem(
@@ -1152,7 +1163,7 @@ class PublishedDatasets:
                 "rows": self.copies.rows(record["project"], data, columns, offset_, limit_),
             }
 
-        return self._reading(user, identity, read)
+        return self.read(user, identity, read)
 
     def export(self, user: Record, identity: str, format: str) -> tuple[ExitStack, BinaryIO]:
         """The copy as a file, open until the caller closes the returned stack."""
@@ -1162,4 +1173,4 @@ class PublishedDatasets:
             stream = opened.enter_context(self.copies.export(record["project"], data, columns, format))
             return opened, stream
 
-        return self._reading(user, identity, read)
+        return self.read(user, identity, read)

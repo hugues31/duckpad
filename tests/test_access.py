@@ -209,6 +209,8 @@ ROUTE_ACCESS = {
         "GET /api/monitoring/logs",
         "GET /api/extensions/settings",
         "PUT /api/extensions/settings",
+        "GET /api/agent-sql",
+        "PUT /api/agent-sql",
         "GET /api/sql-resources",
         "PUT /api/sql-resources",
         "GET /api/extensions/runtime",

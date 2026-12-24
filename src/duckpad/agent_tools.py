@@ -15,7 +15,7 @@ from typing import Any, get_type_hints
 from pydantic import ConfigDict, create_model
 
 from . import secret_references
-from .assistant import editing, knowledge, runs, tools, workspace  # noqa: F401  (registers their tools)
+from .assistant import catalog, editing, knowledge, runs, tools, workspace  # noqa: F401  (registers their tools)
 from .assistant.actions import describe
 from .assistant.registry import TOOLS as REGISTRY
 from .assistant.registry import tool
@@ -188,16 +188,18 @@ MASKED_READS = (
 
 
 class Tool:
-    def __init__(self, function, *, write=False, edit=False):
-        self.function, self.write, self.edit = function, write, edit
+    def __init__(self, function, *, write=False, edit=False, branch=True):
+        # `branch`: whether the call names the branch and environment it works on.
+        self.function, self.write, self.edit, self.branch = function, write, edit, branch
         fields: dict[str, Any] = {}
         hints = get_type_hints(function, include_extras=True)
         for name, param in inspect.signature(function).parameters.items():
             if name in ("ctx", "worktree", "environment"):
                 continue
             fields[name] = (hints[name], ... if param.default is inspect.Parameter.empty else param.default)
-        fields["worktree"] = (str, ... if write else "")
-        fields["environment"] = (str, "")
+        if branch:
+            fields["worktree"] = (str, ... if write else "")
+            fields["environment"] = (str, "")
         if edit:
             fields["revision"] = (str, ...)
         self.arguments = create_model(
@@ -218,7 +220,7 @@ class Tool:
         args = self.arguments.model_validate(raw)
         # Keep nested operation models: edit_flow uses their discriminated Python types.
         values = {name: getattr(args, name) for name in type(args).model_fields}
-        deps = dependencies(ctx, token, values.pop("worktree"), values.pop("environment"), hidden)
+        deps = dependencies(ctx, token, values.pop("worktree", ""), values.pop("environment", ""), hidden)
         deps.check(write=self.write)
         if self.function in MASKED_READS:
             # Mask complete definitions before pagination and truncation; otherwise an offset or a
@@ -269,7 +271,14 @@ class Tool:
 # The assistant modules imported above have registered their tools. Sorted by name, the listing
 # does not depend on the order in which the server imported them.
 TOOLS = {
-    name: Tool(spec.function, write=spec.mcp != "read", edit=spec.mcp == "edit")
+    name: Tool(
+        spec.function,
+        write=spec.mcp in ("write", "edit"),
+        edit=spec.mcp == "edit",
+        branch=spec.mcp != "catalog",
+    )
     for name, spec in sorted(REGISTRY.items())
     if spec.mcp
 }
+# The tools of a Catalog only token.
+CATALOG_TOOLS = {name: tool for name, tool in TOOLS.items() if REGISTRY[name].mcp == "catalog"}

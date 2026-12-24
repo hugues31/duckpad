@@ -13,6 +13,7 @@ import duckdb
 
 from . import connection_probe, project_extensions, storage_listing
 from .access import Access
+from .agent_catalog import AgentCatalog
 from .catalog import Catalog, redact
 from .column_lineage import ColumnLineage
 from .data_catalog import DataCatalog
@@ -84,6 +85,7 @@ class Engine:
         self.shared_descriptions = SharedDescriptions(self)
         self.data_catalog = DataCatalog(self)
         self.published_datasets = PublishedDatasets(self)
+        self.agent_catalog = AgentCatalog(self)
         self.runs.publisher = self.published_datasets
         self.runs.journal.recover()
 

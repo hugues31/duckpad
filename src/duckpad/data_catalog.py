@@ -555,6 +555,21 @@ class DataCatalog:
             "connections": payload_connections,
         }
 
+    def searchable(self, user: Record) -> list[tuple[Record, list[_SearchEntry]]]:
+        """The connections an account sees, each with the folded texts of its tables and files."""
+        environment = self.catalog_environment()
+        index = self._ensure_search_index(environment["id"] if environment else None)
+        return [(c, index.get(c["id"], [])) for c in self.visible_connections(user)]
+
+    def described(self, connection: str, kind: str, schema: str, name: str) -> tuple[str, list[Record]]:
+        """The description of a table or file, and its columns, for an account that sees its connection."""
+        environment = self.catalog_environment()
+        key = ResourceKey(connection, "table" if kind == "table" else "file", schema, name)
+        information, columns, _ = self._assemble_resource_columns(
+            connection, environment["id"] if environment else None, key
+        )
+        return information["description"], columns
+
     def _normalize_resource_key(
         self, connection: Record, definition: Record, kind: str, schema: str, name: str
     ) -> ResourceKey:
