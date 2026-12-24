@@ -222,7 +222,7 @@ test("readers and read-only branches see no Add a chart, and a reader cannot sav
   await expect(
     panel.getByRole("button", { name: en.chartAdd, exact: true }),
   ).toHaveCount(0);
-  await page.unrouteAll();
+  await page.unrouteAll({ behavior: "wait" });
 
   const before = await snapshotOf(page, worktree);
   const username = `chart-reader-${Date.now()}`;

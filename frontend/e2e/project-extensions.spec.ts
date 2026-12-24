@@ -210,7 +210,7 @@ test("editors pick listed extensions and enter exact names when the browser is o
     "Built into the server's DuckDB: no download or import needed.",
   );
 
-  await page.unrouteAll();
+  await page.unrouteAll({ behavior: "wait" });
   await stubDuckDBWebsites(page, { offline: true });
   await page.reload();
   await expect(page.getByText(/cannot load the community list/)).toBeVisible();
