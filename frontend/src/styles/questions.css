@@ -357,6 +357,9 @@ a.question-row:hover {
   right: 5px;
   background: var(--surface);
 }
+.question-list li:has(.question-remove) .question-row {
+  padding-right: 40px;
+}
 .semantics-tab .question-row {
   font-weight: 400;
   color: var(--text);
