@@ -2697,7 +2697,7 @@
   "runReplacesDatasetMany": "Si elle réussit, cette exécution remplace les données de ces jeux publiés :",
   "openInFlow": "Ouvrir dans le flux",
   "datasetUpdated": "Mis à jour : {when}",
-  "datasetTests": "{passed} tests réussis sur {total}",
+  "datasetTests": "Tests réussis : {passed} sur {total}",
   "datasetUpdateFailed": "La dernière mise à jour a échoué ({when}) : voici les données précédentes.",
   "datasetCopyFailed": "La copie n’a pas pu être écrite ({when}).",
   "datasetOutputMissing": "Cette sortie n’existe plus sur main. Les lecteurs gardent la dernière copie, qu’aucune exécution ne met plus à jour.",

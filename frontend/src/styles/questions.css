@@ -173,7 +173,7 @@
 .answer-rows th {
   position: sticky;
   top: 0;
-  padding: 6px 13px;
+  padding: 6px;
   background: var(--surface-alt);
   border-bottom: 1px solid var(--border);
   font-size: 10px;
@@ -183,9 +183,15 @@
   white-space: nowrap;
 }
 .answer-rows td {
-  padding: 7px 13px;
+  padding: 7px 6px;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
+}
+.answer-rows :is(th, td):first-child {
+  padding-left: 13px;
+}
+.answer-rows :is(th, td):last-child {
+  padding-right: 13px;
 }
 .answer-rows .numeric {
   text-align: right;
