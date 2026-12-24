@@ -176,7 +176,7 @@ a model:
 | **the answer changed** | Its period is over, but the rows differ |
 | **the measure … changed since** | The formula of a measure is no longer the one it was verified with |
 | **the measure … is gone**, **no longer runs** | The query cannot be computed any more |
-| **no reference answer on this instance** | The question came with the project files; an Editor can check it here |
+| **no reference answer on this instance** | The question came with the project files, or its query was edited or follows a renamed column; an Editor can check it here |
 
 Open a question to see its current answer, beside the one you checked when they
 differ. **Accept the new answer** makes it the reference. **Correct** asks the question
