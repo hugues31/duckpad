@@ -1,9 +1,4 @@
-import {
-  AlertTriangle,
-  Check as CheckIcon,
-  CircleCheck,
-  Trash2,
-} from "lucide-react";
+import { AlertTriangle, CircleCheck, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { api, send, withQuery } from "./api";
@@ -464,7 +459,6 @@ function Checklist({
                     aria-pressed={reviewing}
                     onClick={() => onReviewing(!reviewing)}
                   >
-                    {reviewing && <CheckIcon size={12} aria-hidden="true" />}
                     {t("publishReview")}
                   </button>
                 )}

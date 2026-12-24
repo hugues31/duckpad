@@ -289,9 +289,11 @@ a.published-pill:hover {
   font-size: 12px;
   font-weight: 650;
 }
-.publication-checks .text-button svg {
-  margin: 0 3px -2px 0;
-  color: inherit;
+/* Marked without taking more room, so that the line does not move. */
+.publication-checks .text-button[aria-pressed="true"] {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 .publication-remove {
   margin-right: auto;
