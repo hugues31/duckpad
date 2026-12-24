@@ -298,7 +298,11 @@ test("a question asked on a dataset is verified, then replayed after each update
     await expect(panel.getByRole("cell", { name: "800" })).toBeVisible();
 
     const question = "Margin rate by segment in Q3 2026?";
-    await field.fill(question);
+    // As the page of another dataset sends it here.
+    await page.goto(
+      `/catalog?${new URLSearchParams({ dataset: "sales_margin", question })}`,
+    );
+    await expect(field).toHaveValue(question);
     await panel.getByRole("button", { name: "Ask" }).click();
     await expect(panel.getByRole("table")).toContainText("segmentmargin_rate");
     await expect(panel).toContainText(
