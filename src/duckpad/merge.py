@@ -1,6 +1,8 @@
 """Three-way merge of declarative project files with field-level conflicts."""
 
-from . import named_documents, project_files, variables
+from typing import Any
+
+from . import named_documents, project_files, semantics, variables
 from .json_read import loads
 from .util import Problem, dumps
 
@@ -42,9 +44,9 @@ def merge_values(base, current, proposed, path="", choices=None, evidence=None, 
     atomic_source |= (
         path.startswith("flow.json/partitions/") and path.count("/") == 3 and path.endswith("/values")
     )
-    # Whole entries of a named document, at `file/key/name`, are never merged field by field.
-    spec = project_files.matching(path.partition("/")[0]) if path.count("/") == 2 else None
-    atomic_source |= spec is not None and spec.merge == "named" and spec.whole_entries
+    # Whole entries of a named document, such as `charts.json/key/name`, never merge field by field.
+    spec = project_files.matching(path.partition("/")[0])
+    atomic_source |= spec is not None and spec.whole_entries == path.count("/")
     mode_change = (
         variable_path
         and path.count("/") == 1
@@ -150,16 +152,15 @@ def merge_files(base, current, proposal, choices=None, evidence=None, resolution
                         resolved = loads(resolution)
                     except (ValueError, TypeError) as error:
                         raise Problem(f"Combined contents for {name} must be valid JSON", 422) from error
-                named = [named_documents.by_name(v) for v in parsed] if spec.merge == "named" else [None]
+                entries = semantics if spec.section == "semantics" else named_documents
+                named: list[Any] = [entries.by_name(v) for v in parsed] if spec.merge == "named" else [None]
                 if all(v is not None for v in named):
                     # Branches that both add entries to an output the base lacks merge them by name.
                     for key in (named[1].keys() & named[2].keys()) - named[0].keys():
-                        named[0][key] = {}
+                        named[0][key] = entries.empty()
                     # Named documents merge entry by entry, keyed by output and name.
-                    merged, errors = merge_values(
-                        *named, name, choices, evidence, named_documents.by_name(resolved)
-                    )
-                    merged = named_documents.from_names(merged, [parsed[1], parsed[2], parsed[0]])
+                    merged, errors = merge_values(*named, name, choices, evidence, entries.by_name(resolved))
+                    merged = entries.from_names(merged, [parsed[1], parsed[2], parsed[0]])
                 else:
                     merged, errors = merge_values(*parsed, name, choices, evidence, resolved)
                 content = dumps(merged)

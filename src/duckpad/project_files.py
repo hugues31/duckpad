@@ -13,6 +13,7 @@ VARIABLES = Document("variables.json", "a JSON object of variables")
 EXTENSIONS = Document("extensions.json", "an object keyed by extension name")
 VIEWS = Document("views.json", "an object of views by node output")
 CHARTS = Document("charts.json", "an object of charts by node output")
+SEMANTICS = Document("semantics.json", "an object of measures and relationships by node output")
 
 
 @dataclass(frozen=True)
@@ -23,8 +24,9 @@ class FileType:
     merge: str = "text"
     pattern: str | None = None
     document: Document | None = None
-    # A `named` file merges entry by entry, either field by field or each entry as one unit.
-    whole_entries: bool = False
+    # A `named` file merges entry by entry. An entry at this depth, counted in keys below the file,
+    # merges as one unit; without a depth, entries merge field by field.
+    whole_entries: int | None = None
 
     def matches(self, path):
         return re.fullmatch(self.pattern, path) is not None if self.pattern else path == self.path
@@ -57,7 +59,8 @@ FILES = (
     FileType(VARIABLES.file, "variables", "variable", "declarations", document=VARIABLES),
     FileType(EXTENSIONS.file, "extensions", "file", "declarations", document=EXTENSIONS),
     FileType(VIEWS.file, "views", "view", "named", document=VIEWS),
-    FileType(CHARTS.file, "charts", "chart", "named", document=CHARTS, whole_entries=True),
+    FileType(CHARTS.file, "charts", "chart", "named", document=CHARTS, whole_entries=2),
+    FileType(SEMANTICS.file, "semantics", "semantics", "named", document=SEMANTICS, whole_entries=3),
     FileType("templates/*", "templates", "template", pattern=rf"templates/{ID}\.(?:sql|py)"),
     FileType("nodes/*", "node_sql", "node", pattern=rf"nodes/{ID}\.(?:sql|py)"),
     FileType("components/*.json", "components", "graph", "json", rf"components/{ID}\.json"),
@@ -67,7 +70,7 @@ FILES = (
     ),
 )
 ROOT_FILES = tuple(spec.path for spec in FILES if not spec.pattern)
-# Per-output named documents, such as views.json and charts.json.
+# Documents keyed by node output, such as views.json and semantics.json.
 NAMED = tuple(spec for spec in FILES if spec.merge == "named")
 
 

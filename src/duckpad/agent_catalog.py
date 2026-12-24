@@ -8,9 +8,9 @@ told apart from one that does not exist.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from .catalog_sql import MAX_SQL_LENGTH, Answer, SealedQueries, Source, UnknownRelation
 from .data_catalog import fold_text
@@ -25,8 +25,8 @@ if TYPE_CHECKING:
 SETTING = "agent_sql"
 SQL_OFF = (
     "SQL written by agents is turned off on this Duckpad instance (Instance settings → AI assistant). "
-    "describe_dataset and column_values still work; for other questions, ask a person who can open "
-    "the project."
+    "query_catalog still computes the measures of a dataset, and describe_dataset lists them; for other "
+    "questions, ask a person who can open the project."
 )
 AGENT_SQL = (
     "An agent wrote this SQL: no person checked that it computes what the question means. Say so when "
@@ -34,6 +34,8 @@ AGENT_SQL = (
 )
 # Names of readable datasets that an error suggests.
 MAX_SUGGESTED = 20
+K = TypeVar("K")
+T = TypeVar("T")
 IDENTIFIER = re.compile(r"[a-z0-9_]+")
 WORD = re.compile(r"[^\W_]+")
 
@@ -49,6 +51,8 @@ class Hit:
     schema: str = ""
     name: str = ""
     columns: list[str] = field(default_factory=list)
+    # The measures of a dataset that hold some.
+    measures: list[str] = field(default_factory=list)
     # Distinct words found, then where: a name or a description counts more than a column.
     rank: tuple[int, int] = (0, 0)
 
@@ -64,8 +68,8 @@ def word_pattern(word: str) -> re.Pattern[str]:
 
 
 def ranked(
-    words: list[re.Pattern[str]], header: str, columns: Iterable[tuple[str, str]]
-) -> tuple[tuple[int, int], list[str]]:
+    words: list[re.Pattern[str]], header: str, columns: Iterable[tuple[K, str]]
+) -> tuple[tuple[int, int], list[K]]:
     """How well folded texts answer a search, and the columns that hold at least one of its words."""
     inside = {index for index, word in enumerate(words) if word.search(header)}
     found, matched = set(inside), []
@@ -104,17 +108,30 @@ class AgentCatalog:
         hits = []
         for record, _ in self.datasets.readable(user):
             meaning = self.datasets.definitions(record)
-            header = fold_text(f"{record['id']} {record['name']} {meaning['description']}")
+            others, measures = self.engine.semantics.words(record)
+            header = fold_text(f"{record['id']} {record['name']} {meaning['description']} {others}")
             columns = [
                 (c["name"], fold_text(f"{c['name']} {meaning['columns'].get(c['name'], '')}"))
                 for c in self.datasets.columns(record)
             ]
-            rank, matched = ranked(words, header, columns)
-            hits.append(Hit("dataset", record, name=record["name"], columns=matched, rank=rank))
+            entries = [("measure", name, fold_text(text)) for name, text in measures]
+            entries += [("column", name, text) for name, text in columns]
+            rank, matched = ranked(words, header, [((kind, name), text) for kind, name, text in entries])
+            found = {k: [name for kind, name in matched if kind == k] for k in ("measure", "column")}
+            hits.append(
+                Hit(
+                    "dataset",
+                    record,
+                    name=record["name"],
+                    columns=found["column"],
+                    measures=found["measure"],
+                    rank=rank,
+                )
+            )
         for connection, entries in self.engine.data_catalog.searchable(user):
             for entry in entries:
                 rank, matched = ranked(words, entry.resource_folded, entry.columns)
-                hits.append(Hit(entry.kind, connection, entry.schema, entry.name, matched, rank))
+                hits.append(Hit(entry.kind, connection, entry.schema, entry.name, matched, rank=rank))
         if words:
             hits = [hit for hit in hits if hit.rank[0]]
         return sorted(
@@ -150,6 +167,11 @@ class AgentCatalog:
                 "name": hit.name,
                 "description": meaning["description"],
                 "updated": (hit.record["data"] or {}).get("updated"),
+                "matching_measures": [
+                    {key: measure[key] for key in ("name", "formula", "description")}
+                    for measure in self.engine.semantics.measures(hit.record)
+                    if measure["name"] in hit.measures[:columns]
+                ],
             }
         by_name = {column["name"]: column for column in known}
         result["matching_columns"] = [
@@ -171,6 +193,8 @@ class AgentCatalog:
             "name": view["name"],
             "description": view["description"],
             "waiting": data is None,
+            **{key: view[key] for key in ("measures", "relationships", "grain", "synonyms", "notes")},
+            "default_date": view["date"] or None,
             "columns": [{key: c[key] for key in ("name", "type", "description")} for c in view["columns"]],
         }
         if data is None:
@@ -273,43 +297,81 @@ class AgentCatalog:
             raise Problem("Pass one SELECT query in sql", 422)
         if len(sql) > MAX_SQL_LENGTH:
             raise Problem(f"The SQL is longer than {MAX_SQL_LENGTH:,} characters", 422)
-        for _ in range(3):
-            readable = {record["id"]: record for record, _ in self.datasets.readable(user)}
-            # Identifiers only hold these characters: a query cannot name another dataset.
-            named = [name for name in dict.fromkeys(IDENTIFIER.findall(sql.lower())) if name in readable]
-            opened = {name: readable[name] for name in named if self.datasets.columns(readable[name])}
-            try:
-                answer = self._run(sql, opened, limit)
-            except MissingCopy:
-                # A run replaced a copy since: read its new one.
-                continue
-            except UnknownRelation as error:
-                raise self._unknown(str(error), readable) from None
-            break
-        else:
-            raise Problem(
-                "The copy of a dataset is missing. The next run restores it.",
-                409,
-                {"code": "published_copy_missing"},
-            )
-        read = {name: opened[name] for name in answer.datasets}
+        _, answer, read = self._answer(user, limit, lambda _: sql, lambda sql: sql)
         self._still_readable(
             user, {name: {c["name"] for c in self.datasets.columns(record)} for name, record in read.items()}
         )
         return {
-            "columns": [{"name": name, "type": type_name} for name, type_name in answer.columns],
-            "rows": clean(answer.rows[:limit]),
-            "truncated": len(answer.rows) > limit,
+            **self._result(user, answer, read, limit),
             "sql": sql,
             "sql_author": "agent",
             "notice": AGENT_SQL,
+        }
+
+    def measure(self, user: Record, dataset: str, asked: Record, limit: int) -> Record:
+        """The first rows of declared measures by group. No agent wrote their SQL."""
+        prepared, answer, read = self._answer(
+            user,
+            limit,
+            lambda readable: self.engine.semantics.prepare(user, readable, dataset, asked),
+            lambda prepared: prepared.sql,
+        )
+        self._still_readable(user, prepared.read)
+        result = self._result(user, answer, read, limit)
+        if not result["rows"] or (not asked["group_by"] and all(v is None for v in result["rows"][0])):
+            result["note"] = "No row matches. Read the values of a filtered column with column_values."
+        return {
+            **result,
+            "dataset": prepared.dataset,
+            "measures": prepared.measures,
+            "relationships": prepared.relationships,
+            "sql": prepared.sql,
+            "sql_author": "duckpad",
+        }
+
+    def _answer(
+        self,
+        user: Record,
+        limit: int,
+        prepare: Callable[[dict[str, Record]], T],
+        query: Callable[[T], str],
+    ) -> tuple[T, Answer, dict[str, Record]]:
+        """What a query was prepared as, its first rows and the datasets it read."""
+        for _ in range(3):
+            readable = self.engine.semantics.readable(user)
+            try:
+                prepared = prepare(readable)
+                sql = query(prepared)
+                # Identifiers only hold these characters: a query cannot name another dataset.
+                named = [name for name in dict.fromkeys(IDENTIFIER.findall(sql.lower())) if name in readable]
+                opened = {name: readable[name] for name in named if self.datasets.columns(readable[name])}
+                answer = self.run(sql, opened, limit + 1)
+            except MissingCopy:
+                # A run replaced a copy since: read its new one.
+                continue
+            except UnknownRelation as error:
+                raise self.unknown(str(error), readable) from None
+            return prepared, answer, {name: opened[name] for name in answer.datasets}
+        raise Problem(
+            "The copy of a dataset is missing. The next run restores it.",
+            409,
+            {"code": "published_copy_missing"},
+        )
+
+    def _result(self, user: Record, answer: Answer, read: dict[str, Record], limit: int) -> Record:
+        return {
+            "columns": [{"name": name, "type": type_name} for name, type_name in answer.columns],
+            "rows": clean(answer.rows[:limit]),
+            # One more row was read, to tell whether there are others.
+            "truncated": len(answer.rows) > limit,
             "datasets": [
                 {"dataset": name, "name": record["name"], **self.origin(user, record)}
                 for name, record in read.items()
             ],
         }
 
-    def _run(self, sql: str, opened: dict[str, Record], limit: int) -> Answer:
+    def run(self, sql: str, opened: Mapping[str, Record], limit: int) -> Answer:
+        """The first `limit` rows of a query on the copies of some datasets, in a sealed worker."""
         copies = [(record["project"], record["data"]["id"]) for record in opened.values()]
         with self.datasets.copies.holding(copies) as paths:
             sources = [
@@ -322,11 +384,10 @@ class AgentCatalog:
                 )
                 for (name, record), path in zip(opened.items(), paths, strict=True)
             ]
-            # One more row tells whether there are others.
-            return self.queries.run(sql, sources, limit + 1)
+            return self.queries.run(sql, sources, limit)
 
     @staticmethod
-    def _unknown(name: str, readable: dict[str, Record]) -> Problem:
+    def unknown(name: str, readable: Mapping[str, Record]) -> Problem:
         if name.lower() in readable:
             return Problem(
                 f"The dataset {name.lower()} has no data yet: it waits for the next run",

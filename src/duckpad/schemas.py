@@ -592,6 +592,26 @@ class NewPublishedDataset(PublishedColumns):
     description: str | None = Field(default=None, max_length=10_000)
 
 
+class MeasureCheck(BaseModel):
+    """A formula on a published output; `compute` also reads its value on the copy."""
+
+    model_config = ConfigDict(extra="forbid")
+    node: str = Field(min_length=1, max_length=512)
+    port: str = Field(default="result", min_length=1, max_length=128)
+    formula: str = Field(max_length=10_000)
+    compute: bool = False
+
+
+class RelationshipCheck(BaseModel):
+    """Columns of a published output, each with the column that it matches in another dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+    node: str = Field(min_length=1, max_length=512)
+    port: str = Field(default="result", min_length=1, max_length=128)
+    dataset: str = Field(min_length=1, max_length=80)
+    columns: dict[str, str] = Field(min_length=1, max_length=20)
+
+
 class PublishedDatasetChanges(BaseModel):
     """Only the fields that are present change; `shown` and `hidden` change together."""
 

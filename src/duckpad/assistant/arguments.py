@@ -214,3 +214,19 @@ class ColumnDocumentation(Arguments):
     output: OutputPort
     column: str = Field(min_length=1)
     text: str
+
+
+class CatalogFilter(Arguments):
+    """A condition on a column, such as {"column": "region", "op": "in", "value": ["North"]}."""
+
+    column: str
+    op: Literal["=", "!=", "<", "<=", ">", ">=", "in", "not_in", "contains", "is_null", "is_not_null"] = "="
+    value: JsonValue = None
+
+
+class CatalogPeriod(Arguments):
+    """Days from start to end, both included, on the default date of the dataset or on another column."""
+
+    start: str | None = None
+    end: str | None = None
+    column: str | None = None

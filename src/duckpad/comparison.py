@@ -3,7 +3,7 @@
 from collections import Counter
 from enum import Enum
 
-from . import named_documents, partitions, processing, project_files, variables
+from . import named_documents, partitions, processing, project_files, semantics, variables
 from .bundle import files_to_bundle
 from .components import expand
 from .editor_definitions import definitions
@@ -86,7 +86,11 @@ def entities(bundle):
         add(f"file/{variables.FILE}", "file", variables.FILE, declared, variables.FILE)
     for spec in project_files.NAMED:
         shared = bundle.get(spec.section)
-        named = named_documents.by_name(shared)
+        if spec.section == "semantics" and (defined := semantics.entities(shared)) is not None:
+            for kind, identity, name, value in defined:
+                add(identity, kind, name, value, spec.path)
+            continue
+        named = named_documents.by_name(shared) if spec.section != "semantics" else None
         if named is not None:
             for key, values in sorted(named.items()):
                 for name, value in values.items():
@@ -144,8 +148,8 @@ def fields(before, after, prefix=""):
 
 
 def categories(kind, paths, before, after, language="sql"):
-    # Views and charts choose how rows are displayed; they never change a result.
-    if kind in ("documentation", "view", "chart"):
+    # Views and charts choose how rows are displayed, and measures what they mean; none change a result.
+    if kind in ("documentation", "view", "chart", "measure", "relationship", "semantics"):
         return ["documentation"]
     if kind == "node" and "sql" in paths and isinstance(before, dict) and isinstance(after, dict):
         other = [p for p in paths if p != "sql"]

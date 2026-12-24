@@ -17,6 +17,7 @@ from .agent_catalog import AgentCatalog
 from .catalog import Catalog, redact
 from .column_lineage import ColumnLineage
 from .data_catalog import DataCatalog
+from .dataset_semantics import DatasetSemantics
 from .datasets import Context
 from .execution.aggregates import Measure
 from .execution.contexts import ContextPool, automatic_resources
@@ -86,6 +87,7 @@ class Engine:
         self.data_catalog = DataCatalog(self)
         self.published_datasets = PublishedDatasets(self)
         self.agent_catalog = AgentCatalog(self)
+        self.semantics = DatasetSemantics(self, self.agent_catalog)
         self.runs.publisher = self.published_datasets
         self.runs.journal.recover()
 

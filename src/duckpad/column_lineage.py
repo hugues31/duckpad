@@ -88,6 +88,51 @@ def static_nodes(bundle, environment, computed):
     return nodes, edges, boundaries
 
 
+def row_source(query, dependencies):
+    """The input whose rows a query returns or aggregates, or None when no single one supplies them.
+
+    Tables joined to it only add columns, or repeat its rows. `every` tells that each of its rows
+    counts once, and `aggregated` that the query sums them up.
+    """
+    ctes, every, aggregated = {}, True, False
+    for depth in range(20):
+        while isinstance(query, exp.Subquery) and not query.args.get("pivots"):
+            query = query.this
+        if not isinstance(query, exp.Select) or query.find(exp.Unnest, exp.Explode, exp.Lateral):
+            return None
+        ctes.update({identifier_key(cte.alias): cte.this for cte in query.ctes})
+        sums = bool(query.args.get("group")) or any(
+            not item.find_ancestor(exp.Window, exp.Subquery)
+            for field in query.expressions
+            for item in field.find_all(exp.AggFunc)
+        )
+        if depth and (sums or query.args.get("distinct")):
+            # The rows are groups of those of the input.
+            return None
+        aggregated |= sums
+        joins = query.args.get("joins") or []
+        if query.args.get("distinct") or any(join.side in ("RIGHT", "FULL") for join in joins):
+            return None
+        every &= not joins and not any(
+            query.args.get(clause) for clause in ("where", "having", "qualify", "limit", "offset", "sample")
+        )
+        source = query.args["from_"].this if query.args.get("from_") else None
+        if isinstance(source, exp.Subquery):
+            query = source
+            continue
+        if not isinstance(source, exp.Table) or source.args.get("pivots"):
+            return None
+        every &= not source.args.get("sample")
+        if (key := identifier_key(source.name)) in ctes:
+            query = ctes.pop(key)
+        elif source.name in dependencies:
+            node, port = dependencies[source.name]
+            return {"node": node, "port": port, "every": every, "aggregated": aggregated}
+        else:
+            return None
+    return None
+
+
 class ColumnLineage:
     def __init__(self, engine):
         self.engine = engine
@@ -171,7 +216,11 @@ class ColumnLineage:
             raise Problem("Node or output not found", 404)
         result = {
             "node": node,
-            "outputs": [{"port": name, **value} for name, value in chosen.items() if value],
+            "outputs": [
+                {"port": name, **{key: item for key, item in value.items() if key != "rows"}}
+                for name, value in chosen.items()
+                if value
+            ],
         }
         if column is None:
             return deepcopy(result)
@@ -292,7 +341,7 @@ class ColumnLineage:
                 for port, relation in names.items():
                     statement = statements.get(port)
                     known = schemas.get((key, port))
-                    analyzed = None
+                    analyzed, rows = None, None
                     source = False
                     status = reason
                     missing = list(
@@ -314,6 +363,7 @@ class ColumnLineage:
                         # A block reading an earlier output remains a link, even on a source node.
                         reads = [t for t in query.find_all(exp.Table) if t.name in dependencies]
                         source = bool(statement["source"] and not reads and not generated_source(query))
+                        rows = row_source(query, dependencies)
                         native = known if (key, port) not in stale else None
                         describe_failed = False
                         # Columns retained from other definitions describe an older query: the
@@ -456,6 +506,7 @@ class ColumnLineage:
                         "tables": [{"node": e["source"], "port": e["source_handle"]} for e in incoming]
                         if reason == "python"
                         else [],
+                        "rows": rows,
                     }
                     if known and all(c["type"] for c in known):
                         with suppress(duckdb.Error):

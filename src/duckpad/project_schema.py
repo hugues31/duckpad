@@ -149,6 +149,8 @@ class Graph(Definition):
     # Descriptions a component definition seeds its instances with: documentation_problems
     # reports their shape, which leaves the project runnable.
     documentation: Any = None
+    # Measures and relationships it seeds them with, checked by semantics.problems.
+    semantics: Any = None
     # The project and component an imported definition came from.
     origin: Any = None
     nodes: list[Node] = Field(default_factory=list)
