@@ -2,13 +2,14 @@
 
 The assistant answers questions about the saved project: the flow, SQL,
 documentation, variables, execution history and, when enabled, existing output
-values and their lineage. From any page, it can also read the other projects
-you can open and the instance's connections, with your own rights. Project
-editors and administrators can ask it to change the open branch, with an Undo
-button for each saved change, and propose a run for your explicit approval. It
-cannot execute arbitrary SQL or change instance settings. Responses can be
-mistaken; inspect the cited nodes and tool results before relying on an
-explanation.
+values and their lineage. From any page, it can also read the other projects you
+can open and the instance's connections, with your own rights. Project editors
+and administrators can ask it to change the open branch, with an Undo button for
+each saved change, and propose a run for your explicit approval. The only SQL it
+can run is a read-only query on
+[published datasets](#ask-about-published-datasets), and it cannot change
+instance settings. Responses can be mistaken; inspect the cited nodes and tool
+results before relying on an explanation.
 
 The assistant stays on topic: Duckpad, your projects and their data, and data or
 software development questions such as SQL, DuckDB, data modeling, Python or
@@ -139,6 +140,22 @@ preserves the conversation. Expand tool cards to inspect results.
 Each turn is limited to 12 provider requests, 30 tool calls and two minutes.
 
 ![The compact assistant and the selected Northstar node](images/assistant-chat.png)
+
+## Ask about published datasets
+
+For a question about the business rather than about a flow, such as “What is the
+margin of each customer segment?”, the assistant starts with the
+[catalog](CATALOG.md). It searches the published datasets you can read, reads their
+description, and computes the answer with one read-only SQL query, which can join
+several datasets. The card of the call names them and shows the SQL and the rows.
+The answer should cite the date of the data and say that the assistant wrote the
+SQL: check the query before you rely on the figure. When nothing published
+answers, the assistant looks in the projects.
+
+Listing the values of a column and running SQL need **The assistant can read data**.
+An instance administrator can also turn off **Let agents write SQL on published
+datasets**, on the same settings page, for the assistant and for
+[external agents](MCP.md#answer-business-questions-from-the-catalog).
 
 ## Ask about other projects and connections
 
@@ -322,8 +339,8 @@ can inspect previews and lineage values up to **Maximum rows per tool call**
 (default 50), and execution messages and errors. A preview also holds at most
 50 columns and 1,000 values: on a wide output, the assistant reads fewer rows
 or only the columns your question needs. Turn it off to remove preview,
-aggregate and value-lineage tools entirely; run message text and error text are
-also withheld because they can contain values. A conversation created with data
+aggregate, value-lineage, column-value and SQL query tools entirely; run message
+text and error text are also withheld because they can contain values. A conversation created with data
 reading enabled cannot resume while the option is disabled: start a new one so
 its previous values are not resent.
 

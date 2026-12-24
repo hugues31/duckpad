@@ -107,6 +107,17 @@ flow, SQL, lineage, node names or the names of excluded columns; a test named af
 an excluded column, such as `email_present`, is left out of their page. A launch
 value is visible to every reader: do not use one to pass confidential information.
 
+### Agents and chatbots
+
+The assistant and external agents answer business questions from the same
+datasets, with the rights of the account they use. They find them, read their
+description, and can run read-only SQL that joins them; each answer cites the
+datasets with the date of their data. Good descriptions of the dataset and of its
+columns are what makes these answers right. To give a chatbot the catalog and
+nothing else, see [Connect an external chatbot](MCP.md#connect-an-external-chatbot).
+Administrators can turn the SQL off for the whole instance; see
+[Answer business questions from the catalog](MCP.md#answer-business-questions-from-the-catalog).
+
 ## Tables, views, and file storage
 
 - **Database connections** show their latest cached schemas, tables, views,
