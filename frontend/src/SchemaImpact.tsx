@@ -75,6 +75,7 @@ const BROKEN = {
   relationship: "reminderRelationship",
   grain: "reminderGrain",
   date: "reminderDate",
+  question: "reminderQuestion",
 } as const;
 
 /** What to check on published datasets before a merge changes them. */

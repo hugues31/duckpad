@@ -44,6 +44,10 @@ def merge_values(base, current, proposed, path="", choices=None, evidence=None, 
     atomic_source |= (
         path.startswith("flow.json/partitions/") and path.count("/") == 3 and path.endswith("/values")
     )
+    # A mix of the queries of two branches would be a question that nobody verified.
+    atomic_source |= (
+        path.startswith(semantics.FILE + "/") and path.count("/") == 3 and path.split("/")[2] == "questions"
+    )
     # Whole entries of a named document, such as `charts.json/key/name`, never merge field by field.
     spec = project_files.matching(path.partition("/")[0])
     atomic_source |= spec is not None and spec.whole_entries == path.count("/")

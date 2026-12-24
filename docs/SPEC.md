@@ -117,7 +117,7 @@ the open branch and to every other branch the user can open:
 | Historical executed SQL and data-test results | SQL tool absent; result text withheld | Yes, bounded; connection secrets redacted |
 | Run proposals, approval/refusal and launched run metadata | For project editors/admins; always explicitly approved | Same |
 | Output preview values and filters | Tool absent | Bounded existing output rows |
-| Published datasets the account can read: names, descriptions, measures, relationships, columns, dates, versions and test states | Yes | Yes |
+| Published datasets the account can read: names, descriptions, measures, relationships, verified questions with their queries, columns, dates, versions and test states | Yes | Yes |
 | Published dataset values: distinct values of a column, measures by group, and rows of a read-only `SELECT` | Tools absent | Bounded rows, with the origin of each dataset |
 | Value lineage: selected value, SQL/expression, contributing values, source/schema metadata and limitations | Tool absent | Bounded contribution pages |
 | Downstream row impact: verdict, evaluated predicates, group keys and produced rows | Tool absent | Bounded step pages and produced rows |

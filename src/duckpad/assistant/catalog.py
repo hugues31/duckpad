@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic_ai import RunContext
 
 from ..util import Problem
+from ..verified_questions import normalized
 from .arguments import CatalogFilter, CatalogPeriod
 from .registry import tool
 from .tools import MAX_COLUMNS, MAX_RESULT_CHARS, MAX_TEXT_CHARS, Dependencies
@@ -19,6 +20,8 @@ from .tools import MAX_COLUMNS, MAX_RESULT_CHARS, MAX_TEXT_CHARS, Dependencies
 MATCHING_COLUMNS = 5
 # Tests and launch values that a description lists, and items of a list, a map or a struct in a value.
 MAX_LISTED = 50
+# Characters of the verified questions that a description lists: a search finds the others.
+MAX_QUESTIONS_CHARS = 4000
 
 
 def shortened(value):
@@ -46,6 +49,16 @@ def fitting(items, budget=MAX_RESULT_CHARS):
     return kept
 
 
+def allowed(result, config):
+    """A dataset without its verified questions when the assistant may not read data.
+
+    Their filters hold values of the data, and nothing could run their queries.
+    """
+    if config["allow_data"]:
+        return result
+    return {key: value for key, value in result.items() if key != "verified_questions"}
+
+
 def record_dataset(ctx, user, identity):
     """Record the read of a dataset, so that later turns check again that its reader may open it."""
     datasets = ctx.deps.services.engine.published_datasets
@@ -62,16 +75,17 @@ def search_catalog(ctx: RunContext[Dependencies], query: str = "", offset: int =
 
     Start here for a business question. The words are searched in names, measures, columns and
     descriptions; results that hold the most words come first, with the measures and columns that
-    matched. An empty query lists everything. A result of type dataset is ready to use: pass its dataset identifier to
+    matched, and the verified_questions, whose query a person checked. An empty query lists
+    everything. A result of type dataset is ready to use: pass its dataset identifier to
     describe_dataset, column_values and query_catalog. Tables and files are only described here:
     query_catalog cannot read them.
     """
-    user, _ = ctx.deps.check()
+    user, config = ctx.deps.check()
     catalog = ctx.deps.services.engine.agent_catalog
     hits = catalog.find(user, query)
     offset = max(0, offset)
     page = hits[offset : offset + max(1, min(limit, 50))]
-    items = fitting(catalog.presented(hit, MATCHING_COLUMNS) for hit in page)
+    items = fitting(allowed(catalog.presented(hit, MATCHING_COLUMNS), config) for hit in page)
     for hit in page[: len(items)]:
         if hit.type == "dataset":
             record_dataset(ctx, user, hit.record["id"])
@@ -95,12 +109,14 @@ def describe_dataset(ctx: RunContext[Dependencies], dataset: str, column_offset:
     Call it before query_catalog. measures are the figures its owners define, with their formula and
     synonyms: use them rather than your own formula. relationships lead to other datasets: group or
     filter by a column of one as name.column. grain is what one row is, default_date the column that
-    a period reads, and notes are written for you. columns gives the exact names and types. It lists
+    a period reads, and notes are written for you. verified_questions are questions whose answer a
+    person checked: when one asks the same as yours, pass its query to query_catalog, with your own
+    dates or filters if they differ. columns gives the exact names and types. It lists
     at most 50 columns: column_count is their total, and next_column_offset, passed as
     column_offset, gives the next ones. updated is the date of the data: cite it in an answer.
     """
-    user, _ = ctx.deps.check()
-    result = ctx.deps.services.engine.agent_catalog.describe(user, dataset)
+    user, config = ctx.deps.check()
+    result = allowed(ctx.deps.services.engine.agent_catalog.describe(user, dataset), config)
     record_dataset(ctx, user, result["dataset"])
     columns, offset = result.pop("columns"), max(0, column_offset)
     listed = fitting(columns[offset : offset + MAX_COLUMNS])
@@ -109,10 +125,16 @@ def describe_dataset(ctx: RunContext[Dependencies], dataset: str, column_offset:
         if key in result:
             values = result[key]
             result[key] = dict(list(values.items())[:MAX_LISTED]) if key != "tests" else values[:MAX_LISTED]
-    measures = result.pop("measures")
+    measures, questions = result.pop("measures"), result.pop("verified_questions", [])
     result["measures"] = fitting(measures)
     if len(result["measures"]) < len(measures):
         result["other_measures"] = [measure["name"] for measure in measures[len(result["measures"]) :]]
+    result["verified_questions"] = fitting(questions, MAX_QUESTIONS_CHARS)
+    if len(result["verified_questions"]) < len(questions):
+        result["note"] = (
+            f"{len(questions) - len(result['verified_questions'])} more verified questions: search_catalog "
+            "finds those that hold the words of a question."
+        )
     return {
         **shortened(result),
         "columns": listed,
@@ -190,6 +212,8 @@ def query_catalog(
     count = len(result["columns"])
     if count > MAX_COLUMNS:
         raise Problem(f"The query returns {count} columns: select at most {MAX_COLUMNS}", 422)
+    query = {"sql": sql} if sql.strip() else {**asked, "order": [list(item) for item in asked["order"]]}
+    ctx.deps.answer = {"query": normalized({**query, "limit": limit}), **result}
     rows = fitting(result["rows"])
     result["truncated"] = result["truncated"] or len(rows) < len(result["rows"])
     return {**result, "rows": rows}

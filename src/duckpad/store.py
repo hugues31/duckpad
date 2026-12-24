@@ -631,6 +631,36 @@ class Store:
             rows = session.exec(query.order_by(func.lower(m.PublishedDataset.name), m.PublishedDataset.id))
             return [self._record("published_dataset", row, session) for row in rows]
 
+    def verified_answers(self, dataset=None):
+        """What the last check of each query found and read, by query, or by dataset then query."""
+        answer = m.VerifiedAnswer
+        query = select(answer.dataset, answer.query, answer.state, answer.read)
+        if dataset is not None:
+            query = query.where(answer.dataset == dataset)
+        result = {}
+        with self.session() as session:
+            for owner, key, state, read in session.exec(query):
+                result.setdefault(owner, {})[key] = {**state, "read": read}
+        return result if dataset is None else result.get(dataset, {})
+
+    def verified_reference(self, dataset, query):
+        """The rows someone verified for a query on this instance, or None."""
+        with self.session() as session:
+            row = session.get(m.VerifiedAnswer, (dataset, query))
+            return row.reference if row is not None else None
+
+    def put_verified_answer(self, dataset, query, *, state, read, reference):
+        with self.session() as session:
+            session.merge(
+                m.VerifiedAnswer(dataset=dataset, query=query, state=state, read=read, reference=reference)
+            )
+            session.flush()
+
+    def delete_verified_answers(self, dataset, queries):
+        with self.session() as session:
+            answer = m.VerifiedAnswer
+            session.exec(delete(answer).where(answer.dataset == dataset, col(answer.query).in_(queries)))
+
     def scenarios(self, project=None):
         statement = select(m.Scenario).order_by(literal_column("rowid"))
         if project is not None:

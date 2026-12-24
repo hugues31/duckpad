@@ -326,13 +326,14 @@ read by its identifier.
 
 1. `search_catalog` finds datasets, then tables and files of
    [shared connections](CATALOG.md), by business words looked up in their names,
-   measures, synonyms, columns and descriptions. Results that hold the most words come
+   measures, verified questions, synonyms, columns and descriptions. Results that hold the most words come
    first, with the measures and columns that matched. An empty query lists everything. Tables and files are
    described only: `query_catalog` reads published datasets alone.
 2. `describe_dataset` tells what a dataset means: its description,
    [measures, relationships](CATALOG.md#say-what-a-dataset-means), grain, default
    date, synonyms and notes, columns with their types and definitions, number of rows,
-   date of its data, run, version and test results.
+   date of its data, run, version and test results. `verified_questions` are the
+   questions whose answer someone [checked](CATALOG.md#verified-questions).
 3. `column_values` lists the distinct values of a column with their number of rows,
    to filter on a value exactly as it is written.
 4. `query_catalog` computes measures of a dataset. “What was the margin rate by
@@ -356,6 +357,13 @@ read by its identifier.
 | `period` | Days from `start` to `end`, both included, on the default date of the dataset or on its own `column` |
 | `order` | Measures and groups to sort by, each with `asc` or `desc` |
 | `limit` | Rows returned, 50 at most |
+
+Each of the `verified_questions` holds a `question`, its `query` and the day it was
+`verified`. The query is what `query_catalog` takes, so an agent runs it as it is for the
+same question, or adapts its filters and period for a close one. Only questions that
+still hold are given: the formula of their measures is the same, their query runs, and
+their answer has not changed if their period is over. `search_catalog` also finds a
+dataset by its verified questions, and returns those that matched.
 
 Duckpad writes the SQL from the definitions. It follows a relationship only to a
 dataset with at most one row per matching value, so no row is counted twice, and

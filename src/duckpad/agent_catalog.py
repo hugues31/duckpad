@@ -10,12 +10,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, TypeVar
 
-from .catalog_sql import MAX_SQL_LENGTH, Answer, SealedQueries, Source, UnknownRelation
+from .catalog_sql import Answer, SealedQueries, Source, UnknownRelation
 from .data_catalog import fold_text
 from .execution.results import NUMERIC_TYPES, TEMPORAL_TYPES
 from .published_copies import TABLE, MissingCopy, projection
+from .semantics import MAX_SQL_LENGTH
 from .types import Record
 from .util import Problem, clean, qi
 
@@ -32,6 +34,8 @@ AGENT_SQL = (
     "An agent wrote this SQL: no person checked that it computes what the question means. Say so when "
     "you give the result, with the datasets below and the date of their last update."
 )
+# Verified questions that a search result shows, among those that hold searched words.
+MATCHING_QUESTIONS = 3
 # Names of readable datasets that an error suggests.
 MAX_SUGGESTED = 20
 K = TypeVar("K")
@@ -54,6 +58,8 @@ class Hit:
     # The measures of a dataset that hold some, and all its definitions.
     measures: list[str] = field(default_factory=list)
     meaning: Record = field(default_factory=dict)
+    # Its verified questions that hold some, as agents get them.
+    questions: list[Record] = field(default_factory=list)
     # Distinct words found, then where: a name or a description counts more than a column.
     rank: tuple[int, int] = (0, 0)
 
@@ -107,7 +113,9 @@ class AgentCatalog:
         """
         words = [word_pattern(word) for word in dict.fromkeys(WORD.findall(fold_text(query)))]
         hits = []
-        for record, _ in self.datasets.readable(user):
+        readable = self.engine.semantics.readable(user)
+        checked = self.engine.store.verified_answers()
+        for record in readable.values():
             meaning = self.datasets.definitions(record)
             others, measures = self.engine.semantics.words(record, meaning["semantics"])
             header = fold_text(f"{record['id']} {record['name']} {meaning['description']} {others}")
@@ -117,8 +125,15 @@ class AgentCatalog:
             ]
             entries = [("measure", name, fold_text(text)) for name, text in measures]
             entries += [("column", name, text) for name, text in columns]
+            questions = self.examples(
+                self.engine.questions.presented(user, record, meaning["semantics"], readable, checked)
+            )
+            entries += [("question", q["question"], fold_text(q["question"])) for q in questions]
             rank, matched = ranked(words, header, [((kind, name), text) for kind, name, text in entries])
-            found = {k: [name for kind, name in matched if kind == k] for k in ("measure", "column")}
+            found = {
+                k: [name for kind, name in matched if kind == k] for k in ("measure", "column", "question")
+            }
+            asked = {question["question"]: question for question in questions}
             hits.append(
                 Hit(
                     "dataset",
@@ -127,6 +142,7 @@ class AgentCatalog:
                     columns=found["column"],
                     measures=found["measure"],
                     meaning=meaning,
+                    questions=[asked[text] for text in found["question"]],
                     rank=rank,
                 )
             )
@@ -178,6 +194,8 @@ class AgentCatalog:
                     if measure["name"] in hit.measures[:columns]
                 ],
             }
+            if hit.questions:
+                result["verified_questions"] = hit.questions[:MATCHING_QUESTIONS]
         by_name = {column["name"]: column for column in known}
         result["matching_columns"] = [
             {key: by_name[name][key] for key in ("name", "type", "description")}
@@ -185,6 +203,21 @@ class AgentCatalog:
             if name in by_name
         ]
         return result
+
+    def examples(self, questions: list[Record]) -> list[Record]:
+        """The verified questions that nothing puts in doubt, each with the call that answers it."""
+        sql = self.settings()["enabled"]
+        return [
+            {
+                "question": question["question"],
+                "query": question["query"]
+                if "sql" in question["query"]
+                else {"dataset": question["dataset"], **question["query"]},
+                "verified": question["verified"],
+            }
+            for question in questions
+            if question["offered"] and (sql or "sql" not in question["query"])
+        ]
 
     # Describing
 
@@ -200,6 +233,7 @@ class AgentCatalog:
             "waiting": data is None,
             **{key: view[key] for key in ("measures", "relationships", "grain", "synonyms", "notes")},
             "default_date": view["date"] or None,
+            "verified_questions": self.examples(view["questions"]),
             "columns": [{key: c[key] for key in ("name", "type", "description")} for c in view["columns"]],
         }
         if data is None:
@@ -295,14 +329,19 @@ class AgentCatalog:
     # Querying
 
     def query(self, user: Record, sql: str, limit: int) -> Record:
-        """The first rows of one SELECT on the datasets an account may read, and their origin."""
+        """The first rows of the SELECT of an agent, and the origin of the datasets it reads."""
         if not self.settings()["enabled"]:
             raise Problem(SQL_OFF, 403, {"code": "agent_sql_off"})
+        return {**self.select(user, sql, limit), "notice": AGENT_SQL}
+
+    def select(self, user: Record, sql: str, limit: int) -> Record:
+        """The first rows of one SELECT on the datasets an account may read, and their origin."""
         if not sql.strip():
             raise Problem("Pass one SELECT query in sql", 422)
         if len(sql) > MAX_SQL_LENGTH:
             raise Problem(f"The SQL is longer than {MAX_SQL_LENGTH:,} characters", 422)
-        _, answer, read = self._answer(user, limit, lambda _: sql, lambda sql: sql)
+        readable = partial(self.engine.semantics.readable, user)
+        _, answer, read = self.answer(readable, limit, lambda _: sql, lambda sql: sql)
         self._still_readable(
             user, {name: {c["name"] for c in self.datasets.columns(record)} for name, record in read.items()}
         )
@@ -310,13 +349,12 @@ class AgentCatalog:
             **self._result(user, answer, read, limit),
             "sql": sql,
             "sql_author": "agent",
-            "notice": AGENT_SQL,
         }
 
     def measure(self, user: Record, dataset: str, asked: Record, limit: int) -> Record:
         """The first rows of declared measures by group. No agent wrote their SQL."""
-        prepared, answer, read = self._answer(
-            user,
+        prepared, answer, read = self.answer(
+            partial(self.engine.semantics.readable, user),
             limit,
             lambda readable: self.engine.semantics.prepare(user, readable, dataset, asked),
             lambda prepared: prepared.sql,
@@ -333,20 +371,21 @@ class AgentCatalog:
             "dataset": prepared.dataset,
             "measures": prepared.measures,
             "relationships": prepared.relationships,
+            **({"period": prepared.period} if prepared.period else {}),
             "sql": prepared.sql,
             "sql_author": "duckpad",
         }
 
-    def _answer(
+    def answer(
         self,
-        user: Record,
+        datasets: Callable[[], dict[str, Record]],
         limit: int,
         prepare: Callable[[dict[str, Record]], T],
         query: Callable[[T], str],
     ) -> tuple[T, Answer, dict[str, Record]]:
-        """What a query was prepared as, its first rows and the datasets it read."""
+        """What a query was prepared as, its first rows and those of the `datasets` that it read."""
         for _ in range(3):
-            readable = self.engine.semantics.readable(user)
+            readable = datasets()
             try:
                 prepared = prepare(readable)
                 sql = query(prepared)

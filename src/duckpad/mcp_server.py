@@ -28,7 +28,8 @@ from .client_options import (
 CATALOG_GUIDE = (
     "For a business question, start with search_catalog: published datasets are the data that their "
     "owners offer to readers, with definitions and tests. Then call describe_dataset for its measures, "
-    "relationships and columns, column_values to write a filter with the exact values, and query_catalog "
+    "relationships, columns and verified questions, whose query answers the same question or a close one, "
+    "column_values to write a filter with the exact values, and query_catalog "
     "to compute the answer: with the measures that its owners define when they fit, otherwise with one "
     "read-only SELECT, joins included. In the answer, name the measures, and each dataset with the date it "
     "was updated and any test in warning; say so when you wrote the SQL yourself. "

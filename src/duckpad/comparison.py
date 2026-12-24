@@ -149,7 +149,7 @@ def fields(before, after, prefix=""):
 
 def categories(kind, paths, before, after, language="sql"):
     # Views and charts choose how rows are displayed, and measures what they mean; none change a result.
-    if kind in ("documentation", "view", "chart", "measure", "relationship", "semantics"):
+    if kind in ("documentation", "view", "chart", "measure", "relationship", "question", "semantics"):
         return ["documentation"]
     if kind == "node" and "sql" in paths and isinstance(before, dict) and isinstance(after, dict):
         other = [p for p in paths if p != "sql"]

@@ -527,7 +527,7 @@ class ImpactEdit(Model):
     parameters: list[str] | None = None
     after: str | None = None
     # What the entry defines about a published dataset, when it is not code.
-    definition: Literal["measure", "relationship", "grain", "date"] | None = None
+    definition: Literal["measure", "relationship", "grain", "date", "question"] | None = None
 
 
 class ImpactColumn(Model):
@@ -645,7 +645,7 @@ class ExportLocation(Model):
 class BrokenDefinition(Model):
     """A measure, a relationship, the grain or the default date naming a column the merge removes."""
 
-    kind: Literal["measure", "relationship", "grain", "date"]
+    kind: Literal["measure", "relationship", "grain", "date", "question"]
     name: str
     column: str
 

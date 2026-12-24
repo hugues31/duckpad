@@ -24,6 +24,7 @@ from .reshape import identifier_key
 from .semantic_suggestions import Flow, Target, computed_alike, grain_key, joined_alike, suggest
 from .types import Record
 from .util import Problem, clean, digest, qi
+from .verified_questions import MEASURE_DOUBTS, measure_doubt
 
 if TYPE_CHECKING:
     from .agent_catalog import AgentCatalog
@@ -42,6 +43,8 @@ class Computation:
     dataset: str
     measures: list[Record]
     relationships: list[Record]
+    # The days it keeps, with the column that dates them.
+    period: Record | None
     # The columns read from each dataset, checked again once the rows are read.
     read: dict[str, set[str]]
 
@@ -76,12 +79,16 @@ class DatasetSemantics:
     # `entry` holds the definitions as written, in the version that `PublishedDatasets.definitions` reads.
 
     def presented(
-        self, user: Record, record: Record, entry: Record, readable: Mapping[str, Record] | None = None
+        self,
+        user: Record | None,
+        record: Record,
+        entry: Record,
+        readable: Mapping[str, Record] | None = None,
     ) -> Record:
         """The definitions an account can use: they only name columns and datasets it can read."""
         types = self.types(record)
         if readable is None:
-            readable = self.readable(user) if entry.get("relationships") else {}
+            readable = self.readable(user) if user and entry.get("relationships") else {}
         relationships = []
         for relationship in entry.get("relationships", []):
             target = readable.get(relationship["dataset"])
@@ -196,9 +203,12 @@ class DatasetSemantics:
     # Computing measures
 
     def prepare(
-        self, user: Record, readable: Mapping[str, Record], identity: str, asked: Record
+        self, user: Record | None, readable: Mapping[str, Record], identity: str, asked: Record
     ) -> Computation:
-        """The query that computes measures of a dataset, or a Problem telling what to correct."""
+        """The query that computes measures of a dataset, or a Problem telling what to correct.
+
+        Without a `user`, Duckpad asks for the members of the project.
+        """
         identity = identity.strip()
         if identity not in readable:
             raise self.catalog.unknown(identity, readable)
@@ -256,11 +266,14 @@ class DatasetSemantics:
             identity,
             [{key: m[key] for key in ("name", "formula", "description", "format")} for m in chosen],
             [item for item in known["relationships"] if item["name"] in joins],
+            {"column": request.period[0].label, **{k: v for k, v in asked["period"].items() if k != "column"}}
+            if request.period
+            else None,
             read,
         )
 
     def _chosen(
-        self, user: Record, record: Record, entry: Record, known: Record, names: list[str]
+        self, user: Record | None, record: Record, entry: Record, known: Record, names: list[str]
     ) -> list[Record]:
         by_name = {identifier_key(measure["name"]): measure for measure in known["measures"]}
         if not names:
@@ -277,7 +290,7 @@ class DatasetSemantics:
             if key in by_name:
                 chosen[key] = by_name[key]
                 continue
-            if self.datasets.role(user, record["project"]) is not None:
+            if user is None or self.datasets.role(user, record["project"]) is not None:
                 # A member learns why a measure of their project is not computed.
                 for measure in entry.get("measures", []):
                     if identifier_key(measure["name"]) == key:
@@ -409,6 +422,8 @@ class DatasetSemantics:
         columns, others = self.columns(worktree, snapshot, record)
         _, entry = semantics.defined(bundle, node, port)
         found = self._suggestions(user, worktree, snapshot, record, columns, entry)
+        # What the last update of the data told, whatever the version that this branch shows.
+        questions = self.engine.questions.presented(user, record, entry, effective=False)
         return {
             "dataset": {
                 "id": record["id"],
@@ -420,6 +435,7 @@ class DatasetSemantics:
             "columns": columns,
             "waiting": self._waiting(entry, columns, others["new"]),
             "problems": self._problems(user, record, entry, columns, others),
+            "questions": [{k: q[k] for k in ("question", "state", "measure")} for q in questions],
             **found,
         }
 
@@ -536,11 +552,24 @@ class DatasetSemantics:
     def _problems(
         self, user: Record, record: Record, entry: Record, columns: list[Record], others: Record
     ) -> list[Record]:
-        """Definitions that name a column or a dataset which is not there, for the project's members."""
+        """Definitions that name something which is not there, for the project's members."""
+        result = [
+            {
+                "kind": "question",
+                "name": question["question"],
+                "column": None,
+                "measure": measure,
+                "reason": reason,
+                "text": MEASURE_DOUBTS[reason].format(measure),
+            }
+            for question in entry.get("questions", [])
+            for reason, measure in [measure_doubt(question, entry)]
+            if reason
+        ]
         if not columns:
             # The output is not known yet: nothing tells that a column is gone.
-            return []
-        names, result = [column["name"] for column in columns], []
+            return result
+        names = [column["name"] for column in columns]
         excluded = others["excluded"]
 
         def missing(kind: str, name: str, column: str) -> None:
@@ -641,7 +670,12 @@ class DatasetSemantics:
             if not entry:
                 continue
             columns, others = self.columns(worktree, snapshot, record)
-            labels = {"measure": "Measure {}", "relationship": "Relationship {}", "grain": "What one row is"}
+            labels = {
+                "measure": "Measure {}",
+                "relationship": "Relationship {}",
+                "grain": "What one row is",
+                "question": "Verified question “{}”",
+            }
             for problem in self._problems(user, record, entry, columns, others):
                 subject = labels.get(problem["kind"], "The default date").format(problem["name"])
                 result.append(
@@ -743,6 +777,11 @@ class DatasetSemantics:
         named += [
             ("grain", "", entry.get("grain", [])),
             ("date", "", [entry["date"]] if entry.get("date") else []),
+        ]
+        # The columns of another dataset, such as `customers.segment`, are not this output's.
+        named += [
+            ("question", q["question"], [c for c in semantics.question_columns(q["query"]) if "." not in c])
+            for q in entry.get("questions", [])
         ]
         for kind, name, used in named:
             if missing := next((column for column in used if column not in columns), None):

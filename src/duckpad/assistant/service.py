@@ -117,6 +117,8 @@ HERE = """
 "This project", "this branch", "this node", "here" and an unqualified node name in the user's
 message mean those of this page context, even right after another project was discussed."""
 MAX_TURNS = 100
+# What one answer may cost, in a conversation as for a question tried on a dataset.
+USAGE_LIMITS = UsageLimits(request_limit=12, tool_calls_limit=30)
 # The title of a conversation until its first prompt names it, unless the user renames it first.
 UNTITLED = "New conversation"
 # Seconds between access rechecks while a response streams; tools recheck on every call.
@@ -462,7 +464,7 @@ class Assistant:
                     deps=deps,
                     deferred_tool_results=deferred,
                     message_history=history,
-                    usage_limits=UsageLimits(request_limit=12, tool_calls_limit=30),
+                    usage_limits=USAGE_LIMITS,
                     timeout=TURN_TIMEOUT,
                     cancellation_token=cancellation,
                 ) as stream:

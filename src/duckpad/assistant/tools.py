@@ -94,6 +94,8 @@ class Dependencies:
     earlier: list[dict] = dataclasses.field(default_factory=list)
     # Tool call -> the edit its user confirmed, when this response resumes after a confirmation.
     confirmed: dict[str, dict] = dataclasses.field(default_factory=dict)
+    # The last query on published datasets that was computed, with all the rows it returned.
+    answer: dict | None = None
 
     def __post_init__(self):
         if self.secrets is None:

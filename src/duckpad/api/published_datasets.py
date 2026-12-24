@@ -22,6 +22,7 @@ from .security import project_role, signed_in, worktree_role
 def router(ctx: Context) -> APIRouter:
     api = APIRouter()
     datasets, semantics = ctx.services.engine.published_datasets, ctx.services.engine.semantics
+    questions = ctx.services.engine.questions
 
     # Reading: any signed-in account asks, and the service answers 404 for what it may not see.
 
@@ -70,7 +71,22 @@ def router(ctx: Context) -> APIRouter:
             background=BackgroundTask(opened.close),
         )
 
+    @api.get(
+        "/api/published-datasets/{dataset}/question", response_model=None, dependencies=[Depends(signed_in)]
+    )
+    def answer_question(
+        dataset: str, request: Request, text: Annotated[str, Query(min_length=1, max_length=500)]
+    ) -> Encoded:
+        """The answer of a verified question on the current data, without a model."""
+        return Encoded(questions.answer(request.state.user, dataset, text))
+
     # Changing a dataset takes a role in its project, which the service checks.
+
+    @api.post(
+        "/api/published-datasets/{dataset}/questions", response_model=None, dependencies=[Depends(signed_in)]
+    )
+    def verify_question(dataset: str, data: schemas.NewVerifiedQuestion, request: Request) -> Encoded:
+        return Encoded(questions.verify(request.state.user, dataset, data))
 
     @api.patch("/api/published-datasets/{dataset}", response_model=None, dependencies=[Depends(signed_in)])
     def update_dataset(dataset: str, data: schemas.PublishedDatasetChanges, request: Request) -> Encoded:

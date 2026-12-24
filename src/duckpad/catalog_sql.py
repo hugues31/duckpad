@@ -17,7 +17,7 @@ import os
 import re
 import shutil
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +37,6 @@ QUERY_TIMEOUT = 30.0
 # Queries running at once on the instance, and how long another one waits for its turn.
 MAX_QUERIES = 4
 QUEUE_WAIT = 5.0
-MAX_SQL_LENGTH = 10_000
 THREADS = min(4, os.cpu_count() or 1)
 RESOURCES = {"threads": THREADS, "memory_limit": "1GiB", "max_temp_directory_size": "2GiB"}
 # What the whole process may allocate: DuckDB's limit leaves out the text of a result.
@@ -260,6 +259,18 @@ class SealedQueries:
     def __init__(self, directory: Path, *, isolated: bool) -> None:
         self.directory, self.isolated = directory, isolated
         self.slots = threading.BoundedSemaphore(MAX_QUERIES)
+        self.guard = threading.Lock()
+        # What stops each running query, and whether the instance stops: no other one starts then.
+        self.running: set[Callable[[], None]] = set()
+        self.closed = False
+
+    def close(self) -> None:
+        """Stop the running queries, which end with an error."""
+        with self.guard:
+            self.closed = True
+            running = list(self.running)
+        for stop in running:
+            stop()
 
     def run(self, sql: str, sources: list[Source], limit: int) -> Answer:
         """The first `limit` rows of a query on these sources, whose files stay until this returns."""
@@ -285,6 +296,10 @@ class SealedQueries:
         timer.daemon = True
         timer.start()
         try:
+            with self.guard:
+                self.running.add(expire)
+                if self.closed:
+                    expired.set()
             database = Database(self._policy(sources, temporary), canceled=expired)
             if expired.is_set():
                 raise timed_out()
@@ -309,6 +324,8 @@ class SealedQueries:
             raise self._explained(error, database, sources, temporary) from None
         finally:
             timer.cancel()
+            with self.guard:
+                self.running.discard(expire)
             if database is not None:
                 with suppress(Problem, OSError):
                     database.close()

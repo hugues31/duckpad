@@ -1055,7 +1055,7 @@ test("capture branch creation and a real parameter comparison", async ({
     })
     .toBe("refunded");
   // The flow with its changed step, the list of changes and the values before and after.
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 980 });
   await page.getByRole("link", { name: "History", exact: true }).click();
   await page
     .getByRole("button", { name: "Compare versions", exact: true })
@@ -1618,6 +1618,169 @@ test("assistant settings and contextual chat", async ({ page }) => {
     page.getByRole("dialog", { name: "AI assistant" }),
   ).toBeVisible();
   await capture(page, "assistant-chat");
+});
+
+test("a question on a published dataset, with how it was computed", async ({
+  page,
+}) => {
+  const created = await (
+    await page.request.post("/api/projects", { data: { name: "Sales" } })
+  ).json();
+  const call = async (method: string, path: string, data: unknown) => {
+    const response = await page.request.fetch(`/api${path}`, { method, data });
+    return { ok: response.ok(), body: await response.json() };
+  };
+  const configured = await call("PUT", "/assistant/settings", {
+    enabled: true,
+    allow_data: true,
+    providers: [
+      {
+        id: "primary",
+        kind: "deepseek",
+        api_key: "documentation-test-key",
+        models: ["deepseek-chat"],
+      },
+    ],
+    default_provider: "primary",
+    default_model: "deepseek-chat",
+  });
+  expect(configured.ok).toBeTruthy();
+  const worktree = `/worktrees/${created.id}`;
+  const { bundle, revision } = (await call("GET", worktree, undefined)).body;
+  Object.assign(bundle.templates, {
+    sales_margin: `-- @label Sales margin
+-- @output result
+SELECT i AS order_id, 'C' || (i * 7 % 120) AS client_id, DATE '2026-01-02' + (i % 350)::INTEGER AS order_date,
+       (60 + i * 173 % 900)::DECIMAL(12, 2) AS amount,
+       (amount * [0.31, 0.52, 0.49][1 + i * 7 % 120 % 3])::DECIMAL(12, 2) AS margin
+FROM range(1, 3201) t(i);
+-- @test order_id_unique
+SELECT order_id FROM {{ result }} GROUP BY order_id HAVING COUNT(*) > 1;
+`,
+    clients: `-- @label Clients
+-- @output result
+SELECT 'C' || i AS client_id, CASE WHEN i % 3 = 0 THEN 'Business' ELSE 'Consumer' END AS segment
+FROM range(0, 120) t(i);
+`,
+  });
+  bundle.flow.nodes = ["sales_margin", "clients"].map((name, index) => ({
+    id: name,
+    template: name,
+    params: {},
+    position: { x: 0, y: index * 170 },
+  }));
+  bundle.documentation = {
+    ...bundle.documentation,
+    datasets: {
+      "sales_margin:result":
+        "Paid orders with their margin. One row per order.",
+    },
+    columns: {
+      "sales_margin:result": {
+        order_id: "Unique order identifier.",
+        client_id: "Client who placed the order.",
+        order_date: "Date the order was placed.",
+        amount: "Order amount in EUR, VAT excluded.",
+        margin: "Amount minus the cost of the products.",
+      },
+    },
+  };
+  bundle.semantics = {
+    "sales_margin:result": {
+      measures: [
+        {
+          name: "revenue",
+          formula: "SUM(amount)",
+          description: "Gross revenue of paid orders, VAT excluded.",
+          format: "EUR",
+        },
+        {
+          name: "margin_rate",
+          formula: "SUM(margin) / SUM(amount)",
+          description: "Share of revenue kept after product cost.",
+          format: "percent",
+        },
+      ],
+      relationships: [
+        {
+          name: "clients",
+          dataset: "clients",
+          columns: { client_id: "client_id" },
+        },
+      ],
+      grain: ["order_id"],
+      date: "order_date",
+    },
+  };
+  expect((await call("PUT", worktree, { bundle, revision })).ok).toBeTruthy();
+  const { id: launched } = (
+    await call("POST", `${worktree}/runs`, {
+      environment: "prod",
+      confirmed: true,
+    })
+  ).body;
+  await expect
+    .poll(
+      async () =>
+        (await call("GET", `/runs/${launched}`, undefined)).body.status,
+    )
+    .toBe("success");
+  const datasets = `/projects/${created.project}/published-datasets`;
+  for (const [id, name, shown] of [
+    ["clients", "Clients", ["client_id", "segment"]],
+    [
+      "sales_margin",
+      "Sales margin",
+      ["order_id", "client_id", "order_date", "amount", "margin"],
+    ],
+  ] as const)
+    expect(
+      (await call("POST", datasets, { id, name, node: id, shown, hidden: [] }))
+        .ok,
+    ).toBeTruthy();
+  // The server sends back the answer that nobody has seen yet: this is the one to verify.
+  const questions = "/published-datasets/sales_margin/questions";
+  const verified = {
+    question: "Revenue by month in the first half of 2026?",
+    query: {
+      measures: ["revenue"],
+      group_by: ["order_date:month"],
+      period: { start: "2026-01-01", end: "2026-06-30" },
+    },
+    closed: true,
+  };
+  const { answer } = (
+    await call("POST", questions, {
+      ...verified,
+      answer: { columns: [], rows: [] },
+    })
+  ).body.detail;
+  const saved = await call("POST", questions, {
+    ...verified,
+    answer: {
+      columns: answer.columns.map(({ name }: { name: string }) => name),
+      rows: answer.rows,
+    },
+  });
+  expect(saved.ok).toBeTruthy();
+
+  await page.goto("/catalog?dataset=sales_margin&question=");
+  const panel = page.getByRole("complementary", { name: "Try a question" });
+  await panel
+    .getByRole("textbox", { name: "Try a question" })
+    .fill("Margin rate by segment in Q3 2026?");
+  await panel.getByRole("button", { name: "Ask" }).click();
+  await expect(
+    panel.getByRole("button", { name: "Save as verified question" }),
+  ).toBeVisible();
+  await expect(panel).toContainText("still gives the same answer");
+  await page.setViewportSize({ width: 1440, height: 980 });
+  await capture(
+    page,
+    "catalog-question",
+    page,
+    ".assistant-launcher { visibility: hidden !important; }",
+  );
 });
 
 test("value lineage panel", async ({ page }) => {

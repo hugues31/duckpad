@@ -226,11 +226,11 @@ export async function importExtension(file: File, source: string) {
   return response.json();
 }
 
-/** Stream a response through the same session/error boundary as every other API call. */
-export async function streamAssistant(
+/** Stream the events of a response, through the same session/error boundary as every other API call. */
+export async function streamEvents<Event>(
   path: string,
   body: unknown,
-  onEvent: (event: import("./assistantTypes").AssistantEvent) => void,
+  onEvent: (event: Event) => void,
   signal: AbortSignal,
 ) {
   const response = await fetch(apiUrl(path), {
@@ -260,3 +260,7 @@ export async function streamAssistant(
     reader.releaseLock();
   }
 }
+
+export const streamAssistant = streamEvents<
+  import("./assistantTypes").AssistantEvent
+>;

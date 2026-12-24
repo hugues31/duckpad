@@ -36,6 +36,7 @@ import {
 } from "./publishedDatasets";
 import { useDayTime } from "./relativeTime";
 import { toast } from "./toasts";
+import TryQuestion from "./TryQuestion";
 import type { Column, Json } from "./types";
 import { useApiResource } from "./useApiResource";
 import { fill } from "./variables";
@@ -61,7 +62,7 @@ export default function PublishedDatasetDetail({
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { data, project, columns } = dataset;
   const environment =
     dataset.environment?.label ?? dataset.environment_name ?? "";
@@ -122,43 +123,56 @@ export default function PublishedDatasetDetail({
         <Summary dataset={dataset} environment={environment} />
       </div>
       <Notices dataset={dataset} environment={environment} />
-      {!!dataset.measures.length && <Measures measures={dataset.measures} />}
-      {data && (
-        <>
-          <div className="published-section">
-            <h3>
-              {t("results_columns")} <span>{columns.length}</span>
-            </h3>
-            <div className="published-box">
-              <table className="published-columns">
-                <thead className="sr-only">
-                  <tr>
-                    <th scope="col">{t("column")}</th>
-                    <th scope="col">{t("columnType")}</th>
-                    <th scope="col">{t("description")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {columns.map((column) => (
-                    <tr key={column.name}>
-                      <th scope="row">{column.name}</th>
-                      <td>
-                        <code>{column.type}</code>
-                      </td>
-                      <td>
-                        {column.description}{" "}
-                        <LeadsTo dataset={dataset} column={column.name} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <DataPreview key={data.id} id={dataset.id} data={data} />
-          <LastUpdate dataset={dataset} data={data} />
-        </>
-      )}
+      <div className={data ? "published-body" : undefined}>
+        <div className="published-main">
+          {!!dataset.measures.length && (
+            <Measures measures={dataset.measures} />
+          )}
+          {data && (
+            <>
+              <div className="published-section">
+                <h3>
+                  {t("results_columns")} <span>{columns.length}</span>
+                </h3>
+                <div className="published-box">
+                  <table className="published-columns">
+                    <thead className="sr-only">
+                      <tr>
+                        <th scope="col">{t("column")}</th>
+                        <th scope="col">{t("columnType")}</th>
+                        <th scope="col">{t("description")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {columns.map((column) => (
+                        <tr key={column.name}>
+                          <th scope="row">{column.name}</th>
+                          <td>
+                            <code>{column.type}</code>
+                          </td>
+                          <td>
+                            {column.description}{" "}
+                            <LeadsTo dataset={dataset} column={column.name} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <DataPreview key={data.id} id={dataset.id} data={data} />
+              <LastUpdate dataset={dataset} data={data} />
+            </>
+          )}
+        </div>
+        {data && (
+          <TryQuestion
+            dataset={dataset}
+            environment={environment}
+            opened={searchParams.get("question")}
+          />
+        )}
+      </div>
       {editing && project && (
         <PublicationDialog
           output={{
@@ -174,6 +188,7 @@ export default function PublishedDatasetDetail({
               (current) => {
                 const next = new URLSearchParams(current);
                 next.delete("dataset");
+                next.delete("question");
                 return next;
               },
               { replace: true },

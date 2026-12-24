@@ -16,8 +16,9 @@ webhooks and scenario launches follow the replay rule of Job idempotency keys.
 `0004_shared_descriptions` stores the shared descriptions of connection
 resources and who may edit them, `0005_data_catalog` the environment that feeds
 the catalog and the cached schemas, `0006_published_datasets` the
-[published datasets](#published-datasets), and `0007_catalog_tokens` lets API
-tokens open only the catalog tools of the agent API.
+[published datasets](#published-datasets), `0007_catalog_tokens` lets API
+tokens open only the catalog tools of the agent API, and `0008_verified_answers`
+stores the answers of [verified questions](#published-datasets).
 
 Startup upgrades the database of an earlier release to the current revision, in
 one transaction. Before that, it copies the database with SQLite's backup API to
@@ -100,6 +101,14 @@ comes from, so that the page stays complete once that run has expired from the
 history. `failure` holds the last update that failed. Descriptions stay in the
 project files.
 
+`verified_answer` holds, for a dataset and the digest of a query, what
+[verified questions](CATALOG.md#verified-questions) must not write in Git: `reference`,
+the rows that an Editor checked with who and when, and `state`, what the last check of the
+query found, without any value of the data. `read` names the columns that both read, by
+dataset: excluding one of them, unpublishing one of these datasets or deleting its project
+deletes the answer. The question itself is in the project files. A reference holds 1 MB at
+most.
+
 Each copy is one immutable DuckDB file, `published/<project>/copy_<id>.duckdb` in
 the instance directory, with only the shown columns, their exact types and the row
 order of the result. Files are readable by the server account only, and outside
@@ -150,6 +159,7 @@ erDiagram
     worktree ||--o{ run : executes
     project ||--o{ scenario : schedules
     project ||--o{ published_dataset : publishes
+    published_dataset ||--o{ verified_answer : answers
     scenario ||--o{ scenario_run : records
     scenario ||--o{ scenario_idempotency : replays
     scenario_run ||--o{ scenario_idempotency : admitted_by
@@ -233,6 +243,13 @@ erDiagram
         string revision
         json data
         json failure
+    }
+    verified_answer {
+        string dataset PK
+        string query PK
+        json state
+        json read
+        json reference
     }
     setting {
         string id PK

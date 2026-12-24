@@ -81,6 +81,8 @@ class Staging:
     locks: ExitStack = field(default_factory=ExitStack)
     # Copies to delete once the engine lock is released.
     replaced: list[Record] = field(default_factory=list)
+    # Datasets whose readers got a new copy.
+    updated: list[str] = field(default_factory=list)
 
 
 def unique_key(statement: Record) -> list[str] | None:
@@ -321,12 +323,15 @@ class PublishedDatasets:
                     else:
                         record["data"] = jsonable({**update.data, **self._provenance(run, update.data)})
                         record["failure"] = None
-                        if update.written and current:
-                            staging.replaced.append(current)
+                        if update.written:
+                            staging.updated.append(update.dataset)
+                            if current:
+                                staging.replaced.append(current)
                     self.store.put("published_dataset", update.dataset, record)
         except Exception:
             logger.exception("Cannot record the published datasets of run %s", run["id"])
             staging.replaced = [u.data for u in staging.updates if u.written and u.data]
+            staging.updated = []
         staging.updates = []
 
     @staticmethod
@@ -345,6 +350,7 @@ class PublishedDatasets:
                 self.copies.retire(staging.project, data)
         finally:
             staging.locks.close()
+        self.engine.questions.replay(staging.updated)
 
     def fill_waiting(self, run: Record) -> None:
         """Copy the results of a run that ended while someone was publishing its output."""
@@ -538,6 +544,8 @@ class PublishedDatasets:
         if "data" in changes:
             unused = changes["data"] if current is None else current["data"]
             self.copies.retire(record["project"], unused)
+            if current is not None:
+                self.engine.questions.replay([record["id"]])
         return current is not None
 
     # What accounts see and change
@@ -633,6 +641,7 @@ class PublishedDatasets:
             "description": meaning["description"],
             "columns": [{**c, "description": meaning["columns"].get(c["name"], "")} for c in columns],
             **self.engine.semantics.presented(user, record, meaning["semantics"]),
+            "questions": self.engine.questions.presented(user, record, meaning["semantics"]),
             "environment": self.store.get("environment", environment) if environment else None,
             "environment_name": environment,
             "data": {
@@ -1098,6 +1107,8 @@ class PublishedDatasets:
                 ", ".join(sorted(changed.keys() - {"revision", "data"})) or "nothing",
             )
             if changes.shown is not None:
+                # No stored answer keeps a value of a column that was just excluded.
+                self.engine.questions.forget(identity, set(changes.shown))
                 self._refresh(identity)
         return self.view(user, self.get(user, identity))
 
@@ -1137,6 +1148,7 @@ class PublishedDatasets:
             self.store.delete("published_dataset", identity)
         if record:
             logger.info("Published dataset %s deleted by %s", identity, user["username"])
+            self.engine.questions.forget(identity)
             self.copies.retire(record["project"], record["data"])
 
     # Reading

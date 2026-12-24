@@ -131,6 +131,63 @@ problems of the project and in the tab. Readers no longer receive it. To avoid
 that, rename the column with [**Rename…**](LINEAGE.md) in Column Impact, which
 updates the definitions.
 
+### Try a question
+
+**Try a question**, on the page of a dataset, shows what an agent makes of your
+definitions. Your question goes to the default model of the
+[AI assistant](ASSISTANT.md) with the instructions and the four tools that an
+external agent receives [over MCP](MCP.md#answer-business-questions-from-the-catalog),
+and nothing else: it knows neither the page you are on nor your projects.
+
+![A question on the page of a dataset, with its answer and how it was computed](images/catalog-question.png)
+
+The answer holds a sentence, its rows and **How this was computed**: the measures and
+their formulas, the groups, the filters, the date of the data and its tests.
+**View SQL** shows the query that ran. When no measure fits, the model writes the SQL
+itself: the answer says so, since nobody defined what it computes. A wrong answer
+often points to a missing description, measure or note.
+
+Anyone who can read the dataset can ask. The question reads the datasets that the
+account can read, whichever page it is asked from, and it has the
+[limits of an assistant turn](ASSISTANT.md#ask-about-the-current-page). **Stop**, a
+new question or leaving the page cancels it. Duckpad keeps nothing of the exchange.
+Without a provider, or when the assistant may not read data, the panel says what an
+administrator has to set.
+
+### Verified questions
+
+An **Editor** of the project who has checked an answer can select **Save as verified
+question**. The question and its query join `semantics.json` on `main`, with the
+author and the date; its answer never does, because it holds data. The page of the
+dataset and the **Semantics** tab list the verified questions, and
+[agents](#agents-and-chatbots) receive them as examples: a verified question
+teaches them how the business words and the columns go together.
+
+Turn on **Its period is over** when the answer must not change any more, as for
+“in Q3 2026”, and leave it off for “this month”. The instance keeps the answer you
+checked, out of Git. After each update of a dataset that a question reads, Duckpad
+runs its query again in the background, once the run has finished and without calling
+a model. A query that takes too long is tried a second time:
+
+| Question | Meaning |
+| --- | --- |
+| **still gives the same answer** | Its period is over, and the rows are those you checked |
+| **still runs** | Its period is not over: a new answer is normal |
+| **the answer changed** | Its period is over, but the rows differ |
+| **the measure … changed since** | The formula of a measure is no longer the one it was verified with |
+| **the measure … is gone**, **no longer runs** | The query cannot be computed any more |
+| **no reference answer on this instance** | The question came with the project files, or its query was edited or follows a renamed column; an Editor can check it here |
+
+Open a question to see its current answer, beside the one you checked when they
+differ. **Accept the new answer** makes it the reference. **Correct** asks the question
+again, in other words if you like, and the answer you save takes the place of the
+previous one. Until then, agents no longer receive the question.
+
+A question saved on a branch, or copied with a project ZIP, is checked once it is on
+the `main` branch of the project that publishes the dataset. Readers outside the
+project see the questions that still hold and their current answer, without their
+author or the answer that was checked.
+
 ### Rename, remove or unpublish
 
 Renaming the node changes nothing. Deleting it, or renaming its output in the
@@ -144,8 +201,10 @@ readers' access. Deleting the project deletes the copies of its datasets.
 ## Read a published dataset
 
 **Published datasets** lists what you can read, above the connections. A dataset
-page shows its description, measures, relationships, columns, data and tests, and the
-origin of its last update: date, run, version, Job and launch values. **Export** downloads the whole
+page shows its description, measures, relationships, columns, data, tests and
+[verified questions](#verified-questions), and the origin of its last update: date,
+run, version, Job and launch values. [**Try a question**](#try-a-question) answers in
+plain words. **Export** downloads the whole
 copy as CSV, or as Parquet to keep the column types.
 
 Project members also find **Open in Flow**, the reason of a failed update and the
@@ -164,7 +223,8 @@ mean, then ask for [measures](#say-what-a-dataset-means): Duckpad writes the que
 follows the relationships, and the answer names the measures and their formulas.
 When no measure fits, they can run read-only SQL of their own, which the answer
 says. Each answer cites the datasets with the date of their data. Good
-descriptions and measures are what makes these answers right. To give a chatbot the catalog and
+descriptions, measures and [verified questions](#verified-questions) are what makes
+these answers right. To give a chatbot the catalog and
 nothing else, see [Connect an external chatbot](MCP.md#connect-an-external-chatbot).
 Administrators can turn the SQL off for the whole instance; see
 [Answer business questions from the catalog](MCP.md#answer-business-questions-from-the-catalog).
@@ -215,8 +275,8 @@ never searched.
 - A published dataset is visible to the members of its project, and to every
   account once it is open to everyone. For anyone else, its page and its API
   answer as if it did not exist.
-- Project **Editors** publish, unpublish, rename and choose columns, including on
-  a dataset open to everyone. Only a project **Admin** opens one to everyone.
+- Project **Editors** publish, unpublish, rename, choose columns and verify
+  questions, including on a dataset open to everyone. Only a project **Admin** opens one to everyone.
 - These settings belong to the instance, not to the project files: merging a
   branch never opens data or shows a column.
 - Instance administrators see all connections. Members only see connections

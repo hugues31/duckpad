@@ -24,7 +24,7 @@ type Entry = {
   column?: string;
   label?: string;
   kind?: string;
-  definition?: "measure" | "relationship" | "grain" | "date";
+  definition?: "measure" | "relationship" | "grain" | "date" | "question";
   file?: string;
   excerpt?: string;
   expression?: string;
@@ -62,6 +62,7 @@ const groups = {
 function definitionLabel({ definition, label = "" }: Entry, t: Translate) {
   if (definition === "grain") return t("semanticsGrain");
   if (definition === "date") return t("semanticsDate");
+  if (definition === "question") return fill(t("questionOf"), { name: label });
   return fill(t(definition === "measure" ? "measureOf" : "relationshipOf"), {
     name: label,
   });

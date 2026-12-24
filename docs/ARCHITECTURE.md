@@ -36,6 +36,7 @@ Paths below are relative to `src/duckpad/`.
 | `engine.py`, `execution/`, `datasets.py`, `materialize.py` | Admission, workers, cancellation, publication, previews and invalidation |
 | `published_datasets.py`, `published_copies.py` | Outputs offered to catalog readers: which runs update them, who reads what, their files and reading workers |
 | `semantics.py`, `measures.py`, `dataset_semantics.py`, `semantic_suggestions.py` | What published datasets mean: `semantics.json`, aggregate formulas and the queries that compute them, what each reader gets, and the suggestions read in the flow |
+| `verified_questions.py`, `assistant/question.py` | Questions on published datasets: the ones someone verified, checked again after each update, and one asked to the model with the catalog tools alone |
 | `lineage.py`, `trace/`, `sqlast.py`, `partition_lineage.py` | SQL analysis and provenance over retained execution data |
 | `agent_catalog.py`, `catalog_sql.py` | What agents find and read in published datasets: search, provenance, and the check and sealed worker of the SQL they write |
 | `sandbox.py`, `sql_worker.py` | JSON RPC, worker processes and filesystem restrictions |
@@ -304,6 +305,13 @@ in a worker of its own, which opens only the copies it names, read-only, with
 external access off and its configuration locked, under limits on time, memory and
 response size.
 
+A run that updates datasets ends without waiting for their
+[verified questions](CATALOG.md#verified-questions): `verified_questions.py` queues the
+datasets, and one thread checks their questions, then those of the datasets that read
+them, through the same workers as agents. No model is called. When agents fill the
+workers, the check waits and tries again. A check that a restart interrupted, or new
+definitions without new data, are caught up when someone opens the dataset.
+
 Worktree execution and result operations require an explicit environment:
 
 ```http
@@ -355,6 +363,7 @@ locale when it is translated.
 | Catalog | `connection_exists`, `connection_missing`, `connector_exists` | |
 | Published datasets | `published_access_admin_only`, `published_columns_missing`, `published_columns_unknown`, `published_copy_failed`, `published_copy_missing`, `published_dataset_busy`, `published_dataset_not_found`, `published_dataset_waiting`, `published_identifier_taken` (`id`), `published_output_exists` (`id`), `published_output_partitioned` (`collectors`), `published_output_unmerged`, `published_rewrite_failed` | |
 | Measures and relationships | `formula_bare_column` (`column`), `formula_construct`, `formula_excluded_column` (`column`), `formula_function` (`function`), `formula_not_aggregate`, `formula_unknown_column` (`column`), `relationship_repeats_rows` (`dataset`, `columns`, `count`), `relationship_types` (`column`, `type`, `other`, `other_type`), `relationship_unknown_column` (`dataset`, `column`) | `formula_refused`, `unknown_column`, `unknown_measure` |
+| Verified questions | `question_answer_changed`, `question_answer_large`, `question_exists`, `question_not_found`, `question_other_dataset` (`dataset`), `published_output_missing` | |
 | Jobs and scenarios | `job_busy` (`run`), `job_in_use` (`scenarios`), `job_not_found`, `target_unavailable`, `scenario_busy` (`run`), `scenario_disabled`, `scenario_not_found`, `scenario_run_not_found`, `webhook_disabled` | `invalid_project` (`errors`), `invalid_request` |
 
 The automation API reuses these codes; see [error handling](AUTOMATION.md#handle-errors)

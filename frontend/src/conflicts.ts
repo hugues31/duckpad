@@ -30,6 +30,7 @@ export const SEMANTICS_FIELDS: Record<string, TranslationKey> = {
   date: "semanticsDate",
   synonyms: "semanticsSynonyms",
   notes: "semanticsNotes",
+  questions: "verifiedQuestions",
 };
 
 /** The fields of measures, relationships and other definitions, as the Semantics tab names them. */
@@ -41,6 +42,11 @@ export const DEFINITION_FIELDS: Record<string, TranslationKey> = {
   dataset: "semanticsPublishedDataset",
   columns: "semanticsMatchingColumns",
   dismissed: "semanticsDismissed",
+  query: "questionQuery",
+  formulas: "questionFormulas",
+  author: "questionAuthor",
+  verified: "questionDate",
+  closed: "questionClosed",
 };
 
 /** File name followed by the semantic JSON pointer used by the merge engine. */
@@ -188,13 +194,21 @@ export const valueText = (value: ConflictValue) =>
       ? value.value
       : JSON.stringify(value.value, null, 2);
 
+/** Names in a row; filters and periods as the file writes them. */
+const partText = (value: Json) => {
+  const written = JSON.stringify(value);
+  return typeof value === "object" && written.includes("{")
+    ? written
+    : String(value);
+};
+
 /** A field of a definition in words: names in a row, matching columns as "a = b". */
 export const definitionText = (value: Json | undefined): string =>
   Array.isArray(value)
     ? value.join(", ")
     : value && typeof value === "object"
       ? Object.entries(value)
-          .map(([column, other]) => `${column} = ${String(other)}`)
+          .map(([column, other]) => `${column} = ${partText(other)}`)
           .join(", ")
       : String(value ?? "");
 

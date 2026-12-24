@@ -676,8 +676,38 @@ def renamed_formula(formula, names, replacement):
         raise Incomplete("measure") from error
 
 
+def renamed_query(query, names, others, replacement):
+    """The query of a verified question with a renamed column of its dataset, or of one it leads to."""
+
+    def label(text):
+        column, colon, period = text.strip().rpartition(":")
+        if not colon or period not in measures.PERIODS:
+            column, colon, period = text.strip(), "", ""
+        name, dot, inner = column.partition(".")
+        if column.casefold() in names:
+            return replacement + colon + period
+        if dot and inner.casefold() in others.get(identifier_key(name), ()):
+            return f"{name}.{replacement}{colon}{period}"
+        return text
+
+    result = dict(query)
+    if groups := query.get("group_by"):
+        result["group_by"] = [label(text) for text in groups]
+    if filters := query.get("filters"):
+        result["filters"] = [{**item, "column": label(item["column"])} for item in filters]
+    if (period := query.get("period")) and period.get("column"):
+        result["period"] = {**period, "column": label(period["column"])}
+    if order := query.get("order"):
+        # A measure keeps its name, even when a column had the same one.
+        kept = {identifier_key(name) for name in query.get("measures", [])}
+        result["order"] = [
+            [name if identifier_key(name) in kept else label(name), direction] for name, direction in order
+        ]
+    return result
+
+
 def saved_semantics(bundle, renamed, replacement, published, result, review):
-    """Rename a column in the measures, relationships, grain and default date of the outputs."""
+    """Rename a column in the measures, relationships, grain, default date and questions of the outputs."""
     entries = [
         (tuple(leaf.rsplit(":", 1)), entry, semantics.FILE)
         for key, entry in semantics.readable(bundle).items()
@@ -738,6 +768,20 @@ def saved_semantics(bundle, renamed, replacement, published, result, review):
         if entry.get("date", "").casefold() in names:
             record(node, file, "date", "date", entry["date"], replacement)
             entry["date"] = replacement
+        # A SELECT is not rewritten: the next check of its question tells that it no longer runs.
+        others = {
+            identifier_key(r["name"]): {
+                name.casefold() for name in renamed.get(published.get(r["dataset"], ()), ())
+            }
+            for r in entry.get("relationships", [])
+        }
+        for question in entry.get("questions", []):
+            query = question["query"]
+            changed = renamed_query(query, names, others, replacement)
+            if changed != query:
+                question["query"] = changed
+                texts = (", ".join(semantics.question_columns(version)) for version in (query, changed))
+                record(node, file, "question", question["question"], *texts)
 
 
 def rename(engine, worktree, environment, node, port, column, new_name, revision, token):

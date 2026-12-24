@@ -463,6 +463,10 @@ export function textChangeSummary(before: string, after: string, t: Translate) {
   );
 }
 
+/** Whether an element says what a published dataset means, in semantics.json. */
+export const isDefinition = ({ kind }: EntityChange) =>
+  ["measure", "relationship", "question", "semantics"].includes(kind);
+
 export function describeChange(
   entity: EntityChange,
   t: Translate,
@@ -471,9 +475,7 @@ export function describeChange(
   if (entity.status === "added" || entity.status === "removed") return [];
   const read = (side: Side, path: string) =>
     pathValue(side === "after" ? entity.after : entity.before, path);
-  const defines = ["measure", "relationship", "semantics"].includes(
-    entity.kind,
-  );
+  const defines = isDefinition(entity);
   const textOf = defines ? definitionText : valueText;
   const values = (path: string) => {
     const before = textOf(read("before", path));
@@ -579,7 +581,7 @@ export function elementName(
 ) {
   if (entity.id === "documentation/project" && t)
     return t("projectDocumentation");
-  if (["measure", "relationship"].includes(entity.kind))
+  if (["measure", "relationship", "question"].includes(entity.kind))
     return entity.id.split("/").slice(2).join("/");
   if (entity.kind === "semantics" && t) return t("results_semantics");
   if (entity.kind === "node") {
