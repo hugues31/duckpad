@@ -49,6 +49,16 @@ def fitting(items, budget=MAX_RESULT_CHARS):
     return kept
 
 
+def allowed(result, config):
+    """A dataset without its verified questions when the assistant may not read data.
+
+    Their filters hold values of the data, and nothing could run their queries.
+    """
+    if config["allow_data"]:
+        return result
+    return {key: value for key, value in result.items() if key != "verified_questions"}
+
+
 def record_dataset(ctx, user, identity):
     """Record the read of a dataset, so that later turns check again that its reader may open it."""
     datasets = ctx.deps.services.engine.published_datasets
@@ -70,12 +80,12 @@ def search_catalog(ctx: RunContext[Dependencies], query: str = "", offset: int =
     describe_dataset, column_values and query_catalog. Tables and files are only described here:
     query_catalog cannot read them.
     """
-    user, _ = ctx.deps.check()
+    user, config = ctx.deps.check()
     catalog = ctx.deps.services.engine.agent_catalog
     hits = catalog.find(user, query)
     offset = max(0, offset)
     page = hits[offset : offset + max(1, min(limit, 50))]
-    items = fitting(catalog.presented(hit, MATCHING_COLUMNS) for hit in page)
+    items = fitting(allowed(catalog.presented(hit, MATCHING_COLUMNS), config) for hit in page)
     for hit in page[: len(items)]:
         if hit.type == "dataset":
             record_dataset(ctx, user, hit.record["id"])
@@ -105,8 +115,8 @@ def describe_dataset(ctx: RunContext[Dependencies], dataset: str, column_offset:
     at most 50 columns: column_count is their total, and next_column_offset, passed as
     column_offset, gives the next ones. updated is the date of the data: cite it in an answer.
     """
-    user, _ = ctx.deps.check()
-    result = ctx.deps.services.engine.agent_catalog.describe(user, dataset)
+    user, config = ctx.deps.check()
+    result = allowed(ctx.deps.services.engine.agent_catalog.describe(user, dataset), config)
     record_dataset(ctx, user, result["dataset"])
     columns, offset = result.pop("columns"), max(0, column_offset)
     listed = fitting(columns[offset : offset + MAX_COLUMNS])
@@ -115,7 +125,7 @@ def describe_dataset(ctx: RunContext[Dependencies], dataset: str, column_offset:
         if key in result:
             values = result[key]
             result[key] = dict(list(values.items())[:MAX_LISTED]) if key != "tests" else values[:MAX_LISTED]
-    measures, questions = result.pop("measures"), result.pop("verified_questions")
+    measures, questions = result.pop("measures"), result.pop("verified_questions", [])
     result["measures"] = fitting(measures)
     if len(result["measures"]) < len(measures):
         result["other_measures"] = [measure["name"] for measure in measures[len(result["measures"]) :]]

@@ -212,6 +212,18 @@ it("tells an answer by free SQL apart", async () => {
   expect(await screen.findByText(/Free SQL written by the model/)).toBeTruthy();
 });
 
+it("fills in the question that the URL asks, and opens the one it names", async () => {
+  show({ questions: [verified], opened: "How many orders?" });
+  await waitFor(() => expect(document.activeElement).toBe(field()));
+  expect(field().value).toBe("How many orders?");
+  const row = () => screen.getByRole("button", { name: new RegExp(QUESTION) });
+  expect(row().getAttribute("aria-expanded")).toBe("false");
+  cleanup();
+  show({ questions: [verified], opened: QUESTION });
+  expect(row().getAttribute("aria-expanded")).toBe("true");
+  expect(field().value).toBe("");
+});
+
 it("sends a reader to the dataset that answers, and never offers to save", async () => {
   answers({
     answer: {
@@ -228,7 +240,9 @@ it("sends a reader to the dataset that answers, and never offers to save", async
     (await screen.findByRole("link", { name: "Store visits" })).getAttribute(
       "href",
     ),
-  ).toBe("/catalog?dataset=visits");
+  ).toBe(
+    `/catalog?${new URLSearchParams({ dataset: "visits", question: QUESTION })}`,
+  );
   expect(screen.queryByRole("button", { name: /Save as/ })).toBeNull();
 });
 

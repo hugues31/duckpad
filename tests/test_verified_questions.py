@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -14,6 +15,9 @@ from test_semantics import SEMANTICS, side
 from test_semantics import sales as sales
 
 from duckpad import schema_impact, semantics
+from duckpad.assistant.catalog import describe_dataset, search_catalog
+from duckpad.assistant.tools import Dependencies
+from duckpad.catalog_sql import timed_out
 from duckpad.comparison import compare_files
 from duckpad.merge import merge_files
 from duckpad.util import Problem, dumps
@@ -131,7 +135,7 @@ def test_agents_get_verified_questions_as_examples_that_run_as_they_are(asked):
 
 
 def test_a_reader_outside_the_project_asks_but_never_saves(asked):
-    asked.verify()
+    asked.verify(closed=True)
     assert asked.sales.change("owner", "sales", access="everyone").is_success
     assert asked.sales.change("owner", "customers", access="everyone").is_success
     question = asked.one("outsider")
@@ -139,6 +143,9 @@ def test_a_reader_outside_the_project_asks_but_never_saves(asked):
     path = "/published-datasets/sales/question?text=" + QUESTION.replace("?", "%3F")
     answer = asked.sales.call("GET", path, actor="outsider")
     assert answer["answer"]["rows"] == asked.compute(QUERY)["rows"]
+    # Who verified it, and the values of older data, stay with the members of the project.
+    assert answer["reference"] is None and "same" not in answer
+    assert asked.sales.call("GET", path, actor="reader")["reference"]["by"] == "editor"
     for actor in ("outsider", "reader", "operator"):
         assert asked.send("Another question?", actor=actor).status_code == 403
     assert len(asked.file()["questions"]) == 1
@@ -154,6 +161,16 @@ def test_what_is_verified_is_what_the_instance_computes(asked):
     assert detail["answer"]["rows"] == asked.compute(QUERY)["rows"]
     assert "questions" not in asked.file()
     asked.verify(answer=detail["answer"])
+
+
+def test_saving_a_question_resolves_no_dependency(asked, monkeypatch):
+    """The repository is locked meanwhile, and a resolution can take minutes."""
+
+    def refuse(*args):
+        raise AssertionError("dependencies were resolved")
+
+    monkeypatch.setattr(asked.sales.projects, "_locked_dependencies", refuse)
+    asked.verify()
 
 
 def test_a_question_is_verified_once_and_can_be_corrected(asked):
@@ -222,6 +239,26 @@ def test_the_checks_neither_slow_a_run_down_nor_call_a_model(asked, monkeypatch)
     assert asked.sales.view("reader", "sales")["questions"][0]["state"] == "waiting"
     resume.set()
     assert asked.one()["state"] == "changed"
+
+
+@pytest.mark.parametrize(("slow", "state"), [(1, "same"), (2, "failed")])
+def test_a_query_that_a_busy_server_stopped_is_tried_once_more(asked, monkeypatch, slow, state):
+    asked.verify(query={"measures": ["margin_rate"]}, closed=True)
+    catalog, runs = asked.sales.engine.agent_catalog, []
+    run = catalog.run
+
+    def busy(*args):
+        runs.append(args)
+        if len(runs) <= slow:
+            raise timed_out()
+        return run(*args)
+
+    monkeypatch.setattr("duckpad.verified_questions.RETRY", 0.05)
+    monkeypatch.setattr(catalog, "run", busy)
+    # The same values, computed again.
+    asked.change_data("(20 + i * 3 % 25 + 0)")
+    assert asked.one()["state"] == state
+    assert len(runs) == 2
 
 
 def test_an_instance_that_stops_does_not_wait_for_a_check(asked, monkeypatch):
@@ -565,6 +602,28 @@ def test_a_question_needs_a_provider_that_may_read_data(sales):
     configure(sales, allow_data=False)
     refused = sales.request("POST", "/assistant/question", {"question": QUESTION}, "reader")
     assert refused.status_code == 403
+
+
+def test_an_assistant_that_may_not_read_data_gets_no_verified_question(asked):
+    """Their filters hold values of the data."""
+    asked.verify(
+        "Margin rate of retail customers?",
+        {"measures": ["margin_rate"], "filters": [{"column": "customers.segment", "value": "Retail"}]},
+    )
+    assert asked.one()["offered"]
+    for allowed in (True, False):
+        configure(asked.sales, allow_data=allowed)
+        assistant = asked.sales.app.state.assistant
+        token = asked.sales.headers["reader"]["cookie"].partition("=")[2]
+        config = assistant.configuration
+        deps = Dependencies(
+            assistant.services, assistant.auth, token, config, config.get()["revision"], context={}
+        )
+        call = SimpleNamespace(deps=deps, tool_call_id="call")
+        for found in (describe_dataset(call, "sales"), *search_catalog(call, "margin retail")["items"][:1]):
+            assert found["dataset"] == "sales"
+            assert bool(found.get("verified_questions")) == allowed
+            assert ("Retail" in json.dumps(found)) == allowed
 
 
 def test_a_question_has_the_limits_of_a_turn(sales):

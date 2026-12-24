@@ -167,7 +167,7 @@ Turn on **Its period is over** when the answer must not change any more, as for
 “in Q3 2026”, and leave it off for “this month”. The instance keeps the answer you
 checked, out of Git. After each update of a dataset that a question reads, Duckpad
 runs its query again in the background, once the run has finished and without calling
-a model:
+a model. A query that takes too long is tried a second time:
 
 | Question | Meaning |
 | --- | --- |
@@ -185,7 +185,8 @@ previous one. Until then, agents no longer receive the question.
 
 A question saved on a branch, or copied with a project ZIP, is checked once it is on
 the `main` branch of the project that publishes the dataset. Readers outside the
-project see the questions that still hold, without their author.
+project see the questions that still hold and their current answer, without their
+author or the answer that was checked.
 
 ### Rename, remove or unpublish
 

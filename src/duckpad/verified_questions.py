@@ -34,7 +34,7 @@ DEFAULT_LIMIT = 50
 TOLERANCE = 1e-9
 # Characters of the rows of an answer that this instance keeps.
 MAX_ANSWER = 1_000_000
-# Seconds before the thread asks again for a place among the queries of the catalog.
+# Seconds before a check tries again: the queries of the catalog were too many, or too slow.
 RETRY = 5.0
 # Why the measures of a question no longer are those someone verified, as project checks tell it.
 MEASURE_DOUBTS = {
@@ -72,7 +72,9 @@ def measure_doubt(question: Record, entry: Record) -> tuple[str, str]:
         key = identifier_key(name.strip())
         if key not in formulas:
             return "measure_missing", name
-        if key in verified and canonical(verified[key]) != canonical(formulas[key]):
+        before, formula = verified.get(key, formulas[key]), formulas[key]
+        # Reading a formula costs more than all the rest: most are written as they were.
+        if before != formula and canonical(before) != canonical(formula):
             return "measure_changed", name
     return "", ""
 
@@ -277,7 +279,10 @@ class VerifiedQuestions:
         return self.catalog.measure(user, dataset, asked(query), limit)
 
     def answer(self, user: Record, dataset: str, text: str) -> Record:
-        """A verified question, its answer now, and the verified one when they differ."""
+        """A verified question and its answer now, with the verified one for the members of the project.
+
+        A reference tells who verified it, and values that the data may no longer hold.
+        """
         record = self.datasets.get(user, dataset)
         question, _ = self.question(user, record, text)
         query = question["query"]
@@ -286,7 +291,7 @@ class VerifiedQuestions:
             "answer": {"query": query, "dataset": dataset, **self.compute(user, dataset, query)},
             "reference": None,
         }
-        if question["closed"]:
+        if question["closed"] and self.datasets.role(user, record["project"]) is not None:
             key = digest(query)
             last = self.store.verified_answers(dataset).get(key)
             reference = self.store.verified_reference(dataset, key)
@@ -387,7 +392,8 @@ class VerifiedQuestions:
                 questions[replaced] = {**known, **question}
             document = bundle.get("semantics") or {}
             bundle["semantics"] = {**document, key: {**entry, "questions": questions}}
-            projects.write(main, current["revision"], bundle_to_files(bundle))
+            # The repository stays locked meanwhile: no dependency is resolved for a question.
+            projects.write(main, current["revision"], bundle_to_files(bundle), relock=False)
 
     # Checking again
 
@@ -468,7 +474,7 @@ class VerifiedQuestions:
 
         `verified` is a new reference. Nothing is computed while the `last` check still holds.
         """
-        key = digest(query)
+        key, late = digest(query), False
         while not self.closing:
             known = {record["id"]: record for record in self.store.published_datasets()}
             try:
@@ -486,7 +492,10 @@ class VerifiedQuestions:
                 answer, read = self._computed(datasets, dataset, query)
                 error = None
             except Problem as problem:
-                if problem.status == 429:
+                # A busy server can stop a query that usually answers: it gets a second chance.
+                slow = not late and (error_detail(problem) or {}).get("code") == "query_timeout"
+                late |= slow
+                if slow or problem.status == 429:
                     with self.changed:
                         self.changed.wait_for(lambda: self.closing, RETRY)
                     continue

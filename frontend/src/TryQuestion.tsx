@@ -20,11 +20,11 @@ import { errorMessage } from "./problems";
 import {
   canEditDataset,
   notifyPublishedDatasetsChanged,
-  publishedDatasetUrl,
   type PublishedDataset,
 } from "./publishedDatasets";
 import {
   changedAnswer,
+  questionUrl,
   verifyQuestion,
   type Answer,
   type QuestionEvent,
@@ -69,7 +69,16 @@ export default function TryQuestion({
 }) {
   const t = useT();
   const options = useApiResource<AssistantOptions>("/assistant/options");
-  const [draft, setDraft] = useState("");
+  // The URL names a verified question to open, or any other one to ask here.
+  const [verified] = useState(() =>
+    dataset.questions.some(({ question }) => question === opened)
+      ? opened
+      : null,
+  );
+  const asking = opened !== null && verified === null;
+  const [draft, setDraft] = useState(
+    asking ? opened.slice(0, MAX_QUESTION_LENGTH) : "",
+  );
   // The verified question whose query someone is correcting.
   const [corrected, setCorrected] = useState<VerifiedQuestion | null>(null);
   const [reply, setReply] = useState<Reply | null>(null);
@@ -82,8 +91,8 @@ export default function TryQuestion({
     options.data.allow_data &&
     !!options.data.default_model;
   useEffect(() => {
-    if (opened === "" && ready) field.current?.focus();
-  }, [opened, ready]);
+    if (asking && ready) field.current?.focus();
+  }, [asking, ready]);
   const editor = canEditDataset(dataset.role);
   const { answer } = reply ?? {};
   const read = answer?.dataset
@@ -197,7 +206,10 @@ export default function TryQuestion({
                             values={{
                               dataset: (
                                 <Link
-                                  to={publishedDatasetUrl(elsewhere.dataset)}
+                                  to={questionUrl(
+                                    elsewhere.dataset,
+                                    reply.question,
+                                  )}
                                 >
                                   {elsewhere.name}
                                 </Link>
@@ -251,7 +263,7 @@ export default function TryQuestion({
       <VerifiedQuestions
         dataset={dataset}
         environment={environment}
-        opened={opened}
+        opened={verified}
         onCorrect={
           editor && ready
             ? (question) => {
