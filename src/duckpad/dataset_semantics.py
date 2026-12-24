@@ -689,7 +689,8 @@ class DatasetSemantics:
             _, written = semantics.defined(old, *output)
             _, entry = semantics.defined(new, *output)
             names = {
-                name: [column["name"] for column in version["outputs"].get(at, [])] if at else []
+                name: [column["name"] for column in version["outputs"].get(at, [])]
+                or version["written"].get(at, [])
                 for name, version, at in (("before", schemas, was), ("after", compiled, source))
             }
             # What computes the output: its node, or the nodes of its component before it.

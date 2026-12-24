@@ -25,6 +25,21 @@ def query_tree(text):
     return tree
 
 
+def projection_names(query):
+    """The names that a query writes for all its columns, or none when only its inputs tell them."""
+    projections = query.selects
+    names = query.named_selects
+    if (
+        query.is_star
+        or len(names) != len(projections)
+        or not all(names)
+        or any(p.find(exp.Columns, exp.Unnest, exp.Explode) for p in projections)
+        or any(union.args.get("by_name") for union in query.find_all(exp.SetOperation))
+    ):
+        return []
+    return names
+
+
 def export_inputs(text, schema):
     return {ref for item in analyze(query_tree(text).sql(dialect="duckdb"), schema) for ref in item["refs"]}
 

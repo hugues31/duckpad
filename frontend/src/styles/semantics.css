@@ -130,6 +130,7 @@
 }
 .semantics-measures :is(th, td):nth-child(3) {
   width: 38%;
+  min-width: 190px;
 }
 .semantics-table small {
   display: flex;

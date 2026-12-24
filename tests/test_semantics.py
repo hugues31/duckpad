@@ -13,6 +13,7 @@ from test_published_datasets import flow
 from duckpad import measures, schema_impact, semantics
 from duckpad.app import create_app
 from duckpad.bundle import bundle_to_files, files_to_bundle
+from duckpad.column_references import projection_names, query_tree
 from duckpad.components import group, import_definition, reconcile_documentation
 from duckpad.merge import conflict_details, merge_files
 from duckpad.semantic_suggestions import canonical, measure_key
@@ -569,12 +570,34 @@ def test_the_review_of_a_merge_reminds_of_what_readers_would_miss(sales):
     (reminder,) = reminders(**{"templates/sales.sql": SALES.replace("AS margin", "AS profit")})
     assert reminder["broken"] == [{"kind": "measure", "name": "margin_rate", "column": "margin"}]
     assert reminder["new_columns"] == ["profit"]
+    # A table function gives no types without a run: the SQL still names its columns.
+    unread = SALES.replace("AS margin", "AS profit").replace("FROM ", "FROM range(1), ", 1)
+    (reminder,) = reminders(**{"templates/sales.sql": unread})
+    assert reminder["broken"] == [{"kind": "measure", "name": "margin_rate", "column": "margin"}]
+    assert reminder["new_columns"] == ["profit"]
     # A new label changes nothing that readers get, and another branch publishes nothing.
     assert not reminders(
         **{"templates/sales.sql": SALES.replace("@label Order margin", "@label Margin of orders")}
     )
     branch = sales.projects.branch(main, "feature")
     assert not reminders(branch["id"], **{"templates/sales.sql": calculation})
+
+
+@pytest.mark.parametrize(
+    ("sql", "names"),
+    [
+        ("SELECT a, b AS c, count(*) AS \"Big N\" FROM read_csv('x')", ["a", "c", "Big N"]),
+        ("SELECT a FROM t UNION ALL SELECT b FROM t", ["a"]),
+        ("SELECT * FROM t", []),
+        ("SELECT a, s.* FROM t", []),
+        ("SELECT a, count(*) FROM t", []),
+        ("SELECT a, COLUMNS('b') AS b FROM t", []),
+        ("SELECT a, unnest(s, recursive := true) FROM t", []),
+        ("SELECT a FROM t UNION ALL BY NAME SELECT b FROM t", []),
+    ],
+)
+def test_a_query_names_its_columns_only_when_it_writes_them_all(sql, names):
+    assert projection_names(query_tree(sql)) == names
 
 
 # Suggestions

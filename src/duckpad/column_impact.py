@@ -575,7 +575,7 @@ def verify(engine, worktree, environment, snapshot, updated, outputs, steps, ren
 
 
 def saved_references(bundle, renamed, replacement, result, review):
-    def record(node, file, definition, label, before, after):
+    def record(node, file, label, before, after):
         if before != after:
             result["edit"].append(
                 {
