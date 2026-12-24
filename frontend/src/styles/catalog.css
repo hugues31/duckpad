@@ -108,6 +108,11 @@
   min-width: 0;
   box-shadow: var(--glass-shadow);
 }
+/* The previous lists fade when the next ones take a while. They still open what they show. */
+.catalog-sidebar[aria-busy="true"] > * {
+  opacity: 0.55;
+  transition: opacity 0.15s 0.3s;
+}
 .catalog-sidebar-section-head {
   display: flex;
   align-items: center;

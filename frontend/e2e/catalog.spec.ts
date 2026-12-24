@@ -350,6 +350,20 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
     await expect(page.getByTitle("orders", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "orders" })).toBeVisible();
 
+    // A search keeps the description being written, even of a table it leaves out.
+    await page
+      .getByRole("button", { name: "Edit description · currency" })
+      .click();
+    const unsaved = page.getByLabel("Edit description of currency");
+    await unsaved.fill("Unsaved currency note.");
+    await searchInput.fill("fee_rate");
+    await expect(page.getByTitle(/^channel_fees — /)).toBeVisible();
+    await expect(page.getByTitle("orders", { exact: true })).toBeHidden();
+    await expect(unsaved).toHaveValue("Unsaved currency note.");
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await searchInput.fill("");
+    await expect(page.getByTitle("orders", { exact: true })).toBeVisible();
+
     // Import edited CSV for main.orders (leaving absent columns unchanged).
     const importCsv = [
       "schema,table,column,description",

@@ -227,11 +227,13 @@ export default function CatalogDetail({
     if (!q) return detail.columns;
     return detail.columns.filter(
       (col) =>
+        // Its row holds the description being written.
+        col.name === editingColumn ||
         col.name.toLowerCase().includes(q) ||
         col.type.toLowerCase().includes(q) ||
         col.description.toLowerCase().includes(q),
     );
-  }, [detail.columns, columnFilter]);
+  }, [detail.columns, columnFilter, editingColumn]);
 
   async function saveResourceDescription() {
     const ok = await resourceSave.run(async () => {

@@ -45,6 +45,7 @@ it("virtualizes 5,000 tables cleanly, keeps cached list with refresh error, and 
       connections={connections}
       hasEnvironment={true}
       query=""
+      busy={false}
       selected={{
         connection: "wh",
         kind: "table",
@@ -109,6 +110,7 @@ it("gives each storage connection's browse button a distinct accessible name", (
       connections={[storage("s1", "Finance files"), storage("s2", "HR files")]}
       hasEnvironment={true}
       query=""
+      busy={false}
       selected={null}
       refreshingId={null}
       onSelect={vi.fn()}

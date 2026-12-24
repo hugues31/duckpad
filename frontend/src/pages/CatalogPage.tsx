@@ -106,17 +106,31 @@ export default function CatalogPage() {
     refresh: `${refreshTick}:${sharedVersion}`,
   });
 
-  const connections = useMemo(
-    () => overview.data?.connections ?? [],
-    [overview.data?.connections],
-  );
-
   const datasetList = useApiResource<PublishedDatasetSummary[]>(
     withQuery("/published-datasets", { q: debouncedQuery || undefined }),
     { refresh: `${refreshTick}:${publishedVersion}` },
   );
-  const datasets = useMemo(() => datasetList.data ?? [], [datasetList.data]);
-  const datasetsLoaded = !!datasetList.data || !!datasetList.error;
+
+  // The lists on screen stay until both have answered a new search, so that the
+  // open detail stays too, with the description someone is writing in it.
+  const [shown, setShown] = useState<{
+    catalog: CatalogOverview | null;
+    datasets: PublishedDatasetSummary[];
+  } | null>(null);
+  const loading = overview.pending || datasetList.pending;
+  if (!loading) {
+    const latest = {
+      catalog: overview.data ?? shown?.catalog ?? null,
+      datasets: datasetList.data ?? shown?.datasets ?? [],
+    };
+    if (latest.catalog !== shown?.catalog || latest.datasets !== shown.datasets)
+      setShown(latest);
+  }
+  const catalog = shown?.catalog;
+  const datasets = shown?.datasets ?? [];
+  const connections = useMemo(() => catalog?.connections ?? [], [catalog]);
+  // What the lists on screen answer, rather than what is being typed.
+  const query = catalog?.query ?? "";
   // Published datasets come first: without a target in the URL, the first one opens.
   const selectedDataset =
     searchParams.get("dataset") ||
@@ -143,23 +157,17 @@ export default function CatalogPage() {
 
   // Use the URL target when present, otherwise fall back to the first visible resource.
   const selected = useMemo<CatalogResourceRef | null>(() => {
-    if (selectedDataset || !datasetsLoaded) return null;
+    if (selectedDataset) return null;
     if (urlSelection) {
       if (
-        !overview.data ||
+        !catalog ||
         connections.some((conn) => conn.id === urlSelection.connection)
       ) {
         return urlSelection;
       }
     }
     return firstResource(connections);
-  }, [
-    selectedDataset,
-    datasetsLoaded,
-    urlSelection,
-    overview.data,
-    connections,
-  ]);
+  }, [selectedDataset, urlSelection, catalog, connections]);
 
   const selectResource = useCallback(
     (target: CatalogResourceRef) => {
@@ -180,6 +188,14 @@ export default function CatalogPage() {
     [setSearchParams],
   );
 
+  // Typing in a detail that opened by itself names it in the URL, as a click in
+  // the list does. Otherwise a search would open its first result instead.
+  const keepOpen = () => {
+    if (selectedDataset) {
+      if (!searchParams.get("dataset")) selectDataset(selectedDataset);
+    } else if (selected && selected !== urlSelection) selectResource(selected);
+  };
+
   const detailEndpoint = selected
     ? withQuery("/data-catalog/resource", {
         connection: selected.connection,
@@ -193,7 +209,7 @@ export default function CatalogPage() {
   });
 
   const matchedColumns = useMemo(() => {
-    if (!selected || !debouncedQuery) return undefined;
+    if (!selected) return undefined;
     const conn = connections.find((c) => c.id === selected.connection);
     const item = conn?.resources.find(
       (r) =>
@@ -202,7 +218,7 @@ export default function CatalogPage() {
         r.name === selected.name,
     );
     return item?.matched_columns;
-  }, [selected, debouncedQuery, connections]);
+  }, [selected, connections]);
 
   const reload = useCallback(() => {
     setRefreshTick((n) => n + 1);
@@ -271,7 +287,7 @@ export default function CatalogPage() {
     [connections],
   );
 
-  const hasEnvironment = Boolean(overview.data?.environment);
+  const hasEnvironment = Boolean(catalog?.environment);
 
   return (
     <main className="catalog-page" aria-labelledby="catalog-heading">
@@ -313,20 +329,20 @@ export default function CatalogPage() {
           </p>
         )}
 
-        {overview.data && !overview.data.environment && (
+        {catalog && !catalog.environment && (
           <div className="notice warning catalog-env-banner" role="status">
             <AlertCircle size={16} aria-hidden="true" />
             <div className="grow">
               <strong>{t("catalogNoEnvironmentTitle")}</strong>
               <p>
                 {t(
-                  overview.data.is_admin
+                  catalog.is_admin
                     ? "catalogNoEnvironmentAdmin"
                     : "catalogNoEnvironmentMember",
                 )}
               </p>
             </div>
-            {overview.data.is_admin && (
+            {catalog.is_admin && (
               <Link
                 to="/instance-settings/environments"
                 className="button secondary small"
@@ -338,7 +354,7 @@ export default function CatalogPage() {
           </div>
         )}
 
-        {overview.pending && !overview.data ? (
+        {!shown ? (
           <div className="catalog-loading">
             <Loader2 size={18} className="spin" aria-hidden="true" />
             <span>{t("loading")}</span>
@@ -346,19 +362,22 @@ export default function CatalogPage() {
         ) : (
           <div className="catalog-layout">
             <CatalogSidebar
+              // Each search starts from the top of its results.
+              key={query}
+              busy={loading}
               datasets={datasets}
               selectedDataset={selectedDataset}
               onSelectDataset={selectDataset}
               connections={connections}
               hasEnvironment={hasEnvironment}
-              query={debouncedQuery}
+              query={query}
               selected={selected}
               refreshingId={refreshingId}
               onSelect={selectResource}
               onRefreshConnection={(id) => void handleRefreshConnection(id)}
               onBrowseConnection={(conn) => setBrowsingConnection(conn)}
             />
-            <div className="catalog-main">
+            <div className="catalog-main" onChange={keepOpen}>
               {selectedDataset ? (
                 dataset.data ? (
                   <PublishedDatasetDetail
@@ -409,7 +428,7 @@ export default function CatalogPage() {
                   <Database size={32} aria-hidden="true" />
                   <h2>
                     {t(
-                      debouncedQuery
+                      query
                         ? "noSearchResults"
                         : connections.length === 0
                           ? "catalogEmptyNoConnectionsTitle"
@@ -418,16 +437,16 @@ export default function CatalogPage() {
                   </h2>
                   <p className="muted">
                     {t(
-                      debouncedQuery
+                      query
                         ? "catalogSearchEmptyHint"
                         : connections.length === 0
-                          ? overview.data?.is_admin
+                          ? catalog?.is_admin
                             ? "catalogEmptyAdminHint"
                             : "catalogEmptyMemberHint"
                           : "catalogEmptySelectHint",
                     )}
                   </p>
-                  {!debouncedQuery && firstUnrefreshedDb && hasEnvironment && (
+                  {!query && firstUnrefreshedDb && hasEnvironment && (
                     <button
                       type="button"
                       className="button primary small"
@@ -450,16 +469,14 @@ export default function CatalogPage() {
                       })}
                     </button>
                   )}
-                  {!debouncedQuery &&
-                    connections.length === 0 &&
-                    overview.data?.is_admin && (
-                      <Link
-                        to="/instance-settings/connections"
-                        className="button primary small"
-                      >
-                        {t("connections")}
-                      </Link>
-                    )}
+                  {!query && connections.length === 0 && catalog?.is_admin && (
+                    <Link
+                      to="/instance-settings/connections"
+                      className="button primary small"
+                    >
+                      {t("connections")}
+                    </Link>
+                  )}
                 </section>
               )}
             </div>
