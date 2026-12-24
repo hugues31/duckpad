@@ -157,6 +157,7 @@ export default function CatalogSidebar({
   connections,
   hasEnvironment,
   query,
+  busy,
   selected,
   refreshingId,
   onSelect,
@@ -169,6 +170,8 @@ export default function CatalogSidebar({
   connections: CatalogConnectionSummary[];
   hasEnvironment: boolean;
   query: string;
+  /** Other lists are on their way. */
+  busy: boolean;
   selected: CatalogResourceRef | null;
   refreshingId: string | null;
   onSelect: (target: CatalogResourceRef) => void;
@@ -556,7 +559,11 @@ export default function CatalogSidebar({
   }
 
   return (
-    <aside className="catalog-sidebar" aria-label={t("catalogContents")}>
+    <aside
+      className="catalog-sidebar"
+      aria-label={t("catalogContents")}
+      aria-busy={busy}
+    >
       <PublishedDatasets
         datasets={datasets}
         selected={selectedDataset}
