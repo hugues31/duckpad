@@ -124,10 +124,7 @@ class Dependencies:
         if write and not worktree:
             raise Problem("Open a project branch to edit its content", 403)
         # What the conversation read goes back to the provider with the next request.
-        reads = [*self.earlier, *self.turn_reads()]
-        keys = ("instance", "project", "dataset", "connection")
-        for read in {tuple(r.get(key) for key in keys): r for r in reads}.values():
-            self.require_read(user, read)
+        self.require_reads(user, [*self.earlier, *self.turn_reads()])
         return user, config
 
     def can_write(self):
@@ -178,7 +175,7 @@ class Dependencies:
         """Record what a tool call reads: a branch, a published dataset, the tables of a connection,
         or the instance as its administrator.
 
-        The author must keep access to it (`require_read`), and an edit of a branch whose project
+        The author must keep access to it (`require_reads`), and an edit of a branch whose project
         the conversation has read beyond waits for the user's confirmation (`read_outside`).
         """
         return self.reads.setdefault(call, {}).setdefault(key, scope) if call else None
@@ -187,23 +184,28 @@ class Dependencies:
         # Copies: a tool call records its read while the response stream rechecks access.
         return [read for reads in list(self.reads.values()) for read in list(reads.values())]
 
-    def require_read(self, user, read):
+    def require_reads(self, user, reads):
         """Refuse a conversation whose author can no longer open what it read."""
         engine = self.services.engine
-        access = engine.access
+        keys = ("instance", "project", "dataset", "connection")
+        reads = {tuple(read.get(key) for key in keys): read for read in reads}.values()
+        connections = {read["connection"] for read in reads if read.get("connection")}
+        # One catalog search can read them all: list those its author sees once, not for each.
+        if connections and not connections <= {
+            c["id"] for c in engine.data_catalog.visible_connections(user)
+        }:
+            raise Problem(LOST_ACCESS, 409)
         try:
-            if read.get("instance"):
-                access.instance_admin(user)
-            if connection := read.get("connection"):
-                engine.data_catalog.require_connection_visible(user, connection)
-            # Unpublished since, only the project tells whether its reader could still open it.
-            if (dataset := read.get("dataset")) and (
-                self.services.store.get("published_dataset", dataset) or not read.get("project")
-            ):
-                engine.published_datasets.get(user, dataset)
-                return
-            if read.get("project"):
-                access.require(user, read["project"])
+            for read in reads:
+                if read.get("instance"):
+                    engine.access.instance_admin(user)
+                # Unpublished since, only the project tells whether its reader could still open it.
+                if (dataset := read.get("dataset")) and (
+                    self.services.store.get("published_dataset", dataset) or not read.get("project")
+                ):
+                    engine.published_datasets.get(user, dataset)
+                elif read.get("project"):
+                    engine.access.require(user, read["project"])
         except Problem:
             raise Problem(LOST_ACCESS, 409) from None
 

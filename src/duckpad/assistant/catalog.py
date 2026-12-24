@@ -15,23 +15,25 @@ from .tools import MAX_COLUMNS, MAX_RESULT_CHARS, MAX_TEXT_CHARS, Dependencies
 
 # Matching columns that a search result shows.
 MATCHING_COLUMNS = 5
-# Tests and launch values that a description lists.
+# Tests and launch values that a description lists, and items of a list, a map or a struct in a value.
 MAX_LISTED = 50
 
 
 def shortened(value):
-    """A value whose long texts keep their first characters."""
+    """A value whose long texts and collections keep their first characters and items."""
     if isinstance(value, str) and len(value) > MAX_TEXT_CHARS:
         return value[:MAX_TEXT_CHARS] + "… [truncated]"
     if isinstance(value, dict):
-        return {key: shortened(item) for key, item in value.items()}
+        kept = {key: shortened(item) for key, item in list(value.items())[:MAX_LISTED]}
+        return kept if len(value) <= MAX_LISTED else {**kept, "…": f"[{len(value) - MAX_LISTED} more]"}
     if isinstance(value, list):
-        return [shortened(item) for item in value]
+        kept = [shortened(item) for item in value[:MAX_LISTED]]
+        return kept if len(value) <= MAX_LISTED else [*kept, f"… [{len(value) - MAX_LISTED} more]"]
     return value
 
 
 def fitting(items, budget=MAX_RESULT_CHARS):
-    """The first items that hold in a response, at least one, with long texts cut."""
+    """The first items that hold in a response, at least one, with long texts and collections cut."""
     kept, size = [], 0
     for item in items:
         item = shortened(item)
@@ -46,7 +48,7 @@ def record_dataset(ctx, user, identity):
     """Record the read of a dataset, so that later turns check again that its reader may open it."""
     datasets = ctx.deps.services.engine.published_datasets
     record = datasets.get(user, identity)
-    # The project is only named to its members (see `Dependencies.require_read`).
+    # The project is only named to its members (see `Dependencies.require_reads`).
     member = datasets.role(user, record["project"]) is not None
     scope = {"project": record["project"]} if member else {}
     ctx.deps.read(ctx.tool_call_id, f"dataset:{identity}", dataset=identity, **scope)

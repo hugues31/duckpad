@@ -202,6 +202,10 @@ def test_answers_stay_bounded(shared):
     answer = shared.tool("query_catalog", sql="SELECT i, repeat('x', 9000) FROM range(1000) t(i)", limit=1000)
     assert answer["truncated"] and 1 <= len(answer["rows"]) <= 50
     assert all(len(row[1]) < 2100 for row in answer["rows"]) and len(json.dumps(answer)) < 30_000
+    # One row can hold a whole column.
+    nested = "SELECT list(i), map_from_entries([(i, i) FOR i IN range(9000)]) FROM range(300000) t(i)"
+    ((items, pairs),) = shared.tool("query_catalog", sql=nested)["rows"]
+    assert items == [*range(50), "… [299950 more]"] and pairs["…"] == "[8950 more]"
     wide = "SELECT " + ", ".join(f"{i} AS c{i}" for i in range(60))
     assert "select at most 50" in shared.refused("query_catalog", sql=wide)["message"]
 
@@ -225,6 +229,8 @@ def test_answers_stay_bounded(shared):
         ("EXPLAIN SELECT 1", catalog_sql.SELECT_ONLY),
         ("SELECT 1; SELECT 2", catalog_sql.SELECT_ONLY),
         ("SELECT 1; ATTACH '/tmp/other.duckdb'", catalog_sql.SELECT_ONLY),
+        ("FROM (PIVOT orders ON region USING sum(amount))", "A PIVOT must list its values"),
+        ("FROM unnest((SELECT list(value) FROM duckdb_settings()))", "duckdb_settings"),
         ("DESCRIBE orders", "Use describe_dataset"),
         ("SELECT * FROM (SHOW TABLES)", "Use describe_dataset"),
         ("SELECT * FROM salaries", "Datasets you can query: customers, orders"),
@@ -257,6 +263,73 @@ def test_answers_stay_bounded(shared):
 def test_only_a_select_on_published_datasets_runs(shared, sql, message):
     error = shared.refused("query_catalog", sql=sql)
     assert error["status"] == 422 and message in error["message"], error
+
+
+# Where a query can hold an expression; `@` reads the session.
+POSITIONS = """
+SELECT @
+SELECT 'temp_directory'.current_setting()
+SELECT system.main.current_setting('temp_directory')
+SELECT upper(@)
+SELECT [@], {'a': @}
+SELECT CASE WHEN true THEN @ END
+SELECT @::VARCHAR COLLATE NOCASE
+SELECT list_transform([1], lambda x: @)
+SELECT COLUMNS(lambda c: c = @) FROM orders
+SELECT * REPLACE (@ AS region) FROM orders
+SELECT DISTINCT ON (@) * FROM orders
+SELECT string_agg(region, ',' ORDER BY @) FROM orders
+SELECT count(*) FILTER (@ = '') FROM orders
+SELECT sum(amount) OVER (PARTITION BY @) FROM orders
+SELECT lag(region, 1, @) OVER (ORDER BY order_id) FROM orders
+SELECT count(*) OVER w FROM orders WINDOW w AS (ORDER BY @)
+SELECT 1 FROM orders JOIN customers ON @ = segment
+SELECT 1 FROM orders WHERE region = @
+SELECT 1 FROM orders GROUP BY ROLLUP (@)
+SELECT region FROM orders GROUP BY region HAVING @ = ''
+SELECT 1 FROM orders QUALIFY @ = ''
+SELECT 1 FROM orders ORDER BY @
+SELECT 1 FROM orders LIMIT length(@)
+SELECT 1 FROM orders LIMIT 1 OFFSET length(@)
+SELECT 1 FROM orders AT (VERSION => @)
+SELECT 1 FROM orders, LATERAL (SELECT @)
+SELECT 1 UNION ALL SELECT @
+SELECT (SELECT @)
+SELECT EXISTS (SELECT @)
+VALUES (@)
+FROM (PIVOT orders ON region IN (@) USING sum(amount))
+FROM (PIVOT orders ON region IN ('Bretagne') USING any_value(@))
+FROM (UNPIVOT orders ON (@) INTO NAME n VALUE v)
+WITH a AS (SELECT @) SELECT 1
+WITH RECURSIVE a AS (SELECT '' AS s UNION ALL SELECT @ FROM a) FROM a
+FROM unnest([@])
+FROM unnest((SELECT list(@)))
+FROM range(length(@))
+FROM generate_series(1, length(@))
+FROM json_each(to_json(@))
+FROM json_tree((SELECT to_json(@)))
+""".strip().splitlines()
+
+
+def test_an_expression_is_checked_wherever_a_query_holds_it():
+    with duckdb.connect() as connection:
+
+        def refusal(sql):
+            serialized = connection.execute("SELECT json_serialize_sql($1)", [sql]).fetchone()[0]
+            with pytest.raises((Problem, catalog_sql.UnknownRelation)) as refused:
+                catalog_sql.check(serialized, ["orders", "customers"])
+            return str(refused.value)
+
+        for position in POSITIONS:
+            sql = position.replace("@", "current_setting('temp_directory')")
+            assert "The function current_setting is unknown" in refusal(sql), sql
+        # A table function takes whole queries as arguments.
+        for function in catalog_sql.TABLE_FUNCTIONS:
+            assert refusal(f"FROM {function}((SELECT list(sql) FROM sqlite_master))") == "sqlite_master"
+            assert "duckdb_settings" in refusal(
+                f"FROM {function}((SELECT list(value) FROM duckdb_settings()))"
+            )
+            assert "query" in refusal(f"FROM {function}((SELECT list(o) FROM query('FROM orders') o))")
 
 
 def test_sql_errors_tell_what_to_correct(shared):
@@ -503,6 +576,28 @@ def test_a_conversation_needs_access_to_the_datasets_it_read(catalog):
     catalog.app.state.access.member(catalog.project, catalog.accounts["reader"]["id"], None)
     with pytest.raises(Problem, match=LOST_ACCESS):
         conversation(catalog, "reader", other["project"], reads).check()
+
+
+def test_a_conversation_needs_access_to_the_connections_it_read(catalog, monkeypatch):
+    names = [f"connection_{index}" for index in range(20)]
+    for name in names:
+        record = {"id": name, "name": name, "connector": "postgres", "environments": {}, "secret_fields": []}
+        catalog.store.put("connection", name, record)
+    access = catalog.app.state.access.record(catalog.project)
+    catalog.store.put("access", catalog.project, {**access, "connections": names})
+    listed, visible = [], catalog.engine.data_catalog.visible_connections
+    monkeypatch.setattr(
+        catalog.engine.data_catalog,
+        "visible_connections",
+        lambda user: listed.append(user["id"]) or visible(user),
+    )
+    later = conversation(catalog, "reader", catalog.project, [{"connection": name} for name in names])
+    later.check()
+    # Each tool call checks several times: the cost does not grow with what a search listed.
+    assert len(listed) == 1
+    catalog.store.put("access", catalog.project, {**access, "connections": names[1:]})
+    with pytest.raises(Problem, match=LOST_ACCESS):
+        later.check()
 
 
 def test_a_conversation_never_names_the_project_of_a_dataset_to_an_outsider(catalog):

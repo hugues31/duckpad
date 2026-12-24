@@ -47,7 +47,7 @@ MAX_ERROR_LENGTH = 2000
 
 SELECT_ONLY = (
     "Send one SELECT query on published datasets. Other statements, such as COPY, ATTACH, SET, PRAGMA, "
-    "INSTALL or CREATE, are not available."
+    "INSTALL or CREATE, are not available. A PIVOT must list its values: PIVOT ... ON column IN ('a', 'b')."
 )
 # What a query is made of, in DuckDB's serialized syntax tree. A new kind of relation stays refused
 # until someone adds it here: SHOW_REF, for example, describes the session.
@@ -190,9 +190,10 @@ class _Check:
         if kind == "BASE_TABLE":
             self._relation(part, scope)
         elif kind == "TABLE_FUNCTION":
-            function = rest.pop("function")
-            self._function(function.get("function_name"), TABLE_FUNCTIONS)
-            self.visit(function.get("children"), scope)
+            # Whatever the call holds besides its name is visited: its arguments can be whole queries.
+            function = dict(rest.pop("function"))
+            self._function(function.pop("function_name"), TABLE_FUNCTIONS)
+            self.visit(list(function.values()), scope)
         elif "function_name" in part:
             self._function(part["function_name"], FUNCTIONS)
         if "cte_map" in part:

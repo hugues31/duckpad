@@ -345,10 +345,10 @@ read by its identifier.
 ```
 
 The answer holds the first rows (50 at most, `truncated` tells whether there were
-more), the executed `sql`, and `datasets`: for each dataset read, its name, the
-date of its data, its run, its version and the state of its tests. `sql_author` is
-`agent`: nobody checked that the SQL computes what the question means, and an agent
-should say so with the result.
+more; a mark ends a long text or list that was cut), the executed `sql`, and
+`datasets`: for each dataset read, its name, the date of its data, its run, its
+version and the state of its tests. `sql_author` is `agent`: nobody checked that the
+SQL computes what the question means, and an agent should say so with the result.
 
 A query runs alone, in a process that can open the copies of the datasets it names
 and nothing else: no file, network, connection, extension or Duckpad data. It can
