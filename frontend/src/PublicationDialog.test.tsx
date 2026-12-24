@@ -61,7 +61,7 @@ afterEach(() => {
   apiMock.mockReset();
 });
 
-function open() {
+function open(onReview?: () => void) {
   const onClose = vi.fn();
   render(
     <MemoryRouter>
@@ -73,6 +73,7 @@ function open() {
           port: "result",
         }}
         label="Order margin"
+        onReview={onReview}
         onClose={onClose}
       />
     </MemoryRouter>,
@@ -228,4 +229,25 @@ it("unpublishes only after a confirmation", async () => {
   expect(sent("DELETE")).toEqual([
     ["/published-datasets/order_margin", undefined],
   ]);
+});
+
+it("offers to review the suggested measures once the dataset is published", async () => {
+  answer = {
+    ...proposal,
+    semantics: {
+      measures: 0,
+      suggested: 3,
+      nodes: [{ node: "by_segment", name: [{ label: "Margin by segment" }] }],
+    },
+  };
+  const onReview = vi.fn();
+  open(onReview);
+  const row = (await screen.findByText(/No measure yet/)).closest("li")!;
+  expect(row.textContent).toContain("3 suggested from Margin by segment");
+  const review = screen.getByRole("button", { name: "Review after publishing" });
+  fireEvent.click(review);
+  expect(review.getAttribute("aria-pressed")).toBe("true");
+  expect(onReview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  await waitFor(() => expect(onReview).toHaveBeenCalledOnce());
 });

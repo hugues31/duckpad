@@ -92,9 +92,10 @@ def row_source(query, dependencies):
     """The input whose rows a query returns or aggregates, or None when no single one supplies them.
 
     Tables joined to it only add columns, or repeat its rows. `every` tells that each of its rows
-    counts once, and `aggregated` that the query sums them up.
+    counts once when none of the `joined` tables, left joined, repeats it, and `aggregated` that the
+    query sums them up.
     """
-    ctes, every, aggregated = {}, True, False
+    ctes, every, joined, aggregated = {}, True, 0, False
     for depth in range(20):
         while isinstance(query, exp.Subquery) and not query.args.get("pivots"):
             query = query.this
@@ -113,7 +114,10 @@ def row_source(query, dependencies):
         joins = query.args.get("joins") or []
         if query.args.get("distinct") or any(join.side in ("RIGHT", "FULL") for join in joins):
             return None
-        every &= not joins and not any(
+        joined += len(joins)
+        every &= all(
+            join.side == "LEFT" and not join.method and join.kind in ("", "OUTER") for join in joins
+        ) and not any(
             query.args.get(clause) for clause in ("where", "having", "qualify", "limit", "offset", "sample")
         )
         source = query.args["from_"].this if query.args.get("from_") else None
@@ -127,7 +131,7 @@ def row_source(query, dependencies):
             query = ctes.pop(key)
         elif source.name in dependencies:
             node, port = dependencies[source.name]
-            return {"node": node, "port": port, "every": every, "aggregated": aggregated}
+            return {"node": node, "port": port, "every": every, "joined": joined, "aggregated": aggregated}
         else:
             return None
     return None

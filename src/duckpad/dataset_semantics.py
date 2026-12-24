@@ -415,19 +415,18 @@ class DatasetSemantics:
         if bundle is None:
             raise Problem("Project files are invalid", 422, snapshot["diagnostics"])
         columns, others = self.columns(worktree, snapshot, record)
-        key, entry = semantics.defined(bundle, node, port)
+        _, entry = semantics.defined(bundle, node, port)
         found = self._suggestions(user, worktree, snapshot, record, columns, entry)
         return {
             "dataset": {
                 "id": record["id"],
                 "name": record["name"],
-                "revision": record["revision"],
-                "count": (record["data"] or {}).get("count"),
+                "updated": (record["data"] or {}).get("updated"),
             },
-            "revision": snapshot["revision"],
-            "key": key,
+            # Readers get what the main branch says: other branches change it once merged.
+            "main": worktree == self.engine.store.get("project", record["project"])["main"],
             "columns": columns,
-            **others,
+            "waiting": self._waiting(entry, columns, others["new"]),
             "problems": self._problems(user, record, entry, columns, others),
             **found,
         }
@@ -521,13 +520,26 @@ class DatasetSemantics:
                 "relationships": [named(item) for item in found.relationships],
                 "grain": grain,
             },
-            "computed": [named(item) for item in computed_alike(flow, entry)],
+            "computed": [named(item) for item in computed_alike(flow, entry, targets)],
             "joined": {
                 name: {"node": node, "node_name": node_name_parts(bundle, node)}
                 for name, node in joined_alike(flow, entry, targets).items()
             },
             "tested": tested,
         }
+
+    @staticmethod
+    def _waiting(entry: Record, columns: list[Record], new: list[str]) -> dict[str, list[str]]:
+        """The measures that readers get once someone shows the new columns they read."""
+        names, result = [column["name"] for column in columns], {}
+        for measure in entry.get("measures", []) if new else []:
+            try:
+                read = measures.columns_read(measure["formula"], names)
+            except Problem:
+                continue
+            if hidden := [name for name in read if name in new]:
+                result[measure["name"]] = hidden
+        return result
 
     def _problems(
         self, user: Record, record: Record, entry: Record, columns: list[Record], others: Record

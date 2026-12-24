@@ -397,7 +397,7 @@ def test_a_measure_on_an_excluded_column_is_never_computed(sales):
     sales.call(
         "PATCH",
         "/published-datasets/sales",
-        {"revision": sales.editor()["dataset"]["revision"], "access": "everyone"},
+        {"revision": sales.call("GET", "/published-datasets/sales")["revision"], "access": "everyone"},
     )
     outsider = json.dumps(sales.refused("query_catalog", "outsider", dataset="sales", measures=["domains"]))
     assert "no measure domains" in outsider and "email" not in outsider
@@ -584,11 +584,11 @@ def test_the_flow_suggests_measures_a_relationship_and_the_grain(sales):
     sales.save({"semantics.json": "{}"})
     found = sales.editor()
     suggested = found["suggestions"]
-    assert [(m["name"], m["formula"], m["every"]) for m in suggested["measures"]] == [
-        ("revenue", "SUM(revenue)", True),
-        ("margin", "SUM(margin)", True),
-        ("orders", "COUNT(*)", True),
-        ("margin_rate", "SUM(margin) / SUM(revenue)", True),
+    assert [(m["name"], m["formula"]) for m in suggested["measures"]] == [
+        ("revenue", "SUM(revenue)"),
+        ("margin", "SUM(margin)"),
+        ("orders", "COUNT(*)"),
+        ("margin_rate", "SUM(margin) / SUM(revenue)"),
     ]
     assert suggested["measures"][0]["node_name"][0]["label"] == "Margin by segment"
     assert suggested["grain"]["columns"] == ["order_id"] and suggested["grain"]["passed"]
@@ -609,6 +609,35 @@ def test_the_flow_suggests_measures_a_relationship_and_the_grain(sales):
     assert [m["name"] for m in found["suggestions"]["measures"]] == ["margin", "margin_rate"]
     assert found["suggestions"]["grain"] is None and found["tested"]["columns"] == ["order_id"]
     assert [(item["node"], item["measures"]) for item in found["computed"]] == [("by_segment", ["turnover"])]
+
+
+def test_an_aggregate_after_a_join_computes_a_measure_alike_when_no_row_is_repeated(sales):
+    nodes = [{"id": name, "template": name, "params": {}} for name in ("sales", "customers", "by_segment")]
+    edges = [edge("sales", "by_segment", "sales"), edge("customers", "by_segment", "customers")]
+
+    def alike(join, **definitions):
+        template = f"""-- @label Margin by segment
+-- @input sales
+-- @input customers
+-- @output result
+SELECT c.segment, SUM(s.margin) AS margin FROM {{{{ sales }}}} s
+{join} {{{{ customers }}}} c ON s.customer_id = c.customer_id GROUP BY c.segment;
+"""
+        entry = {"measures": [{"name": "margin", "formula": "SUM(margin)"}], **definitions}
+        sales.save(
+            {
+                "flow.json": flow(sales.project, *nodes, edges=edges),
+                "templates/by_segment.sql": template,
+                "semantics.json": dumps({"sales:result": entry}),
+            }
+        )
+        return [(item["node"], item["measures"]) for item in sales.editor()["computed"]]
+
+    declared = SEMANTICS["sales:result"]["relationships"]
+    assert alike("LEFT JOIN", relationships=declared) == [("by_segment", ["margin"])]
+    # Without the relationship, nothing tells that customers never repeat a sale.
+    assert alike("LEFT JOIN") == []
+    assert alike("JOIN", relationships=declared) == []
 
 
 def test_the_publish_dialog_tells_what_the_flow_suggests(sales):
@@ -650,13 +679,17 @@ def test_northstar_suggests_through_its_components(tmp_path):
             "customers": "COUNT(DISTINCT customer_id)",
             "net_revenue": "SUM(net_amount)",
         }
-        # The component keeps some orders only: its figures are not those of the whole dataset.
-        assert not any(m["every"] for m in found["measures"])
         assert [part["label"] for part in found["measures"][0]["node_name"]][-1] == "Revenue by region"
         assert {r["dataset"]: r["columns"] for r in found["relationships"]} == {
             "customers": {"customer_id": "customer_id"},
             "fees": {"channel": "channel"},
         }
+        # The component keeps some orders only: its figures are not those of the whole dataset.
+        revenue = {"net:result": {"measures": [{"name": "revenue", "formula": "SUM(amount)"}]}}
+        snapshot = engine.projects.snapshot(tree["id"])
+        files = {**snapshot["files"], "semantics.json": dumps(revenue)}
+        engine.projects.write(tree["id"], snapshot["revision"], files)
+        assert engine.semantics.editor(user, tree["id"], "net", "result")["computed"] == []
         # Customers are the other side of the join: nothing there is one row per customer.
         assert engine.semantics.editor(user, tree["id"], "customers", "result")["suggestions"] == {
             "measures": [],

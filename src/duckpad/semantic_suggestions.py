@@ -8,6 +8,7 @@ without a model and without running anything; a person accepts or dismisses each
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -95,28 +96,31 @@ class Flow:
     ) -> None:
         self.outputs, self.steps, self.types = outputs, steps, types
         # Outputs that hold rows of the published one: their columns by its own names, and whether
-        # they hold each of its rows once.
-        self.after: dict[Output, tuple[dict[str, str], bool]] = {
-            source: ({name: name for name in types}, True)
+        # they hold each of its rows once, provided that the tables joined on the way never repeat
+        # one: how many there are by node.
+        self.after: dict[Output, tuple[dict[str, str], bool, dict[str, int]]] = {
+            source: ({name: name for name in types}, True, {})
         }
-        self.aggregates: list[tuple[Output, bool]] = []
+        self.aggregates: list[tuple[Output, bool, dict[str, int]]] = []
         for output, item in outputs.items():
             rows = item.get("rows")
             parent = (rows["node"], rows["port"]) if rows else None
             if output == source or rows is None or parent not in self.after:
                 continue
             assert parent is not None
-            names, every = self.after[parent]
+            names, every, joined = self.after[parent]
             every &= rows["every"]
+            if rows["joined"]:
+                joined = {**joined, output[0]: rows["joined"]}
             if rows["aggregated"]:
-                self.aggregates.append((output, every))
+                self.aggregates.append((output, every, joined))
                 continue
             carried = {
                 column["name"]: names[ref["column"]]
                 for column in item["columns"]
                 if (ref := self._carried(column["id"], parent)) and ref["column"] in names
             }
-            self.after[output] = carried, every
+            self.after[output] = carried, every, joined
         # The columns that each one of the output copies, up to its source.
         self.before: dict[Column, str] = {}
         for column in outputs.get(source, {}).get("columns", []):
@@ -144,9 +148,9 @@ class Flow:
     def measures(self) -> list[Record]:
         """The aggregates computed after the output on its columns alone, in the order of the flow."""
         result = []
-        for output, every in self.aggregates:
+        for output, every, joined in self.aggregates:
             rows = self.outputs[output]["rows"]
-            names, _ = self.after[rows["node"], rows["port"]]
+            names = self.after[rows["node"], rows["port"]][0]
             for column in self.outputs[output]["columns"]:
                 step = self.steps[column["id"]]
                 if step["kind"] == "computed" and (formula := self._formula(step, names)):
@@ -158,6 +162,7 @@ class Flow:
                             "port": output[1],
                             "column": column["name"],
                             "every": every,
+                            "joined": joined,
                         }
                     )
         return result
@@ -299,16 +304,22 @@ def suggest(
         key = measure_key(found["formula"])
         if key not in ignored and len(result.measures) < MAX_MEASURES:
             ignored.add(key)
-            result.measures.append({"key": key, **found, "name": free(found["name"], taken)})
+            suggestion = {k: v for k, v in found.items() if k not in ("every", "joined")}
+            result.measures.append({"key": key, **suggestion, "name": free(found["name"], taken)})
     return result
 
 
-def computed_alike(flow: Flow, entry: Record) -> list[Record]:
+def computed_alike(flow: Flow, entry: Record, targets: list[Target]) -> list[Record]:
     """The declared measures that an aggregate computes in the same way, on every row, by node."""
     declared = {canonical(m["formula"]): m["name"] for m in entry.get("measures", [])}
+    # A declared relationship leads to one row at most: joining along it repeats none.
+    relationships = {relationship_key(r["dataset"], r["columns"]) for r in entry.get("relationships", [])}
+    joins = {(j["node"], relationship_key(j["dataset"], j["columns"])) for j in flow.joins(targets)}
+    single = Counter(node for node, key in joins if key in relationships)
     result: dict[str, dict[str, None]] = {}
     for found in flow.measures():
-        if found["every"] and (name := declared.get(canonical(found["formula"]))):
+        once = found["every"] and all(single[node] >= count for node, count in found["joined"].items())
+        if once and (name := declared.get(canonical(found["formula"]))):
             result.setdefault(found["node"], {})[name] = None
     return [{"node": node, "measures": list(names)} for node, names in result.items()]
 
