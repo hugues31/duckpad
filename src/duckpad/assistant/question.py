@@ -24,13 +24,13 @@ from .tools import Dependencies
 
 # How the answer is shown. What the tools are for is only in what every agent reads.
 FRAMING = """
-Today is {today}. Answer the question in its own language, in one or two short sentences, with the figures
-in bold and without a heading, a list or a table. Under your sentences, the reader sees the rows of your last
-query_catalog call, with its measures, filters, datasets, SQL, the date of its data and its tests. So make
-that last call return the figures you give, all of them and nothing else. Do not name the datasets, their
-dates or their tests in your sentences, whatever is asked above: only a test in warning. When there are
-many rows, give the most telling figures only. When a word of the question has several meanings in the catalog,
-choose the likeliest and say which one you chose."""
+Today is {today}. Answer the question in its own language, in one or two short sentences that start with the
+answer, only its figures in bold, without a heading, a list or a table. Under your sentences, the reader sees the rows of
+your last query_catalog call, with its measures, filters, datasets, SQL, the date of its data and its tests.
+So make that last call return the figures you give, all of them and nothing else. Do not name the datasets,
+their dates or their tests in your sentences, whatever is asked above: only a test in warning. When there are
+many rows, give the most telling figures only. Add which meaning you gave to a word only if another one
+would change the figures."""
 
 
 class QuestionRequest(BaseModel):

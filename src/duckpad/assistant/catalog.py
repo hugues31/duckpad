@@ -65,7 +65,8 @@ def search_catalog(ctx: RunContext[Dependencies], query: str = "", offset: int =
 
     Start here for a business question. The words are searched in names, measures, columns and
     descriptions; results that hold the most words come first, with the measures and columns that
-    matched, and verified_questions, whose query a person checked. An empty query lists everything. A result of type dataset is ready to use: pass its dataset identifier to
+    matched, and the verified_questions, whose query a person checked. An empty query lists
+    everything. A result of type dataset is ready to use: pass its dataset identifier to
     describe_dataset, column_values and query_catalog. Tables and files are only described here:
     query_catalog cannot read them.
     """
