@@ -6,15 +6,25 @@ import re
 from pydantic_ai.messages import ModelResponse, TextPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-# The questions of the published datasets spec, with the query that computes each.
+# Questions on a published dataset, with the query that computes each and the sentence of its rows.
 QUESTIONS = {
-    "Margin rate by segment in Q3 2026?": {
-        "dataset": "sales_margin",
-        "measures": ["margin_rate"],
-        "group_by": ["clients.segment"],
-        "period": {"start": "2026-07-01", "end": "2026-09-30"},
-    },
-    "How many sales are there?": {"sql": "SELECT count(*) AS sales FROM sales_margin"},
+    "Margin rate by segment in Q3 2026?": (
+        {
+            "dataset": "sales_margin",
+            "measures": ["margin_rate", "revenue"],
+            "group_by": ["clients.segment"],
+            "period": {"start": "2026-07-01", "end": "2026-09-30"},
+        },
+        lambda rows: (
+            "In Q3 2026, "
+            + " and ".join(f"{name} clients kept **{rate:.1%}** of their revenue" for name, rate, _ in rows)
+            + " as margin."
+        ),
+    ),
+    "How many sales are there?": (
+        {"sql": "SELECT count(*) AS sales FROM sales_margin"},
+        lambda rows: f"There are **{rows[0][0]}** sales.",
+    ),
 }
 
 
@@ -45,16 +55,16 @@ async def stream(messages, info):
         return
     if isinstance(prompt, str) and prompt in QUESTIONS:
         # What an agent does: read the definitions, compute, then give the figures.
+        query, sentence = QUESTIONS[prompt]
         read = [p.tool_name for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
         for name, arguments in (
             ("describe_dataset", {"dataset": "sales_margin"}),
-            ("query_catalog", QUESTIONS[prompt]),
+            ("query_catalog", query),
         ):
             if name not in read:
                 yield {0: DeltaToolCall(name=name, json_args=json.dumps(arguments), tool_call_id=name)}
                 return
-        rows = next(p for p in messages[-1].parts if isinstance(p, ToolReturnPart)).content["rows"]
-        yield f"The first figure is **{rows[0][-1]}**."
+        yield sentence(next(p for p in messages[-1].parts if isinstance(p, ToolReturnPart)).content["rows"])
         return
     edit = None
     if isinstance(prompt, str) and "Run only node debug_source" in prompt:

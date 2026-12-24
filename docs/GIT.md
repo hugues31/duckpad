@@ -187,7 +187,7 @@ Selecting the conflict's name finds the element on the flow. The project
 `.gitignore` is reviewed and merged as a text file too, so a pull keeps a
 collaborator's edit to it. A conflict in `variables.json` names its variable
 and field, such as **Variable order_status · prod value**, so each variable is
-resolved on its own. Measures and relationships of
+resolved on its own. Measures, relationships and verified questions of
 [published datasets](CATALOG.md#say-what-a-dataset-means) merge one by one: two
 branches can change different measures of a dataset. The same measure changed on both
 sides is one conflict, such as **Order margin · Measures · revenue**, whose choices
@@ -252,8 +252,8 @@ downstream compilation failures and affected exports; see
 A merge into main changes what readers of the catalog get. The merge summary lists
 the [published datasets](CATALOG.md) to look at first. It never prevents merging:
 
-- a measure, relationship, grain or default date reads a column that the merge
-  removes;
+- a measure, relationship, grain, default date or verified question reads a column
+  that the merge removes;
 - the calculation of the dataset changes, but neither its description nor its
   measures do: check that they still say what it computes;
 - new columns stay out of the catalog until someone shows them in **Publication**.

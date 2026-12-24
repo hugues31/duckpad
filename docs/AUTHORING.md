@@ -50,7 +50,7 @@ variables.json         Ordinary and computed variable declarations (optional)
 extensions.json        Project extension requirements (optional)
 views.json             Shared result views (optional)
 charts.json            Vega-Lite charts of node outputs (optional)
-semantics.json         Measures and relationships of published datasets (optional)
+semantics.json         Measures, relationships and verified questions of published datasets (optional)
 templates/*.sql        Project SQL templates (optional)
 nodes/*.sql            Code owned by normal nodes
 components/*.json      Reusable sub-flows
@@ -225,7 +225,21 @@ mean. The **Semantics** tab writes it, keyed by `node:port` like views:
     "grain": ["order_id"],
     "date": "order_date",
     "synonyms": ["order profitability"],
-    "notes": "Paid orders only. Amounts are in EUR, VAT excluded."
+    "notes": "Paid orders only. Amounts are in EUR, VAT excluded.",
+    "questions": [
+      {
+        "question": "Margin rate by customer segment in Q3 2026?",
+        "query": {
+          "measures": ["margin_rate"],
+          "group_by": ["customers.segment"],
+          "period": { "start": "2026-07-01", "end": "2026-09-30" }
+        },
+        "formulas": { "margin_rate": "SUM(margin) / SUM(amount)" },
+        "author": "camille",
+        "verified": "2026-12-12",
+        "closed": true
+      }
+    ]
   }
 }
 ```
@@ -235,7 +249,11 @@ Every field is optional, except the `name` and `formula` of a measure and the
 underscores, and are unique in their list whatever their case. `format` is `number`,
 `percent` or a currency code. `dataset` is the identifier of a published dataset, and
 `columns` matches columns of the output with columns of that dataset. `dismissed`
-lists the suggestions that someone dismissed. A component file has its own
+lists the suggestions that someone dismissed. `questions` are the
+[verified questions](CATALOG.md#verified-questions): `query` holds the arguments of
+[`query_catalog`](MCP.md#answer-business-questions-from-the-catalog), or `sql` alone,
+`formulas` the formulas of its measures when someone verified it, and `closed` tells that
+its answer must not change any more. The answer is never in this file. A component file has its own
 `semantics` object, keyed by its inner nodes, which new instances start with.
 
 ## Related guides

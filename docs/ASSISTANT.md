@@ -146,7 +146,8 @@ Each turn is limited to 12 provider requests, 30 tool calls and two minutes.
 For a question about the business rather than about a flow, such as “What is the
 margin of each customer segment?”, the assistant starts with the
 [catalog](CATALOG.md). It searches the published datasets you can read, reads what
-they mean, and computes the answer with their
+they mean, with the [questions](CATALOG.md#verified-questions) that someone verified, and
+computes the answer with their
 [measures](CATALOG.md#say-what-a-dataset-means): the formulas come from the owners of
 the dataset, and the answer names them. When no measure fits, it writes one read-only
 SQL query, which can join several datasets, and should say so: check that query before
@@ -158,6 +159,10 @@ Listing the values of a column and running SQL need **The assistant can read dat
 An instance administrator can also turn off **Let agents write SQL on published
 datasets**, on the same settings page, for the assistant and for
 [external agents](MCP.md#answer-business-questions-from-the-catalog).
+
+[**Try a question**](CATALOG.md#try-a-question), on the page of a dataset, sends one
+question to the default model of the instance with these four tools alone, as an external
+agent would. It has the limits of a turn and needs **The assistant can read data**.
 
 ## Ask about other projects and connections
 

@@ -261,6 +261,7 @@ test("a question asked on a dataset is verified, then replayed after each update
         "sales_margin:result": {
           measures: [
             { name: "margin_rate", formula: "SUM(margin) / SUM(amount)" },
+            { name: "revenue", formula: "SUM(amount)" },
           ],
           relationships: [
             {
@@ -323,7 +324,10 @@ test("a question asked on a dataset is verified, then replayed after each update
     const [saved] = (await semantics(page, id)).questions;
     expect(saved).toMatchObject({
       question,
-      query: { measures: ["margin_rate"], group_by: ["clients.segment"] },
+      query: {
+        measures: ["margin_rate", "revenue"],
+        group_by: ["clients.segment"],
+      },
       author: "admin",
       closed: true,
     });
