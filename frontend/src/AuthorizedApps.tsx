@@ -94,6 +94,7 @@ export default function AuthorizedApps({ user }: { user?: string }) {
               <tr>
                 <th>{t("authorizedApp")}</th>
                 <th>{t("authorizeAppReturnsTo")}</th>
+                <th>{t("apiTokenScope")}</th>
                 <th>{t("authorizedAppSince")}</th>
                 <th>{t("apiTokenLastUsed")}</th>
                 <th>{t("actions")}</th>
@@ -116,6 +117,13 @@ export default function AuthorizedApps({ user }: { user?: string }) {
                     </div>
                   </td>
                   <td>{app.client.redirect_hosts.join(", ")}</td>
+                  <td>
+                    {t(
+                      app.scope.split(" ").includes("catalog")
+                        ? "apiTokenScopeCatalog"
+                        : "authorizeAppAccessAgent",
+                    )}
+                  </td>
                   <td>{date(app.created)}</td>
                   <td>
                     {app.last_used === null

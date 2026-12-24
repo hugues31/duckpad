@@ -154,3 +154,42 @@ test("create a service account and restrict project access to Reader or Operator
     401,
   );
 });
+
+test("a catalog token opens the catalog tools alone", async ({ page }) => {
+  await signIn(page);
+  await openUserSettings(page, en.apiTokens);
+  const section = page.getByRole("region", { name: en.apiTokens, exact: true });
+  await section.getByLabel(en.apiTokenName, { exact: true }).fill("Chatbot");
+  await expect(
+    section.getByRole("radio", { name: en.apiTokenScopeFull }),
+  ).toBeChecked();
+  await section.getByRole("radio", { name: en.apiTokenScopeCatalog }).check();
+  await section
+    .getByRole("button", { name: en.createApiToken, exact: true })
+    .click();
+  const secret = section.getByLabel(en.apiTokenSecret, { exact: true });
+  await expect(secret).toHaveValue(/^dpk_/);
+  const headers = {
+    Authorization: `Bearer ${await secret.inputValue()}`,
+    Cookie: "",
+  };
+  const tools = await page.request.get("/api/agent/tools", { headers });
+  expect(
+    (await tools.json()).map((tool: { name: string }) => tool.name),
+  ).toEqual([
+    "column_values",
+    "describe_dataset",
+    "query_catalog",
+    "search_catalog",
+  ]);
+  expect((await page.request.get("/api/session", { headers })).status()).toBe(
+    403,
+  );
+  const row = section.getByRole("row").filter({ hasText: "Chatbot" });
+  await expect(row).toContainText(en.apiTokenScopeCatalog);
+  await row
+    .getByRole("button", { name: en.revokeApiToken, exact: true })
+    .click();
+  await row.getByRole("button", { name: en.confirm, exact: true }).click();
+  await expect(row).toHaveCount(0);
+});

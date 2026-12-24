@@ -79,6 +79,20 @@ it("names the project and branch a tool call read outside the turn's branch", ()
         name: "read_flow",
         reads: [{ ...sales, worktree: "worktree_open", project_name: "Mine" }],
       },
+      {
+        ...card,
+        id: "found",
+        name: "search_catalog",
+        args: { query: "sales" },
+        reads: [{ dataset: "orders" }, { dataset: "customers" }],
+      },
+      {
+        ...card,
+        id: "queried",
+        name: "query_catalog",
+        args: { sql: "SELECT 1" },
+        reads: [{ dataset: "orders" }, { dataset: "customers" }],
+      },
     ],
   };
   const { container } = render(<AssistantMessage turn={turn} />);
@@ -92,6 +106,8 @@ it("names the project and branch a tool call read outside the turn's branch", ()
     "Inspects run diagnostics · Sales",
     "Reads connections",
     "Reads the flow · nodes",
+    "Searches the catalog",
+    "Queries published datasets · orders, customers",
   ]);
 });
 

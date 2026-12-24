@@ -168,6 +168,12 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
+.login-card .scope-choices {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.login-card .job-scope {
+  margin: 20px 0 0;
+}
 .app-authorization-scope {
   display: grid;
   gap: 10px;

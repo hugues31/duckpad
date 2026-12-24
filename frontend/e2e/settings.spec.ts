@@ -6,6 +6,7 @@ import {
   openUserSettings,
   signIn,
 } from "./helpers";
+import en from "../src/locales/en.json" with { type: "json" };
 import fr from "../src/locales/fr.json" with { type: "json" };
 
 test("unsigned extension settings persist, report rejected changes and are translated", async ({
@@ -88,6 +89,28 @@ test("unsigned extension settings persist, report rejected changes and are trans
   } finally {
     await page.unroute("**/api/extensions/settings");
     await page.request.put("/api/extensions/settings", { data: original });
+  }
+});
+
+test("an administrator turns SQL written by agents off and on", async ({
+  page,
+}) => {
+  await signIn(page);
+  try {
+    await openInstanceSettings(page, en.assistant);
+    const card = page.getByRole("region", { name: en.agentSql, exact: true });
+    const allow = card.getByLabel(en.agentSqlAllow, { exact: true });
+    await expect(allow).toBeChecked();
+    await allow.uncheck();
+    await card.getByRole("button", { name: en.save, exact: true }).click();
+    await expect(card.getByRole("status")).toContainText(en.agentSqlSaved);
+    await page.reload();
+    await expect(allow).not.toBeChecked();
+    expect(await (await page.request.get("/api/agent-sql")).json()).toEqual({
+      enabled: false,
+    });
+  } finally {
+    await page.request.put("/api/agent-sql", { data: { enabled: true } });
   }
 });
 

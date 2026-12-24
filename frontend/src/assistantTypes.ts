@@ -65,8 +65,9 @@ export interface AssistantTool {
   args: Record<string, unknown>;
   status: string;
   summary: string;
-  /** What the call read: branches, or connection details as an instance administrator. */
+  /** What the call read: branches, published datasets, or connection details as an instance administrator. */
   reads?: {
+    dataset?: string;
     instance?: boolean;
     project?: string;
     worktree?: string;

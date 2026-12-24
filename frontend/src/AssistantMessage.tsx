@@ -33,6 +33,10 @@ const toolLabels: Record<string, TranslationKey> = {
   read_runs: "assistantReadRuns",
   search_project: "assistantSearch",
   read_history: "assistantReadHistory",
+  search_catalog: "assistantSearchCatalog",
+  describe_dataset: "assistantDescribeDataset",
+  column_values: "assistantColumnValues",
+  query_catalog: "assistantQueryCatalog",
   preview_output: "assistantPreview",
   aggregate_output: "assistantAggregate",
   explain_value: "assistantLineage",
@@ -150,6 +154,11 @@ function ToolCard({
   // Tools with operation-specific models nest their arguments in one object.
   const nested = (tool.args.change ?? tool.args.entry) as
     { node?: unknown; section?: unknown } | undefined;
+  // A search reads every dataset it lists: only the others name theirs.
+  const datasets =
+    tool.name === "search_catalog"
+      ? []
+      : (tool.reads ?? []).flatMap((read) => read.dataset ?? []);
   const target =
     tool.args.node ||
     nested?.node ||
@@ -158,7 +167,7 @@ function ToolCard({
     tool.args.section ||
     nested?.section ||
     tool.args.connection ||
-    "";
+    datasets.join(", ");
   // A read outside the branch the turn was sent from names its project and branch; the
   // internal checkout of a Job has no branch to name.
   const origin = (tool.reads ?? [])
