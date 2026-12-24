@@ -145,6 +145,13 @@ a.published-pill:hover {
   width: 60%;
   overflow-wrap: anywhere;
 }
+.published-section .semantics-table td > code {
+  padding: 0;
+  background: none;
+}
+.published-section .semantics-table td:nth-child(3) {
+  width: 50%;
+}
 .published-relationship {
   display: inline-flex;
   align-items: baseline;

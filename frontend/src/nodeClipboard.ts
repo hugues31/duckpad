@@ -1,6 +1,6 @@
 import { identifier, nodeChoices } from "./graph";
 import { nodeCode, nodeGraph, setNodeCode } from "./nodeCode";
-import type { Bundle, FlowEdge, FlowNode } from "./types";
+import type { Bundle, FlowEdge, FlowNode, Json } from "./types";
 
 /** How far a paste shifts its nodes while they would cover existing ones. */
 export const PASTE_OFFSET = 40;
@@ -11,7 +11,15 @@ export interface CopiedNodes {
   edges: FlowEdge[];
   /** The code of every node except component instances, by copied node ID. */
   code: Record<string, string>;
+  /** What semantics.json tells about their outputs, by `node:port`. */
+  semantics?: Record<string, Json>;
 }
+
+/** The file entries that tell what the outputs of a graph's nodes mean. */
+const definitions = (bundle: Bundle, parent?: string) =>
+  parent ? bundle.components[parent] : bundle;
+/** The copied node that a `node:port` key is about, inside an instance or not. */
+const owner = (key: string) => key.split(/::?/, 1)[0];
 
 // The browser tab's clipboard: nodes can be pasted in another graph or branch.
 let clipboard: CopiedNodes | null = null;
@@ -27,6 +35,12 @@ export function nodeCopies(
   const graph = nodeGraph(bundle, parent);
   const nodes = graph.nodes.filter((node) => ids.includes(node.id));
   if (!nodes.length) return null;
+  const all = definitions(bundle, parent)?.semantics;
+  const semantics = Object.fromEntries(
+    Object.entries(all && typeof all === "object" ? all : {}).filter(([key]) =>
+      nodes.some((node) => node.id === owner(key)),
+    ),
+  );
   return structuredClone({
     nodes,
     edges: graph.edges.filter(
@@ -39,6 +53,7 @@ export function nodeCopies(
         .filter((node) => !node.component)
         .map((node) => [node.id, nodeCode(bundle, node, parent)]),
     ),
+    ...(Object.keys(semantics).length && { semantics }),
   });
 }
 
@@ -115,6 +130,16 @@ export function pasteNodes(
     if (!copy.template && !copy.component)
       setNodeCode(bundle, copy, copied.code[node.id] ?? "", parent);
     graph.nodes.push(copy);
+  }
+  const holder = definitions(bundle, parent);
+  for (const [key, value] of Object.entries(copied.semantics ?? {})) {
+    const id = ids.get(owner(key));
+    // A file that cannot be read keeps its text.
+    if (!id || !holder || typeof holder.semantics === "string") continue;
+    holder.semantics = {
+      ...holder.semantics,
+      [id + key.slice(owner(key).length)]: structuredClone(value),
+    };
   }
   for (const edge of copied.edges) {
     const source = ids.get(edge.source);

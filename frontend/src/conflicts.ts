@@ -6,6 +6,7 @@ import { conflictLabel } from "./variables";
 import { templateCodePath } from "./nodeCode";
 import { pythonLabel } from "./pythonNode";
 import { CHARTS_FILE } from "./charts";
+import { SEMANTICS_FILE } from "./semantics";
 
 /** Node fields named as the inspector names them; parameters keep their own names. */
 const NODE_FIELDS: Record<string, TranslationKey> = {
@@ -14,7 +15,17 @@ const NODE_FIELDS: Record<string, TranslationKey> = {
 };
 
 /** Per-output files whose list entries are identified by `name` instead of `id`. */
-const NAMED_FILES = new Set(["views.json", CHARTS_FILE]);
+const NAMED_FILES = new Set(["views.json", CHARTS_FILE, SEMANTICS_FILE]);
+
+/** The parts of semantics.json, as the Semantics tab names them. */
+export const SEMANTICS_FIELDS: Record<string, TranslationKey> = {
+  measures: "semanticsMeasures",
+  relationships: "semanticsRelationships",
+  grain: "semanticsGrain",
+  date: "semanticsDate",
+  synonyms: "semanticsSynonyms",
+  notes: "semanticsNotes",
+};
 
 /** File name followed by the semantic JSON pointer used by the merge engine. */
 export function conflictPath(path: string) {
@@ -59,6 +70,16 @@ export function conflictTitle(
   const variable = conflictLabel(path, t);
   if (variable) return variable;
   const { file, parts } = conflictPath(path);
+  if (file === SEMANTICS_FILE && parts.length > 1) {
+    const [output, section, ...rest] = parts;
+    const id = output.slice(0, output.lastIndexOf(":"));
+    const label = SEMANTICS_FIELDS[section];
+    return [
+      displayNodeName(names[id], id, t),
+      label ? t(label) : section,
+      ...rest,
+    ].join(" · ");
+  }
   const code = file.match(
     /^(?:nodes\/|components\/([^/]+)\/)([^/]+)\.(?:sql|py)$/,
   );
@@ -212,9 +233,14 @@ export function combinedFiles(
     const identity = NAMED_FILES.has(file) ? "name" : "id";
     let parent = root;
     for (const part of parts.slice(0, -1)) {
-      const next = Array.isArray(parent)
+      let next = Array.isArray(parent)
         ? parent.find((item) => object(item)[identity] === part)
         : object(parent)[part];
+      // One side removed the last definition of an output, and its list with it.
+      if (next === undefined && file === SEMANTICS_FILE) {
+        next = part === "measures" || part === "relationships" ? [] : {};
+        object(parent)[part] = next;
+      }
       if (!next || typeof next !== "object")
         throw new Error(`Cannot edit ${field.path}`);
       parent = next;

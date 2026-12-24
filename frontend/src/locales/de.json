@@ -1904,8 +1904,7 @@
   "impactUnaffected": "Nicht betroffen",
   "impactMentions": "Erwähnungen in der Dokumentation",
   "impactGroupEmpty": "Keine",
-  "impactSummary": "Beim Umbenennen von {column} müssen {nodes} und {views} bearbeitet werden. Eine Typänderung betrifft auch {columns} und {exports}.",
-  "impactSummaryNodes": "Beim Umbenennen von {column} müssen {nodes} bearbeitet werden. Eine Typänderung betrifft auch {columns} und {exports}.",
+  "impactSummary": "Beim Umbenennen von {column} müssen {items} bearbeitet werden. Eine Typänderung betrifft auch {columns} und {exports}.",
   "impactNodeOne": "1 Knoten",
   "impactNodeMany": "{count} Knoten",
   "impactViewOne": "1 Ansicht",
@@ -2821,5 +2820,16 @@
   "publishSuggested": "{count} vorgeschlagen",
   "publishSuggestedFrom": "{count} vorgeschlagen aus {nodes}",
   "publishReview": "Nach dem Veröffentlichen prüfen",
-  "datasetLeadsTo": "Führt zu {dataset}"
+  "datasetLeadsTo": "Führt zu {dataset}",
+  "impactDefinitionOne": "1 Definition eines veröffentlichten Datensatzes",
+  "impactDefinitionMany": "{count} Definitionen veröffentlichter Datensätze",
+  "measureNamed": "Kennzahl {name}",
+  "relationshipNamed": "Beziehung {name}",
+  "semanticsDismissed": "Verworfene Vorschläge",
+  "reminderMeasure": "Die Kennzahl {name} liest {column}, das dieser Merge entfernt.",
+  "reminderRelationship": "Die Beziehung {name} verwendet {column}, das dieser Merge entfernt.",
+  "reminderGrain": "Eine Zeile war durch {column} bestimmt, das dieser Merge entfernt.",
+  "reminderDate": "Das Standarddatum ist {column}, das dieser Merge entfernt.",
+  "reminderOutdated": "Seine Berechnung ändert sich, aber weder seine Beschreibung noch seine Kennzahlen: Prüfen Sie, ob sie noch stimmen.",
+  "reminderNewColumns": "Neue Spalten bleiben außerhalb des Katalogs, bis jemand sie anzeigt: {columns}."
 }

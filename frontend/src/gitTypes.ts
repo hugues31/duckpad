@@ -43,7 +43,9 @@ export type EntityChange =
   | EdgeChange
   | Change<"template", string>
   | (Change<"variable", Json> & { usages?: VariableUsage[] })
-  | Change<"flow" | "component" | "documentation" | "file", Json>;
+  | Change<"flow" | "component" | "documentation" | "file", Json>
+  /** What a published dataset means, by output in semantics.json. */
+  | Change<"measure" | "relationship" | "semantics", Json>;
 
 /** The leaf node and port behind each port of a component instance. */
 interface Boundary {

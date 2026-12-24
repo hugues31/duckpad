@@ -1904,8 +1904,7 @@
   "impactUnaffected": "Não afetados",
   "impactMentions": "Menções na documentação",
   "impactGroupEmpty": "Nenhum",
-  "impactSummary": "Renomear {column} exige editar {nodes} e {views}. Alterar o tipo também afeta {columns} e {exports}.",
-  "impactSummaryNodes": "Renomear {column} exige editar {nodes}. Alterar o tipo também afeta {columns} e {exports}.",
+  "impactSummary": "Renomear {column} exige editar {items}. Alterar o tipo também afeta {columns} e {exports}.",
   "impactNodeOne": "1 nó",
   "impactNodeMany": "{count} nós",
   "impactViewOne": "1 vista",
@@ -2821,5 +2820,16 @@
   "publishSuggested": "{count} sugeridas",
   "publishSuggestedFrom": "{count} sugeridas a partir de {nodes}",
   "publishReview": "Revisar após publicar",
-  "datasetLeadsTo": "Leva a {dataset}"
+  "datasetLeadsTo": "Leva a {dataset}",
+  "impactDefinitionOne": "1 definição de um conjunto publicado",
+  "impactDefinitionMany": "{count} definições de conjuntos publicados",
+  "measureNamed": "Medida {name}",
+  "relationshipNamed": "Relação {name}",
+  "semanticsDismissed": "Sugestões descartadas",
+  "reminderMeasure": "A medida {name} lê {column}, que este merge remove.",
+  "reminderRelationship": "A relação {name} usa {column}, que este merge remove.",
+  "reminderGrain": "Uma linha era definida por {column}, que este merge remove.",
+  "reminderDate": "A data padrão é {column}, que este merge remove.",
+  "reminderOutdated": "Seu cálculo muda, mas não a descrição nem as medidas: verifique se ainda estão corretas.",
+  "reminderNewColumns": "As novas colunas ficam fora do catálogo até que alguém as mostre: {columns}."
 }

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   FileCode,
   Link2,
+  Shapes,
   Variable,
   Workflow,
   type LucideProps,
@@ -22,7 +23,14 @@ import {
   type VersionView,
 } from "./comparisonModel";
 import type { EntityChange } from "./gitTypes";
-import { countLabel, useT, type Translate, type TranslationKey } from "./i18n";
+import { resolveNodePath } from "./graph";
+import {
+  countLabel,
+  nodeLabel,
+  useT,
+  type Translate,
+  type TranslationKey,
+} from "./i18n";
 import { nodeIconKind } from "./nodeAppearance";
 import type { FlowNode } from "./types";
 
@@ -123,7 +131,9 @@ export function EntityIcon({
             ? BookOpen
             : entity.kind === "flow"
               ? Workflow
-              : FileCode;
+              : ["measure", "relationship", "semantics"].includes(entity.kind)
+                ? Shapes
+                : FileCode;
   return <Icon {...props} />;
 }
 
@@ -160,6 +170,40 @@ export function entityPlace(
   );
 }
 
+/** The output that a measure, a relationship or another definition is about. */
+export function definedOutput(
+  entity: EntityChange,
+  views: Record<Side, VersionView> | undefined,
+  t: Translate,
+) {
+  if (!["measure", "relationship", "semantics"].includes(entity.kind))
+    return "";
+  const key = entity.id.split("/")[1];
+  const id = key.slice(0, key.lastIndexOf(":"));
+  const found =
+    views &&
+    (["after", "before"] as const).flatMap((side) => {
+      const path = resolveNodePath(views[side].bundle, id);
+      return path
+        ? [
+            [
+              ...path.path.map((part) => part.label),
+              nodeLabel(
+                path.node,
+                versionInterface(
+                  views[side],
+                  path.node,
+                  path.parent ? `component/${path.parent}` : "",
+                ),
+                t,
+              ),
+            ].join(" / "),
+          ]
+        : [];
+    });
+  return found?.[0] ?? id;
+}
+
 function ChangeItem({
   entity,
   views,
@@ -177,6 +221,7 @@ function ChangeItem({
   const status = displayStatus(entity);
   const lines = describeChange(entity, t, views).slice(0, 2);
   const place = entityPlace(entity, views);
+  const output = definedOutput(entity, views, t);
   return (
     <li>
       <button
@@ -198,6 +243,7 @@ function ChangeItem({
               {t("insideComponent").replace("{name}", place)}
             </small>
           )}
+          {output && <small className="muted">{output}</small>}
           {lines.map((line) => (
             <small className="change-line" key={line.fields.join("|")}>
               <ChangeValues line={line} />

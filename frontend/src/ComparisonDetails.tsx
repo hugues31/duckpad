@@ -5,6 +5,7 @@ import {
   EntityIcon,
   StatusChip,
   ChangeValues,
+  definedOutput,
   entityPlace,
 } from "./ComparisonChanges";
 import {
@@ -173,7 +174,7 @@ export function ElementDetails({
   const status = displayStatus(entity);
   const lines = describeChange(entity, t, views);
   const code = codeOf(entity);
-  const place = entityPlace(entity, views);
+  const place = entityPlace(entity, views) || definedOutput(entity, views, t);
   return (
     <aside
       className="comparison-panel comparison-details"

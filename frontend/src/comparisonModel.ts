@@ -4,9 +4,15 @@ import type {
   EntityChange,
   MergeConflict,
 } from "./gitTypes";
-import { conflictPath } from "./conflicts";
+import { conflictPath, SEMANTICS_FIELDS } from "./conflicts";
 import { nodeInterface, type NodeInterface, type PathPart } from "./graph";
-import { countLabel, nodeLabel, templateLabel, type Translate } from "./i18n";
+import {
+  countLabel,
+  nodeLabel,
+  templateLabel,
+  type Translate,
+  type TranslationKey,
+} from "./i18n";
 import { nodeCodePath } from "./nodeCode";
 import type {
   Bundle,
@@ -16,6 +22,7 @@ import type {
   Json,
   ParsedTemplate,
 } from "./types";
+import { fill } from "./variables";
 
 /** A compared version as the canvas draws it: its definitions and the parsed code of its nodes. */
 export interface VersionView {
@@ -419,6 +426,17 @@ function parameterLabel(
 const humanize = (name: string) =>
   name.replace(/[_-]+/g, " ").replace(/^./, (first) => first.toUpperCase());
 
+/** The fields of measures, relationships and other definitions, as the Semantics tab names them. */
+const DEFINITION_FIELDS: Record<string, TranslationKey> = {
+  ...SEMANTICS_FIELDS,
+  formula: "semanticsFormula",
+  description: "semanticsMeaning",
+  format: "semanticsFormat",
+  dataset: "semanticsPublishedDataset",
+  columns: "semanticsMatchingColumns",
+  dismissed: "semanticsDismissed",
+};
+
 /** Field paths grouped by what people recognize: a parameter, the code, the label… */
 function groupFields(fields: string[]) {
   const groups = new Map<string, string[]>();
@@ -538,6 +556,15 @@ export function describeChange(
       });
     } else if (head === "template") {
       lines.push({ label: t("changeTemplate"), ...values(key), fields });
+    } else if (
+      ["measure", "relationship", "semantics"].includes(entity.kind) &&
+      Object.hasOwn(DEFINITION_FIELDS, head)
+    ) {
+      lines.push({
+        label: t(DEFINITION_FIELDS[head]),
+        ...(fields.length === 1 && fields[0] === head ? values(head) : {}),
+        fields,
+      });
     } else if (head === "description" || head === "documentation") {
       lines.push({ label: t("changeDescription"), fields });
     } else if (head === "value" && entity.kind === "documentation") {
@@ -569,6 +596,15 @@ export function elementName(
 ) {
   if (entity.id === "documentation/project" && t)
     return t("projectDocumentation");
+  if (entity.kind === "measure" && t)
+    return fill(t("measureNamed"), {
+      name: entity.id.split("/").slice(2).join("/"),
+    });
+  if (entity.kind === "relationship" && t)
+    return fill(t("relationshipNamed"), {
+      name: entity.id.split("/").slice(2).join("/"),
+    });
+  if (entity.kind === "semantics" && t) return t("results_semantics");
   if (entity.kind === "node") {
     const node = (entity.after ?? entity.before) as FlowNode | null;
     if (node?.label) return node.label;

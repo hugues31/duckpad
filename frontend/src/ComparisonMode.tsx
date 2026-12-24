@@ -49,6 +49,7 @@ import MergeDataImpact from "./MergeDataImpact";
 import VersionPicker from "./VersionPicker";
 import { worktreeUrl } from "./navigation";
 import { GitSchemaImpact } from "./SchemaImpact";
+import { SEMANTICS_FILE } from "./semantics";
 import { useShell } from "./shell";
 import { toast } from "./toasts";
 import { useAsyncAction } from "./useAsyncAction";
@@ -704,17 +705,17 @@ export default function ComparisonMode({ route }: { route: ComparisonRoute }) {
               )}
             {review &&
               !integrated &&
-              review.comparison.impact.direct.length > 0 && (
-                // Stays open while a conflict choice is sent; the check waits for its answer.
-                <details className="comparison-section">
-                  <summary>{t("schemaGitImpact")}</summary>
-                  {!action.pending && (
-                    <GitSchemaImpact
-                      review={review}
-                      environment={environment}
-                    />
-                  )}
-                </details>
+              (review.comparison.impact.direct.length > 0 ||
+                // A measure from the branch can read a column that main removed.
+                review.comparison.entities.some(
+                  ({ file, status }) =>
+                    file === SEMANTICS_FILE && status !== "unchanged",
+                )) && (
+                <GitSchemaImpact
+                  review={review}
+                  environment={environment}
+                  paused={action.pending}
+                />
               )}
           </ComparisonOverview>
         ))}

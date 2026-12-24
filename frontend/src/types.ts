@@ -102,6 +102,8 @@ export interface ComponentDefinition extends Graph {
     string,
     Omit<Parameter, "name"> & { targets?: { node: string; param: string }[] }
   >;
+  /** What new instances start with in semantics.json, by `node:port` of this component. */
+  semantics?: Record<string, Json> | string | null;
 }
 /** Descriptions of the project's nodes, datasets and columns. */
 export interface Documentation {

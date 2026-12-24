@@ -244,7 +244,9 @@ it("offers to review the suggested measures once the dataset is published", asyn
   open(onReview);
   const row = (await screen.findByText(/No measure yet/)).closest("li")!;
   expect(row.textContent).toContain("3 suggested from Margin by segment");
-  const review = screen.getByRole("button", { name: "Review after publishing" });
+  const review = screen.getByRole("button", {
+    name: "Review after publishing",
+  });
   fireEvent.click(review);
   expect(review.getAttribute("aria-pressed")).toBe("true");
   expect(onReview).not.toHaveBeenCalled();

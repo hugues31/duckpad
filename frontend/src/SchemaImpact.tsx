@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { Link } from "react-router";
 import { api, send } from "./api";
+import Filled from "./Filled";
 import { TabStatus } from "./gitTabs";
 import type { MergeReview } from "./gitTypes";
 import { useT } from "./i18n";
@@ -11,6 +12,8 @@ import {
 } from "./lineageGraph";
 import { codeFileUrl } from "./navigation";
 import { displayNodeName } from "./nodeNames";
+import { publishedDatasetUrl } from "./publishedDatasets";
+import type { SemanticsProblem } from "./semantics";
 import { useResource } from "./useApiResource";
 import { useLoadedWorktree } from "./worktree";
 
@@ -50,6 +53,73 @@ export interface SchemaReport {
   failures: Entry[];
   unknown: Entry[];
   exports: Entry[];
+  /** What a merge into the main branch leaves to check on published datasets. */
+  datasets?: PublishedReminder[];
+}
+/** A published dataset whose output a merge changes. Nothing here blocks the merge. */
+export interface PublishedReminder {
+  id: string;
+  name: string;
+  /** The merge removes its output. */
+  removed: boolean;
+  /** Its calculation changes while its description and definitions do not. */
+  outdated: boolean;
+  /** The definitions that name a column the merge removes. */
+  broken: { kind: SemanticsProblem["kind"]; name: string; column: string }[];
+  /** Columns that stay out of the catalog until someone shows them. */
+  new_columns: string[];
+}
+
+const BROKEN = {
+  measure: "reminderMeasure",
+  relationship: "reminderRelationship",
+  grain: "reminderGrain",
+  date: "reminderDate",
+} as const;
+
+/** What to check on published datasets before a merge changes them. */
+export function PublishedReminders({
+  datasets,
+}: {
+  datasets: PublishedReminder[];
+}) {
+  const t = useT();
+  if (!datasets.length) return null;
+  return (
+    <section className="comparison-section published-reminders">
+      <h3>{t("publishedDatasets")}</h3>
+      {datasets.map((dataset) => (
+        <article key={dataset.id}>
+          <Link to={publishedDatasetUrl(dataset.id)}>{dataset.name}</Link>
+          <ul>
+            {dataset.removed && <li>{t("publishedOutputLostBranch")}</li>}
+            {dataset.broken.map(({ kind, name, column }) => (
+              <li key={`${kind}:${name}`}>
+                <Filled
+                  text={t(BROKEN[kind])}
+                  values={{
+                    name: <strong>{name}</strong>,
+                    column: <code>{column}</code>,
+                  }}
+                />
+              </li>
+            ))}
+            {dataset.outdated && <li>{t("reminderOutdated")}</li>}
+            {!!dataset.new_columns.length && (
+              <li>
+                <Filled
+                  text={t("reminderNewColumns")}
+                  values={{
+                    columns: <code>{dataset.new_columns.join(", ")}</code>,
+                  }}
+                />
+              </li>
+            )}
+          </ul>
+        </article>
+      ))}
+    </section>
+  );
 }
 
 function SchemaResults({
@@ -261,12 +331,16 @@ export function TypeSimulation({ target }: { target: LineageTarget }) {
   );
 }
 
+/** What a merge does to columns, folded, after what it leaves to check on published datasets. */
 export function GitSchemaImpact({
   review,
   environment,
+  paused,
 }: {
   review: MergeReview;
   environment: string;
+  /** While a conflict choice is sent, the check waits for its answer. */
+  paused: boolean;
 }) {
   const t = useT();
   const body = {
@@ -276,7 +350,7 @@ export function GitSchemaImpact({
   };
   const ready = !review.unresolved.length && !review.diagnostics.length;
   const result = useResource<SchemaReport>(
-    ready ? JSON.stringify([review.id, body]) : null,
+    ready && !paused ? JSON.stringify([review.id, body]) : null,
     (signal) =>
       api(
         `/worktrees/${review.worktree}/git/reviews/${review.id}/schema-impact`,
@@ -284,21 +358,27 @@ export function GitSchemaImpact({
       ),
   );
   return (
-    <section className="git-data-impact" aria-label={t("schemaGitImpact")}>
-      <p className="muted">{t("schemaGitHint")}</p>
-      {!ready && <p>{t("resolveBeforeApply")}</p>}
-      <TabStatus
-        pending={result.pending}
-        error={result.error}
-        onRetry={result.reload}
-      />
-      {!result.pending && result.data && (
-        <SchemaResults
-          report={result.data}
-          worktree={review.worktree}
-          environment={environment}
-        />
-      )}
-    </section>
+    <>
+      <PublishedReminders datasets={result.data?.datasets ?? []} />
+      <details className="comparison-section">
+        <summary>{t("schemaGitImpact")}</summary>
+        <section className="git-data-impact" aria-label={t("schemaGitImpact")}>
+          <p className="muted">{t("schemaGitHint")}</p>
+          {!ready && <p>{t("resolveBeforeApply")}</p>}
+          <TabStatus
+            pending={result.pending}
+            error={result.error}
+            onRetry={result.reload}
+          />
+          {!result.pending && result.data && (
+            <SchemaResults
+              report={result.data}
+              worktree={review.worktree}
+              environment={environment}
+            />
+          )}
+        </section>
+      </details>
+    </>
   );
 }

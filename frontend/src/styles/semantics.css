@@ -194,11 +194,7 @@
     align-items: center;
     padding: 0 7px 0 12px;
     border-radius: 0 99px 99px 0;
-    background: linear-gradient(
-      to right,
-      transparent,
-      var(--surface-alt) 10px
-    );
+    background: linear-gradient(to right, transparent, var(--surface-alt) 10px);
   }
 }
 .semantics-suggested,

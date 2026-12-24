@@ -1904,8 +1904,7 @@
   "impactUnaffected": "Not affected",
   "impactMentions": "Documentation mentions",
   "impactGroupEmpty": "None",
-  "impactSummary": "Renaming {column} means editing {nodes} and {views}. Changing its type also changes {columns} and {exports}.",
-  "impactSummaryNodes": "Renaming {column} means editing {nodes}. Changing its type also changes {columns} and {exports}.",
+  "impactSummary": "Renaming {column} means editing {items}. Changing its type also changes {columns} and {exports}.",
   "impactNodeOne": "1 node",
   "impactNodeMany": "{count} nodes",
   "impactViewOne": "1 view",
@@ -2821,5 +2820,16 @@
   "publishSuggested": "{count} suggested",
   "publishSuggestedFrom": "{count} suggested from {nodes}",
   "publishReview": "Review after publishing",
-  "datasetLeadsTo": "Leads to {dataset}"
+  "datasetLeadsTo": "Leads to {dataset}",
+  "impactDefinitionOne": "1 definition of a published dataset",
+  "impactDefinitionMany": "{count} definitions of published datasets",
+  "measureNamed": "Measure {name}",
+  "relationshipNamed": "Relationship {name}",
+  "semanticsDismissed": "Dismissed suggestions",
+  "reminderMeasure": "The measure {name} reads {column}, which this merge removes.",
+  "reminderRelationship": "The relationship {name} uses {column}, which this merge removes.",
+  "reminderGrain": "One row was per {column}, which this merge removes.",
+  "reminderDate": "The default date is {column}, which this merge removes.",
+  "reminderOutdated": "Its calculation changes, but not its description or its measures: check that they are still right.",
+  "reminderNewColumns": "New columns stay out of the catalog until someone shows them: {columns}."
 }

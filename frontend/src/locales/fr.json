@@ -1904,8 +1904,7 @@
   "impactUnaffected": "Non touchés",
   "impactMentions": "Mentions dans la documentation",
   "impactGroupEmpty": "Aucun",
-  "impactSummary": "Renommer {column} demande de modifier {nodes} et {views}. Changer son type touche aussi {columns} et {exports}.",
-  "impactSummaryNodes": "Renommer {column} demande de modifier {nodes}. Changer son type touche aussi {columns} et {exports}.",
+  "impactSummary": "Renommer {column} demande de modifier {items}. Changer son type touche aussi {columns} et {exports}.",
   "impactNodeOne": "1 nœud",
   "impactNodeMany": "{count} nœuds",
   "impactViewOne": "1 vue",
@@ -2821,5 +2820,16 @@
   "publishSuggested": "{count} suggérées",
   "publishSuggestedFrom": "{count} suggérées d’après {nodes}",
   "publishReview": "Les examiner après la publication",
-  "datasetLeadsTo": "Mène à {dataset}"
+  "datasetLeadsTo": "Mène à {dataset}",
+  "impactDefinitionOne": "1 définition d’un jeu publié",
+  "impactDefinitionMany": "{count} définitions de jeux publiés",
+  "measureNamed": "Mesure {name}",
+  "relationshipNamed": "Relation {name}",
+  "semanticsDismissed": "Suggestions écartées",
+  "reminderMeasure": "La mesure {name} lit {column}, que cette fusion retire.",
+  "reminderRelationship": "La relation {name} utilise {column}, que cette fusion retire.",
+  "reminderGrain": "Une ligne était définie par {column}, que cette fusion retire.",
+  "reminderDate": "La date par défaut est {column}, que cette fusion retire.",
+  "reminderOutdated": "Son calcul change, mais ni sa description ni ses mesures : vérifiez qu’elles sont encore justes.",
+  "reminderNewColumns": "Les nouvelles colonnes restent hors du catalogue tant que personne ne les montre : {columns}."
 }
