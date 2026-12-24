@@ -333,10 +333,23 @@ a.question-row:hover {
   background: var(--surface-alt);
 }
 .question-answer {
-  padding: 0 10px 10px;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 8px 8px;
 }
 .question-answer > :is(.notice, .muted) {
-  margin: 0 0 8px;
+  margin: 10px 12px;
+  font-size: 12.5px;
+}
+.question-answer > .button {
+  margin: 10px 12px 12px;
+}
+.question-answer > .answer-card {
+  border: 0;
+  border-radius: 0;
+}
+.question-answer > :is(.notice, .button) + .answer-card {
+  border-top: 1px solid var(--border);
 }
 .question-remove {
   position: absolute;
@@ -370,7 +383,7 @@ a.question-row:hover {
 }
 .question-closed input {
   flex: none;
-  margin-top: 3px;
+  margin: 3px 0 0;
 }
 .question-closed strong,
 .question-closed small {

@@ -148,10 +148,27 @@ export function periodEnds(start: string, end: string, language: string) {
 
 /** The heading of a column: `segment` for `customers.segment`, unless two columns share it. */
 export function columnLabel(name: string, names: readonly string[]) {
-  const last = (text: string) => text.split(".").at(-1)!;
+  const last = (text: string) => text.split(":")[0].split(".").at(-1)!;
   return names.filter((other) => last(other) === last(name)).length > 1
     ? name
     : last(name);
+}
+
+/** A group by period as people name it, from its first day: "Jul 2026" rather than "2026-07-01". */
+function periodName(day: string, period: string, language: string) {
+  const start = new Date(day.slice(0, 10) + "T00:00:00Z");
+  if (Number.isNaN(start.getTime())) return day;
+  const format = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" });
+  if (period === "year") return format({ year: "numeric" }).format(start);
+  const month = format({ month: "short", year: "numeric" });
+  if (period === "month") return month.format(start);
+  if (period === "quarter") {
+    const end = new Date(start);
+    end.setUTCMonth(end.getUTCMonth() + 2);
+    return month.formatRange(start, end);
+  }
+  return format({ dateStyle: "medium" }).format(start);
 }
 
 const NUMERIC =
@@ -175,6 +192,8 @@ export function answerColumns(answer: Answer): AnswerColumn[] {
     const style =
       measure?.format ??
       (/^(DECIMAL|DOUBLE|FLOAT)/i.test(column.type) ? "number" : null);
+    // Only a query of measures groups by a period, such as `order_date:month`.
+    const period = answer.measures && column.name.split(":")[1];
     return {
       name: column.name,
       label: columnLabel(column.name, names),
@@ -184,9 +203,11 @@ export function answerColumns(answer: Answer): AnswerColumn[] {
           ? "—"
           : style
             ? formatMeasure(value, style, language)
-            : typeof value === "string"
-              ? value
-              : JSON.stringify(value),
+            : typeof value !== "string"
+              ? JSON.stringify(value)
+              : period
+                ? periodName(value, period, language)
+                : value,
     };
   });
 }

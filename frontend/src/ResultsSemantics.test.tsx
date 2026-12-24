@@ -266,6 +266,67 @@ it("tells what no longer matches the columns, and shows a reader no action", asy
     expect(screen.queryByRole("button", { name })).toBeNull();
 });
 
+it("lists the verified questions with what their last check found", async () => {
+  const query = { measures: ["revenue"] };
+  bundle.semantics = {
+    "orders:result": {
+      questions: [
+        {
+          question: "Revenue in Q3?",
+          query,
+          author: "Camille",
+          verified: "2026-12-12",
+        },
+        { question: "Orders this month?", query, verified: "2026-12-14" },
+      ],
+    },
+  };
+  answer = {
+    ...context,
+    questions: [
+      { question: "Revenue in Q3?", state: "same", measure: "" },
+      {
+        question: "Orders this month?",
+        state: "measure_missing",
+        measure: "revenue",
+      },
+    ],
+  };
+  show();
+  const row = await screen.findByRole("link", { name: /^Revenue in Q3/ });
+  expect(row.textContent).toBe(
+    "Revenue in Q3?Verified by Camille · Dec 12, 2026 · still gives the same answer",
+  );
+  expect(row.getAttribute("href")).toBe(
+    "/catalog?dataset=orders&question=Revenue+in+Q3%3F",
+  );
+  expect(
+    screen.getByRole("link", { name: /^Orders this month/ }).textContent,
+  ).toContain("Verified · Dec 14, 2026 · the measure revenue is gone");
+  expect(
+    screen.getByRole("link", { name: "Ask a question" }).getAttribute("href"),
+  ).toBe("/catalog?dataset=orders&question=");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove: Orders this month?" }),
+  );
+  await waitFor(() =>
+    expect(
+      (saved()!.questions as { question: string }[]).map((q) => q.question),
+    ).toEqual(["Revenue in Q3?"]),
+  );
+
+  // The data of a dataset comes from main: a branch says when its questions are checked.
+  cleanup();
+  answer = {
+    ...context,
+    main: false,
+    questions: [{ question: "Revenue in Q3?", state: "waiting", measure: "" }],
+  };
+  show({ canEdit: false });
+  expect(await screen.findByText(/once this branch is merged/)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /^Revenue in Q3/ })).toBeNull();
+});
+
 it("reminds a merge review of what published datasets need", () => {
   render(
     <MemoryRouter>
@@ -278,6 +339,7 @@ it("reminds a merge review of what published datasets need", () => {
             outdated: true,
             broken: [
               { kind: "measure", name: "margin_rate", column: "margin" },
+              { kind: "question", name: "Orders by day?", column: "day" },
             ],
             new_columns: ["channel"],
           },
@@ -288,6 +350,7 @@ it("reminds a merge review of what published datasets need", () => {
   const lines = screen.getAllByRole("listitem").map((item) => item.textContent);
   expect(lines).toEqual([
     "The measure margin_rate reads margin, which this merge removes.",
+    "The verified question Orders by day? uses day, which this merge removes.",
     "Its calculation changes, but not its description or its measures: check that they are still right.",
     "New columns stay out of the catalog until someone shows them: channel.",
   ]);

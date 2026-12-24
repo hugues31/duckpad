@@ -6,6 +6,17 @@ import re
 from pydantic_ai.messages import ModelResponse, TextPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
+# The questions of the published datasets spec, with the query that computes each.
+QUESTIONS = {
+    "Margin rate by segment in Q3 2026?": {
+        "dataset": "sales_margin",
+        "measures": ["margin_rate"],
+        "group_by": ["clients.segment"],
+        "period": {"start": "2026-07-01", "end": "2026-09-30"},
+    },
+    "How many sales are there?": {"sql": "SELECT count(*) AS sales FROM sales_margin"},
+}
+
 
 def reply(messages, info):
     return ModelResponse(parts=[TextPart("OK")])
@@ -31,6 +42,19 @@ async def stream(messages, info):
             }
         else:
             yield "Its nodes: " + ", ".join(node["id"] for node in returns[0].content["items"])
+        return
+    if isinstance(prompt, str) and prompt in QUESTIONS:
+        # What an agent does: read the definitions, compute, then give the figures.
+        read = [p.tool_name for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
+        for name, arguments in (
+            ("describe_dataset", {"dataset": "sales_margin"}),
+            ("query_catalog", QUESTIONS[prompt]),
+        ):
+            if name not in read:
+                yield {0: DeltaToolCall(name=name, json_args=json.dumps(arguments), tool_call_id=name)}
+                return
+        rows = next(p for p in messages[-1].parts if isinstance(p, ToolReturnPart)).content["rows"]
+        yield f"The first figure is **{rows[0][-1]}**."
         return
     edit = None
     if isinstance(prompt, str) and "Run only node debug_source" in prompt:

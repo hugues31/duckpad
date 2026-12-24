@@ -2906,7 +2906,7 @@
   "questionBefore": "Réponse vérifiée",
   "questionNow": "Réponse actuelle",
   "questionAccept": "Accepter la nouvelle réponse",
-  "questionCorrect": "Corriger la question",
+  "questionCorrect": "Corriger",
   "questionOf": "Question vérifiée · {name}",
   "questionFormulas": "Formules lors de la vérification",
   "questionAuthor": "Vérifiée par",

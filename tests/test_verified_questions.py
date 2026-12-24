@@ -1,16 +1,19 @@
 """Questions whose answer someone checked: saving, replaying, showing them, and trying new ones."""
 
+import asyncio
 import json
 import threading
 import time
 
+import httpx
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolReturnPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from test_mcp import served
 from test_semantics import SEMANTICS, side
 from test_semantics import sales as sales
 
-from duckpad import semantics
+from duckpad import schema_impact, semantics
 from duckpad.comparison import compare_files
 from duckpad.merge import merge_files
 from duckpad.util import Problem, dumps
@@ -421,6 +424,23 @@ def test_a_comparison_lists_each_question(asked):
     assert change["id"] == "question/sales:result/Margin in A/B segments?"
 
 
+def test_a_merge_reminds_of_the_questions_that_lose_a_column(asked):
+    sales = asked.sales
+    query = {
+        "measures": ["orders"],
+        "group_by": ["order_date:month", "customer.segment"],
+        "period": {"column": "order_date", "start": "2026-07-01"},
+    }
+    entry = asked.file() | {"questions": [{"question": QUESTION, "query": query}]}
+    files = sales.projects.snapshot(sales.main)["files"] | {"semantics.json": dumps({"sales:result": entry})}
+    text = files["templates/sales.sql"].replace("order_date", "ordered_on")
+    # The grain and the default date go with it; the column of another dataset is not this output's.
+    [reminder] = schema_impact.review_impact(
+        sales.engine, sales.main, "prod", files, files | {"templates/sales.sql": text}
+    )["datasets"]
+    assert {"kind": "question", "name": QUESTION, "column": "order_date"} in reminder["broken"]
+
+
 def test_a_rename_follows_the_columns_that_a_question_names():
     from duckpad.column_impact import renamed_query
 
@@ -580,3 +600,30 @@ def test_asking_again_stops_the_previous_question(sales):
     resume.set()
     assert not thread.is_alive()
     assert (first["done"]["status"], first["done"]["text"]) == ("stopped", "")
+
+
+def test_leaving_the_page_stops_its_question(sales):
+    """Closing the response is how the page cancels: on a real connection, the model stops too."""
+    configure(sales)
+    started, stopped = threading.Event(), threading.Event()
+
+    async def wait(messages, info):
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        finally:
+            stopped.set()
+        yield "Late."
+
+    sales.app.state.assistant.configuration.model_override = FunctionModel(stream_function=wait)
+    with served(sales.app) as address, httpx.Client(base_url=address) as client:
+        request = client.build_request(
+            "POST",
+            "/api/assistant/question",
+            json={"question": QUESTION},
+            headers={**sales.headers["reader"], "origin": address},
+        )
+        response = client.send(request, stream=True)
+        assert response.status_code == 200 and started.wait(10)
+        response.close()
+        assert stopped.wait(10)

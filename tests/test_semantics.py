@@ -537,6 +537,8 @@ def test_a_rename_updates_the_definitions_that_name_the_column(sales):
     sales.save(
         {"templates/sales.sql": f"-- @output result\nSELECT {row};\n", "templates/customers.sql": buyer}
     )
+    query = {"measures": ["margin_rate"], "group_by": ["customer_id"]}
+    entry["questions"] = [{"question": "Margin rate by customer?", "query": query}]
     sales.save({"semantics.json": dumps({"sales:result": entry, "customers:result": client})})
 
     def rename(node, column, name):
@@ -559,7 +561,11 @@ def test_a_rename_updates_the_definitions_that_name_the_column(sales):
         ("measure", "revenue", "SUM(revenue)", "SUM(amount)"),
         ("measure", "margin_rate", "SUM(margin) / SUM(revenue)", "SUM(margin) / SUM(amount)"),
     ]
-    _, saved = rename("sales", "customer_id", "buyer")
+    plan, saved = rename("sales", "customer_id", "buyer")
+    assert saved["sales:result"]["questions"][0]["query"]["group_by"] == ["buyer"]
+    assert [
+        (e["label"], e["excerpt"], e["after"]) for e in plan["edit"] if e.get("definition") == "question"
+    ] == [("Margin rate by customer?", "customer_id", "buyer")]
     assert saved["sales:result"]["relationships"][0]["columns"] == {"buyer": "customer_id"}
     assert saved["sales:result"]["grain"] == ["order_id", "buyer"]
     _, saved = rename("customers", "customer_id", "id")

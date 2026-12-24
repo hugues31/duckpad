@@ -232,6 +232,144 @@ test("a published output gets its measures and relationships, which its catalog 
   }
 });
 
+test("a question asked on a dataset is verified, then replayed after each update", async ({
+  page,
+}) => {
+  const created = await project(page);
+  const { id } = created;
+  const assistant = (enabled: boolean) =>
+    page.request.put("/api/assistant/settings", {
+      data: enabled
+        ? {
+            enabled,
+            providers: [
+              {
+                id: "primary",
+                kind: "deepseek",
+                api_key: "browser-test-key",
+                models: ["test"],
+              },
+            ],
+            default_provider: "primary",
+            default_model: "test",
+          }
+        : { enabled, providers: [] },
+    });
+  try {
+    await change(page, id, (bundle) => {
+      bundle.semantics = {
+        "sales_margin:result": {
+          measures: [
+            { name: "margin_rate", formula: "SUM(margin) / SUM(amount)" },
+          ],
+          relationships: [
+            {
+              name: "clients",
+              dataset: "clients",
+              columns: { client_id: "client_id" },
+            },
+          ],
+          date: "order_date",
+        },
+      };
+    });
+    await created.publish("sales_margin", "Sales margin", [
+      "order_id",
+      "client_id",
+      "order_date",
+      "amount",
+      "margin",
+    ]);
+    await page.goto("/catalog?dataset=sales_margin");
+    const panel = page.getByRole("complementary", { name: "Try a question" });
+    await expect(panel).toContainText("Questions need an AI provider");
+    await expect(
+      panel.getByRole("link", { name: "Open the assistant settings" }),
+    ).toHaveAttribute("href", "/instance-settings/assistant");
+
+    expect((await assistant(true)).ok()).toBeTruthy();
+    await page.goto("/catalog?dataset=sales_margin&question=");
+    const field = panel.getByRole("textbox", { name: "Try a question" });
+    await expect(field).toBeFocused();
+    await field.fill("How many sales are there?");
+    await field.press("Enter");
+    await expect(panel).toContainText("Free SQL written by the model");
+    await expect(panel.getByRole("cell", { name: "800" })).toBeVisible();
+
+    const question = "Margin rate by segment in Q3 2026?";
+    await field.fill(question);
+    await panel.getByRole("button", { name: "Ask" }).click();
+    await expect(panel.getByRole("table")).toContainText("segmentmargin_rate");
+    await expect(panel).toContainText(
+      "segment of Clients, joined on client_id",
+    );
+    await expect(panel).toContainText("order_date from Jul 1 to Sep 30, 2026");
+    await panel.getByRole("button", { name: "View SQL" }).click();
+    await expect(panel.locator(".answer-sql")).toContainText("LEFT JOIN");
+    await checked(page, "question", ".question-panel");
+
+    await panel
+      .getByRole("button", { name: "Save as verified question" })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Save as verified question",
+    });
+    await dialog.getByRole("checkbox", { name: /period is over/ }).check();
+    await checked(page, "question-save", ".modal");
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    const line = panel.getByRole("button", { name: question });
+    await expect(line).toContainText("still gives the same answer");
+    // The file holds the question and its query, never its answer.
+    const [saved] = (await semantics(page, id)).questions;
+    expect(saved).toMatchObject({
+      question,
+      query: { measures: ["margin_rate"], group_by: ["clients.segment"] },
+      author: "admin",
+      closed: true,
+    });
+    expect(Object.keys(saved)).not.toContain("answer");
+
+    // The next update changes the answer of a period that is over.
+    await change(page, id, (bundle) => {
+      bundle.templates.sales_margin = TEMPLATES.sales_margin.replace(
+        "(5 + i % 15)",
+        "(6 + i % 15)",
+      );
+    });
+    const run = await page.request.post(`/api/worktrees/${id}/runs`, {
+      data: { environment: "prod", confirmed: true },
+    });
+    expect(run.ok(), await run.text()).toBeTruthy();
+    const { id: launched } = await run.json();
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(`/api/runs/${launched}`)).json())
+            .status,
+        { timeout: 60000 },
+      )
+      .toBe("success");
+    await page.goto(`/worktrees/${id}/flow?environment=prod&node=sales_margin`);
+    const results = page.locator("#data-preview");
+    await results.getByRole("tab", { name: "Semantics" }).click();
+    await results.getByRole("button", { name: "Maximize" }).click();
+    const listed = results.getByRole("link", { name: question });
+    await expect(listed).toContainText("the answer changed");
+    await checked(page, "question-tab", ".semantics-tab");
+    await listed.click();
+    await expect(line).toHaveAttribute("aria-expanded", "true");
+    await expect(panel.getByRole("table")).toHaveCount(2);
+    await checked(page, "question-changed", ".question-panel");
+    await panel.getByRole("button", { name: "Accept the new answer" }).click();
+    await expect(line).toContainText("still gives the same answer");
+    await expect(panel.getByRole("table")).toHaveCount(1);
+  } finally {
+    // Later specs share the server: an enabled assistant adds buttons to their screens.
+    await assistant(false);
+    await page.request.delete(`/api/projects/${created.project}`);
+  }
+});
+
 test("a merge shows a conflict on a measure and what to check on a published dataset", async ({
   page,
 }) => {
