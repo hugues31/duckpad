@@ -213,6 +213,10 @@ def test_groups_filters_periods_and_order(shared):
     # Names ignore case, limit tells that there is more, and nothing found says so.
     top = shared.query(measures=["Orders"], group_by=["Customer_ID"], order=[["orders", "desc"]], limit=1)
     assert len(top["rows"]) == 1 and top["truncated"]
+    ranked = shared.query(measures=["Orders"], group_by=["Customer_ID"], order=[["Customer_ID", "desc"]])
+    assert [row[0] for row in ranked["rows"]] == ["c3", "c2", "c1", None]
+    # An open end is often written as the last day of the calendar.
+    assert shared.query(measures=["orders"], period={"end": "9999-12-31"})["rows"] == [[100]]
     none = shared.query(measures=["revenue"], filters=[{"column": "customer_id", "value": "nobody"}])
     assert none["rows"] == [[None]] and "column_values" in none["note"]
 
@@ -350,6 +354,7 @@ def test_a_relationship_to_a_closed_dataset_does_not_appear(sales):
     [
         ("SUM(email)", "formula_excluded_column"),
         ("MAX(length(EMAIL))", "formula_excluded_column"),
+        ("MAX(email->'$.domain')", "formula_excluded_column"),
         ("SUM(nothing)", "formula_unknown_column"),
         ("revenue", "formula_not_aggregate"),
         ("SUM(revenue) / revenue", "formula_bare_column"),
@@ -384,14 +389,35 @@ def test_a_checked_formula_shows_its_value_on_demand(shared):
     # Lambda parameters and fields of a structure are not columns.
     lists = "list_sum(list_transform(list(revenue), lambda amount: amount * 2))"
     assert shared.check("measure", formula=lists).json()["columns"] == ["revenue"]
+    # An arrow reads a field of a document: what is on its left is a column.
+    document = "SUM((details->'price')::INTEGER)"
+    assert measures.columns_read(document, ["details"]) == ["details"]
+    assert measures.value_type(document, {"details": "JSON"}) == "HUGEINT"
+
+
+def test_only_editors_check_formulas(shared):
+    """DuckDB computes the constants of a formula while it checks it, on the server."""
+    assert shared.check("measure", actor="reader", formula="COUNT(*)").status_code == 403
+
+
+def test_a_search_reads_the_definitions_of_each_dataset_once(shared, monkeypatch):
+    read, definitions = [], shared.engine.published_datasets.definitions
+    monkeypatch.setattr(
+        shared.engine.published_datasets,
+        "definitions",
+        lambda record: read.append(record["id"]) or definitions(record),
+    )
+    assert shared.tool("search_catalog", query="turnover")["items"]
+    assert sorted(read) == ["customers", "sales", "visits"]
 
 
 def test_a_measure_on_an_excluded_column_is_never_computed(sales):
     """Written by hand in the file: readers do not see it, and members learn why."""
     secret = {"name": "domains", "formula": "COUNT(DISTINCT split_part(email, '@', 2))"}
-    sales.define(measures=[*SEMANTICS["sales:result"]["measures"], secret])
+    field = {"name": "providers", "formula": "COUNT(DISTINCT email->'$.provider')"}
+    sales.define(measures=[*SEMANTICS["sales:result"]["measures"], secret, field])
     described = sales.tool("describe_dataset", dataset="sales")
-    assert "domains" not in {measure["name"] for measure in described["measures"]}
+    assert {"domains", "providers"}.isdisjoint(measure["name"] for measure in described["measures"])
     assert "domains" not in json.dumps(sales.tool("search_catalog", query="domains"))
     member = json.dumps(sales.refused("query_catalog", dataset="sales", measures=["domains"]))
     assert "does not show the column email" in member
@@ -404,7 +430,8 @@ def test_a_measure_on_an_excluded_column_is_never_computed(sales):
     assert "no measure domains" in outsider and "email" not in outsider
     problems = sales.call("GET", f"/worktrees/{sales.main}", actor="reader")["warnings"]
     assert [p["message"] for p in problems] == [
-        "Measure domains of Order margin uses the column email, which the catalog does not show"
+        f"Measure {name} of Order margin uses the column email, which the catalog does not show"
+        for name in ("domains", "providers")
     ]
 
 

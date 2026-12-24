@@ -90,7 +90,6 @@ ROUTE_ACCESS = {
         "GET /api/projects/{project}/published-datasets",
         "GET /api/worktrees/{worktree}/published-datasets",
         "GET /api/worktrees/{worktree}/semantics",
-        "POST /api/worktrees/{worktree}/semantics/measure",
         "POST /api/worktrees/{worktree}/semantics/relationship",
         "GET /api/worktrees/{worktree}/publication",
         "GET /api/projects/{project}/jobs",
@@ -155,6 +154,7 @@ ROUTE_ACCESS = {
         "POST /api/v1/runs/{run_id}/cancel",
     ],
     EDITOR: [
+        "POST /api/worktrees/{worktree}/semantics/measure",
         "POST /api/projects/{project}/published-datasets",
         "PUT /api/worktrees/{worktree}",
         "PUT /api/worktrees/{worktree}/shared-descriptions",

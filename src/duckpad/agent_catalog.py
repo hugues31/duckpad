@@ -51,8 +51,9 @@ class Hit:
     schema: str = ""
     name: str = ""
     columns: list[str] = field(default_factory=list)
-    # The measures of a dataset that hold some.
+    # The measures of a dataset that hold some, and all its definitions.
     measures: list[str] = field(default_factory=list)
+    meaning: Record = field(default_factory=dict)
     # Distinct words found, then where: a name or a description counts more than a column.
     rank: tuple[int, int] = (0, 0)
 
@@ -108,7 +109,7 @@ class AgentCatalog:
         hits = []
         for record, _ in self.datasets.readable(user):
             meaning = self.datasets.definitions(record)
-            others, measures = self.engine.semantics.words(record)
+            others, measures = self.engine.semantics.words(record, meaning["semantics"])
             header = fold_text(f"{record['id']} {record['name']} {meaning['description']} {others}")
             columns = [
                 (c["name"], fold_text(f"{c['name']} {meaning['columns'].get(c['name'], '')}"))
@@ -125,6 +126,7 @@ class AgentCatalog:
                     name=record["name"],
                     columns=found["column"],
                     measures=found["measure"],
+                    meaning=meaning,
                     rank=rank,
                 )
             )
@@ -159,8 +161,11 @@ class AgentCatalog:
                 "description": description,
             }
         else:
-            meaning, known = self.datasets.definitions(hit.record), self.datasets.columns(hit.record)
-            known = [{**c, "description": meaning["columns"].get(c["name"], "")} for c in known]
+            meaning = hit.meaning
+            known = [
+                {**c, "description": meaning["columns"].get(c["name"], "")}
+                for c in self.datasets.columns(hit.record)
+            ]
             result = {
                 "type": "dataset",
                 "dataset": hit.record["id"],
@@ -169,7 +174,7 @@ class AgentCatalog:
                 "updated": (hit.record["data"] or {}).get("updated"),
                 "matching_measures": [
                     {key: measure[key] for key in ("name", "formula", "description")}
-                    for measure in self.engine.semantics.measures(hit.record)
+                    for measure in self.engine.semantics.measures(hit.record, meaning["semantics"])
                     if measure["name"] in hit.measures[:columns]
                 ],
             }
@@ -319,7 +324,10 @@ class AgentCatalog:
         self._still_readable(user, prepared.read)
         result = self._result(user, answer, read, limit)
         if not result["rows"] or (not asked["group_by"] and all(v is None for v in result["rows"][0])):
-            result["note"] = "No row matches. Read the values of a filtered column with column_values."
+            result["note"] = (
+                "No row matches, or those that do hold no value for these measures. Compute a count of rows "
+                "to tell, and read the values of a filtered column with column_values."
+            )
         return {
             **result,
             "dataset": prepared.dataset,

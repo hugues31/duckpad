@@ -133,7 +133,7 @@ def router(ctx: Context) -> APIRouter:
     @api.post(
         "/api/worktrees/{worktree}/semantics/measure",
         response_model=None,
-        dependencies=[Depends(worktree_role("reader"))],
+        dependencies=[Depends(worktree_role("editor"))],
     )
     def check_measure(worktree: str, data: schemas.MeasureCheck, request: Request) -> Encoded:
         return Encoded(semantics.check_measure(request.state.user, worktree, **data.model_dump()))

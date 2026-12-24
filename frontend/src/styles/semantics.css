@@ -336,6 +336,10 @@
 .semantics-notes .inline-text > div {
   white-space: pre-line;
 }
+/* An example of a note never passes for one that someone wrote. */
+.semantics-notes .muted {
+  opacity: 0.7;
+}
 .semantics-notes .inline-text > .icon {
   margin: -4px -6px -4px 0;
 }

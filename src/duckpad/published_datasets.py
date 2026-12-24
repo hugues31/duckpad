@@ -601,7 +601,7 @@ class PublishedDatasets:
         columns = self.columns(record)
         texts = [record["id"], record["name"], meaning["description"]]
         texts += [part for c in columns for part in (c["name"], meaning["columns"].get(c["name"], ""))]
-        others, measures = self.engine.semantics.words(record)
+        others, measures = self.engine.semantics.words(record, meaning["semantics"])
         texts += [others, *(text for _, text in measures)]
         return fold_text(" ".join(texts))
 
@@ -632,7 +632,7 @@ class PublishedDatasets:
             "role": role,
             "description": meaning["description"],
             "columns": [{**c, "description": meaning["columns"].get(c["name"], "")} for c in columns],
-            **self.engine.semantics.presented(user, record),
+            **self.engine.semantics.presented(user, record, meaning["semantics"]),
             "environment": self.store.get("environment", environment) if environment else None,
             "environment_name": environment,
             "data": {

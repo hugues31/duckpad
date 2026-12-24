@@ -51,13 +51,13 @@ def listed(names: Iterable[str]) -> str:
     return ", ".join(known[:MAX_LISTED]) + ("…" if len(known) > MAX_LISTED else "")
 
 
-def day(text: Any, name: str) -> datetime.date | None:
-    if text in (None, ""):
+def day(text: str | None, name: str) -> datetime.date | None:
+    if not text:
         return None
     try:
-        return datetime.date.fromisoformat(str(text))
+        return datetime.date.fromisoformat(text)
     except ValueError:
-        raise Problem(f"period.{name} is a date such as 2026-07-01, not {str(text)[:50]!r}", 422) from None
+        raise Problem(f"period.{name} is a date such as 2026-07-01, not {text[:50]!r}", 422) from None
 
 
 def problem_key(problem: Record) -> tuple[str, str, str]:
@@ -70,17 +70,16 @@ class DatasetSemantics:
 
     # What an account gets
 
-    def written(self, record: Record) -> Record:
-        """The definitions of a dataset, from the version that `PublishedDatasets.definitions` reads."""
-        entry: Record = self.datasets.definitions(record).get("semantics") or {}
-        return entry
-
     def types(self, record: Record) -> dict[str, str]:
         return {column["name"]: column["type"] for column in self.datasets.columns(record)}
 
-    def presented(self, user: Record, record: Record, readable: Mapping[str, Record] | None = None) -> Record:
+    # `entry` holds the definitions as written, in the version that `PublishedDatasets.definitions` reads.
+
+    def presented(
+        self, user: Record, record: Record, entry: Record, readable: Mapping[str, Record] | None = None
+    ) -> Record:
         """The definitions an account can use: they only name columns and datasets it can read."""
-        entry, types = self.written(record), self.types(record)
+        types = self.types(record)
         if readable is None:
             readable = self.readable(user) if entry.get("relationships") else {}
         relationships = []
@@ -98,7 +97,7 @@ class DatasetSemantics:
                     }
                 )
         return {
-            "measures": self.measures(record),
+            "measures": self.measures(record, entry),
             "relationships": relationships,
             "grain": entry["grain"] if entry.get("grain") and set(entry["grain"]) <= types.keys() else [],
             "date": entry["date"] if entry.get("date") in types else "",
@@ -106,10 +105,10 @@ class DatasetSemantics:
             "notes": entry.get("notes", ""),
         }
 
-    def measures(self, record: Record) -> list[Record]:
+    def measures(self, record: Record, entry: Record) -> list[Record]:
         """The measures that the columns of the copy can compute."""
         types, result = self.types(record), []
-        for measure in self.written(record).get("measures", []):
+        for measure in entry.get("measures", []):
             try:
                 measures.columns_read(measure["formula"], types)
             except Problem:
@@ -125,12 +124,11 @@ class DatasetSemantics:
             )
         return result
 
-    def words(self, record: Record) -> tuple[str, list[tuple[str, str]]]:
+    def words(self, record: Record, entry: Record) -> tuple[str, list[tuple[str, str]]]:
         """What a search reads: the other names and notes of a dataset, then the texts of each measure."""
-        entry = self.written(record)
         return " ".join([*entry.get("synonyms", []), entry.get("notes", "")]), [
             (measure["name"], " ".join([measure["name"], measure["description"], *measure["synonyms"]]))
-            for measure in self.measures(record)
+            for measure in self.measures(record, entry)
         ]
 
     def readable(self, user: Record) -> dict[str, Record]:
@@ -208,18 +206,19 @@ class DatasetSemantics:
         if record["data"] is None:
             raise self.catalog.unknown(identity, readable)
         base = Relation(identity, self.types(record))
-        known = self.presented(user, record, readable)
-        chosen = self._chosen(user, record, known, asked["measures"])
+        entry = self.datasets.definitions(record)["semantics"]
+        known = self.presented(user, record, entry, readable)
+        chosen = self._chosen(user, record, entry, known, asked["measures"])
         joins: dict[str, Join] = {}
 
-        def column(label: Any) -> Field:
+        def column(label: str) -> Field:
             return self._field(record, base, known, readable, joins, label)
 
         groups = []
         for label in asked["group_by"]:
-            text, _, period = str(label).rpartition(":")
-            if period not in measures.PERIODS or str(label) in base.types:
-                text, period = str(label), ""
+            text, _, period = label.rpartition(":")
+            if period not in measures.PERIODS or label in base.types:
+                text, period = label, ""
             group = column(text)
             if period and not measures.temporal(group.type):
                 raise Problem(f"{text} is {group.type}: only a date can be grouped by {period}", 422)
@@ -233,19 +232,16 @@ class DatasetSemantics:
             self._period(asked["period"], identity, known, base, column),
             joins=joins,
         )
-        labels = {
-            *(measures.group_label(group, period) for group, period in groups),
-            *(measure["name"] for measure in chosen),
-        }
-        for item in asked["order"]:
-            pair = [item, "asc"] if isinstance(item, str) else list(item)
-            if len(pair) != 2 or pair[0] not in labels or str(pair[1]).lower() not in ("asc", "desc"):
+        names = [measures.group_label(group, period) for group, period in groups]
+        labels = {identifier_key(name): name for name in [*names, *(measure["name"] for measure in chosen)]}
+        for name, direction in asked["order"]:
+            if (key := identifier_key(name.strip())) not in labels:
                 raise Problem(
                     'Order by a list of [name, "asc" or "desc"] among the measures and groups of the query: '
-                    + listed(sorted(labels)),
+                    + listed(sorted(labels.values())),
                     422,
                 )
-            request.order.append((pair[0], str(pair[1]).lower()))
+            request.order.append((labels[key], direction))
         read = {identity: {name for m in chosen for name in measures.columns_read(m["formula"], base.types)}}
         fields = [group for group, _ in groups] + [item[0] for item in filters]
         fields += [request.period[0]] if request.period else []
@@ -263,7 +259,9 @@ class DatasetSemantics:
             read,
         )
 
-    def _chosen(self, user: Record, record: Record, known: Record, names: list[Any]) -> list[Record]:
+    def _chosen(
+        self, user: Record, record: Record, entry: Record, known: Record, names: list[str]
+    ) -> list[Record]:
         by_name = {identifier_key(measure["name"]): measure for measure in known["measures"]}
         if not names:
             raise Problem(
@@ -275,18 +273,18 @@ class DatasetSemantics:
             raise Problem(f"Compute at most {MAX_MEASURES} measures at once", 422)
         chosen: dict[str, Record] = {}
         for name in names:
-            key = identifier_key(str(name).strip())
+            key = identifier_key(name.strip())
             if key in by_name:
                 chosen[key] = by_name[key]
                 continue
             if self.datasets.role(user, record["project"]) is not None:
                 # A member learns why a measure of their project is not computed.
-                for measure in self.written(record).get("measures", []):
+                for measure in entry.get("measures", []):
                     if identifier_key(measure["name"]) == key:
                         project_columns = [c["name"] for c in record["data"]["available"]]
                         measures.columns_read(measure["formula"], self.types(record), project_columns)
             raise Problem(
-                f"{record['id']} has no measure {str(name)[:200]}. {self._offer(record, by_name)}",
+                f"{record['id']} has no measure {name[:200]}. {self._offer(record, by_name)}",
                 422,
                 {"code": "unknown_measure"},
             )
@@ -305,10 +303,10 @@ class DatasetSemantics:
         known: Record,
         readable: Mapping[str, Record],
         joins: dict[str, Join],
-        label: Any,
+        label: str,
     ) -> Field:
         """The column that a request names: `region`, or `customers.segment` through a relationship."""
-        text = str(label).strip()
+        text = label.strip()
         own = {identifier_key(name): name for name in base.types}
         if (key := identifier_key(text)) in own:
             return Field(own[key], own[key], base.types[own[key]])
@@ -337,11 +335,7 @@ class DatasetSemantics:
         return Field(f"{found['name']}.{columns[key]}", columns[key], types[columns[key]], found["name"])
 
     @staticmethod
-    def _filter(item: Any, column: Any, declared: list[Record]) -> tuple[Field, str, Any]:
-        if not isinstance(item, dict) or not isinstance(item.get("column"), str):
-            raise Problem('Write each filter as {"column": "region", "op": "=", "value": "North"}', 422)
-        if unknown := item.keys() - {"column", "op", "value"}:
-            raise Problem(f"A filter has a column, an op and a value, not {listed(sorted(unknown))}", 422)
+    def _filter(item: Record, column: Any, declared: list[Record]) -> tuple[Field, str, Any]:
         if identifier_key(item["column"].strip()) in {identifier_key(m["name"]) for m in declared}:
             try:
                 field = column(item["column"])
@@ -353,19 +347,17 @@ class DatasetSemantics:
                 ) from None
         else:
             field = column(item["column"])
-        operator = str(item.get("op", "=")).lower()
+        operator = item.get("op", "=")
         # Refuses a wrong value here, with the name of its column.
         measures.condition("", field, operator, item.get("value"))
         return field, operator, item.get("value")
 
     @staticmethod
     def _period(
-        asked: Any, identity: str, known: Record, base: Relation, column: Any
+        asked: Record | None, identity: str, known: Record, base: Relation, column: Any
     ) -> tuple[Field, datetime.date | None, datetime.date | None] | None:
         if not asked:
             return None
-        if not isinstance(asked, dict) or asked.keys() - {"start", "end", "column"}:
-            raise Problem('Write a period as {"start": "2026-07-01", "end": "2026-09-30"}', 422)
         start, end = day(asked.get("start"), "start"), day(asked.get("end"), "end")
         if start is None and end is None:
             raise Problem("A period has a start, an end, or both", 422)

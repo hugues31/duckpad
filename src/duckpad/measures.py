@@ -188,7 +188,8 @@ class _Formula:
             return
         if kind == "CONSTANT":
             return
-        if kind == "LAMBDA":
+        # DuckDB reads `document -> '$.price'` as a lambda too, but only `lambda x: …` names a parameter.
+        if kind == "LAMBDA" and part["syntax_type"] != "SINGLE_ARROW":
             names = _parameters(part["lhs"])
             self.visit(part["expr"], local | names, aggregated)
             return
@@ -451,7 +452,8 @@ def measure_query(request: Request) -> str:
         column, start, end = request.period
         if start:
             conditions.append(f"{expression(column)} >= DATE '{start.isoformat()}'")
-        if end:
+        # An end on the last day of the calendar, as in "until 9999-12-31", bounds nothing.
+        if end and end < datetime.date.max:
             # The whole last day counts, also for a column that holds times.
             after = end + datetime.timedelta(days=1)
             conditions.append(f"{expression(column)} < DATE '{after.isoformat()}'")

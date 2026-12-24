@@ -341,8 +341,8 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
       "Search tables, columns, measures and descriptions…",
     );
     await searchInput.fill("VAT EXCLUDED");
-    // Example projects of other specs list an orders.csv file.
-    const ordersResult = page.getByTitle("orders", { exact: true });
+    // The title of a result adds what matched. Other specs list an orders.csv file.
+    const ordersResult = page.getByTitle(/^orders — /);
     await expect(ordersResult).toBeVisible();
     await ordersResult.click();
     await searchInput.fill("");
