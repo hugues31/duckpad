@@ -174,7 +174,8 @@ export function ElementDetails({
   const status = displayStatus(entity);
   const lines = describeChange(entity, t, views);
   const code = codeOf(entity);
-  const place = entityPlace(entity, views) || definedOutput(entity, views, t);
+  const place = entityPlace(entity, views);
+  const output = definedOutput(entity, views, t);
   return (
     <aside
       className="comparison-panel comparison-details"
@@ -194,6 +195,7 @@ export function ElementDetails({
                 {t("insideComponent").replace("{name}", place)}
               </small>
             )}
+            {output && <small className="muted"> {output}</small>}
           </span>
         </div>
         <button

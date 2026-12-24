@@ -512,6 +512,10 @@
   font-family: var(--mono);
   font-size: 11px;
 }
+.conflict-part {
+  display: grid;
+  font-size: 11px;
+}
 .merge-conflict > .button {
   justify-self: start;
 }

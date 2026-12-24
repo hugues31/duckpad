@@ -15,6 +15,7 @@ import {
   conflictTitle,
   valueText,
 } from "./conflicts";
+import ConflictValue from "./ConflictValue";
 import type { MergeChoice, MergeConflict } from "./gitTypes";
 import { countLabel, useLanguage, useT, type Translate } from "./i18n";
 import { Modal } from "./modals";
@@ -130,14 +131,12 @@ export function ConflictDialog({
                 <legend>{title}</legend>
                 {CHOICES.map((choice) => {
                   const value = field[choice];
-                  const excerpt = whole
-                    ? choice === "base"
+                  const excerpt =
+                    whole &&
+                    (choice === "base"
                       ? changedLine(value, field.incoming) ||
                         changedLine(value, field.current)
-                      : changedLine(value, field.base)
-                    : value.present
-                      ? valueText(value) || "—"
-                      : t("absentValue");
+                      : changedLine(value, field.base));
                   return (
                     <label key={choice} className={`conflict-option ${choice}`}>
                       <input
@@ -154,10 +153,14 @@ export function ConflictDialog({
                       />
                       <span>
                         <strong>{option(choice, whole)}</strong>
-                        {(excerpt || !value.present) && (
-                          <span className="conflict-value">
-                            {value.present ? excerpt : t("absentValue")}
-                          </span>
+                        {!whole ? (
+                          <ConflictValue conflict={field} choice={choice} />
+                        ) : (
+                          (excerpt || !value.present) && (
+                            <span className="conflict-value">
+                              {value.present ? excerpt : t("absentValue")}
+                            </span>
+                          )
                         )}
                       </span>
                     </label>

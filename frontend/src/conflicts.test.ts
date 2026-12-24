@@ -6,6 +6,7 @@ import {
   conflictDrafts,
   conflictPath,
   conflictTitle,
+  definitionLines,
 } from "./conflicts";
 import en from "./locales/en.json";
 import type { Conflict, Json } from "./types";
@@ -261,6 +262,47 @@ describe("conflicts on the meaning of published datasets", () => {
     expect(
       conflictTitle("semantics.json/orders:result/grain", t, [], [], names),
     ).toBe("Order margin · One row per");
+  });
+
+  it("shows only the parts of a measure or a relationship that differ", () => {
+    const point = {
+      ...field(path, {
+        ...measure("SUM(cost)"),
+        description: "Revenue.",
+        synonyms: ["sales", "turnover"],
+      }),
+      current: {
+        present: true,
+        value: { ...measure("SUM(net)"), description: "Revenue." },
+      },
+      base: { present: false, value: null },
+    };
+    expect(definitionLines(point, "incoming")).toEqual([
+      { label: "semanticsSynonyms", value: "sales, turnover" },
+      { label: "semanticsFormula", value: "SUM(cost)" },
+    ]);
+    expect(definitionLines(point, "current")).toEqual([
+      { label: "semanticsSynonyms", value: "" },
+      { label: "semanticsFormula", value: "SUM(net)" },
+    ]);
+    const link = (columns: Json) => ({ present: true, value: { columns } });
+    expect(
+      definitionLines(
+        {
+          ...point,
+          base: link({ customer: "id" }),
+          current: link({ customer: "id", shop: "shop_id" }),
+          incoming: link({ customer: "code" }),
+        },
+        "current",
+      ),
+    ).toEqual([
+      {
+        label: "semanticsMatchingColumns",
+        value: "customer = id, shop = shop_id",
+      },
+    ]);
+    expect(definitionLines(field("flow.json/name", "A"), "base")).toBeNull();
   });
 
   it("replaces one measure, or restores it with the list the other side removed", () => {

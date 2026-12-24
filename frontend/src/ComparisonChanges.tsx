@@ -31,6 +31,7 @@ import {
   type Translate,
   type TranslationKey,
 } from "./i18n";
+import { fill } from "./variables";
 import { nodeIconKind } from "./nodeAppearance";
 import type { FlowNode } from "./types";
 
@@ -170,7 +171,7 @@ export function entityPlace(
   );
 }
 
-/** The output that a measure, a relationship or another definition is about. */
+/** What a definition is, and the output that it is about: "Measure · Order margin". */
 export function definedOutput(
   entity: EntityChange,
   views: Record<Side, VersionView> | undefined,
@@ -201,7 +202,12 @@ export function definedOutput(
           ]
         : [];
     });
-  return found?.[0] ?? id;
+  const output = found?.[0] ?? id;
+  return entity.kind === "semantics"
+    ? output
+    : fill(t(entity.kind === "measure" ? "measureOf" : "relationshipOf"), {
+        output,
+      });
 }
 
 function ChangeItem({

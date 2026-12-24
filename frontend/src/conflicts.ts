@@ -1,4 +1,9 @@
-import type { ConflictValue, EntityChange, MergeConflict } from "./gitTypes";
+import type {
+  ConflictValue,
+  EntityChange,
+  MergeChoice,
+  MergeConflict,
+} from "./gitTypes";
 import { templateLabel, type Translate, type TranslationKey } from "./i18n";
 import type { Conflict, Json } from "./types";
 import { displayNodeName, type NodeNames } from "./nodeNames";
@@ -25,6 +30,17 @@ export const SEMANTICS_FIELDS: Record<string, TranslationKey> = {
   date: "semanticsDate",
   synonyms: "semanticsSynonyms",
   notes: "semanticsNotes",
+};
+
+/** The fields of measures, relationships and other definitions, as the Semantics tab names them. */
+export const DEFINITION_FIELDS: Record<string, TranslationKey> = {
+  ...SEMANTICS_FIELDS,
+  formula: "semanticsFormula",
+  description: "semanticsMeaning",
+  format: "semanticsFormat",
+  dataset: "semanticsPublishedDataset",
+  columns: "semanticsMatchingColumns",
+  dismissed: "semanticsDismissed",
 };
 
 /** File name followed by the semantic JSON pointer used by the merge engine. */
@@ -171,6 +187,34 @@ export const valueText = (value: ConflictValue) =>
     : typeof value.value === "string"
       ? value.value
       : JSON.stringify(value.value, null, 2);
+
+/** A field of a definition in words: names in a row, matching columns as "a = b". */
+export const definitionText = (value: Json | undefined): string =>
+  Array.isArray(value)
+    ? value.join(", ")
+    : value && typeof value === "object"
+      ? Object.entries(value)
+          .map(([column, other]) => `${column} = ${String(other)}`)
+          .join(", ")
+      : String(value ?? "");
+
+/** The parts of a measure or a relationship that differ between the versions of a conflict. */
+export function definitionLines(conflict: MergeConflict, choice: MergeChoice) {
+  const { file, parts } = conflictPath(conflict.path);
+  if (file !== SEMANTICS_FILE || parts.length !== 3) return null;
+  const versions = (["base", "current", "incoming"] as const)
+    .filter((side) => conflict[side].present)
+    .map((side) => object(conflict[side].value));
+  const own = object(conflict[choice].value);
+  const lines = Object.entries(DEFINITION_FIELDS)
+    .filter(
+      ([field]) =>
+        new Set(versions.map((version) => definitionText(version[field])))
+          .size > 1,
+    )
+    .map(([field, label]) => ({ label, value: definitionText(own[field]) }));
+  return lines.length ? lines : null;
+}
 
 /**
  * The first line of a file version that another version lacks: a few words
