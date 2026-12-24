@@ -346,6 +346,8 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
     await expect(ordersResult).toBeVisible();
     await ordersResult.click();
     await searchInput.fill("");
+    // The page loads again without the search: the title no longer tells a match.
+    await expect(page.getByTitle("orders", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "orders" })).toBeVisible();
 
     // Import edited CSV for main.orders (leaving absent columns unchanged).
