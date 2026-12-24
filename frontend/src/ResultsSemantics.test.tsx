@@ -33,6 +33,7 @@ const context: SemanticsContext = {
   ],
   waiting: {},
   problems: [],
+  questions: [],
   suggestions: {
     measures: [
       {

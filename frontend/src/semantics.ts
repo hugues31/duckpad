@@ -1,6 +1,7 @@
 import { resolveNodePath } from "./graph";
 import type { Translate } from "./i18n";
 import type { NodeName } from "./nodeNames";
+import type { QuestionState, SavedQuestion } from "./questions";
 import type { Bundle, Column, ComponentDefinition, Json } from "./types";
 import { unknownFields } from "./unknownFields";
 
@@ -38,6 +39,7 @@ export interface Semantics {
   notes: string;
   /** The keys of the suggestions someone dismissed. */
   dismissed: string[];
+  questions: SavedQuestion[];
 }
 
 /** The definitions of a dataset as the catalog sends them to an account. */
@@ -74,10 +76,18 @@ export interface TestedKey {
   passed: boolean;
 }
 export interface SemanticsProblem {
-  kind: "measure" | "relationship" | "grain" | "date";
+  /** What is wrong with a question shows with its state. */
+  kind: "measure" | "relationship" | "grain" | "date" | "question";
   name: string;
   column: string | null;
-  reason: "missing" | "excluded" | "formula" | "dataset" | "target";
+  reason:
+    | "missing"
+    | "excluded"
+    | "formula"
+    | "dataset"
+    | "target"
+    | "measure_changed"
+    | "measure_missing";
   text: string;
 }
 
@@ -91,6 +101,8 @@ export interface SemanticsContext {
   /** The columns that readers do not get until someone shows them, by measure reading them. */
   waiting: Record<string, string[]>;
   problems: SemanticsProblem[];
+  /** What the last check of each verified question found. */
+  questions: { question: string; state: QuestionState; measure: string }[];
   suggestions: {
     measures: SuggestedMeasure[];
     relationships: SuggestedRelationship[];
@@ -182,6 +194,11 @@ function readSemantics(value: Json | undefined): Semantics {
     synonyms: texts(entry.synonyms),
     notes: text(entry.notes),
     dismissed: texts(entry.dismissed),
+    questions: (Array.isArray(entry.questions) ? entry.questions : [])
+      .filter(isRecord)
+      .filter(
+        (item) => text(item.question) && isRecord(item.query),
+      ) as unknown as SavedQuestion[],
   };
 }
 
@@ -193,6 +210,7 @@ const FIELDS = [
   "synonyms",
   "notes",
   "dismissed",
+  "questions",
 ];
 
 /** Change the definitions of an output, keeping what this release does not know. */

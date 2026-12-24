@@ -8,6 +8,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     StrictBool,
     StrictInt,
     field_validator,
@@ -610,6 +611,45 @@ class RelationshipCheck(BaseModel):
     port: str = Field(default="result", min_length=1, max_length=128)
     dataset: str = Field(min_length=1, max_length=80)
     columns: dict[str, str] = Field(min_length=1, max_length=20)
+
+
+class QuestionQuery(BaseModel):
+    """What a verified question computes: measures of its dataset, or one SELECT."""
+
+    model_config = ConfigDict(extra="forbid")
+    sql: str | None = Field(default=None, min_length=1, max_length=10_000)
+    measures: list[str] = Field(default_factory=list, max_length=50)
+    group_by: list[str] = Field(default_factory=list, max_length=50)
+    filters: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=50)
+    period: dict[str, str] | None = None
+    order: list[tuple[str, Literal["asc", "desc"]]] = Field(default_factory=list, max_length=50)
+    limit: int = Field(default=50, ge=1, le=500)
+
+    @model_validator(mode="after")
+    def choose_one_form(self):
+        if bool(self.sql) == bool(self.measures):
+            raise ValueError("Send either measures or SQL")
+        return self
+
+
+class SeenAnswer(BaseModel):
+    """The rows that someone had before their eyes when they verified them."""
+
+    model_config = ConfigDict(extra="forbid")
+    columns: list[str] = Field(max_length=1_000)
+    rows: list[list[JsonValue]] = Field(max_length=500)
+    truncated: bool = False
+
+
+class NewVerifiedQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=500, pattern=r"\S")
+    query: QuestionQuery
+    answer: SeenAnswer
+    # The period it covers is over: its answer must not change any more.
+    closed: bool = False
+    # The words of the question that this one replaces.
+    replaces: str | None = Field(default=None, max_length=500)
 
 
 class PublishedDatasetChanges(BaseModel):

@@ -36,6 +36,7 @@ from .store import Store
 from .templates import URI
 from .types import Record, RunToken
 from .util import Problem
+from .verified_questions import VerifiedQuestions
 
 
 class Engine:
@@ -88,6 +89,7 @@ class Engine:
         self.published_datasets = PublishedDatasets(self)
         self.agent_catalog = AgentCatalog(self)
         self.semantics = DatasetSemantics(self, self.agent_catalog)
+        self.questions = VerifiedQuestions(self)
         self.runs.publisher = self.published_datasets
         self.runs.journal.recover()
 
@@ -545,5 +547,6 @@ class Engine:
         try:
             self.runs.close()
         finally:
+            self.questions.close()
             self.published_datasets.close()
             self.pool.close()

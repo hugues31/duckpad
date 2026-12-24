@@ -498,6 +498,21 @@ class PublishedDataset(SQLModel, table=True):
     failure: dict | None = Field(default=None, sa_type=JSON)
 
 
+class VerifiedAnswer(SQLModel, table=True):
+    """What the query of a verified question answers on this instance; the question is in Git."""
+
+    __tablename__ = "verified_answer"
+    dataset: str = Field(primary_key=True, foreign_key="published_dataset.id", ondelete="CASCADE")
+    # The digest of the query: an answer stays that of its query, whatever the question's words.
+    query: str = Field(primary_key=True)
+    # What the last check of the query found, without any value of the data.
+    state: dict = Field(sa_type=JSON)
+    # The columns that the reference and the last check read, by dataset.
+    read: dict = Field(sa_type=JSON)
+    # The rows that someone verified; None when they were never verified on this instance.
+    reference: dict | None = Field(default=None, sa_type=JSON)
+
+
 class Setting(SQLModel, table=True):
     __tablename__ = "setting"
     id: str = Field(primary_key=True)

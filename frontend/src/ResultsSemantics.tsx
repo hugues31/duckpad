@@ -5,6 +5,7 @@ import {
   CircleCheck,
   Lightbulb,
   Loader2,
+  MessageCircleQuestion,
   Pencil,
   Plus,
   Trash2,
@@ -25,6 +26,7 @@ import {
   type PublishedDatasetSummary,
   type PublishedOutput,
 } from "./publishedDatasets";
+import { questionUrl } from "./questions";
 import type { SaveProject } from "./results";
 import {
   editSemantics,
@@ -52,6 +54,7 @@ import type { Column, Snapshot } from "./types";
 import { useApiResource } from "./useApiResource";
 import { useAsyncAction } from "./useAsyncAction";
 import { fill } from "./variables";
+import { QuestionLine } from "./VerifiedQuestions";
 
 type Editing =
   | { kind: "measure"; measure?: Measure }
@@ -290,6 +293,14 @@ export default function ResultsSemantics({
               />
             </div>
           </section>
+          <Questions
+            published={published}
+            semantics={semantics}
+            context={context}
+            canEdit={canEdit}
+            busy={saving.pending}
+            onSave={save}
+          />
         </div>
       </div>
       {editing?.kind === "measure" && (
@@ -720,6 +731,97 @@ function Relationships({
   );
 }
 
+/** The questions whose answer someone checked: they are asked and answered in the catalog. */
+function Questions({
+  published,
+  semantics: { questions },
+  context,
+  canEdit,
+  busy,
+  onSave,
+}: Pick<
+  SectionProps,
+  "semantics" | "context" | "canEdit" | "busy" | "onSave"
+> & { published: PublishedOutput }) {
+  const t = useT();
+  return (
+    <section aria-labelledby="semantics-questions">
+      <div className="semantics-heading">
+        <h3 id="semantics-questions">
+          {t("verifiedQuestions")} <span>{questions.length}</span>
+        </h3>
+        {context?.dataset.updated && (
+          <Link
+            className="button secondary small"
+            to={questionUrl(published.id)}
+          >
+            <MessageCircleQuestion size={14} aria-hidden="true" />
+            {t("questionAskOne")}
+          </Link>
+        )}
+      </div>
+      {questions.length ? (
+        <ul className="question-list">
+          {questions.map(({ question, author, verified }) => {
+            const found = context?.questions.find(
+              (item) => item.question === question,
+            );
+            const line = (
+              <QuestionLine
+                question={question}
+                author={author}
+                verified={verified}
+                state={found?.state}
+                measure={found?.measure}
+                // Its answer is computed on the data of the published branch.
+                status={
+                  found?.state === "waiting" && !context?.main
+                    ? t("questionAfterMerge")
+                    : undefined
+                }
+              />
+            );
+            return (
+              <li key={question}>
+                {context?.main ? (
+                  <Link
+                    className="question-row"
+                    to={questionUrl(published.id, question)}
+                  >
+                    {line}
+                  </Link>
+                ) : (
+                  <div className="question-row">{line}</div>
+                )}
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="icon question-remove"
+                    title={`${t("remove")}: ${question}`}
+                    aria-label={`${t("remove")}: ${question}`}
+                    disabled={busy}
+                    onClick={() =>
+                      onSave((entry) => {
+                        entry.questions = entry.questions.filter(
+                          (item) => item.question !== question,
+                        );
+                      })
+                    }
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="semantics-empty">{t("semanticsNoQuestion")}</p>
+      )}
+    </section>
+  );
+}
+
 /** A relationship the flow suggests, checked on the copies before it is accepted. */
 function SuggestedRow({
   worktree,
@@ -910,6 +1012,8 @@ function Problems({ problems }: { problems: SemanticsProblem[] }) {
                     excluded: "semanticsColumnExcluded",
                     target: "semanticsColumnTarget",
                     dataset: "semanticsDatasetMissing",
+                    measure_changed: "questionMeasureChanged",
+                    measure_missing: "questionMeasureMissing",
                   } as const
                 )[reason],
               ),

@@ -9,12 +9,13 @@ from ..api.security import instance_admin
 from .actions import UndoRequest
 from .approvals import ApprovalRequest
 from .config import ConnectionCheck, ProviderSettings, Settings
+from .question import QuestionRequest, Questions
 from .service import Assistant, Rename, TurnRequest
 
 
 def router(assistant: Assistant):
     routes = APIRouter(prefix="/api/assistant")
-    configuration = assistant.configuration
+    configuration, questions = assistant.configuration, Questions(assistant)
 
     @routes.get("/options")
     def options():
@@ -89,6 +90,20 @@ def router(assistant: Assistant):
             media_type="application/x-ndjson",
             headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
             background=BackgroundTask(assistant.release, identity, cancellation),
+        )
+
+    @routes.post("/question")
+    def question(request: Request, data: QuestionRequest):
+        """Answer one question with the catalog tools alone; closing the response stops it."""
+        from ..api.http import session_token
+
+        user = request.state.user
+        stream, cancellation = questions.ask(user, session_token(request), data)
+        return StreamingResponse(
+            stream,
+            media_type="application/x-ndjson",
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"},
+            background=BackgroundTask(questions.release, user, cancellation),
         )
 
     return routes

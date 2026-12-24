@@ -15,6 +15,7 @@ import {
   changeGroup,
   describeChange,
   elementName,
+  isDefinition,
   displayStatus,
   versionInterface,
   type ChangeLine,
@@ -132,7 +133,7 @@ export function EntityIcon({
             ? BookOpen
             : entity.kind === "flow"
               ? Workflow
-              : ["measure", "relationship", "semantics"].includes(entity.kind)
+              : isDefinition(entity)
                 ? Shapes
                 : FileCode;
   return <Icon {...props} />;
@@ -177,8 +178,7 @@ export function definedOutput(
   views: Record<Side, VersionView> | undefined,
   t: Translate,
 ) {
-  if (!["measure", "relationship", "semantics"].includes(entity.kind))
-    return "";
+  if (!isDefinition(entity)) return "";
   const key = entity.id.split("/")[1];
   const id = key.slice(0, key.lastIndexOf(":"));
   const found =
@@ -205,9 +205,16 @@ export function definedOutput(
   const output = found?.[0] ?? id;
   return entity.kind === "semantics"
     ? output
-    : fill(t(entity.kind === "measure" ? "measureOf" : "relationshipOf"), {
-        name: output,
-      });
+    : fill(
+        t(
+          entity.kind === "measure"
+            ? "measureOf"
+            : entity.kind === "question"
+              ? "questionOf"
+              : "relationshipOf",
+        ),
+        { name: output },
+      );
 }
 
 function ChangeItem({

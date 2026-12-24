@@ -7,14 +7,18 @@ import type { PublishedDataset } from "./publishedDatasets";
 
 vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
-  api: () =>
-    Promise.resolve({
-      data: "copy_1",
-      count: 1,
-      offset: 0,
-      columns: [{ name: "order_id", type: "INTEGER" }],
-      rows: [{ id: 0, values: [42] }],
-    }),
+  api: (path: string) =>
+    Promise.resolve(
+      path === "/assistant/options"
+        ? { enabled: true, allow_data: true, default_model: "model" }
+        : {
+            data: "copy_1",
+            count: 1,
+            offset: 0,
+            columns: [{ name: "order_id", type: "INTEGER" }],
+            rows: [{ id: 0, values: [42] }],
+          },
+    ),
 }));
 afterEach(cleanup);
 
@@ -34,6 +38,7 @@ const open: PublishedDataset = {
   date: "",
   synonyms: [],
   notes: "",
+  questions: [],
   environment: null,
   environment_name: "prod",
   data: {

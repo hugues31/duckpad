@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { nodeInterface } from "./graph";
 import { localDefinitions, nodeLocation } from "./nodeCode";
 import type { NodeName } from "./nodeNames";
+import type { VerifiedQuestion } from "./questions";
 import type { PublishedSemantics } from "./semantics";
 import type {
   Column,
@@ -58,6 +59,8 @@ export interface PublishedDataset extends PublishedSemantics {
   role: ProjectRole | null;
   description: string;
   columns: (Column & { description: string })[];
+  /** Accounts outside the project only get those that nothing puts in doubt. */
+  questions: VerifiedQuestion[];
   environment: Environment | null;
   environment_name: string | null;
   data: PublishedData | null;
