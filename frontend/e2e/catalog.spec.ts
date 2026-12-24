@@ -338,7 +338,7 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
 
     // 7. Search (accent- and case-insensitive) & CSV export -> edit -> import round-trip.
     const searchInput = page.getByPlaceholder(
-      "Search tables, columns and descriptions…",
+      "Search tables, columns, measures and descriptions…",
     );
     await searchInput.fill("VAT EXCLUDED");
     // Example projects of other specs list an orders.csv file.
