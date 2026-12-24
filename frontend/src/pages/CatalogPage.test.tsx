@@ -153,6 +153,8 @@ const listed = () =>
   [...document.querySelectorAll(".catalog-tree .catalog-resource-name")].map(
     (row) => row.textContent,
   );
+const busy = () =>
+  document.querySelector(".catalog-sidebar")?.getAttribute("aria-busy");
 const opened = () =>
   document.querySelector("#catalog-resource-title")?.textContent;
 
@@ -214,10 +216,12 @@ it.each([
     // The previous list stays until the next one arrives.
     expect(listed()).toEqual(["channel_fees", "customers", "orders"]);
     expect(screen.queryByText("Loading…")).toBeNull();
+    expect(busy()).toBe("true");
     expect(editor.isConnected).toBe(true);
 
     await release();
     expect(listed()).toEqual(["customers"]);
+    expect(busy()).toBe("false");
     expect(opened()).toBe(table);
     expect(editor.isConnected).toBe(true);
     expect(editor.value).toBe("Unsaved text");
