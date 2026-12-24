@@ -326,40 +326,70 @@ read by its identifier.
 
 1. `search_catalog` finds datasets, then tables and files of
    [shared connections](CATALOG.md), by business words looked up in their names,
-   columns and descriptions. Results that hold the most words come first, with the
-   columns that matched. An empty query lists everything. Tables and files are
+   measures, synonyms, columns and descriptions. Results that hold the most words come
+   first, with the measures and columns that matched. An empty query lists everything. Tables and files are
    described only: `query_catalog` reads published datasets alone.
-2. `describe_dataset` tells what a dataset means: its description, columns with
-   their types and definitions, number of rows, date of its data, run, version and
-   test results.
+2. `describe_dataset` tells what a dataset means: its description,
+   [measures, relationships](CATALOG.md#say-what-a-dataset-means), grain, default
+   date, synonyms and notes, columns with their types and definitions, number of rows,
+   date of its data, run, version and test results.
 3. `column_values` lists the distinct values of a column with their number of rows,
    to filter on a value exactly as it is written.
-4. `query_catalog` runs one read-only `SELECT` in
-   [DuckDB SQL](https://duckdb.org/docs/stable/sql/introduction) that names each
-   dataset by its identifier, joins included:
+4. `query_catalog` computes measures of a dataset. “What was the margin rate by
+   customer segment in the third quarter?” is one call:
 
 ```json
 {
-  "sql": "SELECT c.segment, sum(o.margin) AS margin FROM order_margin o JOIN customers c USING (customer_id) GROUP BY ALL ORDER BY margin DESC"
+  "dataset": "order_margin",
+  "measures": ["margin_rate"],
+  "group_by": ["customers.segment"],
+  "period": { "start": "2026-07-01", "end": "2026-09-30" },
+  "order": [["margin_rate", "desc"]]
 }
 ```
 
-The answer holds the first rows (50 at most, `truncated` tells whether there were
+| Argument | Meaning |
+| --- | --- |
+| `measures` | Names given by `describe_dataset` |
+| `group_by` | Columns of the dataset; `customers.segment` follows the relationship `customers`; `order_date:month` groups by `day`, `week`, `month`, `quarter` or `year` |
+| `filters` | Conditions on rows before they are summed up, such as `{"column": "channel", "op": "in", "value": ["Web", "Retail"]}`. `op` is `=` by default, or `!=`, `<`, `<=`, `>`, `>=`, `in`, `not_in`, `contains`, `is_null`, `is_not_null`. As in SQL, `!=` and `not_in` leave out rows without a value |
+| `period` | Days from `start` to `end`, both included, on the default date of the dataset or on its own `column` |
+| `order` | Measures and groups to sort by, each with `asc` or `desc` |
+| `limit` | Rows returned, 50 at most |
+
+Duckpad writes the SQL from the definitions. It follows a relationship only to a
+dataset with at most one row per matching value, so no row is counted twice, and
+refuses the others with an explanation. The answer names the `measures` with their
+formulas, the `relationships` it followed, and has `sql_author` set to `duckpad`.
+
+When no measure answers the question, `query_catalog` runs one read-only `SELECT`
+in [DuckDB SQL](https://duckdb.org/docs/stable/sql/introduction) instead. It names
+each dataset by its identifier, joins included:
+
+```json
+{
+  "sql": "SELECT c.city, max(o.amount) AS largest FROM order_margin o JOIN customers c USING (customer_id) GROUP BY ALL ORDER BY largest DESC"
+}
+```
+
+Either way, the answer holds the first rows (50 at most, `truncated` tells whether there were
 more; a mark ends a long text or list that was cut), the executed `sql`, and
 `datasets`: for each dataset read, its name, the date of its data, its run, its
-version and the state of its tests. `sql_author` is `agent`: nobody checked that the
-SQL computes what the question means, and an agent should say so with the result.
+version and the state of its tests. For SQL that an agent wrote, `sql_author` is
+`agent`: nobody checked that it computes what the question means, and an agent should
+say so with the result.
 
 A query runs alone, in a process that can open the copies of the datasets it names
 and nothing else: no file, network, connection, extension or Duckpad data. It can
 use DuckDB's functions that compute values, not those that read files or describe
-the server. Each query has 30 seconds, 1 GiB of memory and 50 columns at most, and
+the server; so can the formula of a measure. Each query has 30 seconds, 1 GiB of memory and 50 columns at most, and
 the instance runs four at a time. An error tells what to correct. A dataset that
 the account cannot read is reported as unknown, like one that does not exist.
 
 Instance administrators can turn off **Let agents write SQL on published
 datasets** under **Instance settings → AI assistant**. `query_catalog` then refuses
-every query and explains why; the three other tools still answer. The setting also
+`sql` and explains why; it still computes measures, and the three other tools still
+answer. The setting also
 applies to the assistant.
 
 ### Answer from a project

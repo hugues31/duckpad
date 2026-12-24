@@ -46,6 +46,10 @@ export function ConfirmModal({
   );
 }
 
+/** Bring a message into view when it appears, below the fields of a long form. */
+const reveal = (element: HTMLElement | null) =>
+  element?.scrollIntoView?.({ block: "nearest" });
+
 /** A native form with one in-flight submission and guarded dismissal. */
 export function ModalForm({
   title,
@@ -107,7 +111,7 @@ export function ModalForm({
         <div className="modal-content">
           {typeof children === "function" ? children(state) : children}
           {error && (
-            <div className="notice error" role="alert">
+            <div className="notice error" role="alert" ref={reveal}>
               {error}
             </div>
           )}

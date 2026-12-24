@@ -526,6 +526,8 @@ class ImpactEdit(Model):
     instances: int | None = None
     parameters: list[str] | None = None
     after: str | None = None
+    # What the entry defines about a published dataset, when it is not code.
+    definition: Literal["measure", "relationship", "grain", "date"] | None = None
 
 
 class ImpactColumn(Model):

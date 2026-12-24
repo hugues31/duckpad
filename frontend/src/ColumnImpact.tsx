@@ -12,8 +12,8 @@ import {
 } from "./lineageGraph";
 import type { LineageMap } from "./LineageSteps";
 import { displayNodeName } from "./nodeNames";
-import { SEMANTICS_FILE } from "./semantics";
 import type { Snapshot } from "./types";
+import { fill } from "./variables";
 import { useApiResource } from "./useApiResource";
 import { useLoadedWorktree } from "./worktree";
 import { TypeSimulation } from "./SchemaImpact";
@@ -24,6 +24,7 @@ type Entry = {
   column?: string;
   label?: string;
   kind?: string;
+  definition?: "measure" | "relationship" | "grain" | "date";
   file?: string;
   excerpt?: string;
   expression?: string;
@@ -57,15 +58,19 @@ const groups = {
   mentions: "impactMentions",
 } as const;
 
-/** Whether an edit changes what a published dataset means rather than a node. */
-const isDefinition = ({ file, kind }: Entry) =>
-  kind === "setting" &&
-  (file === SEMANTICS_FILE || !!file?.startsWith("components/"));
+/** A measure or a relationship by its name, the grain and the default date by theirs. */
+function definitionLabel({ definition, label = "" }: Entry, t: Translate) {
+  if (definition === "grain") return t("semanticsGrain");
+  if (definition === "date") return t("semanticsDate");
+  return fill(t(definition === "measure" ? "measureOf" : "relationshipOf"), {
+    name: label,
+  });
+}
 
 /** What a rename edits, in words: nodes, shared views, then definitions. */
 function edited(entries: Entry[], t: Translate) {
   const views = entries.filter((e) => e.file === "views.json");
-  const definitions = entries.filter(isDefinition);
+  const definitions = entries.filter((e) => e.definition);
   const nodes = entries.filter(
     (e) => e.kind !== "setting" && e.file !== "views.json",
   );
@@ -385,13 +390,8 @@ export function ColumnImpact({
                         ...new Set(
                           [
                             entry.port,
-                            isDefinition(entry) &&
-                            (entry.label === "grain" || entry.label === "date")
-                              ? t(
-                                  entry.label === "grain"
-                                    ? "semanticsGrain"
-                                    : "semanticsDate",
-                                )
+                            entry.definition
+                              ? definitionLabel(entry, t)
                               : entry.label,
                             entry.column,
                           ].filter(Boolean),

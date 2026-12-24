@@ -41,7 +41,8 @@ Select the node on the canvas, then **Publish** in **Results**:
   the copy.
 - **Ready for readers who cannot ask you** lists what a reader would miss: a
   description, described columns, a passing test that proves what identifies a
-  row, and a successful run. It never prevents publishing.
+  row, a successful run and [measures](#say-what-a-dataset-means). It never prevents
+  publishing. **Review after publishing** opens the measures that the flow suggests.
 
 The output must exist on `main`: from another branch, the dialog asks to merge
 first. An output split into [partitions](PARTITIONS.md) has no single result; the
@@ -84,6 +85,52 @@ A corrected description shows immediately while `main` still computes the data i
 the same way. If the computation changed too, the new descriptions wait for the
 next update, so that readers never see them beside older data.
 
+### Say what a dataset means
+
+Two people who write their own formula for the margin rate rarely get the same
+figure. The **Semantics** tab, in the **Results** of a published output, holds the
+definitions that every reader and agent then shares:
+
+- **Measures** are named figures: an aggregate formula such as
+  `SUM(margin) / SUM(amount)`, its meaning, its format (a number, a percentage or a
+  currency) and the other names people give it.
+- **Relationships** lead to another published dataset, even of another project, by
+  matching columns. **Count matching rows** tells how many rows of the dataset find
+  theirs in the two copies.
+- **One row per** and **Default date** say what a row is, and which column “last
+  month” or “in Q3” is about.
+- **Also called** and **Notes for agents** hold what a reader would otherwise have
+  to ask you.
+
+A formula is one SQL aggregate on the columns that the dataset shows. It cannot
+read another table, an excluded column or a subquery. The editor checks it as you
+type, and **Compute on the published data** shows its value on the current copy.
+A ratio is a ratio of sums: `SUM(margin) / SUM(amount)` stays right for any group,
+while the average of a rate per row does not.
+
+A relationship points to a dataset that has at most one row per value of the
+matching columns, so that following it never counts a row twice. Duckpad checks it
+in the copies and refuses the others, with the number of values that repeat. It
+also refuses columns whose types cannot be compared without a lossy conversion.
+Rows without a match stay in the totals, in a group of their own. A relationship to
+a dataset that has no data yet is saved, then checked when it is used.
+
+**Suggested** lines come from the flow, without AI: an Aggregate step after the
+output suggests measures, a join with another published dataset suggests a
+relationship, and a test that proves unique values suggests what a row is. **Accept**
+adds the definition; **Dismiss** removes the suggestion for good, for everyone.
+
+The definitions are saved in [`semantics.json`](AUTHORING.md#semantics), with the
+flow: they have a history, follow branches and [merges](GIT.md#published-datasets),
+and are part of project ZIPs, copied nodes and shared components. Readers get
+those of `main`, by the same rule as descriptions: at once while `main` still
+computes the data in the same way, otherwise with the next update.
+
+A measure or a relationship on a column that no longer exists appears in the
+problems of the project and in the tab. Readers no longer receive it. To avoid
+that, rename the column with [**Rename…**](LINEAGE.md) in Column Impact, which
+updates the definitions.
+
 ### Rename, remove or unpublish
 
 Renaming the node changes nothing. Deleting it, or renaming its output in the
@@ -97,23 +144,27 @@ readers' access. Deleting the project deletes the copies of its datasets.
 ## Read a published dataset
 
 **Published datasets** lists what you can read, above the connections. A dataset
-page shows its description, columns, data and tests, and the origin of its last
-update: date, run, version, Job and launch values. **Export** downloads the whole
+page shows its description, measures, relationships, columns, data and tests, and the
+origin of its last update: date, run, version, Job and launch values. **Export** downloads the whole
 copy as CSV, or as Parquet to keep the column types.
 
 Project members also find **Open in Flow**, the reason of a failed update and the
 columns that are excluded. Other accounts never receive the project name, its
 flow, SQL, lineage, node names or the names of excluded columns; a test named after
-an excluded column, such as `email_present`, is left out of their page. A launch
+an excluded column, such as `email_present`, is left out of their page. A relationship
+to a dataset that an account cannot read is left out of its page and of its agents'
+answers. A launch
 value is visible to every reader: do not use one to pass confidential information.
 
 ### Agents and chatbots
 
 The assistant and external agents answer business questions from the same
-datasets, with the rights of the account they use. They find them, read their
-description, and can run read-only SQL that joins them; each answer cites the
-datasets with the date of their data. Good descriptions of the dataset and of its
-columns are what makes these answers right. To give a chatbot the catalog and
+datasets, with the rights of the account they use. They find them, read what they
+mean, then ask for [measures](#say-what-a-dataset-means): Duckpad writes the query,
+follows the relationships, and the answer names the measures and their formulas.
+When no measure fits, they can run read-only SQL of their own, which the answer
+says. Each answer cites the datasets with the date of their data. Good
+descriptions and measures are what makes these answers right. To give a chatbot the catalog and
 nothing else, see [Connect an external chatbot](MCP.md#connect-an-external-chatbot).
 Administrators can turn the SQL off for the whole instance; see
 [Answer business questions from the catalog](MCP.md#answer-business-questions-from-the-catalog).
@@ -154,7 +205,8 @@ Selecting a table, view, or file shows:
 
 The search box in the header filters published datasets, tables, views, and files
 by name, column name, and description text (both shared descriptions and cached
-database comments), ignoring case and accents. An excluded column of a dataset is
+database comments), ignoring case and accents. Published datasets are also found by
+their measures, other names and notes. An excluded column of a dataset is
 never searched.
 
 ## Visibility and permissions

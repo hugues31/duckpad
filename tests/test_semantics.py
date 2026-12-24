@@ -526,10 +526,10 @@ def test_a_rename_updates_the_definitions_that_name_the_column(sales):
         "SUM(margin) / SUM(amount)",
         "COUNT(*)",
     ]
-    edits = [(e["label"], e["excerpt"], e["after"]) for e in plan["edit"] if e["file"] == "semantics.json"]
-    assert edits == [
-        ("revenue", "SUM(revenue)", "SUM(amount)"),
-        ("margin_rate", "SUM(margin) / SUM(revenue)", "SUM(margin) / SUM(amount)"),
+    edits = [e for e in plan["edit"] if e["file"] == "semantics.json"]
+    assert [(e["definition"], e["label"], e["excerpt"], e["after"]) for e in edits] == [
+        ("measure", "revenue", "SUM(revenue)", "SUM(amount)"),
+        ("measure", "margin_rate", "SUM(margin) / SUM(revenue)", "SUM(margin) / SUM(amount)"),
     ]
     _, saved = rename("sales", "customer_id", "buyer")
     assert saved["sales:result"]["relationships"][0]["columns"] == {"buyer": "customer_id"}

@@ -127,7 +127,6 @@
   border-radius: 5px;
   background: var(--surface-alt);
   font-size: 11.5px;
-  overflow-wrap: anywhere;
 }
 .semantics-measures :is(th, td):nth-child(3) {
   width: 38%;
@@ -338,6 +337,15 @@
 }
 .semantics-notes .inline-text > .icon {
   margin: -4px -6px -4px 0;
+}
+/* Beside the measures, what a setting says goes under it until there is room. */
+@container semantics (min-width: 861px) and (max-width: 1300px) {
+  .semantics-setting {
+    grid-template-columns: 105px minmax(0, 1fr);
+  }
+  .semantics-setting small {
+    grid-column: 2;
+  }
 }
 @container semantics (max-width: 860px) {
   .semantics-body {

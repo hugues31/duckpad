@@ -35,6 +35,7 @@ Paths below are relative to `src/duckpad/`.
 | `variables.py`, `partitions.py`, `partition_runs.py`, `partition_storage.py` | Value resolution, partition planning, attempts and retained artifacts |
 | `engine.py`, `execution/`, `datasets.py`, `materialize.py` | Admission, workers, cancellation, publication, previews and invalidation |
 | `published_datasets.py`, `published_copies.py` | Outputs offered to catalog readers: which runs update them, who reads what, their files and reading workers |
+| `semantics.py`, `measures.py`, `dataset_semantics.py`, `semantic_suggestions.py` | What published datasets mean: `semantics.json`, aggregate formulas and the queries that compute them, what each reader gets, and the suggestions read in the flow |
 | `lineage.py`, `trace/`, `sqlast.py`, `partition_lineage.py` | SQL analysis and provenance over retained execution data |
 | `agent_catalog.py`, `catalog_sql.py` | What agents find and read in published datasets: search, provenance, and the check and sealed worker of the SQL they write |
 | `sandbox.py`, `sql_worker.py` | JSON RPC, worker processes and filesystem restrictions |
@@ -295,7 +296,8 @@ The runs that agents request there are stored by `run_approvals.py`, and decided
 a signed-in Editor of the branch through `/api/run-approvals`, which no token can
 call.
 
-The SQL that agents write on published datasets passes two independent barriers.
+The SQL that agents write on published datasets, and the SQL that computes measures,
+pass two independent barriers.
 `catalog_sql.py` reads it with DuckDB's own parser and accepts one `SELECT` whose
 relations, functions and clauses are all on its lists. Each accepted query then runs
 in a worker of its own, which opens only the copies it names, read-only, with
@@ -352,6 +354,7 @@ locale when it is translated.
 | Saves and Git | `edit_conflict` (`id`), `revision_unavailable`, `branch_exists`, `invalid_branch_name`, `ssh_key_required`, `ssh_consent_required` (`url`) | `python_contract` (`line`) |
 | Catalog | `connection_exists`, `connection_missing`, `connector_exists` | |
 | Published datasets | `published_access_admin_only`, `published_columns_missing`, `published_columns_unknown`, `published_copy_failed`, `published_copy_missing`, `published_dataset_busy`, `published_dataset_not_found`, `published_dataset_waiting`, `published_identifier_taken` (`id`), `published_output_exists` (`id`), `published_output_partitioned` (`collectors`), `published_output_unmerged`, `published_rewrite_failed` | |
+| Measures and relationships | `formula_bare_column` (`column`), `formula_construct`, `formula_excluded_column` (`column`), `formula_function` (`function`), `formula_not_aggregate`, `formula_unknown_column` (`column`), `relationship_repeats_rows` (`dataset`, `columns`, `count`), `relationship_types` (`column`, `type`, `other`, `other_type`), `relationship_unknown_column` (`dataset`, `column`) | `formula_refused`, `unknown_column`, `unknown_measure` |
 | Jobs and scenarios | `job_busy` (`run`), `job_in_use` (`scenarios`), `job_not_found`, `target_unavailable`, `scenario_busy` (`run`), `scenario_disabled`, `scenario_not_found`, `scenario_run_not_found`, `webhook_disabled` | `invalid_project` (`errors`), `invalid_request` |
 
 The automation API reuses these codes; see [error handling](AUTOMATION.md#handle-errors)

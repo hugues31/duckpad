@@ -206,7 +206,7 @@ export function definedOutput(
   return entity.kind === "semantics"
     ? output
     : fill(t(entity.kind === "measure" ? "measureOf" : "relationshipOf"), {
-        output,
+        name: output,
       });
 }
 

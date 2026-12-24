@@ -575,7 +575,7 @@ def verify(engine, worktree, environment, snapshot, updated, outputs, steps, ren
 
 
 def saved_references(bundle, renamed, replacement, result, review):
-    def record(node, file, label, before, after):
+    def record(node, file, definition, label, before, after):
         if before != after:
             result["edit"].append(
                 {
@@ -692,12 +692,13 @@ def saved_semantics(bundle, renamed, replacement, published, result, review):
             if output:
                 entries.append((output, entry, f"components/{component}.json"))
 
-    def record(node, file, label, before, after):
+    def record(node, file, definition, label, before, after):
         result["edit"].append(
             {
                 "node": node,
                 "file": file,
                 "kind": "setting",
+                "definition": definition,
                 "label": label,
                 "excerpt": before,
                 "after": after,
@@ -714,7 +715,7 @@ def saved_semantics(bundle, renamed, replacement, published, result, review):
                 review(node, "incomplete", label=measure["name"])
                 continue
             if before != measure["formula"]:
-                record(node, file, measure["name"], before, measure["formula"])
+                record(node, file, "measure", measure["name"], before, measure["formula"])
         for relationship in entry.get("relationships", []):
             others = {name.casefold() for name in renamed.get(published.get(relationship["dataset"], ()), ())}
             columns = {
@@ -728,14 +729,14 @@ def saved_semantics(bundle, renamed, replacement, published, result, review):
                     ", ".join(f"{own} = {other}" for own, other in pairs.items())
                     for pairs in (relationship["columns"], columns)
                 ]
-                record(node, file, relationship["name"], *texts)
+                record(node, file, "relationship", relationship["name"], *texts)
                 relationship["columns"] = columns
         for index, name in enumerate(entry.get("grain", [])):
             if name.casefold() in names:
-                record(node, file, "grain", name, replacement)
+                record(node, file, "grain", "grain", name, replacement)
                 entry["grain"][index] = replacement
         if entry.get("date", "").casefold() in names:
-            record(node, file, "date", entry["date"], replacement)
+            record(node, file, "date", "date", entry["date"], replacement)
             entry["date"] = replacement
 
 
