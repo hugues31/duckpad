@@ -7,7 +7,14 @@ import {
   Settings2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, send, withQuery } from "../api";
 import CatalogDetail from "../CatalogDetail";
@@ -202,12 +209,17 @@ export default function CatalogPage() {
   }, []);
 
   const setDetailData = detail.setData;
+  // An answer that arrives after another resource was opened is not shown in its place.
+  const openedEndpoint = useRef(detailEndpoint);
+  useLayoutEffect(() => {
+    openedEndpoint.current = detailEndpoint;
+  });
   const refreshSelected = useCallback(async () => {
     setRefreshTick((n) => n + 1);
     if (!detailEndpoint) return;
     try {
       const fresh = await api<CatalogResourceDetail>(detailEndpoint);
-      setDetailData(fresh);
+      if (openedEndpoint.current === detailEndpoint) setDetailData(fresh);
     } catch {
       // The tick above triggers the normal resource reload with error handling.
     }

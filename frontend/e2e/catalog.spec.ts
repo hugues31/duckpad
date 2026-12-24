@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { openInstanceSettings, signIn } from "./helpers";
+import { deferred, openInstanceSettings, signIn } from "./helpers";
 
 test.setTimeout(120000);
 
@@ -365,6 +365,17 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
     });
     await expect(page.getByText("1 changed")).toBeVisible();
     await expect(page.getByText("1 unchanged")).toBeVisible();
+    // The import reads the table again: hold that answer until another one is open.
+    const late = deferred();
+    await page.route(
+      /\/data-catalog\/resource\?.*name=orders$/,
+      async (route) => {
+        const response = await route.fetch();
+        await late.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
     await page.getByRole("button", { name: "Import descriptions" }).click();
     await expect(
       page.getByText("Three-letter ISO currency code."),
@@ -376,9 +387,13 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
     });
     await listRegion.focus();
     await page.keyboard.press("ArrowDown");
-    await expect(
-      page.getByRole("heading", { name: "paid_orders" }),
-    ).toBeVisible();
+    const nextTable = page.getByRole("heading", { name: "paid_orders" });
+    await expect(nextTable).toBeVisible();
+    const answered = page.waitForResponse(/name=orders$/);
+    late.resolve();
+    await answered;
+    await page.waitForTimeout(300);
+    await expect(nextTable).toBeVisible();
 
     const accessibility = await new AxeBuilder({ page })
       .include(".catalog-page")
