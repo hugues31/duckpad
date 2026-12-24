@@ -14,8 +14,11 @@ from typing import TYPE_CHECKING, Any
 
 from . import measures, semantics
 from .column_documentation import described_columns
-from .measures import Field, Join, Relation, Request, refused
+from .components import in_subtree
+from .graph import reachable
+from .measures import Field, Join, Relation, Request
 from .node_names import node_name_parts
+from .project_schema import documentation
 from .published_copies import MissingCopy
 from .reshape import identifier_key
 from .semantic_suggestions import Flow, Target, computed_alike, grain_key, joined_alike, suggest
@@ -55,6 +58,10 @@ def day(text: Any, name: str) -> datetime.date | None:
         return datetime.date.fromisoformat(str(text))
     except ValueError:
         raise Problem(f"period.{name} is a date such as 2026-07-01, not {str(text)[:50]!r}", 422) from None
+
+
+def problem_key(problem: Record) -> tuple[str, str, str]:
+    return problem["kind"], problem["name"], problem["column"]
 
 
 class DatasetSemantics:
@@ -154,32 +161,37 @@ class DatasetSemantics:
         for left, right in relationship["columns"].items():
             for name, types, dataset in ((left, own, record), (right, other, target)):
                 if name not in types:
-                    raise refused(
+                    raise Problem(
                         f"{dataset['name']} has no column {name}",
-                        "relationship_unknown_column",
-                        dataset=dataset["name"],
-                        column=name,
+                        422,
+                        {"code": "relationship_unknown_column", "dataset": dataset["name"], "column": name},
                     )
             if not measures.comparable(own[left], other[right]):
-                raise refused(
+                raise Problem(
                     f"{left} is {own[left]} and {target['name']} · {right} is {other[right]}: converting them "
                     "could match a row with several others. Give both columns the same type in the flow.",
-                    "relationship_types",
-                    column=left,
-                    type=own[left],
-                    other=right,
-                    other_type=other[right],
+                    422,
+                    {
+                        "code": "relationship_types",
+                        "column": left,
+                        "type": own[left],
+                        "other": right,
+                        "other_type": other[right],
+                    },
                 )
         columns = list(relationship["columns"].values())
         if repeated := self._repeated(target, columns):
-            raise refused(
+            raise Problem(
                 f"{target['name']} has several rows for {repeated:,} values of {', '.join(columns)}: following "
                 "this relationship would count rows of this dataset several times. Point to a dataset that "
                 "has one row per value.",
-                "relationship_repeats_rows",
-                dataset=target["name"],
-                columns=columns,
-                count=repeated,
+                422,
+                {
+                    "code": "relationship_repeats_rows",
+                    "dataset": target["name"],
+                    "columns": columns,
+                    "count": repeated,
+                },
             )
         return Join(relationship["name"], Relation(target["id"], other), relationship["columns"])
 
@@ -640,6 +652,99 @@ class DatasetSemantics:
                     }
                 )
         return result
+
+    # Reviewing a merge
+
+    def reminders(
+        self, worktree: str, before: tuple[Record, Record], after: tuple[Record, Record], changed: set[str]
+    ) -> list[Record]:
+        """What a merge into the main branch leaves to check on the datasets it computes.
+
+        `before` and `after` are both versions with their compiled schemas, `changed` the nodes whose
+        definition the merge changes. An output whose columns are not known tells nothing about them.
+        """
+        project_id = self.engine.projects.get(worktree)["project"]
+        project = self.engine.store.get("project", project_id)
+        if worktree != project["main"]:
+            return []
+        result = []
+        for record in self.engine.store.published_datasets(project_id):
+            (old, schemas), (new, compiled) = before, after
+            output = (record["node"], record["port"])
+            was, source = self.datasets.source(old, record), self.datasets.source(new, record)
+            if was is None:
+                continue
+            _, written = semantics.defined(old, *output)
+            _, entry = semantics.defined(new, *output)
+            names = {
+                name: [column["name"] for column in version["outputs"].get(at, [])] if at else []
+                for name, version, at in (("before", schemas, was), ("after", compiled, source))
+            }
+            # What computes the output: its node, or the nodes of its component before it.
+            within = {
+                node
+                for node in reachable({was[0]}, schemas["edges"], upstream=True)
+                if node == was[0] or in_subtree(node, record["node"])
+            }
+            meanings = [
+                [documentation(bundle, section).get(":".join(output)) for section in ("datasets", "columns")]
+                for bundle in (old, new)
+            ]
+            broken = []
+            if names["after"]:
+                known = [problem_key(p) for p in self._broken(written, names["before"])]
+                broken = [
+                    problem
+                    for problem in self._broken(entry, names["after"])
+                    if not names["before"] or problem_key(problem) not in known
+                ]
+            known_columns = {*names["before"], *record["shown"], *record["hidden"]}
+            reminder = {
+                "removed": source is None,
+                "outdated": source is not None
+                and bool(within & changed)
+                and written == entry
+                and meanings[0] == meanings[1],
+                "broken": broken,
+                "new_columns": [
+                    name for name in names["after"] if names["before"] and name not in known_columns
+                ],
+            }
+            if any(reminder.values()):
+                result.append(
+                    {
+                        "id": record["id"],
+                        "name": record["name"],
+                        "node": record["node"],
+                        "port": record["port"],
+                        **reminder,
+                    }
+                )
+        return result
+
+    @staticmethod
+    def _broken(entry: Record, columns: list[str]) -> list[Record]:
+        """The definitions that name a column missing from an output, with the first one they lack."""
+        result = []
+        for measure in entry.get("measures", []):
+            try:
+                measures.columns_read(measure["formula"], columns)
+            except Problem as error:
+                if isinstance(error.detail, dict) and error.detail.get("code") == "formula_unknown_column":
+                    result.append(
+                        {"kind": "measure", "name": measure["name"], "column": error.detail["column"]}
+                    )
+        named = [("relationship", r["name"], list(r["columns"])) for r in entry.get("relationships", [])]
+        named += [
+            ("grain", "", entry.get("grain", [])),
+            ("date", "", [entry["date"]] if entry.get("date") else []),
+        ]
+        for kind, name, used in named:
+            if missing := next((column for column in used if column not in columns), None):
+                result.append({"kind": kind, "name": name, "column": missing})
+        return result
+
+    # Checking what an editor writes
 
     def check_measure(
         self, user: Record, worktree: str, node: str, port: str, formula: str, compute: bool

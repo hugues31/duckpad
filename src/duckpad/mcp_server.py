@@ -27,10 +27,11 @@ from .client_options import (
 # Sent to the client when it connects; agents read it before choosing tools.
 CATALOG_GUIDE = (
     "For a business question, start with search_catalog: published datasets are the data that their "
-    "owners offer to readers, with definitions and tests. Then call describe_dataset for the columns, "
-    "column_values to write a filter with the exact values, and query_catalog to compute the answer "
-    "with one read-only SELECT, joins included. In the answer, name each dataset with the date it was "
-    "updated and any test in warning, and say that you wrote the SQL. "
+    "owners offer to readers, with definitions and tests. Then call describe_dataset for its measures, "
+    "relationships and columns, column_values to write a filter with the exact values, and query_catalog "
+    "to compute the answer: with the measures that its owners define when they fit, otherwise with one "
+    "read-only SELECT, joins included. In the answer, name the measures, and each dataset with the date it "
+    "was updated and any test in warning; say so when you wrote the SQL yourself. "
 )
 SECRETS_GUIDE = "Never ask for, store or print credentials."
 INSTRUCTIONS = (

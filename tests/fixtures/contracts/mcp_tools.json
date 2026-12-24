@@ -1547,12 +1547,186 @@
       "readOnlyHint": true
     },
     "inputSchema": {
+      "$defs": {
+        "CatalogFilter": {
+          "additionalProperties": false,
+          "description": "A condition on a column, such as {\"column\": \"region\", \"op\": \"in\", \"value\": [\"North\"]}.",
+          "properties": {
+            "column": {
+              "title": "Column",
+              "type": "string"
+            },
+            "op": {
+              "default": "=",
+              "enum": [
+                "=",
+                "!=",
+                "<",
+                "<=",
+                ">",
+                ">=",
+                "in",
+                "not_in",
+                "contains",
+                "is_null",
+                "is_not_null"
+              ],
+              "title": "Op",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/JsonValue",
+              "default": null
+            }
+          },
+          "required": [
+            "column"
+          ],
+          "title": "CatalogFilter",
+          "type": "object"
+        },
+        "CatalogPeriod": {
+          "additionalProperties": false,
+          "description": "Days from start to end, both included, on the default date of the dataset or on another column.",
+          "properties": {
+            "column": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Column"
+            },
+            "end": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "End"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Start"
+            }
+          },
+          "title": "CatalogPeriod",
+          "type": "object"
+        },
+        "JsonValue": {}
+      },
       "additionalProperties": false,
       "properties": {
+        "dataset": {
+          "default": "",
+          "title": "Dataset",
+          "type": "string"
+        },
+        "filters": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/CatalogFilter"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filters"
+        },
+        "group_by": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group By"
+        },
         "limit": {
           "default": 50,
           "title": "Limit",
           "type": "integer"
+        },
+        "measures": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measures"
+        },
+        "order": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ],
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Order"
+        },
+        "period": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogPeriod"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "sql": {
           "default": "",

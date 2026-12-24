@@ -386,4 +386,7 @@ def review_impact(engine, worktree, environment, current, proposed):
         ],
         "unknown": [f for f in after["unknown"] if f["node"] in affected],
         "exports": exports,
+        "datasets": engine.semantics.reminders(
+            worktree, (before_bundle, before), (after_bundle, after), direct
+        ),
     }

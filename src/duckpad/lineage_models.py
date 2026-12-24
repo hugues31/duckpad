@@ -640,6 +640,30 @@ class ExportLocation(Model):
     resource: Resource
 
 
+class BrokenDefinition(Model):
+    """A measure, a relationship, the grain or the default date naming a column the merge removes."""
+
+    kind: Literal["measure", "relationship", "grain", "date"]
+    name: str
+    column: str
+
+
+class PublishedReminder(Model):
+    """What a merge into the main branch leaves to check on a published dataset. It blocks nothing."""
+
+    id: str
+    name: str
+    node: str
+    port: str
+    # The merge removes the output: readers keep its last copy.
+    removed: bool
+    # Its calculation changes, while its description and its semantics do not.
+    outdated: bool
+    broken: list[BrokenDefinition]
+    # Columns that readers do not get until someone shows them.
+    new_columns: list[str]
+
+
 class SchemaImpact(Model):
     """Output schema changes, compilation failures and exports affected by proposed definitions."""
 
@@ -647,6 +671,7 @@ class SchemaImpact(Model):
     failures: list[CompileFailure]
     unknown: list[UnknownSchema]
     exports: list[ExportLocation]
+    datasets: list[PublishedReminder]
 
 
 class TypeChangeImpact(Model):

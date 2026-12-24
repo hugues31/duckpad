@@ -1,6 +1,7 @@
 """Measures, relationships and vocabulary of published datasets: files, queries, checks and merges."""
 
 import json
+from urllib.parse import urlencode
 
 import duckdb
 import pytest
@@ -9,7 +10,7 @@ from helpers import join_run
 from test_agent_catalog import Catalog
 from test_published_datasets import flow
 
-from duckpad import measures, semantics
+from duckpad import measures, schema_impact, semantics
 from duckpad.app import create_app
 from duckpad.bundle import bundle_to_files, files_to_bundle
 from duckpad.components import group, import_definition, reconcile_documentation
@@ -25,7 +26,7 @@ SELECT i AS order_id,
        (100 + i * 7 % 90)::DECIMAL(12, 2) AS revenue,
        (20 + i * 3 % 25)::DECIMAL(12, 2) AS margin,
        DATE '2026-05-20' + (i * 2)::INT AS order_date
-FROM range(1, 101) t(i);
+FROM (SELECT unnest(generate_series(1, 100)) AS i) t;
 -- @test order_id_unique
 SELECT order_id FROM {{ result }} GROUP BY order_id HAVING COUNT(*) > 1;
 """
@@ -494,6 +495,86 @@ def test_agents_and_people_read_the_same_definitions(shared):
         ]
     (measure,) = shared.tool("search_catalog", query="turnover")["items"][0]["matching_measures"]
     assert measure["name"] == "revenue"
+
+
+# Renaming a column, reviewing a merge
+
+
+def test_a_rename_updates_the_definitions_that_name_the_column(sales):
+    """Measures, the relationship on both sides, the grain and the default date."""
+    client = {"measures": [{"name": "clients", "formula": 'COUNT(DISTINCT "Customer_ID")'}]}
+    entry = {**SEMANTICS["sales:result"], "grain": ["order_id", "customer_id"]}
+    row = "1 AS order_id, 'c1' AS customer_id, 9 AS revenue, 4 AS margin, DATE '2026-07-01' AS order_date"
+    buyer = "-- @output result\nSELECT 'c1' AS customer_id, 'Retail' AS segment, 'Lyon' AS city;\n"
+    sales.save(
+        {"templates/sales.sql": f"-- @output result\nSELECT {row};\n", "templates/customers.sql": buyer}
+    )
+    sales.save({"semantics.json": dumps({"sales:result": entry, "customers:result": client})})
+
+    def rename(node, column, name):
+        lineage = f"/worktrees/{sales.main}/lineage"
+        target = {"environment": "dev", "node": node, "port": "result", "column": column, "name": name}
+        plan = sales.call("GET", f"{lineage}/impact?{urlencode(target)}", actor="editor")
+        assert not plan["manual"], plan["manual"]
+        applied = {**target, "revision": plan["revision"], "token": plan["token"]}
+        sales.call("POST", f"{lineage}/rename", applied, "editor")
+        return plan, json.loads(sales.projects.snapshot(sales.main)["files"]["semantics.json"])
+
+    plan, saved = rename("sales", "revenue", "amount")
+    assert [m["formula"] for m in saved["sales:result"]["measures"]] == [
+        "SUM(amount)",
+        "SUM(margin) / SUM(amount)",
+        "COUNT(*)",
+    ]
+    edits = [(e["label"], e["excerpt"], e["after"]) for e in plan["edit"] if e["file"] == "semantics.json"]
+    assert edits == [
+        ("revenue", "SUM(revenue)", "SUM(amount)"),
+        ("margin_rate", "SUM(margin) / SUM(revenue)", "SUM(margin) / SUM(amount)"),
+    ]
+    _, saved = rename("sales", "customer_id", "buyer")
+    assert saved["sales:result"]["relationships"][0]["columns"] == {"buyer": "customer_id"}
+    assert saved["sales:result"]["grain"] == ["order_id", "buyer"]
+    _, saved = rename("customers", "customer_id", "id")
+    assert saved["sales:result"]["relationships"][0]["columns"] == {"buyer": "id"}
+    assert saved["customers:result"]["measures"][0]["formula"] == 'COUNT(DISTINCT "id")'
+    _, saved = rename("sales", "order_date", "day")
+    assert saved["sales:result"]["date"] == "day"
+
+
+def test_the_review_of_a_merge_reminds_of_what_readers_would_miss(sales):
+    engine, main = sales.engine, sales.main
+    files = sales.projects.snapshot(main)["files"]
+
+    def reminders(worktree=main, **changes):
+        proposed = {**files, **changes}
+        return schema_impact.review_impact(engine, worktree, "prod", files, proposed)["datasets"]
+
+    calculation = SALES.replace("i * 7 % 90", "i * 9 % 90")
+    (reminder,) = reminders(**{"templates/sales.sql": calculation})
+    assert reminder == {
+        "id": "sales",
+        "name": "Order margin",
+        "node": "sales",
+        "port": "result",
+        "removed": False,
+        "outdated": True,
+        "broken": [],
+        "new_columns": [],
+    }
+    # Rewording a measure in the same merge is what the reminder asks for.
+    reworded = json.loads(files["semantics.json"])
+    reworded["sales:result"]["measures"][0]["description"] = "Billed amount, after discounts"
+    assert not reminders(**{"templates/sales.sql": calculation, "semantics.json": dumps(reworded)})
+    # A column renamed by hand breaks the measure, and its new name stays out of the catalog.
+    (reminder,) = reminders(**{"templates/sales.sql": SALES.replace("AS margin", "AS profit")})
+    assert reminder["broken"] == [{"kind": "measure", "name": "margin_rate", "column": "margin"}]
+    assert reminder["new_columns"] == ["profit"]
+    # A new label changes nothing that readers get, and another branch publishes nothing.
+    assert not reminders(
+        **{"templates/sales.sql": SALES.replace("@label Order margin", "@label Margin of orders")}
+    )
+    branch = sales.projects.branch(main, "feature")
+    assert not reminders(branch["id"], **{"templates/sales.sql": calculation})
 
 
 # Suggestions

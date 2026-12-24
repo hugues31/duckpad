@@ -55,10 +55,6 @@ TEXTS = re.compile(r"VARCHAR|ENUM\(.*\)", re.DOTALL)
 PLAIN = re.compile(r"[a-z_][a-z0-9_]*")
 
 
-def refused(message: str, code: str, **detail: Any) -> Problem:
-    return Problem(message, 422, {"code": code, **detail})
-
-
 # Reading a formula
 
 
@@ -119,16 +115,20 @@ def references(formula: str) -> tuple[Reference, ...]:
 
 def _references(formula: str) -> list[Reference]:
     if not formula.strip():
-        raise refused("Write a formula, such as SUM(amount)", "formula_not_aggregate")
+        raise Problem("Write a formula, such as SUM(amount)", 422, {"code": "formula_not_aggregate"})
     if len(formula) > MAX_FORMULA_LENGTH:
-        raise refused(f"A formula has at most {MAX_FORMULA_LENGTH:,} characters", "formula_refused")
+        raise Problem(
+            f"A formula has at most {MAX_FORMULA_LENGTH:,} characters", 422, {"code": "formula_refused"}
+        )
     # On its own line, so that a comment ending the formula hides nothing after it.
     row = _cursor().execute("SELECT json_serialize_sql($1)", [BEFORE + formula + AFTER]).fetchone()
     assert row is not None
     try:
         tree = json.loads(row[0])
         if tree["error"]:
-            raise refused(f"DuckDB cannot read this formula: {tree['error_message']}", "formula_refused")
+            raise Problem(
+                f"DuckDB cannot read this formula: {tree['error_message']}", 422, {"code": "formula_refused"}
+            )
         statements = tree["statements"]
         node = statements[0]["node"]
         if (
@@ -140,19 +140,20 @@ def _references(formula: str) -> list[Reference]:
             or node["cte_map"]["map"]
             or any(node.get(clause) for clause in ("where_clause", "group_expressions", "having", "qualify"))
         ):
-            raise refused(
+            raise Problem(
                 "A formula is one aggregate expression, such as SUM(amount), without any other part of a query",
-                "formula_construct",
-                construct="SELECT",
+                422,
+                {"code": "formula_construct"},
             )
         walk = _Formula()
         walk.visit(node["select_list"][0], frozenset(), False)
     except RecursionError:
-        raise refused("This formula is nested too deeply", "formula_refused") from None
+        raise Problem("This formula is nested too deeply", 422, {"code": "formula_refused"}) from None
     if not walk.aggregate:
-        raise refused(
+        raise Problem(
             "A measure sums up rows: use an aggregate, such as SUM(amount) or COUNT(*)",
-            "formula_not_aggregate",
+            422,
+            {"code": "formula_not_aggregate"},
         )
     return walk.references
 
@@ -175,10 +176,10 @@ class _Formula:
         kind = part.get("class")
         if kind is not None and (kind not in EXPRESSIONS or part.get("type") == "GROUPING_FUNCTION"):
             construct = CONSTRUCTS.get(kind, str(part.get("type")))
-            raise refused(
+            raise Problem(
                 f"A formula computes on the columns of its dataset alone: remove {construct}",
-                "formula_construct",
-                construct=construct,
+                422,
+                {"code": "formula_construct"},
             )
         if kind == "COLUMN_REF":
             path = tuple(part["column_names"])
@@ -199,7 +200,9 @@ class _Formula:
                 )
                 if close := difflib.get_close_matches(name, FUNCTIONS - {name, "unnest"}, 3, 0.75):
                     message += f" Similar functions: {', '.join(close)}."
-                raise refused(message, "formula_function", function=part["function_name"][:100])
+                raise Problem(
+                    message, 422, {"code": "formula_function", "function": part["function_name"][:100]}
+                )
             if name in aggregates():
                 self.aggregate = aggregated = True
         self.visit([value for key, value in part.items() if key != "class"], local, aggregated)
@@ -229,23 +232,23 @@ def columns_read(formula: str, columns: Iterable[str], excluded: Iterable[str] =
         key = identifier_key(reference.path[0])
         if key not in known:
             if key in hidden:
-                raise refused(
+                raise Problem(
                     f"The catalog does not show the column {hidden[key]}: show it, or change the formula",
-                    "formula_excluded_column",
-                    column=hidden[key],
+                    422,
+                    {"code": "formula_excluded_column", "column": hidden[key]},
                 )
             if len(reference.path) == 1 and key in SESSION_VALUES:
                 continue
-            raise refused(
+            raise Problem(
                 f"The dataset has no column {reference.path[0]}",
-                "formula_unknown_column",
-                column=reference.path[0],
+                422,
+                {"code": "formula_unknown_column", "column": reference.path[0]},
             )
         if not reference.aggregated:
-            raise refused(
+            raise Problem(
                 f"Use the column {known[key]} inside an aggregate, such as MAX({known[key]})",
-                "formula_bare_column",
-                column=known[key],
+                422,
+                {"code": "formula_bare_column", "column": known[key]},
             )
         found[known[key]] = None
     return list(found)
@@ -267,7 +270,7 @@ def value_type(formula: str, types: Mapping[str, str]) -> str | None:
         ).fetchone()
     except duckdb.Error as error:
         cause = str(error).split("\n\n")[0].strip()
-        raise refused(f"DuckDB refuses this formula: {cause}", "formula_refused") from None
+        raise Problem(f"DuckDB refuses this formula: {cause}", 422, {"code": "formula_refused"}) from None
     assert row is not None
     return str(row[1])
 
