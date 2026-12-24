@@ -277,11 +277,17 @@ a.published-pill:hover {
   font-size: 11.5px;
   color: var(--muted);
 }
+.publication-checks li > :last-child {
+  flex: 1;
+  min-width: 0;
+}
 .publication-checks .text-button {
   display: inline;
+  float: right;
   margin-left: 6px;
   padding: 0;
-  font-size: inherit;
+  font-size: 12px;
+  font-weight: 650;
 }
 .publication-checks .text-button svg {
   margin: 0 3px -2px 0;
