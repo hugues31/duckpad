@@ -224,6 +224,27 @@ it.each([
   },
 );
 
+it("keeps the description being written of a column that the column filter leaves out", async () => {
+  columns = Array.from({ length: 30 }, (_, index) => `column_${index}`);
+  await open(ORDERS);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit description · column_3" }),
+  );
+  const editor = screen.getByLabelText<HTMLTextAreaElement>(
+    "Edit description of column_3",
+  );
+  fireEvent.change(editor, { target: { value: "Unsaved text" } });
+  const filter = screen.getByPlaceholderText("Filter column names");
+  fireEvent.change(filter, { target: { value: "column_12" } });
+
+  const names = [...document.querySelectorAll(".catalog-col-name")].map(
+    (cell) => cell.textContent,
+  );
+  expect(names).toEqual(["column_3", "column_12"]);
+  expect(editor.isConnected).toBe(true);
+  expect(editor.value).toBe("Unsaved text");
+});
+
 it("opens the first result of a search once both lists have answered it", async () => {
   datasets = [
     {
