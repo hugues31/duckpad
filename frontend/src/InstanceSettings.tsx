@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { settingsSections } from "./navigation";
+import AgentSQLSettings from "./AgentSQLSettings";
 import AssistantSettings from "./AssistantSettings";
 import UsersPage from "./UsersPage";
 import ConnectionsPanel from "./ConnectionsPanel";
@@ -77,7 +78,12 @@ export default function InstanceSettings({
     >
       {section === "monitoring" && <InstanceMonitoring />}
       {section === "usersPermissions" && <UsersPage refresh={refresh} />}
-      {section === "assistant" && <AssistantSettings />}
+      {section === "assistant" && (
+        <>
+          <AssistantSettings />
+          <AgentSQLSettings />
+        </>
+      )}
       {section === "extensions" && <ExtensionSettings />}
       {section === "sqlResources" && <SQLResourceSettings />}
       {section === "ssoSettings" && <SSOSettings />}

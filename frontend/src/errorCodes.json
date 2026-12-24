@@ -59,6 +59,7 @@
     "worktree_untracked": []
   },
   "untranslated": {
+    "agent_sql_off": [],
     "inputs_not_materialized": ["missing"],
     "invalid_project": ["errors"],
     "invalid_request": [],
@@ -76,6 +77,8 @@
     "preview_failed": ["diagnostic"],
     "project_extensions_failed": ["extensions"],
     "python_contract": ["line"],
+    "unknown_column": [],
+    "unknown_dataset": [],
     "unknown_function": ["function"]
   }
 }

@@ -29,6 +29,8 @@ from .throttle import Throttle
 from .util import SECURE_COOKIES, Problem, environment_flag, from_now, now, uid
 
 SCOPE = "agent"
+# Only the catalog tools of the agent API: what a person may grant instead, or an app may ask for.
+CATALOG = "catalog"
 # Accepted and echoed for clients that ask for it; refresh tokens are always issued.
 OFFLINE = "offline_access"
 REFRESH_PREFIX = "dpr_"
@@ -154,7 +156,7 @@ def server_metadata(base):
         "token_endpoint": base + TOKEN_PATH,
         "registration_endpoint": base + REGISTER_PATH,
         "revocation_endpoint": base + REVOKE_PATH,
-        "scopes_supported": [SCOPE, OFFLINE],
+        "scopes_supported": [SCOPE, CATALOG, OFFLINE],
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -231,9 +233,18 @@ def pkce_matches(verifier, expected):
     return hmac.compare_digest(digest, expected)
 
 
-def granted_scope(requested):
-    """Every authorization grants the agent API; unknown scopes are ignored (RFC 6749, section 3.3)."""
-    return SCOPE + (" " + OFFLINE if OFFLINE in (requested or "").split() else "")
+def offered_access(requested):
+    """What a person may grant an app, the default first: every agent tool, or the catalog alone.
+
+    Unknown scopes are ignored (RFC 6749, section 3.3). An app that only asks for the catalog
+    gets nothing more.
+    """
+    scopes = (requested or "").split()
+    return [CATALOG] if CATALOG in scopes and SCOPE not in scopes else [SCOPE, CATALOG]
+
+
+def granted_scope(access, requested):
+    return access + (" " + OFFLINE if OFFLINE in (requested or "").split() else "")
 
 
 def display_name(value):
@@ -522,9 +533,10 @@ class OAuth:
 
     # Authorization
 
-    def request(self, query, base, user):
+    def request(self, query, base, user, access=None):
         """Check an authorization request for the consent page of a signed-in person.
 
+        `access` is what the person grants among what the page offers; None takes its default.
         Returns the consent details, or `{"redirect"}` carrying an error for the app, which the
         page follows only on a click (anyone can register a redirect URI). Requests whose app or
         redirect URI are unknown raise instead: their errors stay on Duckpad.
@@ -569,6 +581,9 @@ class OAuth:
             return refuse("invalid_request", "PKCE is required: send an S256 code_challenge")
         if "resource" in values and canonical(values["resource"]) != resource(base):
             return refuse("invalid_target", f"This server only issues tokens for {resource(base)}")
+        choices = offered_access(values.get("scope"))
+        if access is not None and access not in choices:
+            raise Problem("This app only asks to read published datasets", 422)
         return {
             "client": self.public_client(client),
             "client_id": client["id"],
@@ -578,7 +593,8 @@ class OAuth:
             "redirect_host": host_of(redirect),
             "local": urlsplit(redirect).hostname in LOOPBACK,
             "account": user["username"],
-            "scope": granted_scope(values.get("scope")),
+            "access": choices,
+            "scope": granted_scope(access or choices[0], values.get("scope")),
             "state": state,
             "challenge": challenge,
         }
@@ -588,11 +604,13 @@ class OAuth:
         """What the consent page shows: never the PKCE challenge or the state."""
         if "redirect" in checked:
             return checked
-        return {key: checked[key] for key in ("client", "redirect_host", "local", "account", "scope")}
+        return {
+            key: checked[key] for key in ("client", "redirect_host", "local", "account", "access", "scope")
+        }
 
-    def decide(self, query, base, user, approve):
+    def decide(self, query, base, user, approve, access=None):
         """Record a person's decision and return the redirect that brings it to the app."""
-        checked = self.request(query, base, user)
+        checked = self.request(query, base, user, access)
         if "redirect" in checked:
             return checked
         if not approve:
@@ -746,7 +764,11 @@ class OAuth:
             else:
                 if token["expires"] <= refreshed or grant["expires"] <= refreshed:
                     raise OAuthError("invalid_grant", "The authorization expired. Connect the app again.")
-                if not set(values.get("scope", grant["scope"]).split()) <= set(grant["scope"].split()):
+                granted = set(grant["scope"].split())
+                # An app may repeat the scope it asked for when the person granted the catalog
+                # alone: it gets the granted scope again, as the answer tells.
+                accepted = granted | {SCOPE} if CATALOG in granted else granted
+                if not set(values.get("scope", grant["scope"]).split()) <= accepted:
                     raise OAuthError("invalid_scope", "A refresh cannot add scopes")
                 self.check_target(values, grant["resource"])
                 if not self.auth.usable(self.store.get("user", grant["user"])):

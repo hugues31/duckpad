@@ -27,9 +27,11 @@ class ToolSpec:
     # How external agents call the tool over MCP and the agent API, if at all:
     # - "read": with a reader's access, on any branch the token can open;
     # - "write": on a branch the token can edit, such as cancel_run;
-    # - "edit": a write that saves project files, guarded by the revision the agent last read.
+    # - "edit": a write that saves project files, guarded by the revision the agent last read;
+    # - "catalog": a read of published datasets, outside any branch. A Catalog only token opens
+    #   these tools and no other.
     # Names and argument schemas of these tools are public: tests/fixtures/contracts/mcp_tools.json pins them.
-    mcp: Literal["read", "write", "edit"] | None = None
+    mcp: Literal["read", "write", "edit", "catalog"] | None = None
     # Whether the assistant offers the tool; the external-agent workflow (branches, run requests)
     # has its own tools.
     assistant: bool = True

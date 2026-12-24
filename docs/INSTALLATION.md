@@ -637,8 +637,10 @@ The form proposes an expiration date 90 days away; clear it for a token without 
 Copy the `dpk_` secret when it is created: it is shown only once, and the database stores
 only its hash. Send it as `Authorization: Bearer dpk_…` to use the account's current permissions.
 Choose the token's **Access** when you create it: **Full API** opens the whole HTTP API, as automation
-clients need, and **Agent tools only** opens `/api/agent` and nothing else, where every run waits for a
-person's approval in Duckpad. Give agents the second kind; see [external agents](MCP.md#the-human-decision).
+clients need, **Agent tools only** opens `/api/agent` and nothing else, where every run waits for a
+person's approval in Duckpad, and **Catalog only** opens just the four tools that read published datasets.
+Give agents the second kind and chatbots the third; see [external agents](MCP.md#the-human-decision) and
+[external chatbots](MCP.md#connect-an-external-chatbot).
 Tokens are never accepted from cookies and do not authorize SSH key management or network Git.
 Creating, listing, or revoking tokens requires an interactive session, even for administrators.
 The list shows access, creation, expiration and last use (updated at most once per minute), and allows revocation.

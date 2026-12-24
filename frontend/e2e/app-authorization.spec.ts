@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import en from "../src/locales/en.json" with { type: "json" };
-import { PASSWORD, openUserSettings } from "./helpers";
+import { PASSWORD, openUserSettings, signIn } from "./helpers";
 
 const CALLBACK = "https://app.example/callback";
 
@@ -122,6 +122,58 @@ test("an app asks for access, the person signs in, allows it and revokes it late
     data: {},
   });
   expect(revoked.status()).toBe(401);
+});
+
+test("a person lets an app read the catalog alone", async ({
+  page,
+  baseURL,
+}) => {
+  await signIn(page);
+  const client = await registerApp(page, "Example chatbot");
+  const { url, verifier } = authorizationUrl(client, baseURL!);
+  await page.goto(url);
+  // Every agent tool stays the default.
+  const all = page.getByRole("radio", { name: en.authorizeAppAccessAgent });
+  await expect(all).toBeChecked();
+  await expect(page.getByText(en.authorizeAppCanEdit)).toBeVisible();
+  await page.getByRole("radio", { name: en.apiTokenScopeCatalog }).check();
+  await expect(page.getByText(en.authorizeAppCanEdit)).toHaveCount(0);
+  await expect(page.getByText(en.authorizeAppCanQuery)).toBeVisible();
+  await expect(page.getByText(en.authorizeAppCannotOpen)).toBeVisible();
+  const allow = en.authorizeAppAllow.replace("{app}", "Example chatbot");
+  const callback = await answer(page, () =>
+    page.getByRole("button", { name: allow, exact: true }).click(),
+  );
+  const tokens = await page.request.post("/api/oauth/token", {
+    headers: { Cookie: "" },
+    form: {
+      grant_type: "authorization_code",
+      code: callback.searchParams.get("code")!,
+      code_verifier: verifier,
+      client_id: client,
+      redirect_uri: CALLBACK,
+    },
+  });
+  const { access_token: access, scope } = await tokens.json();
+  expect(scope).toBe("catalog");
+  const headers = { Authorization: `Bearer ${access}`, Cookie: "" };
+  const call = (tool: string) =>
+    page.request.post(`/api/agent/tools/${tool}`, { headers, data: {} });
+  expect((await (await call("search_catalog")).json()).ok).toBe(true);
+  expect((await call("list_projects")).status()).toBe(403);
+  await page.goto("/user-settings/authorized-apps");
+  const row = page.getByRole("row").filter({ hasText: "Example chatbot" });
+  await expect(row).toContainText(en.apiTokenScopeCatalog);
+  await row
+    .getByRole("button", { name: en.revokeApiToken, exact: true })
+    .click();
+  await row.getByRole("button", { name: en.confirm, exact: true }).click();
+  await expect(row).toHaveCount(0);
+
+  // An app that only asks for the catalog leaves nothing to choose.
+  await page.goto(`${authorizationUrl(client, baseURL!).url}&scope=catalog`);
+  await expect(page.getByText(en.authorizeAppCanQuery)).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
 });
 
 test("a declined or untrusted request never hands out a code", async ({

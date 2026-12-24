@@ -20,6 +20,7 @@ from test_mcp import approve, served
 
 from duckpad import oauth
 from duckpad.app import create_app
+from duckpad.auth import CATALOG_ONLY
 from duckpad.throttle import network
 from duckpad.util import Problem
 
@@ -88,20 +89,20 @@ def request_query(client_id, challenge, **params):
     return urlencode({key: value for key, value in values.items() if value is not None})
 
 
-def decide(browser, query, approve=True):
-    response = browser.post("/api/oauth/authorization", json={"query": query, "approve": approve})
+def decide(browser, query, approve=True, **choice):
+    response = browser.post("/api/oauth/authorization", json={"query": query, "approve": approve, **choice})
     assert response.status_code == 200, response.text
     redirect = response.json()["redirect"]
     return redirect, {key: values[0] for key, values in parse_qs(urlsplit(redirect).query).items()}
 
 
-def authorize(browser, client_id, **params):
+def authorize(browser, client_id, access=None, **params):
     """Approve on the consent page; return the code, its PKCE verifier and the consent details."""
     verifier, challenge = pkce()
     query = request_query(client_id, challenge, **params)
     consent = browser.get("/api/oauth/authorization?" + query)
     assert consent.status_code == 200, consent.text
-    _, answer = decide(browser, query)
+    _, answer = decide(browser, query, **({"access": access} if access else {}))
     assert (answer["state"], answer["iss"]) == ("state-1", BASE)
     return answer["code"], verifier, consent.json()
 
@@ -170,6 +171,7 @@ def test_discovery_documents_and_challenges(instance, monkeypatch):
     assert server["client_id_metadata_document_supported"] is True
     assert server["authorization_response_iss_parameter_supported"] is True
     assert "none" in server["token_endpoint_auth_methods_supported"]
+    assert server["scopes_supported"] == ["agent", "catalog", "offline_access"]
     # Other discovery documents do not exist, rather than answering with the interface.
     assert anonymous.get("/.well-known/openid-configuration").status_code == 404
 
@@ -380,6 +382,7 @@ def test_codes_are_single_use_short_lived_and_bound_to_pkce(instance, monkeypatc
         "redirect_host": "app.test",
         "local": False,
         "account": "agent",
+        "access": ["agent", "catalog"],
         "scope": "agent",
     }
     exchange = {"grant_type": "authorization_code", "client_id": client_id, "redirect_uri": REDIRECT}
@@ -747,3 +750,39 @@ def test_uri_helpers():
         "https://app.test/cb?tenant=1&code=c"
     )
     assert oauth.with_query("https://app.test/cb?", {"code": "c"}) == "https://app.test/cb?code=c"
+
+
+def test_a_person_can_grant_the_catalog_alone(instance):
+    """The consent page offers it beside every agent tool, which stays the default."""
+    _, _, _, _, person = instance
+    client_id = register(person)["client_id"]
+    _, _, consent = authorize(person, client_id)
+    assert (consent["access"], consent["scope"]) == (["agent", "catalog"], "agent")
+    assert connect(person, client_id)["scope"] == "agent"
+    assert tools(person, connect(person, client_id)["access_token"]).json()["ok"]
+
+    issued = connect(person, client_id, access="catalog", scope="agent offline_access")
+    assert issued["scope"] == "catalog offline_access"
+    access = issued["access_token"]
+    assert tools(person, access, "search_catalog").json()["ok"]
+    refused = tools(person, access)
+    assert (refused.status_code, refused.json()["error"]) == (403, CATALOG_ONLY)
+    (app,) = person.get("/api/oauth/apps").json()
+    assert app["scope"] == "catalog offline_access"
+    # An app that repeats the scope it first asked for keeps the access it was granted.
+    renewed = refresh(person, client_id, issued["refresh_token"], scope="agent offline_access").json()
+    assert renewed["scope"] == "catalog offline_access"
+    assert tools(person, renewed["access_token"]).status_code == 403
+    wider = refresh(person, client_id, renewed["refresh_token"], scope="agent admin")
+    assert (wider.status_code, wider.json()["error"]) == (400, "invalid_scope")
+
+
+def test_an_app_that_asks_for_the_catalog_gets_nothing_more(instance):
+    _, _, _, _, person = instance
+    client_id = register(person)["client_id"]
+    _, _, consent = authorize(person, client_id, scope="catalog")
+    assert (consent["access"], consent["scope"]) == (["catalog"], "catalog")
+    query = request_query(client_id, pkce()[1], scope="catalog")
+    wider = {"query": query, "approve": True, "access": "agent"}
+    assert person.post("/api/oauth/authorization", json=wider).status_code == 422
+    assert connect(person, client_id, scope="catalog")["scope"] == "catalog"

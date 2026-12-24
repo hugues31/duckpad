@@ -124,9 +124,7 @@ class Dependencies:
         if write and not worktree:
             raise Problem("Open a project branch to edit its content", 403)
         # What the conversation read goes back to the provider with the next request.
-        reads = [*self.earlier, *self.turn_reads()]
-        for read in {(r.get("instance"), r.get("project")): r for r in reads}.values():
-            self.require_read(user, read)
+        self.require_reads(user, [*self.earlier, *self.turn_reads()])
         return user, config
 
     def can_write(self):
@@ -174,9 +172,10 @@ class Dependencies:
         return Branch(self, project, worktree, name, environment, scope)
 
     def read(self, call, key, **scope):
-        """Record what a tool call reads: a branch, or the instance as its administrator.
+        """Record what a tool call reads: a branch, a published dataset, the tables of a connection,
+        or the instance as its administrator.
 
-        The author must keep access to it (`require_read`), and an edit of a branch whose project
+        The author must keep access to it (`require_reads`), and an edit of a branch whose project
         the conversation has read beyond waits for the user's confirmation (`read_outside`).
         """
         return self.reads.setdefault(call, {}).setdefault(key, scope) if call else None
@@ -185,14 +184,28 @@ class Dependencies:
         # Copies: a tool call records its read while the response stream rechecks access.
         return [read for reads in list(self.reads.values()) for read in list(reads.values())]
 
-    def require_read(self, user, read):
+    def require_reads(self, user, reads):
         """Refuse a conversation whose author can no longer open what it read."""
-        access = self.services.engine.access
+        engine = self.services.engine
+        keys = ("instance", "project", "dataset", "connection")
+        reads = {tuple(read.get(key) for key in keys): read for read in reads}.values()
+        connections = {read["connection"] for read in reads if read.get("connection")}
+        # One catalog search can read them all: list those its author sees once, not for each.
+        if connections and not connections <= {
+            c["id"] for c in engine.data_catalog.visible_connections(user)
+        }:
+            raise Problem(LOST_ACCESS, 409)
         try:
-            if read.get("instance"):
-                access.instance_admin(user)
-            if read.get("project"):
-                access.require(user, read["project"])
+            for read in reads:
+                if read.get("instance"):
+                    engine.access.instance_admin(user)
+                # Unpublished since, only the project tells whether its reader could still open it.
+                if (dataset := read.get("dataset")) and (
+                    self.services.store.get("published_dataset", dataset) or not read.get("project")
+                ):
+                    engine.published_datasets.get(user, dataset)
+                elif read.get("project"):
+                    engine.access.require(user, read["project"])
         except Problem:
             raise Problem(LOST_ACCESS, 409) from None
 
@@ -203,11 +216,17 @@ class Dependencies:
         Text planted in what the conversation read could have that content written into the open
         branch: an edit then waits for the user's confirmation (see `editing.save`).
         """
-        project = self.context.get("project")
-        return any(
-            read.get("instance") or read.get("project") != project
-            for read in [*self.earlier, *self.turn_reads()]
-        )
+        store, project = self.services.store, self.context.get("project")
+
+        def outside(read):
+            if dataset := read.get("dataset"):
+                record = store.get("published_dataset", dataset) or {"access": "members", **read}
+                return record["access"] != "everyone" and record.get("project") != project
+            if connection := read.get("connection"):
+                return connection not in self.services.engine.access.record(project)["connections"]
+            return read.get("instance") or read.get("project") != project
+
+        return any(outside(read) for read in [*self.earlier, *self.turn_reads()])
 
     def environment(self):
         """The page's environment, or the first configured one on a page that selects none."""

@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
-import { ArrowRight, Check, Loader2, Plug, X } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  Bot,
+  Check,
+  Loader2,
+  Plug,
+  X,
+} from "lucide-react";
+import AccessChoices from "./AccessChoices";
 import { api, send } from "./api";
 import { useT } from "./i18n";
 import { LoginLayout } from "./LoginPage";
@@ -17,16 +26,30 @@ export interface AuthorizedClient {
   redirect_hosts: string[];
 }
 
+/** Every agent tool, or only those that read published datasets. */
+type Access = "agent" | "catalog";
+
 interface AuthorizationRequest {
   client: AuthorizedClient;
   redirect_host: string;
   /** The app returns to a loopback address: it runs on a computer. */
   local: boolean;
   account: string;
+  /** What the person may grant, the default first. */
+  access: Access[];
   scope: string;
 }
 
 type Checked = AuthorizationRequest | { redirect: string };
+
+const allowed = {
+  agent: [
+    "authorizeAppCanRead",
+    "authorizeAppCanEdit",
+    "authorizeAppCanRequest",
+  ],
+  catalog: ["authorizeAppCanSearch", "authorizeAppCanQuery"],
+} as const;
 
 /** Leave Duckpad for the app; the consent page must not stay in the history. */
 function returnTo(redirect: string, onLeave: (host: string) => void) {
@@ -50,6 +73,7 @@ export default function AppAuthorization({
   const { search } = useLocation();
   const query = search.replace(/^\?/, "");
   const [request, setRequest] = useState<AuthorizationRequest | null>(null);
+  const [access, setAccess] = useState<Access>("agent");
   const [invalid, setInvalid] = useState("");
   // An app's error goes back to it only on a click: anyone can register a
   // redirect address, so leaving without one would make Duckpad an open redirector.
@@ -67,7 +91,10 @@ export default function AppAuthorization({
           setInvalid(
             error.get("error_description") || error.get("error") || "",
           );
-        } else setRequest(checked);
+        } else {
+          setRequest(checked);
+          setAccess(checked.access[0]);
+        }
       },
       (e: Error) => current && setInvalid(e.message),
     );
@@ -79,7 +106,7 @@ export default function AppAuthorization({
     void action.run(async () => {
       const { redirect } = await api<{ redirect: string }>(
         "/oauth/authorization",
-        send({ query, approve }),
+        send({ query, approve, access }),
       );
       returnTo(redirect, setLeaving);
     });
@@ -174,14 +201,28 @@ export default function AppAuthorization({
           {request.local && (
             <div className="notice warning">{t("authorizeAppLocal")}</div>
           )}
+          {request.access.length > 1 && (
+            <AccessChoices
+              legend={t("authorizeAppAccess")}
+              choices={[
+                {
+                  value: "agent",
+                  Icon: Bot,
+                  label: t("authorizeAppAccessAgent"),
+                },
+                {
+                  value: "catalog",
+                  Icon: BookOpen,
+                  label: t("apiTokenScopeCatalog"),
+                },
+              ]}
+              value={access}
+              onChange={setAccess}
+              disabled={action.pending}
+            />
+          )}
           <ul className="app-authorization-scope">
-            {(
-              [
-                "authorizeAppCanRead",
-                "authorizeAppCanEdit",
-                "authorizeAppCanRequest",
-              ] as const
-            ).map((key) => (
+            {allowed[access].map((key) => (
               <li key={key}>
                 <Check size={16} aria-hidden="true" />
                 {t(key)}
@@ -189,7 +230,11 @@ export default function AppAuthorization({
             ))}
             <li className="denied">
               <X size={16} aria-hidden="true" />
-              {t("authorizeAppCannot")}
+              {t(
+                access === "catalog"
+                  ? "authorizeAppCannotOpen"
+                  : "authorizeAppCannot",
+              )}
             </li>
           </ul>
           {action.error && (

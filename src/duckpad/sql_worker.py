@@ -9,8 +9,10 @@ import duckdb
 from . import project_extensions
 from .native import Cursor
 from .python_execution import execute as execute_python
-from .util import Problem, jsonable, literal
+from .util import Problem, jsonable, literal, qi
 from .worker_connections import setup_connections
+
+RESPONSE_TOO_LARGE = "The result is too large"
 
 
 def serve(stream, channel, message):
@@ -18,13 +20,19 @@ def serve(stream, channel, message):
     python_lock = threading.Lock()
     cursors = {}
     db = None
+    # Set for SQL that Duckpad did not write: an answer must not fill the API process.
+    response_limit = message["policy"].get("response_limit")
 
     def reply(message, value=None, error=None):
         response = {"id": message["id"], "value": jsonable(value)}
         if error is not None:
             response = {"id": message["id"], "error": str(error), "type": type(error).__name__}
+        payload = (json.dumps(response) + "\n").encode()
+        if response_limit and len(payload) > response_limit:
+            refused = {"id": message["id"], "error": RESPONSE_TOO_LARGE, "type": "Error"}
+            payload = (json.dumps(refused) + "\n").encode()
         with send_lock:
-            channel.write((json.dumps(response) + "\n").encode())
+            channel.write(payload)
             channel.flush()
 
     def dispatch(message):
@@ -104,10 +112,15 @@ def serve(stream, channel, message):
                 failed[reference] = str(error)
             except Exception as error:
                 failed[reference] = f"Cannot attach connection {connection['name']}: {error}"
-        allowed = [str(Path(p).resolve()) + "/" for p in policy["read_paths"] + policy["write_paths"]]
-        allowed += policy["remote_paths"]
-        if policy.get("isolated", True):
+        for alias, path in policy.get("databases", {}).items():
+            db.execute(f"ATTACH {literal(path)} AS {qi(alias)} (READ_ONLY)")
+        # A sealed session opens no file besides those attached databases, on any system.
+        sealed = policy.get("sealed", False)
+        if policy.get("isolated", True) and not sealed:
+            allowed = [str(Path(p).resolve()) + "/" for p in policy["read_paths"] + policy["write_paths"]]
+            allowed += policy["remote_paths"]
             db.execute("SET allowed_directories = [" + ",".join(literal(p) for p in allowed) + "]")
+        if policy.get("isolated", True) or sealed:
             db.execute("SET enable_external_access = false")
             db.execute("SET lock_configuration = true")
         reply(message, {"failed": failed})

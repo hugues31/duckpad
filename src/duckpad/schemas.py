@@ -65,8 +65,8 @@ class NewAPIToken(BaseModel):
 
     name: str = Field(min_length=1, max_length=128)
     expires: AwareDatetime | None = None
-    # The whole API with the account's roles, or only the agent API.
-    scope: Literal["full", "agent"] = "full"
+    # The whole API with the account's roles, only the agent API, or only its catalog tools.
+    scope: Literal["full", "agent", "catalog"] = "full"
 
 
 class RunDecision(BaseModel):
@@ -84,6 +84,8 @@ class OAuthDecision(BaseModel):
 
     query: str = Field(max_length=8192)
     approve: bool
+    # What the app may use: every agent tool, or only the catalog tools. None grants the default.
+    access: Literal["agent", "catalog"] | None = None
 
 
 class UserChanges(BaseModel):
@@ -229,6 +231,14 @@ class ConnectionGrants(BaseModel):
 
 class ExtensionSettings(BaseModel):
     allow_unsigned_extensions: StrictBool
+
+
+class AgentSQL(BaseModel):
+    """Whether agents may write SQL on published datasets (`query_catalog`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
 
 
 class SQLResources(BaseModel):

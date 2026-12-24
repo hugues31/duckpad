@@ -292,8 +292,12 @@
 }
 
 .api-token-settings form {
-  max-width: 480px;
+  /* Room for the three access choices side by side. */
+  max-width: 740px;
   margin-bottom: 24px;
+}
+.api-token-settings form > .field:not(.job-scope) {
+  max-width: 480px;
 }
 
 .authorized-apps {
@@ -358,7 +362,8 @@
   margin-bottom: 24px;
 }
 
-.project-settings .settings-content > .settings-card + .settings-card {
+.project-settings .settings-content > .settings-card + .settings-card,
+.settings-content > .assistant-settings + .settings-card {
   margin-top: 24px;
 }
 

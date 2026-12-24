@@ -13,7 +13,7 @@ import shutil
 import threading
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
@@ -91,6 +91,14 @@ class ReadingSession:
 
     def path(self, copy: str) -> Path:
         return self.directory / f"{copy}.duckdb"
+
+    def hold(self, copy: str) -> Path:
+        """Keep the file of a copy until `leave`, without opening it."""
+        with self.lock:
+            if not self.path(copy).is_file():
+                raise MissingCopy(copy)
+            self.readers[copy] += 1
+            return self.path(copy)
 
     def enter(self, copy: str) -> Context:
         with self.lock:
@@ -211,6 +219,17 @@ class PublishedCopies:
                 yield cursor, f"{qi(copy)}.main.{qi(TABLE)}"
         finally:
             session.leave(copy)
+
+    @contextmanager
+    def holding(self, copies: Iterable[tuple[str, str]]) -> Generator[list[Path], None, None]:
+        """The files of several copies, each given with its project, kept until the block ends."""
+        with ExitStack() as held:
+            paths = []
+            for project, copy in copies:
+                session = self.session(project)
+                paths.append(session.hold(copy))
+                held.callback(session.leave, copy)
+            yield paths
 
     def rows(
         self, project: str, copy: Record, columns: list[Record], offset: int, limit: int

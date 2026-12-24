@@ -22,7 +22,7 @@ from mcp.client.streamable_http import streamable_http_client
 from duckpad import agent_api, mcp_server, run_approvals
 from duckpad.api.security import PUBLIC_API_PATHS
 from duckpad.app import create_app
-from duckpad.auth import AGENT_ONLY
+from duckpad.auth import AGENT_ONLY, CATALOG_ONLY
 from duckpad.client_options import FAILED, REFUSED, UNREACHABLE
 from duckpad.util import from_now
 
@@ -422,8 +422,10 @@ def api_routes(app):
     return sorted({route for route in walk(app.routes) if route[1].startswith("/api/")})
 
 
-def test_agent_token_is_refused_outside_the_agent_api(instance):
-    app, browser, tree, actor, token = instance
+@pytest.mark.parametrize(("scope", "message"), [("agent", AGENT_ONLY), ("catalog", CATALOG_ONLY)])
+def test_a_limited_token_is_refused_outside_the_agent_api(instance, scope, message):
+    app, browser, tree, actor, _ = instance
+    token = app.state.auth.create_api_token(actor, actor["id"], "Limited", scope=scope)
     bearer = {"Authorization": "Bearer " + token["token"], "Cookie": ""}
     routes = api_routes(app)
     refused = [r for r in routes if r[1] not in PUBLIC_API_PATHS and not r[1].startswith("/api/agent/")]
@@ -446,7 +448,7 @@ def test_agent_token_is_refused_outside_the_agent_api(instance):
             method, url, headers=bearer, json=None if method in ("GET", "DELETE") else {}
         )
         assert response.status_code == 403, (method, path, response.text)
-        assert response.json()["error"] == AGENT_ONLY, (method, path)
+        assert response.json()["error"] == message, (method, path)
     assert not app.state.services.store.all("run")
     # The same account's other token keeps the whole API, and the agent API accepts both.
     full = app.state.auth.create_api_token(actor, actor["id"], "Automation")

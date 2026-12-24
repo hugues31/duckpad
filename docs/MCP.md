@@ -22,8 +22,10 @@ Authentication uses an existing Duckpad API token, sent as
 OAuth. A browser session cannot call the tools. Tokens inherit their account's
 current project memberships and roles. Their only own limit is chosen at
 creation: **Agent tools only** tokens open `/api/agent` and nothing else, and are
-the ones to give to agents (see [the human decision](#the-human-decision)). For
-project-scoped access, use a Member account granted only the intended projects.
+the ones to give to agents (see [the human decision](#the-human-decision)).
+**Catalog only** tokens open four of these tools, those that read
+[published datasets](#answer-business-questions-from-the-catalog), and suit a
+chatbot that answers questions about the business. For project-scoped access, use a Member account granted only the intended projects.
 A Reader can
 inspect definitions and existing results; an Editor can
 create branches, edit and request execution. Revocation and role changes apply
@@ -129,6 +131,41 @@ server address and the token as `duckpad run` does: an API token (`dpk_…`), an
 HTTPS or plain HTTP to the same machine, unless you pass `--insecure`; see
 [the command line](AUTOMATION.md#run-a-job-or-a-scenario-from-the-command-line).
 
+## Connect an external chatbot
+
+A chatbot that answers business questions needs the published datasets, not the
+projects behind them. Give it an account of its own and a **Catalog only** token:
+
+1. [Publish the outputs](CATALOG.md#publish-an-output) it should answer from, with
+   a description of the dataset and of its columns: they are what the chatbot
+   reads to choose the right figures.
+2. As an instance administrator, open **Instance settings → Users and
+   permissions**, select **Add service account** and name it after the chatbot.
+3. Give it the datasets. It reads those **open to everyone** at once. For the
+   datasets kept to the members of a project, add the account to that project as
+   a **Reader**.
+4. On the account's row, open **API tokens**, choose the **Catalog only** access
+   and create the token. Copy it now: it is shown once.
+5. In the chatbot, add an MCP server over Streamable HTTP with the address
+   `https://duckpad.example.com/api/agent/mcp` and the header
+   `Authorization: Bearer <token>`.
+
+Then ask a question that the datasets can answer, for example “What was the
+margin of each customer segment last month, and how fresh is this figure?”. The
+chatbot searches the catalog, reads the description of the datasets it found,
+runs one query that joins them, and answers with the date of the data.
+
+The token shows and opens four tools: `search_catalog`, `describe_dataset`,
+`column_values` and `query_catalog`. Any other tool or route answers 403. The
+account's rights are checked at every call: a dataset that is closed or
+unpublished, a removed membership or a deactivated account applies to the next
+one. Everyone who can talk to the chatbot reads what its account reads: open to it
+only the datasets that all of them may see.
+
+A chatbot whose users have Duckpad accounts, such as claude.ai or ChatGPT, can use
+each person's own rights instead: connect it [through OAuth](#web-apps-and-oauth)
+and choose **Catalog only** on the consent page.
+
 ## Web apps and OAuth
 
 Web connectors such as claude.ai and ChatGPT cannot store a fixed header. They
@@ -136,8 +173,10 @@ connect with the endpoint address alone and follow the
 [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
 flow, in which Duckpad is the OAuth 2.1 authorization server: the app sends you to
 Duckpad, you sign in with your usual method (password or single sign-on), check
-which app asks for access and for which account, and allow it. The app then acts
-with your account's current project roles, through the agent tools only.
+which app asks for access and for which account, choose what it may use, and allow
+it. The app then acts with your account's current project roles, through the agent
+tools only: **All agent tools**, the default, or **Catalog only**, which limits it
+to [published datasets](#answer-business-questions-from-the-catalog).
 
 ### Requirements
 
@@ -161,8 +200,8 @@ with your account's current project roles, through the agent tools only.
    client ID or secret is needed. On Team and Enterprise plans, an owner adds the
    connector for the organization.
 3. Select **Connect**. Claude opens Duckpad: sign in if needed, check the app and
-   the account, and select **Allow Claude**. You return to Claude, which lists the
-   Duckpad tools.
+   the account, choose what Claude may use, and select **Allow Claude**. You return
+   to Claude, which lists the Duckpad tools.
 
 Claude identifies itself with its published client metadata document, so the
 consent page shows "Identified by claude.ai". If you chose automatic registration
@@ -189,6 +228,8 @@ started that connection yourself. Clients that cannot use OAuth keep using an
 - Access tokens work only on `/api/agent` (MCP and the tools HTTP API), only for
   the origin they were issued for, and only for one hour. Every other route
   answers 403, including token management, run launches and the automation API.
+  With **Catalog only**, so does every tool but the four that read published
+  datasets.
 - The app uses the account's current roles and memberships: a role change or a
   revoked membership applies to its next call. Runs still need a person's
   approval in Duckpad; an app cannot approve, even its own requests.
@@ -201,9 +242,10 @@ started that connection yourself. Clients that cannot use OAuth keep using an
 ### Review and revoke apps
 
 **User settings → Authorized apps** lists the apps allowed to use your account,
-with the address they return to, when you allowed them and when they last called
-Duckpad. **Revoke** disconnects an app immediately; it needs your approval again
-to reconnect. Authorizing the same app again replaces its previous authorization.
+with the address they return to, what they may use, when you allowed them and when
+they last called Duckpad. **Revoke** disconnects an app immediately; it needs your approval again
+to reconnect. Authorizing the same app again replaces its previous authorization:
+connect it again to change what it may use.
 Instance administrators see and revoke a person's apps from **Instance settings →
 Users and permissions → Tokens and apps**. Deactivating an account revokes all of
 its apps for good; reactivating it does not restore them.
@@ -222,7 +264,7 @@ For client developers and security reviews:
 | Client authentication | `none` with PKCE, or `client_secret_post` / `client_secret_basic` for registered confidential clients. |
 | Revocation (RFC 7009) | `/api/oauth/revoke`; revoking any token revokes the whole authorization. |
 | Resource (RFC 8707) | `https://<instance>/api/agent/mcp`; another value is refused with `invalid_target`. |
-| Scopes | `agent` (always granted); `offline_access` is accepted. Refresh tokens are always issued. |
+| Scopes | `agent`, every agent tool, or `catalog`, only those that read published datasets. The person chooses on the consent page, where `agent` is the default; an app that asks for `catalog` alone gets nothing more. The token response names the granted scope. `offline_access` is accepted. Refresh tokens are always issued. |
 
 Redirect URIs must be HTTPS, or HTTP on `localhost`, `127.0.0.1` or `[::1]`, where
 any port matches (RFC 8252). They are compared exactly otherwise. Codes are single
@@ -275,8 +317,55 @@ Responses have a size limit; use smaller pages when a response is too large.
    `trace_row` explains why a row is missing from an output.
    `cancel_run` requests cancellation through the same service as the UI.
 
-For business questions, read the project overview with `read_documentation`
-and `section="project"`. Use `section="datasets"` for the meaning and grain of
+### Answer business questions from the catalog
+
+[Published datasets](CATALOG.md#publish-an-output) are the outputs that projects
+offer to readers, with their definitions, tests and a copy of their latest valid
+data. Four tools read them, in this order. They take no `worktree`: a dataset is
+read by its identifier.
+
+1. `search_catalog` finds datasets, then tables and files of
+   [shared connections](CATALOG.md), by business words looked up in their names,
+   columns and descriptions. Results that hold the most words come first, with the
+   columns that matched. An empty query lists everything. Tables and files are
+   described only: `query_catalog` reads published datasets alone.
+2. `describe_dataset` tells what a dataset means: its description, columns with
+   their types and definitions, number of rows, date of its data, run, version and
+   test results.
+3. `column_values` lists the distinct values of a column with their number of rows,
+   to filter on a value exactly as it is written.
+4. `query_catalog` runs one read-only `SELECT` in
+   [DuckDB SQL](https://duckdb.org/docs/stable/sql/introduction) that names each
+   dataset by its identifier, joins included:
+
+```json
+{
+  "sql": "SELECT c.segment, sum(o.margin) AS margin FROM order_margin o JOIN customers c USING (customer_id) GROUP BY ALL ORDER BY margin DESC"
+}
+```
+
+The answer holds the first rows (50 at most, `truncated` tells whether there were
+more; a mark ends a long text or list that was cut), the executed `sql`, and
+`datasets`: for each dataset read, its name, the date of its data, its run, its
+version and the state of its tests. `sql_author` is `agent`: nobody checked that the
+SQL computes what the question means, and an agent should say so with the result.
+
+A query runs alone, in a process that can open the copies of the datasets it names
+and nothing else: no file, network, connection, extension or Duckpad data. It can
+use DuckDB's functions that compute values, not those that read files or describe
+the server. Each query has 30 seconds, 1 GiB of memory and 50 columns at most, and
+the instance runs four at a time. An error tells what to correct. A dataset that
+the account cannot read is reported as unknown, like one that does not exist.
+
+Instance administrators can turn off **Let agents write SQL on published
+datasets** under **Instance settings → AI assistant**. `query_catalog` then refuses
+every query and explains why; the three other tools still answer. The setting also
+applies to the assistant.
+
+### Answer from a project
+
+When no published dataset answers, read the project overview with
+`read_documentation` and `section="project"`. Use `section="datasets"` for the meaning and grain of
 each documented output. `section="effective_columns"` is the data dictionary:
 it pages through documented fields in the selected environment with their
 node, the name people see (`node_name`), output port, type, dataset description

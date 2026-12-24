@@ -25,9 +25,18 @@ from .client_options import (
 )
 
 # Sent to the client when it connects; agents read it before choosing tools.
+CATALOG_GUIDE = (
+    "For a business question, start with search_catalog: published datasets are the data that their "
+    "owners offer to readers, with definitions and tests. Then call describe_dataset for the columns, "
+    "column_values to write a filter with the exact values, and query_catalog to compute the answer "
+    "with one read-only SELECT, joins included. In the answer, name each dataset with the date it was "
+    "updated and any test in warning, and say that you wrote the SQL. "
+)
+SECRETS_GUIDE = "Never ask for, store or print credentials."
 INSTRUCTIONS = (
     "Duckpad tools inspect and edit data-flow projects on a Duckpad server, within the permissions "
-    "of the API token. Start with list_projects and read_guide. To answer what the data means, use "
+    "of the API token. " + CATALOG_GUIDE + "If no published dataset answers, read the projects. "
+    "To work on a project, start with list_projects and read_guide. To answer what its data means, use "
     "read_documentation (project overview, dataset descriptions, business definitions of columns) and "
     "read_schemas (each output's columns with their types and definitions) before reading values. "
     "For totals, counts and comparisons across groups, call aggregate_output on the materialized output. "
@@ -35,11 +44,17 @@ INSTRUCTIONS = (
     "Edit on a branch from create_branch: pass the revision returned by validate_project or by the "
     "previous edit, then validate again. Every run needs a human decision: request_run returns a "
     "review_path on the same Duckpad server; ask a signed-in Duckpad editor to open it, poll "
-    "read_approval, then call launch_approved_run. Never ask for, store or print credentials."
+    "read_approval, then call launch_approved_run. " + SECRETS_GUIDE
+)
+# For tokens limited to the catalog tools.
+CATALOG_INSTRUCTIONS = (
+    "Duckpad tools answer business questions from the datasets published on a Duckpad server, within "
+    "the permissions of the API token. " + CATALOG_GUIDE + "If no published dataset answers, say so "
+    "instead of guessing. " + SECRETS_GUIDE
 )
 
 
-def server(listing, call):
+def server(listing, call, instructions=INSTRUCTIONS):
     """An MCP server whose tools come from `listing()` and run through `call(name, arguments)`."""
     from mcp.server import Server
     from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
@@ -59,7 +74,7 @@ def server(listing, call):
         )
 
     return Server(
-        "duckpad", version=__version__, instructions=INSTRUCTIONS, on_list_tools=tools, on_call_tool=tool
+        "duckpad", version=__version__, instructions=instructions, on_list_tools=tools, on_call_tool=tool
     )
 
 

@@ -214,6 +214,41 @@
       "type": "object"
     }
   },
+  "column_values": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "column": {
+          "title": "Column",
+          "type": "string"
+        },
+        "dataset": {
+          "title": "Dataset",
+          "type": "string"
+        },
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "search": {
+          "default": "",
+          "title": "Search",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset",
+        "column"
+      ],
+      "title": "column_valuesArguments",
+      "type": "object"
+    }
+  },
   "compare_run": {
     "annotations": {
       "openWorldHint": false,
@@ -281,6 +316,31 @@
         "worktree"
       ],
       "title": "create_branchArguments",
+      "type": "object"
+    }
+  },
+  "describe_dataset": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "column_offset": {
+          "default": 0,
+          "title": "Column Offset",
+          "type": "integer"
+        },
+        "dataset": {
+          "title": "Dataset",
+          "type": "string"
+        }
+      },
+      "required": [
+        "dataset"
+      ],
+      "title": "describe_datasetArguments",
       "type": "object"
     }
   },
@@ -1481,6 +1541,29 @@
       "type": "object"
     }
   },
+  "query_catalog": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 50,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "sql": {
+          "default": "",
+          "title": "Sql",
+          "type": "string"
+        }
+      },
+      "title": "query_catalogArguments",
+      "type": "object"
+    }
+  },
   "read_approval": {
     "annotations": {
       "openWorldHint": false,
@@ -1947,6 +2030,34 @@
         "worktree"
       ],
       "title": "request_runArguments",
+      "type": "object"
+    }
+  },
+  "search_catalog": {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 20,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "query": {
+          "default": "",
+          "title": "Query",
+          "type": "string"
+        }
+      },
+      "title": "search_catalogArguments",
       "type": "object"
     }
   },

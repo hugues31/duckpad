@@ -52,7 +52,11 @@ def test_access_levels_follow_what_each_tool_does():
         # A tool the assistant offers only with an editable branch needs one over MCP too.
         if spec.needs == "write":
             assert spec.mcp in ("write", "edit"), name
-        assert annotations["readOnlyHint"] is (spec.mcp == "read"), name
+        assert annotations["readOnlyHint"] is (spec.mcp in ("read", "catalog")), name
         assert ("revision" in tool.definition["inputSchema"]["properties"]) is (spec.mcp == "edit"), name
-        if spec.mcp != "read":
+        properties = tool.definition["inputSchema"]["properties"]
+        if spec.mcp == "catalog":
+            # Published datasets belong to no branch.
+            assert not {"worktree", "environment"} & set(properties), name
+        elif spec.mcp != "read":
             assert "worktree" in tool.definition["inputSchema"]["required"], name

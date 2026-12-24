@@ -15,8 +15,9 @@ webhook delivery identifiers of scenario runs to `scenario_idempotency`, so that
 webhooks and scenario launches follow the replay rule of Job idempotency keys.
 `0004_shared_descriptions` stores the shared descriptions of connection
 resources and who may edit them, `0005_data_catalog` the environment that feeds
-the catalog and the cached schemas, and `0006_published_datasets` the
-[published datasets](#published-datasets).
+the catalog and the cached schemas, `0006_published_datasets` the
+[published datasets](#published-datasets), and `0007_catalog_tokens` lets API
+tokens open only the catalog tools of the agent API.
 
 Startup upgrades the database of an earlier release to the current revision, in
 one transaction. Before that, it copies the database with SQLite's backup API to
@@ -70,9 +71,12 @@ codes are exchanged and apps register; apps idle for 30 days without an
 authorization are deleted, and a full table evicts the least recently used app
 without one.
 
-`api_token.scope` is `full` or `agent`; an `agent` token is refused outside
-`/api/agent`. `run_approval` stores each run that an agent requests: the branch
-and commit, the requesting account, the name and owner key of its token or app
+`api_token.scope` is `full`, `agent` or `catalog`; the last two are refused
+outside `/api/agent`, where a `catalog` token only opens the tools that read
+published datasets, as an app does whose `oauth_grant.scope` holds `catalog`.
+The `agent_sql` settings record holds whether agents may write SQL on published
+datasets. `run_approval` stores each run that an agent requests: the branch and
+commit, the requesting account, the name and owner key of its token or app
 authorization, the reviewed plan, the decision with its reviewer and time, and
 the launched run. It cascades from the worktree and the requesting account;
 deleting the reviewer or the run only clears the reference. Requests without an
