@@ -1,8 +1,9 @@
 import { Code2 } from "lucide-react";
 import { useState } from "react";
 import { FileConflictDiff } from "./ConflictDiff";
+import ConflictValue from "./ConflictValue";
 import { conflictEntity } from "./comparisonModel";
-import { conflictPath, conflictTitle, valueText } from "./conflicts";
+import { conflictPath, conflictTitle } from "./conflicts";
 import type { MergeChoice, MergeConflict, MergeReview } from "./gitTypes";
 import { countLabel, useT } from "./i18n";
 import { Modal } from "./modals";
@@ -77,7 +78,6 @@ export default function MergeConflicts({
               </button>
             </legend>
             {CHOICES.map((choice) => {
-              const value = conflict[choice];
               return (
                 <label key={choice} className={`conflict-option ${choice}`}>
                   <input
@@ -90,11 +90,7 @@ export default function MergeConflicts({
                   <span>
                     <strong>{option(choice)}</strong>
                     {!whole && (
-                      <span className="conflict-value">
-                        {value.present
-                          ? valueText(value) || "—"
-                          : t("absentValue")}
-                      </span>
+                      <ConflictValue conflict={conflict} choice={choice} />
                     )}
                   </span>
                 </label>

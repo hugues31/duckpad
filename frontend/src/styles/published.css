@@ -145,6 +145,31 @@ a.published-pill:hover {
   width: 60%;
   overflow-wrap: anywhere;
 }
+.published-section .semantics-table td > code {
+  padding: 0;
+  background: none;
+}
+.published-section .semantics-table td:nth-child(3) {
+  width: 50%;
+}
+.published-relationship {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+.published-relationship svg {
+  align-self: center;
+}
+.published-relationship a {
+  color: inherit;
+  font-weight: 650;
+  text-decoration: none;
+}
+.published-relationship a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
 .published-origin {
   display: grid;
   gap: 8px;
@@ -251,6 +276,24 @@ a.published-pill:hover {
 .publication-checks small {
   font-size: 11.5px;
   color: var(--muted);
+}
+.publication-checks li > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+.publication-checks .text-button {
+  display: inline;
+  float: right;
+  margin-left: 6px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 650;
+}
+/* Marked without taking more room, so that the line does not move. */
+.publication-checks .text-button[aria-pressed="true"] {
+  border-radius: 3px;
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 .publication-remove {
   margin-right: auto;

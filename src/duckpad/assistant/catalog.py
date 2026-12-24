@@ -6,10 +6,12 @@ optional: later releases add some.
 """
 
 import json
+from typing import Literal
 
 from pydantic_ai import RunContext
 
 from ..util import Problem
+from .arguments import CatalogFilter, CatalogPeriod
 from .registry import tool
 from .tools import MAX_COLUMNS, MAX_RESULT_CHARS, MAX_TEXT_CHARS, Dependencies
 
@@ -58,9 +60,9 @@ def record_dataset(ctx, user, identity):
 def search_catalog(ctx: RunContext[Dependencies], query: str = "", offset: int = 0, limit: int = 20) -> dict:
     """Find data by business words: published datasets first, then tables and files of connections.
 
-    Start here for a business question. The words are searched in names, columns and descriptions;
-    results that hold the most words come first, with the columns that matched. An empty query
-    lists everything. A result of type dataset is ready to use: pass its dataset identifier to
+    Start here for a business question. The words are searched in names, measures, columns and
+    descriptions; results that hold the most words come first, with the measures and columns that
+    matched. An empty query lists everything. A result of type dataset is ready to use: pass its dataset identifier to
     describe_dataset, column_values and query_catalog. Tables and files are only described here:
     query_catalog cannot read them.
     """
@@ -88,9 +90,12 @@ def search_catalog(ctx: RunContext[Dependencies], query: str = "", offset: int =
 
 @tool(mcp="catalog")
 def describe_dataset(ctx: RunContext[Dependencies], dataset: str, column_offset: int = 0) -> dict:
-    """Read all about a published dataset: meaning, columns, freshness, run, version and tests.
+    """Read all about a published dataset: meaning, measures, columns, freshness, run, version and tests.
 
-    Call it before query_catalog, for the exact column names, their types and definitions. It lists
+    Call it before query_catalog. measures are the figures its owners define, with their formula and
+    synonyms: use them rather than your own formula. relationships lead to other datasets: group or
+    filter by a column of one as name.column. grain is what one row is, default_date the column that
+    a period reads, and notes are written for you. columns gives the exact names and types. It lists
     at most 50 columns: column_count is their total, and next_column_offset, passed as
     column_offset, gives the next ones. updated is the date of the data: cite it in an answer.
     """
@@ -104,6 +109,10 @@ def describe_dataset(ctx: RunContext[Dependencies], dataset: str, column_offset:
         if key in result:
             values = result[key]
             result[key] = dict(list(values.items())[:MAX_LISTED]) if key != "tests" else values[:MAX_LISTED]
+    measures = result.pop("measures")
+    result["measures"] = fitting(measures)
+    if len(result["measures"]) < len(measures):
+        result["other_measures"] = [measure["name"] for measure in measures[len(result["measures"]) :]]
     return {
         **shortened(result),
         "columns": listed,
@@ -133,18 +142,49 @@ def column_values(
 
 
 @tool(needs="data", mcp="catalog")
-def query_catalog(ctx: RunContext[Dependencies], sql: str = "", limit: int = 50) -> dict:
-    """Run one read-only SELECT on published datasets, joins included, and get rows with their origin.
+def query_catalog(
+    ctx: RunContext[Dependencies],
+    sql: str = "",
+    limit: int = 50,
+    dataset: str = "",
+    measures: list[str] | None = None,
+    group_by: list[str] | None = None,
+    filters: list[CatalogFilter] | None = None,
+    period: CatalogPeriod | None = None,
+    order: list[tuple[str, Literal["asc", "desc"]]] | None = None,
+) -> dict:
+    """Compute declared measures of a published dataset, or run one read-only SELECT.
 
-    Write DuckDB SQL and name each dataset by its identifier, such as FROM order_margin. Read
-    describe_dataset first. Compute totals, ratios and groups in SQL: few rows come back, and
-    truncated tells that there were more. Only published datasets can be read, with functions
-    that compute values: no file, no other table, no other statement. An error explains what to
-    correct. datasets gives the origin of each dataset read: cite its name and its updated date
-    in the answer, and tell that you wrote the SQL.
+    Prefer measures: pass dataset and measures, as describe_dataset names them, and Duckpad writes
+    the SQL. group_by lists columns: region, customers.segment through the relationship customers,
+    or order_date:month (day, week, month, quarter or year). filters choose rows before they are
+    summed up; as in SQL, != and not_in leave out rows without a value. period keeps days from start
+    to end, both included, such as 2026-07-01 to 2026-09-30 for the third quarter. order sorts by
+    measures and groups, such as [["margin_rate", "desc"]]. Never add up or average the rates of
+    several rows: ask again with other groups.
+    When no measure answers, write DuckDB SQL in sql instead, naming each dataset by its identifier,
+    such as FROM order_margin: one SELECT, joins included, with functions that compute values. Tell
+    then that you wrote the SQL.
+    truncated tells that there were more rows. An error explains what to correct. datasets gives the
+    origin of each dataset read: cite its name and its updated date in the answer, and the measures.
     """
     user, config = ctx.deps.check(data=True)
-    result = ctx.deps.services.engine.agent_catalog.query(user, sql, max(1, min(limit, config["max_rows"])))
+    catalog, limit = ctx.deps.services.engine.agent_catalog, max(1, min(limit, config["max_rows"]))
+    asked = {
+        "measures": measures or [],
+        "group_by": group_by or [],
+        "filters": [item.model_dump(exclude_unset=True) for item in filters or []],
+        "period": period.model_dump(exclude_none=True) if period else None,
+        "order": order or [],
+    }
+    if sql.strip():
+        if dataset.strip() or any(asked.values()):
+            raise Problem("Pass either sql alone, or a dataset with its measures", 422)
+        result = catalog.query(user, sql, limit)
+    elif dataset.strip():
+        result = catalog.measure(user, dataset, asked, limit)
+    else:
+        raise Problem("Pass a dataset with its measures, or one SELECT query in sql", 422)
     for source in result["datasets"]:
         record_dataset(ctx, user, source["dataset"])
     count = len(result["columns"])

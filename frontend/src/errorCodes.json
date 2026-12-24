@@ -11,6 +11,12 @@
     "connector_exists": [],
     "edit_conflict": ["id"],
     "edit_conflicts_pending": [],
+    "formula_bare_column": ["column"],
+    "formula_construct": [],
+    "formula_excluded_column": ["column"],
+    "formula_function": ["function"],
+    "formula_not_aggregate": [],
+    "formula_unknown_column": ["column"],
     "invalid_branch_name": [],
     "job_busy": ["run"],
     "job_in_use": ["scenarios"],
@@ -41,6 +47,9 @@
     "published_rewrite_failed": [],
     "python_disabled": [],
     "python_preview": [],
+    "relationship_repeats_rows": ["dataset", "columns", "count"],
+    "relationship_types": ["column", "type", "other", "other_type"],
+    "relationship_unknown_column": ["dataset", "column"],
     "revision_unavailable": [],
     "run_active": ["run"],
     "run_not_found": [],
@@ -60,6 +69,7 @@
   },
   "untranslated": {
     "agent_sql_off": [],
+    "formula_refused": [],
     "inputs_not_materialized": ["missing"],
     "invalid_project": ["errors"],
     "invalid_request": [],
@@ -79,6 +89,7 @@
     "python_contract": ["line"],
     "unknown_column": [],
     "unknown_dataset": [],
-    "unknown_function": ["function"]
+    "unknown_function": ["function"],
+    "unknown_measure": []
   }
 }

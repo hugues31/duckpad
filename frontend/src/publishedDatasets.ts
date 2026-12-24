@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { nodeInterface } from "./graph";
 import { localDefinitions, nodeLocation } from "./nodeCode";
 import type { NodeName } from "./nodeNames";
+import type { PublishedSemantics } from "./semantics";
 import type {
   Column,
   Environment,
@@ -49,7 +50,7 @@ export interface PublishedData {
 }
 
 /** A dataset page. The optional fields are only sent to members of its project. */
-export interface PublishedDataset {
+export interface PublishedDataset extends PublishedSemantics {
   id: string;
   name: string;
   access: DatasetAccess;
@@ -116,6 +117,12 @@ export interface PublicationProposal {
   } | null;
   /** The columns that a test proves unique. */
   key?: { columns: string[]; test: string; passed: boolean } | null;
+  /** How many measures are defined, and how many the nodes after the output suggest. */
+  semantics?: {
+    measures: number;
+    suggested: number;
+    nodes: { node: string; name: NodeName }[];
+  };
 }
 
 let version = 0;

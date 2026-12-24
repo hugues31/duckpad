@@ -27,7 +27,7 @@ import sqlglot
 from sqlalchemy.exc import IntegrityError
 from sqlglot import exp
 
-from . import variables
+from . import semantics, variables
 from .access import LEVELS
 from .bundle import bundle_to_files, files_to_bundle
 from .catalog import redact
@@ -56,7 +56,7 @@ UPDATE_WAIT = 60.0
 # A page of rows a reader can ask for.
 MAX_ROWS = 1000
 # Fingerprints and descriptions of recent versions, so that a page view computes neither again.
-MAX_CACHED = 64
+MAX_CACHED = 128
 
 
 @dataclass
@@ -601,6 +601,8 @@ class PublishedDatasets:
         columns = self.columns(record)
         texts = [record["id"], record["name"], meaning["description"]]
         texts += [part for c in columns for part in (c["name"], meaning["columns"].get(c["name"], ""))]
+        others, measures = self.engine.semantics.words(record, meaning["semantics"])
+        texts += [others, *(text for _, text in measures)]
         return fold_text(" ".join(texts))
 
     @staticmethod
@@ -630,6 +632,7 @@ class PublishedDatasets:
             "role": role,
             "description": meaning["description"],
             "columns": [{**c, "description": meaning["columns"].get(c["name"], "")} for c in columns],
+            **self.engine.semantics.presented(user, record, meaning["semantics"]),
             "environment": self.store.get("environment", environment) if environment else None,
             "environment_name": environment,
             "data": {
@@ -657,7 +660,7 @@ class PublishedDatasets:
             return result
         project = self.store.get("project", record["project"])
         bundle = self._main(project)["bundle"]
-        source = self._source(bundle, record)
+        source = self.source(bundle, record)
         known = {*record["shown"], *record["hidden"]}
         result.update(
             project={"id": project["id"], "name": project["name"], "worktree": project["main"]},
@@ -701,7 +704,7 @@ class PublishedDatasets:
         return self.projects.snapshot(project["main"], committed=True)
 
     @staticmethod
-    def _source(bundle: Record | None, record: Record) -> tuple[str, str] | None:
+    def source(bundle: Record | None, record: Record) -> tuple[str, str] | None:
         """The node and port that compute a published output in a version, or None without it."""
         if bundle is None:
             return None
@@ -711,7 +714,7 @@ class PublishedDatasets:
 
     # What a dataset means
 
-    def _cached(self, key: str, compute: Callable[[], T]) -> T:
+    def cached(self, key: str, compute: Callable[[], T]) -> T:
         with self.guard:
             if key in self.cache:
                 self.cache.move_to_end(key)
@@ -724,7 +727,7 @@ class PublishedDatasets:
         return value
 
     def definitions(self, record: Record) -> Record:
-        """The description of a dataset and of its columns.
+        """The description of a dataset and of its columns, and its semantics as written.
 
         They come from the main branch while it computes the copy's data in the same way, so that a
         corrected description shows at once. Otherwise they are those of the version that produced
@@ -739,18 +742,20 @@ class PublishedDatasets:
                 # A rewritten history lost the version of the copy.
                 snapshot = {**snapshot, "bundle": None}
         if snapshot["bundle"] is None:
-            return {"description": "", "columns": {}}
-        environment = data["environment"] if data else self._environment()
+            return {"description": "", "columns": {}, "semantics": {}}
+        _, entry = semantics.defined(snapshot["bundle"], record["node"], record["port"])
+        environment = data["environment"] if data else self.environment()
         output = f"{record['node']}:{record['port']}"
         if environment not in self.engine.catalog.environment_names():
             # The descriptions of connections depend on the environment, those of the project do not.
             return {
                 "description": documentation(snapshot["bundle"], "datasets").get(output, ""),
                 "columns": documentation(snapshot["bundle"], "columns").get(output, {}),
+                "semantics": entry,
             }
-        return self._described(project["main"], environment, snapshot, output)
+        return {**self._described(project["main"], environment, snapshot, output), "semantics": entry}
 
-    def _environment(self) -> str:
+    def environment(self) -> str:
         """Where the results of the main branch are read when no copy tells it."""
         feeding = self.engine.catalog.catalog_environment()
         return feeding["id"] if feeding else self.engine.catalog.environment_names()[0]
@@ -792,12 +797,12 @@ class PublishedDatasets:
                 self.store.shared_descriptions_revision,
             ]
         )
-        return self._cached(key, compute).get(output, {"description": "", "columns": {}, "origins": {}})
+        return self.cached(key, compute).get(output, {"description": "", "columns": {}, "origins": {}})
 
     def _computes(self, snapshot: Record, record: Record) -> bool:
         """Whether a version computes the data of the copy, with the values its run used."""
         data = record["data"]
-        if snapshot["bundle"] is None or self._source(snapshot["bundle"], record) != tuple(data["source"]):
+        if snapshot["bundle"] is None or self.source(snapshot["bundle"], record) != tuple(data["source"]):
             return False
         environment, fingerprints = data["environment"], self.engine.fingerprints
         manifest = fingerprints.manifest(data["worktree"], environment, snapshot["bundle"])
@@ -823,28 +828,33 @@ class PublishedDatasets:
                 self.store.configuration_revision,
             ]
         )
-        return self._cached(key, compute).get(data["source"][0]) == data["fingerprint"]
+        return self.cached(key, compute).get(data["source"][0]) == data["fingerprint"]
 
     # Publishing
 
     def _columns(self, project: Record, source: tuple[str, str], data: Record | None) -> list[Record]:
+        return self.known_columns(project["main"], self._main(project), source, data)
+
+    def known_columns(
+        self, worktree: str, snapshot: Record, source: tuple[str, str], data: Record | None
+    ) -> list[Record]:
         """The columns of an output as far as results, history and saved code tell, without a run."""
-        environment, main = self._environment(), project["main"]
+        environment = self.environment()
         node, port = source
         live = []
-        for context in sorted(self.engine.pool.all(main), key=lambda c: c.environment != environment):
+        for context in sorted(self.engine.pool.all(worktree), key=lambda c: c.environment != environment):
             with context.lock:
                 if dataset := context.outputs.get(node, {}).get(port):
                     live.append(dataset)
         known: list[Record] = next((d.columns for d in live if d.status == "valid"), [])
         if not known:
             try:
-                types = column_types(self.engine, main, environment, self._main(project))
+                types = column_types(self.engine, worktree, environment, snapshot)
                 known = [{"name": n, "type": t} for n, t in types.get(f"{node}:{port}", {}).items()]
             except Problem:
                 pass
         if not known:
-            stored = self.store.latest_outputs(main, environment, node) or {}
+            stored = self.store.latest_outputs(worktree, environment, node) or {}
             known = stored.get("outputs", {}).get(port, {}).get("columns", [])
         if not known and live:
             known = live[0].columns
@@ -857,7 +867,7 @@ class PublishedDatasets:
         snapshot = self._main(project)
         if snapshot["bundle"] is None:
             raise Problem("Project files are invalid", 422, snapshot["diagnostics"])
-        nodes, edges, boundaries = expand_for(snapshot["bundle"], self._environment())
+        nodes, edges, boundaries = expand_for(snapshot["bundle"], self.environment())
         source = output_ports(nodes, boundaries, node).get(port)
         if source is None:
             raise Problem(
@@ -909,8 +919,8 @@ class PublishedDatasets:
                 raise
             return {**result, "refused": detail}
         columns = self._columns(project, source, record["data"] if record else None)
-        meaning = self._described(project["main"], self._environment(), snapshot, f"{node}:{port}")
-        evidence = self._evidence(project, source)
+        meaning = self._described(project["main"], self.environment(), snapshot, f"{node}:{port}")
+        evidence = self.evidence(project, source)
         return {
             **result,
             "description": meaning["description"],
@@ -923,9 +933,10 @@ class PublishedDatasets:
                 for column in columns
             ],
             **evidence,
+            "semantics": self.engine.semantics.proposed(user, project, record, node, port),
         }
 
-    def _evidence(self, project: Record, source: tuple[str, str]) -> Record:
+    def evidence(self, project: Record, source: tuple[str, str]) -> Record:
         """The latest run that counts for an output, and the key its tests prove."""
         environment = self.engine.catalog.catalog_environment()
         latest: Record | None = None
@@ -1038,7 +1049,7 @@ class PublishedDatasets:
 
     def _describe(self, project: Record, snapshot: Record, output: str, text: str) -> None:
         """Save the description written in the dialog with the project, on its main branch."""
-        shown = self._described(project["main"], self._environment(), snapshot, output)["description"]
+        shown = self._described(project["main"], self.environment(), snapshot, output)["description"]
         if text == shown:
             return
         with self.projects.locked(project["main"]):
@@ -1094,7 +1105,7 @@ class PublishedDatasets:
         """The new column choice of a dataset, with a copy that holds no excluded column."""
         data = record["data"]
         project = self.store.get("project", record["project"])
-        source = self._source(self._main(project)["bundle"], record)
+        source = self.source(self._main(project)["bundle"], record)
         known = [c["name"] for c in (self._columns(project, source, data) if source else [])]
         known += [c["name"] for c in (data or {}).get("available", [])]
         self._check_columns(shown, hidden, [*known, *record["shown"], *record["hidden"]])

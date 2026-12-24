@@ -28,6 +28,12 @@ const open: PublishedDataset = {
   columns: [
     { name: "order_id", type: "INTEGER", description: "Order identifier." },
   ],
+  measures: [],
+  relationships: [],
+  grain: [],
+  date: "",
+  synonyms: [],
+  notes: "",
   environment: null,
   environment_name: "prod",
   data: {
@@ -99,4 +105,31 @@ it("waits for the next run without data to read or to export", () => {
     "Waiting for the next prod run",
   );
   expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+});
+
+it("shows the measures of a dataset and the ones its columns lead to", async () => {
+  show({
+    ...open,
+    measures: [
+      {
+        name: "margin_rate",
+        formula: "SUM(margin) / SUM(amount)",
+        description: "Share of revenue kept after product cost.",
+        format: "percent",
+        synonyms: [],
+      },
+    ],
+    relationships: [
+      {
+        name: "customer",
+        dataset: "customers",
+        dataset_name: "Customers",
+        columns: { order_id: "id" },
+      },
+    ],
+  });
+  expect(await screen.findByText("SUM(margin) / SUM(amount)")).toBeTruthy();
+  const link = screen.getByRole("link", { name: "Leads to Customers" });
+  expect(link.closest("tr")!.textContent).toContain("Order identifier.");
+  expect(link.getAttribute("href")).toBe("/catalog?dataset=customers");
 });

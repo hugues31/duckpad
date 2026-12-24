@@ -1,8 +1,8 @@
-"""Project validation orchestration: structure, expansion, partitions, variables, views and charts."""
+"""Project validation orchestration: structure, expansion, partitions, variables, views, charts and semantics."""
 
 import tomllib
 
-from . import charts, partitions, project_extensions, project_schema, variables, views
+from . import charts, partitions, project_extensions, project_schema, semantics, variables, views
 from .components import expand
 from .graph import topological
 from .node_code import node_sql, template_path
@@ -115,6 +115,7 @@ def validate(bundle):
         errors.append({"file": "flow.json", "message": str(error)})
     errors.extend(views.problems(bundle))
     errors.extend(charts.problems(bundle))
+    errors.extend(semantics.problems(bundle))
     errors.extend(project_schema.documentation_problems(bundle))
     return errors
 
@@ -129,4 +130,5 @@ def warnings(bundle):
         *project_extensions.field_warnings(bundle),
         *views.field_warnings(bundle),
         *charts.field_warnings(bundle),
+        *semantics.field_warnings(bundle),
     ]

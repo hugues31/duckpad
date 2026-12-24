@@ -68,6 +68,11 @@ def by_name(value):
     return result
 
 
+def empty():
+    """What an output without entries starts a merge with."""
+    return {}
+
+
 def from_names(merged, sides):
     """Lists of entries again, ordered as the current side, then the incoming and base sides."""
     result = {}

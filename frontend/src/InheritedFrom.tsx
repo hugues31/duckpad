@@ -1,6 +1,7 @@
 import { CornerDownRight } from "lucide-react";
 import type { ReactNode } from "react";
 import type { InheritedDescription } from "./columnDocumentation";
+import Filled from "./Filled";
 import { useT } from "./i18n";
 
 /**
@@ -15,24 +16,19 @@ export default function InheritedFrom({
   link: (name: string) => ReactNode;
 }) {
   const t = useT();
-  const sentence = t(
-    origin.column ? "inheritedDefinitionColumn" : "inheritedDefinition",
-  );
   return (
     <small className="inherited-from">
       <CornerDownRight size={12} aria-hidden="true" />
       <span>
-        {sentence
-          .split(/(\{node\}|\{column\})/)
-          .map((part, index) =>
-            part === "{node}" ? (
-              <span key={index}>{link(origin.source)}</span>
-            ) : part === "{column}" ? (
-              <code key={index}>{origin.column}</code>
-            ) : (
-              part
-            ),
+        <Filled
+          text={t(
+            origin.column ? "inheritedDefinitionColumn" : "inheritedDefinition",
           )}
+          values={{
+            node: link(origin.source),
+            column: <code>{origin.column}</code>,
+          }}
+        />
       </span>
     </small>
   );

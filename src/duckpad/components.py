@@ -4,7 +4,15 @@ import copy
 import tomllib
 from typing import Any
 
-from . import named_documents, partitions, project_files, project_schema, value_sources, variables
+from . import (
+    named_documents,
+    partitions,
+    project_files,
+    project_schema,
+    semantics,
+    value_sources,
+    variables,
+)
 from .graph import output_ports
 from .muting import passthrough
 from .node_code import code_path, node_sql
@@ -447,6 +455,8 @@ def import_definition(destination, source, kind, identity, origin):
                             value.setdefault("documentation", {}).setdefault(section, {})[
                                 path[len(prefix) :]
                             ] = copy.deepcopy(text)
+                for path, entry in semantics.of_component(source, prefix).items():
+                    value.setdefault("semantics", {})[path] = copy.deepcopy(entry)
             for node in value["nodes"]:
                 python_imported |= node.get("language") == "python"
                 if not node.get("component") and (
@@ -508,8 +518,8 @@ def component_paths(bundle):
 
 
 def reconcile_documentation(previous, current):
-    """Seed new component instances with their definition's documentation, and prune the
-    documentation and named documents of deleted nodes.
+    """Seed new component instances with their definition's documentation and semantics, and prune
+    the documentation and named documents of deleted nodes.
 
     A definition's documentation applies only to the instances that a change creates or
     imports: afterwards an instance's documentation is its own, and a description cleared or
@@ -535,6 +545,14 @@ def reconcile_documentation(previous, current):
             if isinstance(values, dict):
                 for key, value in seeds.items():
                     values.setdefault(key, copy.deepcopy(value))
+        seeds = {
+            prefix + key: value
+            for key, value in semantics.readable(definition).items()
+            if key.partition(":")[0] in nodes
+            for prefix in created
+        }
+        if seeds and isinstance(entries := current.get("semantics") or {}, dict):
+            current["semantics"] = {**copy.deepcopy(seeds), **entries}
     if not previous:
         return
     pairs = [(previous["flow"], current["flow"], [""])]

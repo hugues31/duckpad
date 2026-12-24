@@ -66,14 +66,22 @@
   font-size: 11px;
   padding: 3px 7px;
 }
+/* On a narrow screen, the tabs scroll by themselves rather than push the page aside. */
 .results-tabs {
   flex-shrink: 0;
   padding: 0 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--border);
 }
 .results-tabs button {
+  flex-shrink: 0;
   padding: 9px 1px 8px;
   font-size: 12px;
+  white-space: nowrap;
+}
+.results-tabs button:focus-visible {
+  outline-offset: -2px;
 }
 .tab-count {
   padding: 0 5px;

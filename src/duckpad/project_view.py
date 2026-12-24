@@ -53,4 +53,7 @@ def project_view(services: Services, user: Record, worktree: str) -> Record:
         )
         for environment in catalog.environment_names()
     }
+    if problems := engine.semantics.warnings(user, result):
+        # The snapshot is shared between accounts: its own list never changes.
+        result["warnings"] = [*result["warnings"], *problems]
     return result

@@ -10,6 +10,7 @@ import {
   Minimize2,
   Play,
   ScrollText,
+  Shapes,
   ShieldCheck,
   Table2,
   X,
@@ -39,7 +40,9 @@ import ResultsChart from "./ResultsChart";
 import ResultsColumns from "./ResultsColumns";
 import ResultsData from "./ResultsData";
 import ResultsLog from "./ResultsLog";
+import ResultsSemantics from "./ResultsSemantics";
 import ResultsTests, { declaredTests } from "./ResultsTests";
+import { outputSemantics } from "./semantics";
 import { loadSample, sampleFits, sampleKey, storeSample } from "./samples";
 import { useShell } from "./shell";
 import type {
@@ -175,21 +178,6 @@ export default function ResultsPanel({
           : edge.source,
       };
     });
-  const tabs: ResultsTab[] = [
-    ...(preview ? (["preview"] as const) : []),
-    ...RESULT_TABS.filter(
-      (key) =>
-        ports.length > 0 ||
-        inputs.length > 0 ||
-        key === "tests" ||
-        key === "log",
-    ),
-  ];
-  const shown = tabs.includes(tab)
-    ? tab
-    : tab === "preview" && tabs.includes("data")
-      ? "data"
-      : tabs[tabs.length - 1];
   const defaultTarget: ResultsTarget = contributingRows?.input.port
     ? { node: fullNode, port: contributingRows.input.port }
     : ports.length || !inputs.length
@@ -250,6 +238,26 @@ export default function ResultsPanel({
   }).node;
   const worktree = useOptionalWorktree();
   const { openModal } = useShell();
+  // The shown output, as people read it in the catalog.
+  const published = worktree?.published.find(
+    (output) => output.node === target.node && output.port === target.port,
+  );
+  const tabs: ResultsTab[] = [
+    ...(preview ? (["preview"] as const) : []),
+    ...RESULT_TABS.filter((key) =>
+      key === "semantics"
+        ? published
+        : ports.length > 0 ||
+          inputs.length > 0 ||
+          key === "tests" ||
+          key === "log",
+    ),
+  ];
+  const shown = tabs.includes(tab)
+    ? tab
+    : (tab === "preview" || tab === "semantics") && tabs.includes("data")
+      ? "data"
+      : tabs[tabs.length - 1];
   const collector =
     snapshot.partitions?.[environment]?.nodes[producer]?.collect.length;
   const baseResult = statuses.nodes[producer];
@@ -423,10 +431,12 @@ export default function ResultsPanel({
   };
   // A single dataset needs no selector: name the input it comes from.
   const onlyInput = !ports.length && inputs.length === 1 ? inputs[0] : null;
-  // The shown output, as people read it in the catalog.
-  const published = worktree?.published.find(
-    (output) => output.node === target.node && output.port === target.port,
-  );
+  const meaning = published
+    ? outputSemantics(snapshot.bundle, published).semantics
+    : null;
+  const defined = meaning
+    ? meaning.measures.length + meaning.relationships.length
+    : 0;
   const publishable =
     !readOnly && !target.input && ports.includes(target.port) && !published;
   // The tabs of the shown dataset start over on another output, environment or partition.
@@ -544,6 +554,7 @@ export default function ResultsPanel({
                   node: target.node,
                   port: target.port,
                   label: ports.length > 1 ? `${label} ${target.port}` : label,
+                  onReview: () => onTab("semantics"),
                 })
               }
             >
@@ -614,6 +625,7 @@ export default function ResultsPanel({
             columns: Columns3,
             tests: ShieldCheck,
             log: ScrollText,
+            semantics: Shapes,
           }[key];
           return (
             <button
@@ -630,6 +642,9 @@ export default function ResultsPanel({
               {t(TAB_LABELS[key])}
               {key === "columns" && dataset && (
                 <span className="tab-count">{columns.length}</span>
+              )}
+              {key === "semantics" && defined > 0 && (
+                <span className="tab-count">{defined}</span>
               )}
               {key === "tests" && failed > 0 && <WarningBadge count={failed} />}
               {key === "log" && <WarningBadge count={warningCount(messages)} />}
@@ -758,6 +773,16 @@ export default function ResultsPanel({
             onTab("data");
           }}
           onEditCode={() => onEditCode()}
+        />
+      ) : shown === "semantics" && published ? (
+        <ResultsSemantics
+          key={published.id}
+          snapshot={snapshot}
+          environment={environment}
+          published={published}
+          canEdit={!readOnly}
+          refresh={JSON.stringify([statuses.active?.id, result?.result_run])}
+          onSave={onSave}
         />
       ) : (
         <ResultsLog

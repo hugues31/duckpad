@@ -1,0 +1,433 @@
+/* The Semantics tab: what a published output means to those who question it. */
+.semantics-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  container: semantics / inline-size;
+}
+.semantics-tab > .notice {
+  margin: 12px 16px 0;
+}
+.semantics-banner {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--success) 9%, var(--surface));
+  font-size: 12px;
+}
+.semantics-banner > svg {
+  flex: none;
+  color: var(--success);
+}
+.semantics-banner > span {
+  flex: 1;
+  min-width: 0;
+}
+.semantics-banner a {
+  flex: none;
+}
+.semantics-tab a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+.semantics-tab a:hover {
+  text-decoration: underline;
+}
+.semantics-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 36%);
+  flex: 1 0 auto;
+}
+.semantics-main,
+.semantics-side {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  padding: 16px 20px 24px;
+}
+.semantics-side {
+  border-left: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+}
+.semantics-tab h3 {
+  margin: 0 0 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.semantics-tab h3 span {
+  margin-left: 4px;
+  opacity: 0.65;
+}
+.semantics-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+.semantics-heading h3 {
+  margin: 0;
+}
+.semantics-box {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.semantics-empty {
+  margin: 0;
+  max-width: 70ch;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.8;
+}
+.semantics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+.semantics-table thead th {
+  padding: 7px 12px;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.semantics-table tbody :is(th, td) {
+  padding: 9px 12px;
+  vertical-align: top;
+}
+.semantics-table tbody tr + tr > * {
+  border-top: 1px solid var(--border);
+}
+.semantics-table tbody th {
+  font-weight: 650;
+}
+.semantics-table td:nth-child(3) {
+  overflow-wrap: anywhere;
+}
+.semantics-table td > code {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-alt);
+  font-size: 11.5px;
+}
+.semantics-measures :is(th, td):nth-child(3) {
+  width: 38%;
+  min-width: 190px;
+}
+.semantics-table small {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: 3px;
+  font-size: 11.5px;
+}
+.semantics-table small > svg,
+.semantics-side small > svg {
+  flex: none;
+  align-self: center;
+}
+.semantics-table small > span:not(.semantics-word) {
+  flex: 1;
+  min-width: 0;
+}
+/* A suggestion stands apart until someone accepts it. */
+.semantics-table .suggested > * {
+  border-top: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+}
+.semantics-code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+.semantics-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  white-space: nowrap;
+}
+.semantics-actions .text-button {
+  padding: 0;
+}
+.semantics-actions.quiet {
+  gap: 2px;
+  margin-block: -5px;
+}
+/* With a pointer, what changes a definition shows on the one it changes. */
+@media (hover: hover) {
+  .semantics-actions.quiet .icon,
+  .semantics-setting small .icon,
+  .semantics-word button {
+    opacity: 0;
+  }
+  tr:is(:hover, :focus-within) > td > .semantics-actions.quiet .icon,
+  .semantics-setting:is(:hover, :focus-within) small .icon,
+  .semantics-word:is(:hover, :focus-within) button {
+    opacity: 1;
+  }
+  .semantics-word {
+    position: relative;
+  }
+  .semantics-word button {
+    position: absolute;
+    inset: 0 0 0 auto;
+    align-items: center;
+    padding: 0 7px 0 12px;
+    border-radius: 0 99px 99px 0;
+    background: linear-gradient(to right, transparent, var(--surface-alt) 10px);
+  }
+}
+.semantics-suggested,
+.semantics-also,
+.semantics-match,
+.semantics-origin {
+  color: color-mix(in srgb, var(--text) 75%, transparent);
+}
+.semantics-problem {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--warning);
+}
+.semantics-problem .text-button {
+  display: inline;
+  padding: 0;
+  font-size: inherit;
+}
+.semantics-match .text-button {
+  padding: 0;
+  font-size: inherit;
+}
+.semantics-match.all > svg,
+.semantics-setting .proved > svg {
+  color: var(--success);
+}
+.semantics-origin {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 9px 0 0;
+  font-size: 12px;
+}
+.semantics-origin > svg {
+  flex: none;
+  align-self: center;
+}
+.semantics-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--surface-alt);
+  font-size: 11.5px;
+  color: var(--text);
+}
+.semantics-word button {
+  display: inline-flex;
+}
+.semantics-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.semantics-words .semantics-word,
+.semantics-add-word {
+  padding: 2px 9px;
+  font-size: 12px;
+}
+.semantics-words input {
+  width: 170px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 12px;
+}
+.semantics-add-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px dashed var(--border);
+  border-radius: 99px;
+  color: var(--accent);
+}
+.semantics-add-word:hover {
+  border-color: var(--accent);
+}
+.semantics-setting {
+  display: grid;
+  grid-template-columns: 105px minmax(120px, 170px) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+.semantics-choices {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.semantics-setting select {
+  width: 100%;
+  padding: 6px 9px;
+}
+.semantics-setting small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--text) 75%, transparent);
+}
+.semantics-setting small .icon {
+  width: 22px;
+  height: 22px;
+}
+.semantics-side .semantics-problem {
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+.semantics-grain-suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+}
+.semantics-grain-suggestion .semantics-suggested {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.semantics-notes {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.semantics-notes .inline-text > div {
+  white-space: pre-line;
+}
+/* An example of a note never passes for one that someone wrote. */
+.semantics-notes .muted {
+  opacity: 0.7;
+}
+.semantics-notes .inline-text > .icon {
+  margin: -4px -6px -4px 0;
+}
+/* Beside the measures, what a setting says goes under it until there is room. */
+@container semantics (min-width: 861px) and (max-width: 1300px) {
+  .semantics-setting {
+    grid-template-columns: 105px minmax(0, 1fr);
+  }
+  .semantics-setting small {
+    grid-column: 2;
+  }
+}
+@container semantics (max-width: 860px) {
+  .semantics-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .semantics-side {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+}
+@container semantics (max-width: 480px) {
+  .semantics-main,
+  .semantics-side {
+    padding-inline: 14px;
+  }
+  .semantics-setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* The dialogs that write a measure or a relationship. */
+.semantics-form .semantics-code {
+  font-size: 12.5px;
+}
+.semantics-form p {
+  line-height: 1.5;
+}
+.semantics-form .publication-fields {
+  margin-top: 0;
+}
+.semantics-check {
+  display: grid;
+  gap: 5px;
+  min-height: 42px;
+  margin: -10px 0 16px;
+  font-size: 12px;
+}
+.semantics-check p {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.semantics-check svg {
+  flex: none;
+  align-self: center;
+}
+.semantics-check p:not(.danger) > svg {
+  color: var(--success);
+}
+.semantics-check .text-button {
+  padding: 0;
+}
+.semantics-value strong {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.semantics-pairs {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+}
+.semantics-pairs legend {
+  margin-bottom: 7px;
+  padding: 0;
+  font-weight: 600;
+}
+.semantics-pairs > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.semantics-pairs select {
+  flex: 1;
+}
+.semantics-pairs > button {
+  justify-self: start;
+}

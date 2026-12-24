@@ -136,3 +136,24 @@ it("duplicates a linked node as an independent node with its code", () => {
   expect(value.node_sql![`nodes/${duplicate}.sql`]).toBe("SELECT 1");
   expect(value.templates.load_csv).toBe("SELECT 1");
 });
+
+it("copies what the outputs of nodes mean with them", () => {
+  const project = bundle();
+  const revenue = { measures: [{ name: "revenue", formula: "SUM(amount)" }] };
+  project.semantics = {
+    "filter:result": revenue,
+    "group::inner:result": { notes: "Shared." },
+    "other:result": { notes: "Not copied." },
+  };
+  copyNodes(project, undefined, ["filter", "group"]);
+  const target = bundle();
+  const [filter, group] = pasteNodes(target, undefined, copiedNodes()!, []);
+  expect(target.semantics).toEqual({
+    [`${filter}:result`]: revenue,
+    [`${group}::inner:result`]: { notes: "Shared." },
+  });
+  // A file that cannot be read stays as written.
+  target.semantics = "{";
+  pasteNodes(target, undefined, copiedNodes()!, []);
+  expect(target.semantics).toBe("{");
+});

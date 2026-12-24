@@ -186,7 +186,7 @@ export function ColumnDescription({
  * Text shown at once and edited in place with the pencil. On a connection-backed
  * source, offers saving to every project reading the resource or only this project.
  */
-function InlineText({
+export function InlineText({
   value,
   label,
   placeholder,

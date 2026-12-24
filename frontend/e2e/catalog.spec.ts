@@ -338,14 +338,16 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
 
     // 7. Search (accent- and case-insensitive) & CSV export -> edit -> import round-trip.
     const searchInput = page.getByPlaceholder(
-      "Search tables, columns and descriptions…",
+      "Search tables, columns, measures and descriptions…",
     );
     await searchInput.fill("VAT EXCLUDED");
-    // Example projects of other specs list an orders.csv file.
-    const ordersResult = page.getByTitle("orders", { exact: true });
+    // The title of a result adds what matched. Other specs list an orders.csv file.
+    const ordersResult = page.getByTitle(/^orders — /);
     await expect(ordersResult).toBeVisible();
     await ordersResult.click();
     await searchInput.fill("");
+    // The page loads again without the search: the title no longer tells a match.
+    await expect(page.getByTitle("orders", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "orders" })).toBeVisible();
 
     // Import edited CSV for main.orders (leaving absent columns unchanged).

@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowRight,
   BadgeCheck,
   ChevronDown,
   ChevronRight,
@@ -29,6 +30,7 @@ import { failureMessage, problemMessage } from "./problems";
 import PublicationDialog from "./PublicationDialog";
 import {
   canEditDataset,
+  publishedDatasetUrl,
   type PublishedData,
   type PublishedDataset,
 } from "./publishedDatasets";
@@ -120,6 +122,7 @@ export default function PublishedDatasetDetail({
         <Summary dataset={dataset} environment={environment} />
       </div>
       <Notices dataset={dataset} environment={environment} />
+      {!!dataset.measures.length && <Measures measures={dataset.measures} />}
       {data && (
         <>
           <div className="published-section">
@@ -142,7 +145,10 @@ export default function PublishedDatasetDetail({
                       <td>
                         <code>{column.type}</code>
                       </td>
-                      <td>{column.description}</td>
+                      <td>
+                        {column.description}{" "}
+                        <LeadsTo dataset={dataset} column={column.name} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -177,6 +183,66 @@ export default function PublishedDatasetDetail({
       )}
     </section>
   );
+}
+
+/** What everyone computes the same way on the dataset. */
+function Measures({ measures }: { measures: PublishedDataset["measures"] }) {
+  const t = useT();
+  return (
+    <div className="published-section">
+      <h3>
+        {t("semanticsMeasures")} <span>{measures.length}</span>
+      </h3>
+      <div className="published-box">
+        <table className="semantics-table">
+          <thead>
+            <tr>
+              <th scope="col">{t("name")}</th>
+              <th scope="col">{t("semanticsFormula")}</th>
+              <th scope="col">{t("semanticsMeaning")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {measures.map((measure) => (
+              <tr key={measure.name}>
+                <th scope="row">{measure.name}</th>
+                <td>
+                  <code>{measure.formula}</code>
+                </td>
+                <td>{measure.description}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** The datasets that a column leads to. */
+function LeadsTo({
+  dataset,
+  column,
+}: {
+  dataset: PublishedDataset;
+  column: string;
+}) {
+  const t = useT();
+  return dataset.relationships
+    .filter(({ columns }) => Object.hasOwn(columns, column))
+    .map((relationship) => (
+      <span className="published-relationship" key={relationship.name}>
+        <ArrowRight size={12} aria-hidden="true" />
+        <Link
+          to={publishedDatasetUrl(relationship.dataset)}
+          aria-label={fill(t("datasetLeadsTo"), {
+            dataset: relationship.dataset_name,
+          })}
+        >
+          {relationship.dataset_name}
+        </Link>
+      </span>
+    ));
 }
 
 /** Where the data comes from, how fresh it is and whether its tests pass, on one line. */

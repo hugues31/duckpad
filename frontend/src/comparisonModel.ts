@@ -4,7 +4,7 @@ import type {
   EntityChange,
   MergeConflict,
 } from "./gitTypes";
-import { conflictPath } from "./conflicts";
+import { conflictPath, DEFINITION_FIELDS, definitionText } from "./conflicts";
 import { nodeInterface, type NodeInterface, type PathPart } from "./graph";
 import { countLabel, nodeLabel, templateLabel, type Translate } from "./i18n";
 import { nodeCodePath } from "./nodeCode";
@@ -471,9 +471,13 @@ export function describeChange(
   if (entity.status === "added" || entity.status === "removed") return [];
   const read = (side: Side, path: string) =>
     pathValue(side === "after" ? entity.after : entity.before, path);
+  const defines = ["measure", "relationship", "semantics"].includes(
+    entity.kind,
+  );
+  const textOf = defines ? definitionText : valueText;
   const values = (path: string) => {
-    const before = valueText(read("before", path));
-    const after = valueText(read("after", path));
+    const before = textOf(read("before", path));
+    const after = textOf(read("after", path));
     return isLongText(before) || isLongText(after)
       ? { summary: textChangeSummary(before, after, t) }
       : { before, after };
@@ -538,6 +542,12 @@ export function describeChange(
       });
     } else if (head === "template") {
       lines.push({ label: t("changeTemplate"), ...values(key), fields });
+    } else if (defines && Object.hasOwn(DEFINITION_FIELDS, head)) {
+      lines.push({
+        label: t(DEFINITION_FIELDS[head]),
+        ...(fields.length === 1 && fields[0] === head ? values(head) : {}),
+        fields,
+      });
     } else if (head === "description" || head === "documentation") {
       lines.push({ label: t("changeDescription"), fields });
     } else if (head === "value" && entity.kind === "documentation") {
@@ -569,6 +579,9 @@ export function elementName(
 ) {
   if (entity.id === "documentation/project" && t)
     return t("projectDocumentation");
+  if (["measure", "relationship"].includes(entity.kind))
+    return entity.id.split("/").slice(2).join("/");
+  if (entity.kind === "semantics" && t) return t("results_semantics");
   if (entity.kind === "node") {
     const node = (entity.after ?? entity.before) as FlowNode | null;
     if (node?.label) return node.label;

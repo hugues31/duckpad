@@ -102,6 +102,8 @@ export interface ComponentDefinition extends Graph {
     string,
     Omit<Parameter, "name"> & { targets?: { node: string; param: string }[] }
   >;
+  /** What new instances start with in semantics.json, by `node:port` of this component. */
+  semantics?: Record<string, Json> | string | null;
 }
 /** Descriptions of the project's nodes, datasets and columns. */
 export interface Documentation {
@@ -131,6 +133,8 @@ export interface Bundle {
   views?: Record<string, Json> | string | null;
   /** Charts of charts.json by `node:port`, its raw text when malformed. */
   charts?: Record<string, Json> | string | null;
+  /** What published datasets mean, by `node:port` in semantics.json, its raw text when malformed. */
+  semantics?: Record<string, Json> | string | null;
 }
 /** A root flow node parameter or a shared result view filter using a project variable. */
 export interface VariableUsage {

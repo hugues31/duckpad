@@ -36,12 +36,15 @@ const sameNames = (left: string[], right: string[]) =>
 export default function PublicationDialog({
   output,
   label,
+  onReview,
   onClose,
   onUnpublished,
 }: {
   output: Output;
   /** The name of the output, proposed for the dataset. */
   label: string;
+  /** Show the suggested measures once the dataset is published, when a view can. */
+  onReview?: () => void;
   onClose: () => void;
   /** Leave a page that shows the dataset, which no longer exists. */
   onUnpublished?: () => void;
@@ -84,6 +87,7 @@ export default function PublicationDialog({
       output={output}
       label={label}
       proposal={data}
+      onReview={onReview}
       onClose={onClose}
       onUnpublished={onUnpublished}
     />
@@ -118,6 +122,7 @@ function PublicationForm({
   output,
   label,
   proposal,
+  onReview,
   onClose,
   onUnpublished,
 }: {
@@ -125,6 +130,7 @@ function PublicationForm({
   output: Output;
   label: string;
   proposal: PublicationProposal;
+  onReview?: () => void;
   onClose: () => void;
   onUnpublished?: () => void;
 }) {
@@ -140,6 +146,7 @@ function PublicationForm({
     () => dataset?.shown ?? columns.map((column) => column.name),
   );
   const [unpublishing, setUnpublishing] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const identifier = dataset?.id ?? datasetIdentifier(name);
   // The columns of an output that left the main branch are unknown: only its access changes.
   const known = !proposal.refused;
@@ -189,6 +196,7 @@ function PublicationForm({
     }
     notifyPublishedDatasetsChanged();
     if (dataset) return;
+    if (reviewing) onReview?.();
     toast.success(fill(t("datasetPublished"), { name: saved.name }), {
       description: saved.data
         ? undefined
@@ -326,6 +334,8 @@ function PublicationForm({
           proposal={proposal}
           description={description}
           shown={shown}
+          reviewing={reviewing}
+          onReviewing={onReview && setReviewing}
         />
       )}
     </ModalForm>
@@ -337,10 +347,15 @@ function Checklist({
   proposal,
   description,
   shown,
+  reviewing,
+  onReviewing,
 }: {
   proposal: PublicationProposal;
   description: string;
   shown: string[];
+  /** Whether the suggested measures open once the dataset is published. */
+  reviewing: boolean;
+  onReviewing?: (reviewing: boolean) => void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -353,6 +368,10 @@ function Checklist({
   );
   const inherited = ready.sources.reduce((sum, { count }) => sum + count, 0);
   const environmentName = environment?.label ?? "";
+  const { measures = 0, suggested = 0, nodes = [] } = proposal.semantics ?? {};
+  const suggesting = new Intl.ListFormat(language).format(
+    nodes.map(({ node, name }) => displayNodeName(name, node, t)),
+  );
   return (
     <section
       className="publication-checks"
@@ -419,6 +438,37 @@ function Checklist({
             ),
             { environment: environmentName },
           )}
+        </Check>
+        <Check
+          done={measures > 0}
+          detail={
+            suggested > 0 && (
+              <>
+                {suggesting
+                  ? fill(t("publishSuggestedFrom"), {
+                      count: suggested.toLocaleString(),
+                      nodes: suggesting,
+                    })
+                  : fill(t("publishSuggested"), {
+                      count: suggested.toLocaleString(),
+                    })}
+                {onReviewing && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    aria-pressed={reviewing}
+                    onClick={() => onReviewing(!reviewing)}
+                  >
+                    {t("publishReview")}
+                  </button>
+                )}
+              </>
+            )
+          }
+        >
+          {measures
+            ? countLabel(t, measures, "publishMeasuresOne", "publishMeasures")
+            : t("publishNoMeasure")}
         </Check>
       </ul>
     </section>

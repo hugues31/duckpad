@@ -7,8 +7,12 @@ export const RESULT_TABS = [
   "columns",
   "tests",
   "log",
+  "semantics",
 ] as const;
-/** A tab of the panel; "preview" shows while the node has a preview. */
+/**
+ * A tab of the panel; "preview" shows while the node has a preview, and
+ * "semantics" on an output that people read in the catalog.
+ */
 export type ResultsTab = (typeof RESULT_TABS)[number] | "preview";
 export const TAB_LABELS = {
   preview: "results_preview",
@@ -17,6 +21,7 @@ export const TAB_LABELS = {
   columns: "results_columns",
   tests: "results_tests",
   log: "results_log",
+  semantics: "results_semantics",
 } as const;
 
 /** A dataset the panel can show: an output of the node, or one of its inputs. */

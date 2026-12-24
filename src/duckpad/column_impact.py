@@ -7,17 +7,19 @@ from difflib import SequenceMatcher
 import sqlglot
 from sqlglot import exp
 
+from . import measures, semantics
 from .bundle import bundle_to_files
 from .column_analysis import Incomplete
 from .column_lineage import identity, retained_schemas, static_nodes
 from .column_references import export_inputs, local_alias, references, replace_spans
-from .components import expand
+from .components import component_paths, expand
 from .execution.statements import compile_node
 from .graph import connection_references, reachable, topological
 from .guided_parameters import GUIDED_TYPES
 from .node_code import code_path, find_node, template_path
 from .node_names import node_name
 from .project_format import files_version
+from .reshape import identifier_key
 from .templates import IDENTIFIER, REFERENCE, VARIABLE_REFERENCE, resource_parameters
 from .types import Record
 from .util import Problem, digest, qi
@@ -438,6 +440,12 @@ def inspect(engine, worktree, environment, node, port, column, *, new_name=None,
     }
     updated = edited_bundle(bundle, changes, values)
     saved_references(updated, all_renamed, replacement, result, review)
+    published = {
+        record["id"]: source
+        for record in engine.store.published_datasets(project)
+        if (source := engine.published_datasets.source(bundle, record))
+    }
+    saved_semantics(updated, all_renamed, replacement, published, result, review)
     for key, names in all_renamed.items():
         if not names:
             continue
@@ -639,6 +647,97 @@ def saved_references(bundle, renamed, replacement, result, review):
             if root["id"] == node:
                 declaration = root.get("outputs", {}).get(port, {}).get("partition", {})
                 field(declaration, "column", names, node, "flow.json", port)
+
+
+def renamed_formula(formula, names, replacement):
+    """A measure's formula reading a renamed column, or Incomplete when its names cannot be told apart."""
+    folded = {identifier_key(name) for name in names}
+
+    def read(text, moved=()):
+        return [
+            (replacement if identifier_key(reference.path[0]) in moved else reference.path[0]).casefold()
+            for reference in measures.references(text)
+        ]
+
+    try:
+        if not any(name in {n.casefold() for n in names} for name in read(formula)):
+            return formula
+        tree = sqlglot.parse_one(formula, read="duckdb")
+        spans = {
+            (first.meta["start"], first.meta["end"] + 1)
+            for column in tree.find_all(exp.Column)
+            if (first := column.parts[0]).meta and identifier_key(first.name) in folded
+        }
+        after = replace_spans(formula, sorted(spans), replacement)
+        if read(after) != read(formula, folded):
+            raise Incomplete("measure")
+        return after
+    except (sqlglot.errors.SqlglotError, Problem) as error:
+        raise Incomplete("measure") from error
+
+
+def saved_semantics(bundle, renamed, replacement, published, result, review):
+    """Rename a column in the measures, relationships, grain and default date of the outputs."""
+    entries = [
+        (tuple(leaf.rsplit(":", 1)), entry, semantics.FILE)
+        for key, entry in semantics.readable(bundle).items()
+        for leaf in [[*semantics.output_keys(bundle, *key.rsplit(":", 1))][-1]]
+    ]
+    # What a component starts its instances with follows its code, once for all of them.
+    for component, prefixes in component_paths(bundle).items():
+        definition = bundle["components"][component]
+        for key, entry in semantics.readable(definition).items():
+            node, port = key.rsplit(":", 1)
+            output = next(((p + node, port) for p in prefixes if renamed.get((p + node, port))), None)
+            if output:
+                entries.append((output, entry, f"components/{component}.json"))
+
+    def record(node, file, definition, label, before, after):
+        result["edit"].append(
+            {
+                "node": node,
+                "file": file,
+                "kind": "setting",
+                "definition": definition,
+                "label": label,
+                "excerpt": before,
+                "after": after,
+            }
+        )
+
+    for output, entry, file in entries:
+        names, node = {name.casefold() for name in renamed.get(output, ())}, output[0]
+        for measure in entry.get("measures", []) if names else ():
+            before = measure["formula"]
+            try:
+                measure["formula"] = renamed_formula(before, names, replacement)
+            except Incomplete:
+                review(node, "incomplete", label=measure["name"])
+                continue
+            if before != measure["formula"]:
+                record(node, file, "measure", measure["name"], before, measure["formula"])
+        for relationship in entry.get("relationships", []):
+            others = {name.casefold() for name in renamed.get(published.get(relationship["dataset"], ()), ())}
+            columns = {
+                replacement if own.casefold() in names else own: replacement
+                if other.casefold() in others
+                else other
+                for own, other in relationship["columns"].items()
+            }
+            if columns != relationship["columns"]:
+                texts = [
+                    ", ".join(f"{own} = {other}" for own, other in pairs.items())
+                    for pairs in (relationship["columns"], columns)
+                ]
+                record(node, file, "relationship", relationship["name"], *texts)
+                relationship["columns"] = columns
+        for index, name in enumerate(entry.get("grain", [])):
+            if name.casefold() in names:
+                record(node, file, "grain", "grain", name, replacement)
+                entry["grain"][index] = replacement
+        if entry.get("date", "").casefold() in names:
+            record(node, file, "date", "date", entry["date"], replacement)
+            entry["date"] = replacement
 
 
 def rename(engine, worktree, environment, node, port, column, new_name, revision, token):

@@ -145,11 +145,13 @@ Each turn is limited to 12 provider requests, 30 tool calls and two minutes.
 
 For a question about the business rather than about a flow, such as “What is the
 margin of each customer segment?”, the assistant starts with the
-[catalog](CATALOG.md). It searches the published datasets you can read, reads their
-description, and computes the answer with one read-only SQL query, which can join
-several datasets. The card of the call names them and shows the SQL and the rows.
-The answer should cite the date of the data and say that the assistant wrote the
-SQL: check the query before you rely on the figure. When nothing published
+[catalog](CATALOG.md). It searches the published datasets you can read, reads what
+they mean, and computes the answer with their
+[measures](CATALOG.md#say-what-a-dataset-means): the formulas come from the owners of
+the dataset, and the answer names them. When no measure fits, it writes one read-only
+SQL query, which can join several datasets, and should say so: check that query before
+you rely on the figure. The card of the call names the datasets and shows the SQL and
+the rows. The answer should cite the date of the data. When nothing published
 answers, the assistant looks in the projects.
 
 Listing the values of a column and running SQL need **The assistant can read data**.

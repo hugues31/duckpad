@@ -3,7 +3,7 @@ import { Loader2 } from "lucide-react";
 import { Link } from "react-router";
 import { codeFileUrl } from "./navigation";
 import { api, send, withQuery } from "./api";
-import { countLabel, useT } from "./i18n";
+import { countLabel, useLanguage, useT, type Translate } from "./i18n";
 import { projectFileLanguage } from "./projectFiles";
 import {
   resourceText,
@@ -13,6 +13,7 @@ import {
 import type { LineageMap } from "./LineageSteps";
 import { displayNodeName } from "./nodeNames";
 import type { Snapshot } from "./types";
+import { fill } from "./variables";
 import { useApiResource } from "./useApiResource";
 import { useLoadedWorktree } from "./worktree";
 import { TypeSimulation } from "./SchemaImpact";
@@ -23,6 +24,7 @@ type Entry = {
   column?: string;
   label?: string;
   kind?: string;
+  definition?: "measure" | "relationship" | "grain" | "date";
   file?: string;
   excerpt?: string;
   expression?: string;
@@ -55,6 +57,37 @@ const groups = {
   unaffected: "impactUnaffected",
   mentions: "impactMentions",
 } as const;
+
+/** A measure or a relationship by its name, the grain and the default date by theirs. */
+function definitionLabel({ definition, label = "" }: Entry, t: Translate) {
+  if (definition === "grain") return t("semanticsGrain");
+  if (definition === "date") return t("semanticsDate");
+  return fill(t(definition === "measure" ? "measureOf" : "relationshipOf"), {
+    name: label,
+  });
+}
+
+/** What a rename edits, in words: nodes, shared views, then definitions. */
+function edited(entries: Entry[], t: Translate) {
+  const views = entries.filter((e) => e.file === "views.json");
+  const definitions = entries.filter((e) => e.definition);
+  const nodes = entries.filter(
+    (e) => e.kind !== "setting" && e.file !== "views.json",
+  );
+  const counted = [
+    [new Set(nodes.map((e) => e.node)).size, "impactNodeOne", "impactNodeMany"],
+    [
+      new Set(views.map((e) => e.label)).size,
+      "impactViewOne",
+      "impactViewMany",
+    ],
+    [definitions.length, "impactDefinitionOne", "impactDefinitionMany"],
+  ] as const;
+  const some = counted.filter(([count]) => count > 0);
+  return (some.length ? some : counted.slice(0, 1)).map(([count, one, many]) =>
+    countLabel(t, count, one, many),
+  );
+}
 
 const CodeDiff = lazy(() =>
   import("./Editor").then((module) => ({ default: module.CodeDiff })),
@@ -118,6 +151,7 @@ export function ColumnImpact({
   onChange: (target: LineageTarget) => void;
 }) {
   const t = useT();
+  const language = useLanguage();
   const { id, environment, snapshot, statuses, canEdit, commit, settle } =
     useLoadedWorktree();
   const query = {
@@ -206,39 +240,10 @@ export function ColumnImpact({
       {data && (
         <>
           <p>
-            {t(
-              data.edit.some((e) => e.file === "views.json")
-                ? "impactSummary"
-                : "impactSummaryNodes",
-            )
+            {t("impactSummary")
               .replace("{column}", target.column || "")
-              .replace(
-                "{nodes}",
-                countLabel(
-                  t,
-                  new Set(
-                    data.edit
-                      .filter(
-                        (e) => e.kind !== "setting" && e.file !== "views.json",
-                      )
-                      .map((e) => e.node),
-                  ).size,
-                  "impactNodeOne",
-                  "impactNodeMany",
-                ),
-              )
-              .replace(
-                "{views}",
-                countLabel(
-                  t,
-                  new Set(
-                    data.edit
-                      .filter((e) => e.file === "views.json")
-                      .map((e) => e.label),
-                  ).size,
-                  "impactViewOne",
-                  "impactViewMany",
-                ),
+              .replace("{items}", () =>
+                new Intl.ListFormat(language).format(edited(data.edit, t)),
               )
               .replace(
                 "{columns}",
@@ -383,9 +388,13 @@ export function ColumnImpact({
                     <div className="small muted">
                       {[
                         ...new Set(
-                          [entry.port, entry.label, entry.column].filter(
-                            Boolean,
-                          ),
+                          [
+                            entry.port,
+                            entry.definition
+                              ? definitionLabel(entry, t)
+                              : entry.label,
+                            entry.column,
+                          ].filter(Boolean),
                         ),
                       ].join(" · ")}
                     </div>

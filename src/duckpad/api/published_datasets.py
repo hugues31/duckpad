@@ -21,7 +21,7 @@ from .security import project_role, signed_in, worktree_role
 
 def router(ctx: Context) -> APIRouter:
     api = APIRouter()
-    datasets = ctx.services.engine.published_datasets
+    datasets, semantics = ctx.services.engine.published_datasets, ctx.services.engine.semantics
 
     # Reading: any signed-in account asks, and the service answers 404 for what it may not see.
 
@@ -118,5 +118,33 @@ def router(ctx: Context) -> APIRouter:
     )
     def publication(worktree: str, node: str, request: Request, port: str = "result") -> Encoded:
         return Encoded(datasets.proposal(request.state.user, worktree, node, port))
+
+    # What a dataset means: the definitions are project files, saved like any other
+
+    @api.get(
+        "/api/worktrees/{worktree}/semantics",
+        response_model=None,
+        dependencies=[Depends(worktree_role("reader"))],
+    )
+    def dataset_semantics(worktree: str, node: str, request: Request, port: str = "result") -> Encoded:
+        """The columns that definitions can use, their problems, and what the flow suggests."""
+        return Encoded(semantics.editor(request.state.user, worktree, node, port))
+
+    @api.post(
+        "/api/worktrees/{worktree}/semantics/measure",
+        response_model=None,
+        dependencies=[Depends(worktree_role("editor"))],
+    )
+    def check_measure(worktree: str, data: schemas.MeasureCheck, request: Request) -> Encoded:
+        return Encoded(semantics.check_measure(request.state.user, worktree, **data.model_dump()))
+
+    @api.post(
+        "/api/worktrees/{worktree}/semantics/relationship",
+        response_model=None,
+        dependencies=[Depends(worktree_role("reader"))],
+    )
+    def check_relationship(worktree: str, data: schemas.RelationshipCheck, request: Request) -> Encoded:
+        """How many rows match on the copies; refused when a row would be counted several times."""
+        return Encoded(semantics.check_relationship(request.state.user, worktree, **data.model_dump()))
 
     return api

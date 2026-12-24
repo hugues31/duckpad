@@ -50,6 +50,7 @@ variables.json         Ordinary and computed variable declarations (optional)
 extensions.json        Project extension requirements (optional)
 views.json             Shared result views (optional)
 charts.json            Vega-Lite charts of node outputs (optional)
+semantics.json         Measures and relationships of published datasets (optional)
 templates/*.sql        Project SQL templates (optional)
 nodes/*.sql            Code owned by normal nodes
 components/*.json      Reusable sub-flows
@@ -88,8 +89,8 @@ when it is opened, imported, pulled or saved, with a message asking for a newer
 Duckpad: an older release never drops or misreads what a newer one wrote.
 
 Fields that a release does not know, in `flow.json`, components,
-`documentation.json`, `variables.json`, `extensions.json`, `views.json` or
-`charts.json`, are kept as written and reported as warnings above the canvas;
+`documentation.json`, `variables.json`, `extensions.json`, `views.json`,
+`charts.json` or `semantics.json`, are kept as written and reported as warnings above the canvas;
 they change nothing. SQL directives starting with `-- @x-` are reserved for
 other tools (see [SQL](SQL.md#declarations)). The
 [compatibility policy](COMPATIBILITY.md) says which surfaces each release keeps.
@@ -196,6 +197,46 @@ See [results and samples](RESULTS.md#data-and-samples) to create one in the UI.
 `charts.json` declares named Vega-Lite charts per node output, keyed like
 views. The [charts guide](CHARTS.md) describes its format, the allowed specs and
 how the Chart tab draws them.
+
+## Semantics
+
+`semantics.json` says what [published datasets](CATALOG.md#say-what-a-dataset-means)
+mean. The **Semantics** tab writes it, keyed by `node:port` like views:
+
+```json
+{
+  "order_margin:result": {
+    "measures": [
+      {
+        "name": "margin_rate",
+        "formula": "SUM(margin) / SUM(amount)",
+        "description": "Share of revenue kept after product cost.",
+        "format": "percent",
+        "synonyms": ["margin %"]
+      }
+    ],
+    "relationships": [
+      {
+        "name": "customers",
+        "dataset": "customers",
+        "columns": { "customer_id": "customer_id" }
+      }
+    ],
+    "grain": ["order_id"],
+    "date": "order_date",
+    "synonyms": ["order profitability"],
+    "notes": "Paid orders only. Amounts are in EUR, VAT excluded."
+  }
+}
+```
+
+Every field is optional, except the `name` and `formula` of a measure and the
+`name`, `dataset` and `columns` of a relationship. Names hold letters, digits and
+underscores, and are unique in their list whatever their case. `format` is `number`,
+`percent` or a currency code. `dataset` is the identifier of a published dataset, and
+`columns` matches columns of the output with columns of that dataset. `dismissed`
+lists the suggestions that someone dismissed. A component file has its own
+`semantics` object, keyed by its inner nodes, which new instances start with.
 
 ## Related guides
 

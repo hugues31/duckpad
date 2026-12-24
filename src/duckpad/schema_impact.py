@@ -12,7 +12,7 @@ from .catalog import redact
 from .column_analysis import Incomplete, analyze
 from .column_impact import inspect
 from .column_lineage import retained_schemas, static_nodes
-from .column_references import query_tree
+from .column_references import projection_names, query_tree
 from .comparison import potential_impact
 from .execution.statements import compile_node, statement_kind
 from .graph import connection_references, reachable, topological
@@ -52,6 +52,8 @@ def compile_schemas(engine, worktree, environment, bundle, retained, *, override
         for port in node["parsed"]["outputs"]
     }
     outputs: dict[tuple[str, str], list[Record]] = {}
+    # The columns that the SQL names, for outputs that cannot be described without a run.
+    written: dict[tuple[str, str], list[str]] = {}
     failures, unknown, signatures = [], [], {}
     dependencies, export_dependencies, export_nodes, row_signatures = {}, {}, set(), {}
     targets = {name: target for target, name in names.items()}
@@ -107,6 +109,8 @@ def compile_schemas(engine, worktree, environment, bundle, retained, *, override
                 except (Incomplete, sqlglot.errors.SqlglotError):
                     unknown.append({**detail, "reason": "incomplete"})
                     continue
+                if kind == "output":
+                    written[key, port] = projection_names(query)
                 tables = list(query.find_all(exp.Table))
                 ctes = {c.alias for c in query.find_all(exp.CTE)}
                 external = any(
@@ -203,6 +207,7 @@ def compile_schemas(engine, worktree, environment, bundle, retained, *, override
                 outputs[key, port] = columns
     return {
         "outputs": outputs,
+        "written": written,
         "failures": failures,
         "unknown": unknown,
         "signatures": signatures,
@@ -386,4 +391,7 @@ def review_impact(engine, worktree, environment, current, proposed):
         ],
         "unknown": [f for f in after["unknown"] if f["node"] in affected],
         "exports": exports,
+        "datasets": engine.semantics.reminders(
+            worktree, (before_bundle, before), (after_bundle, after), direct
+        ),
     }

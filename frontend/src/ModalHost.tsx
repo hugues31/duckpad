@@ -101,7 +101,14 @@ type WorktreeModal = { worktree: string } & (
       node?: string;
       options?: PartitionLaunchOptions;
     }
-  | { kind: "publication"; node: string; port: string; label: string }
+  | {
+      kind: "publication";
+      node: string;
+      port: string;
+      label: string;
+      /** Show the measures suggested for the dataset, once it is published. */
+      onReview?: () => void;
+    }
   | { kind: "conflict"; conflict: string }
   | { kind: "combinedResolution"; conflict: string }
   | {
@@ -349,6 +356,7 @@ function WorktreeDialog({
             port: modal.port,
           }}
           label={modal.label}
+          onReview={modal.onReview}
           onClose={onClose}
         />
       );

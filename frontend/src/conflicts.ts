@@ -1,4 +1,9 @@
-import type { ConflictValue, EntityChange, MergeConflict } from "./gitTypes";
+import type {
+  ConflictValue,
+  EntityChange,
+  MergeChoice,
+  MergeConflict,
+} from "./gitTypes";
 import { templateLabel, type Translate, type TranslationKey } from "./i18n";
 import type { Conflict, Json } from "./types";
 import { displayNodeName, type NodeNames } from "./nodeNames";
@@ -6,6 +11,7 @@ import { conflictLabel } from "./variables";
 import { templateCodePath } from "./nodeCode";
 import { pythonLabel } from "./pythonNode";
 import { CHARTS_FILE } from "./charts";
+import { SEMANTICS_FILE } from "./semantics";
 
 /** Node fields named as the inspector names them; parameters keep their own names. */
 const NODE_FIELDS: Record<string, TranslationKey> = {
@@ -14,7 +20,28 @@ const NODE_FIELDS: Record<string, TranslationKey> = {
 };
 
 /** Per-output files whose list entries are identified by `name` instead of `id`. */
-const NAMED_FILES = new Set(["views.json", CHARTS_FILE]);
+const NAMED_FILES = new Set(["views.json", CHARTS_FILE, SEMANTICS_FILE]);
+
+/** The parts of semantics.json, as the Semantics tab names them. */
+export const SEMANTICS_FIELDS: Record<string, TranslationKey> = {
+  measures: "semanticsMeasures",
+  relationships: "semanticsRelationships",
+  grain: "semanticsGrain",
+  date: "semanticsDate",
+  synonyms: "semanticsSynonyms",
+  notes: "semanticsNotes",
+};
+
+/** The fields of measures, relationships and other definitions, as the Semantics tab names them. */
+export const DEFINITION_FIELDS: Record<string, TranslationKey> = {
+  ...SEMANTICS_FIELDS,
+  formula: "semanticsFormula",
+  description: "semanticsMeaning",
+  format: "semanticsFormat",
+  dataset: "semanticsPublishedDataset",
+  columns: "semanticsMatchingColumns",
+  dismissed: "semanticsDismissed",
+};
 
 /** File name followed by the semantic JSON pointer used by the merge engine. */
 export function conflictPath(path: string) {
@@ -59,6 +86,16 @@ export function conflictTitle(
   const variable = conflictLabel(path, t);
   if (variable) return variable;
   const { file, parts } = conflictPath(path);
+  if (file === SEMANTICS_FILE && parts.length > 1) {
+    const [output, section, ...rest] = parts;
+    const id = output.slice(0, output.lastIndexOf(":"));
+    const label = SEMANTICS_FIELDS[section];
+    return [
+      displayNodeName(names[id], id, t),
+      label ? t(label) : section,
+      ...rest,
+    ].join(" · ");
+  }
   const code = file.match(
     /^(?:nodes\/|components\/([^/]+)\/)([^/]+)\.(?:sql|py)$/,
   );
@@ -151,6 +188,34 @@ export const valueText = (value: ConflictValue) =>
       ? value.value
       : JSON.stringify(value.value, null, 2);
 
+/** A field of a definition in words: names in a row, matching columns as "a = b". */
+export const definitionText = (value: Json | undefined): string =>
+  Array.isArray(value)
+    ? value.join(", ")
+    : value && typeof value === "object"
+      ? Object.entries(value)
+          .map(([column, other]) => `${column} = ${String(other)}`)
+          .join(", ")
+      : String(value ?? "");
+
+/** The parts of a measure or a relationship that differ between the versions of a conflict. */
+export function definitionLines(conflict: MergeConflict, choice: MergeChoice) {
+  const { file, parts } = conflictPath(conflict.path);
+  if (file !== SEMANTICS_FILE || parts.length !== 3) return null;
+  const versions = (["base", "current", "incoming"] as const)
+    .filter((side) => conflict[side].present)
+    .map((side) => object(conflict[side].value));
+  const own = object(conflict[choice].value);
+  const lines = Object.entries(DEFINITION_FIELDS)
+    .filter(
+      ([field]) =>
+        new Set(versions.map((version) => definitionText(version[field])))
+          .size > 1,
+    )
+    .map(([field, label]) => ({ label, value: definitionText(own[field]) }));
+  return lines.length ? lines : null;
+}
+
 /**
  * The first line of a file version that another version lacks: a few words
  * that tell versions of a whole file apart, such as the SQL line each changed.
@@ -212,9 +277,14 @@ export function combinedFiles(
     const identity = NAMED_FILES.has(file) ? "name" : "id";
     let parent = root;
     for (const part of parts.slice(0, -1)) {
-      const next = Array.isArray(parent)
+      let next = Array.isArray(parent)
         ? parent.find((item) => object(item)[identity] === part)
         : object(parent)[part];
+      // One side removed the last definition of an output, and its list with it.
+      if (next === undefined && file === SEMANTICS_FILE) {
+        next = part === "measures" || part === "relationships" ? [] : {};
+        object(parent)[part] = next;
+      }
       if (!next || typeof next !== "object")
         throw new Error(`Cannot edit ${field.path}`);
       parent = next;
