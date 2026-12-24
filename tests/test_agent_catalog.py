@@ -142,7 +142,7 @@ def test_a_chatbot_answers_a_question_that_joins_two_datasets(catalog):
             assert [column["name"] for column in answer["columns"]] == ["segment", "total"]
             assert answer["rows"] == [["Retail", "120.00"], ["Wholesale", "90.00"]]
             assert (answer["sql"], answer["sql_author"]) == (JOINED, "agent")
-            assert "nobody at Duckpad checked" in answer["notice"]
+            assert "no person checked" in answer["notice"]
             for name in ("list_projects", "read_flow", "request_run", "unknown"):
                 refused = await session.call_tool(name, {})
                 assert refused.is_error

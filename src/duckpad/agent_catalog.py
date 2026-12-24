@@ -29,8 +29,8 @@ SQL_OFF = (
     "the project."
 )
 AGENT_SQL = (
-    "An agent wrote this SQL: nobody at Duckpad checked that it computes what the question means. Say so "
-    "when you give the result, with the datasets below and the date of their last update."
+    "An agent wrote this SQL: no person checked that it computes what the question means. Say so when "
+    "you give the result, with the datasets below and the date of their last update."
 )
 # Names of readable datasets that an error suggests.
 MAX_SUGGESTED = 20

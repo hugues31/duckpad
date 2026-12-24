@@ -848,6 +848,7 @@
   "agentSqlDescription": "Para responder a uma pergunta, um agente pode consultar os conjuntos de dados publicados que a sua conta pode ler, com um único SELECT de leitura por vez. Cada resposta indica que um agente escreveu o SQL.",
   "agentSqlAllow": "Permitir que agentes escrevam SQL nos conjuntos de dados publicados",
   "agentSqlHint": "Com a opção desativada, os agentes continuam a encontrar e descrever conjuntos de dados e a listar os valores de uma coluna. Uma alteração aplica-se a partir da próxima consulta.",
+  "saveAgentSql": "Salvar configuração de SQL",
   "agentSqlSaved": "Configuração de SQL para agentes salva.",
   "automaticValue": "Automático ({value})",
   "extensionDownloadStep": "1. Baixar para este servidor",

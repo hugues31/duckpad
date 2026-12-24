@@ -848,6 +848,7 @@
   "agentSqlDescription": "To answer a question, an agent can query the published datasets its account can read, one read-only SELECT at a time. Each answer states that an agent wrote the SQL.",
   "agentSqlAllow": "Let agents write SQL on published datasets",
   "agentSqlHint": "When this is off, agents still find and describe datasets and list the values of a column. A change applies from the next query.",
+  "saveAgentSql": "Save SQL setting",
   "agentSqlSaved": "SQL setting for agents saved.",
   "automaticValue": "Automatic ({value})",
   "extensionDownloadStep": "1. Download for this server",

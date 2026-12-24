@@ -848,6 +848,7 @@
   "agentSqlDescription": "Pour répondre à une question, un agent peut interroger les jeux de données publiés que son compte peut lire, un seul SELECT en lecture seule à la fois. Chaque réponse indique que le SQL a été écrit par un agent.",
   "agentSqlAllow": "Autoriser les agents à écrire du SQL sur les jeux de données publiés",
   "agentSqlHint": "Si l’option est désactivée, les agents peuvent toujours trouver et décrire les jeux de données et lister les valeurs d’une colonne. Un changement s’applique dès la requête suivante.",
+  "saveAgentSql": "Enregistrer le réglage SQL",
   "agentSqlSaved": "Réglage du SQL des agents enregistré.",
   "automaticValue": "Automatique ({value})",
   "extensionDownloadStep": "1. Télécharger pour ce serveur",

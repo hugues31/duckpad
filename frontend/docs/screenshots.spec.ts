@@ -1605,7 +1605,7 @@ test("assistant settings and contextual chat", async ({ page }) => {
   await capture(
     page,
     "assistant-settings",
-    page.locator(".settings-card"),
+    page.locator(".assistant-settings"),
     ".assistant-launcher { visibility: hidden !important; }",
   );
   await page.setViewportSize({ width: 1440, height: 1000 });

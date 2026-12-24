@@ -50,7 +50,7 @@ export default function AgentSQLSettings() {
             {t("agentSqlHint")}
           </p>
           <button className="button primary" disabled={pending}>
-            {t(pending ? "saving" : "save")}
+            {t(pending ? "saving" : "saveAgentSql")}
           </button>
           {saved && <p role="status">{t("agentSqlSaved")}</p>}
         </form>

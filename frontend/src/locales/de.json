@@ -848,6 +848,7 @@
   "agentSqlDescription": "Um eine Frage zu beantworten, kann ein Agent die veröffentlichten Datensätze abfragen, die sein Konto lesen darf, jeweils mit einem einzigen schreibgeschützten SELECT. Jede Antwort gibt an, dass ein Agent das SQL geschrieben hat.",
   "agentSqlAllow": "Agenten erlauben, SQL auf veröffentlichten Datensätzen zu schreiben",
   "agentSqlHint": "Ist die Option deaktiviert, können Agenten weiterhin Datensätze finden und beschreiben sowie die Werte einer Spalte auflisten. Eine Änderung gilt ab der nächsten Abfrage.",
+  "saveAgentSql": "SQL-Einstellung speichern",
   "agentSqlSaved": "SQL-Einstellung für Agenten gespeichert.",
   "automaticValue": "Automatisch ({value})",
   "extensionDownloadStep": "1. Für diesen Server herunterladen",

@@ -102,7 +102,9 @@ test("an administrator turns SQL written by agents off and on", async ({
     const allow = card.getByLabel(en.agentSqlAllow, { exact: true });
     await expect(allow).toBeChecked();
     await allow.uncheck();
-    await card.getByRole("button", { name: en.save, exact: true }).click();
+    await card
+      .getByRole("button", { name: en.saveAgentSql, exact: true })
+      .click();
     await expect(card.getByRole("status")).toContainText(en.agentSqlSaved);
     await page.reload();
     await expect(allow).not.toBeChecked();
