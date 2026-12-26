@@ -364,6 +364,141 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
     await searchInput.fill("");
     await expect(page.getByTitle("orders", { exact: true })).toBeVisible();
 
+    // 7b. Switching columns, tables, or files preserves drafts; Save/Cancel clears them;
+    // concurrent edits warn instead of overwriting silently.
+    await page
+      .getByRole("button", { name: "Edit description · currency" })
+      .click();
+    await page
+      .getByLabel("Edit description of currency")
+      .fill("Draft currency across columns");
+    await page
+      .getByRole("button", { name: "Edit description · status" })
+      .click();
+    await expect(page.getByText("Draft currency across columns")).toBeVisible();
+    await expect(page.getByText("Unsaved", { exact: true })).toBeVisible();
+    await page
+      .getByRole("button", { name: "Edit description · currency" })
+      .click();
+    await expect(page.getByLabel("Edit description of currency")).toHaveValue(
+      "Draft currency across columns",
+    );
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText("Draft currency across columns")).toBeHidden();
+
+    // Switching tables preserves a table description draft and shows an indicator in the sidebar.
+    await page
+      .getByRole("button", { name: "Edit description · orders" })
+      .click();
+    const resourceEditor = page.getByRole("textbox", {
+      name: "Edit description",
+      exact: true,
+    });
+    await resourceEditor.fill("Orders table draft across switches");
+    await page.getByTitle("customers", { exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "customers" }),
+    ).toBeVisible();
+    await expect(page.getByTitle("1 draft")).toBeVisible();
+    await page.getByTitle("orders", { exact: true }).click();
+    await expect(resourceEditor).toHaveValue(
+      "Orders table draft across switches",
+    );
+    // Leaving the Catalog page warns before discarding unsaved drafts.
+    await page.getByRole("link", { name: "Duckpad — Projects" }).click();
+    const leaveDialog = page.getByRole("dialog", { name: "Unsaved changes" });
+    await expect(leaveDialog).toBeVisible();
+    await leaveDialog
+      .getByRole("button", { name: "Stay on this page" })
+      .click();
+    await expect(leaveDialog).toBeHidden();
+    await expect(resourceEditor).toHaveValue(
+      "Orders table draft across switches",
+    );
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTitle("1 draft")).toBeHidden();
+
+    // Switching away from a file preserves its file and column drafts.
+    await page
+      .getByTitle("reports/2026/quarterly.csv", { exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "reports/2026/quarterly.csv" }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", {
+        name: "Edit description · reports/2026/quarterly.csv",
+      })
+      .click();
+    await resourceEditor.fill("Quarterly revenue CSV draft");
+    await page
+      .getByRole("button", { name: "Edit description · net_revenue" })
+      .click();
+    await page
+      .getByLabel("Edit description of net_revenue")
+      .fill("Net revenue column draft");
+    await page.getByTitle("orders", { exact: true }).click();
+    await expect(page.getByRole("heading", { name: "orders" })).toBeVisible();
+    await expect(page.getByTitle("2 drafts")).toBeVisible();
+    await page
+      .getByTitle("reports/2026/quarterly.csv", { exact: true })
+      .click();
+    await expect(resourceEditor).toHaveValue("Quarterly revenue CSV draft");
+    await expect(
+      page.getByLabel("Edit description of net_revenue"),
+    ).toHaveValue("Net revenue column draft");
+    await page.getByRole("button", { name: "Cancel" }).first().click();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTitle("2 drafts")).toBeHidden();
+
+    // Concurrent edit while away warns and does not overwrite without explicit confirmation.
+    await page.getByTitle("orders", { exact: true }).click();
+    await expect(page.getByRole("heading", { name: "orders" })).toBeVisible();
+    await page
+      .getByRole("button", { name: "Edit description · currency" })
+      .click();
+    await page
+      .getByLabel("Edit description of currency")
+      .fill("Local competing currency draft");
+    expect(
+      (
+        await page.request.put("/api/data-catalog/descriptions", {
+          data: {
+            connection: dbConnId,
+            kind: "table",
+            schema: "main",
+            name: "orders",
+            entries: [
+              {
+                target: "column",
+                column: "currency",
+                description: "Concurrent remote currency note.",
+              },
+            ],
+          },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(
+      page.getByText(/updated this description while you were writing/),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Concurrent remote currency note."),
+    ).toBeVisible();
+    await expect(page.getByLabel("Edit description of currency")).toHaveValue(
+      "Local competing currency draft",
+    );
+    // Accessibility check while the draft badge and conflict banner are visible.
+    const conflictA11y = await new AxeBuilder({ page })
+      .include(".catalog-page")
+      .analyze();
+    expect(conflictA11y.violations).toEqual([]);
+    await page.getByRole("button", { name: "Keep current" }).click();
+    await expect(
+      page.getByText("Concurrent remote currency note."),
+    ).toBeVisible();
+
     // Import edited CSV for main.orders (leaving absent columns unchanged).
     const importCsv = [
       "schema,table,column,description",

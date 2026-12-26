@@ -1093,7 +1093,8 @@ class Store:
     ):
         """Upsert or clear shared descriptions for one resource and record every change in history.
 
-        `entries` is an iterable of `(target_kind, column_name, text)` triples. Unchanged texts
+        `entries` is an iterable of `(target_kind, column_name, text)` or
+        `(target_kind, column_name, text, expected)` tuples. Unchanged texts
         write no row and no history entry. Returns whether any entry changed.
         """
         return (
@@ -1692,19 +1693,37 @@ class Store:
         """Atomically save shared description updates across multiple resources of one connection.
 
         `resource_entries` is an iterable of `(resource_kind, schema_name, resource_name, entries)`
-        where each `entries` item is `(target_kind, column_name, text)`. Returns count of changed
-        entries.
+        where each `entries` item is `(target_kind, column_name, text)` or
+        `(target_kind, column_name, text, expected)`. When `expected` is provided and the current
+        stored description differs from both `expected` and the new text, raises a 409 conflict
+        without modifying any rows. Returns count of changed entries.
         """
         changed = 0
         stamp = now()
         with self.transaction() as session:
             for resource_kind, schema_name, resource_name, entries in resource_entries:
-                for target_kind, column_name, text in entries:
+                for entry in entries:
+                    if len(entry) == 4:
+                        target_kind, column_name, text, expected = entry
+                    else:
+                        target_kind, column_name, text = entry
+                        expected = None
                     column_key = "" if target_kind == "resource" else column_name
                     cleaned = text.strip()
                     pk = (connection, resource_kind, schema_name, resource_name, target_kind, column_key)
                     existing = session.get(m.SharedDescription, pk)
                     previous = existing.description if existing is not None else ""
+                    if expected is not None and previous != expected.strip() and cleaned != previous:
+                        raise Problem(
+                            "This description was changed by someone else. Review the current text before saving.",
+                            409,
+                            {
+                                "code": "description_changed",
+                                "current": previous,
+                                "author": existing.updated_by_name if existing is not None else "",
+                                "updated_at": existing.updated_at if existing is not None else "",
+                            },
+                        )
                     if cleaned == previous:
                         continue
                     session.add(

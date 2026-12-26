@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -18,6 +19,13 @@ import {
 import { Link, useSearchParams } from "react-router";
 import { api, send, withQuery } from "../api";
 import CatalogDetail from "../CatalogDetail";
+import {
+  catalogResourceKey,
+  clearCatalogDraft,
+  columnDraftKey,
+  setCatalogDraft,
+  type CatalogDraftStore,
+} from "../catalogDrafts";
 import {
   CatalogFolderBrowserModal,
   CatalogHistoryModal,
@@ -41,6 +49,7 @@ import {
 } from "../publishedDatasets";
 import { toast } from "../toasts";
 import { useApiResource } from "../useApiResource";
+import { DraftContext } from "../useRevisionDraft";
 import { fill } from "../variables";
 
 function firstResource(
@@ -72,6 +81,8 @@ export default function CatalogPage() {
   const [overridesOpen, setOverridesOpen] = useState(false);
   const [browsingConnection, setBrowsingConnection] =
     useState<CatalogConnectionSummary | null>(null);
+  const [draftStore, setDraftStore] = useState<CatalogDraftStore>({});
+  const [openColumns, setOpenColumns] = useState<Record<string, string>>({});
 
   const urlQuery = searchParams.get("q") || "";
   const [queryInput, setQueryInput] = useState(urlQuery);
@@ -279,6 +290,89 @@ export default function CatalogPage() {
     }
   }, [selected, reload, t]);
 
+  const handleDraftChange = useCallback(
+    (
+      resourceKey: string,
+      fieldKey: string,
+      text: string,
+      currentText: string,
+      currentShared: string,
+      keepUnchanged?: boolean,
+    ) => {
+      setDraftStore((prev) =>
+        setCatalogDraft(
+          prev,
+          resourceKey,
+          fieldKey,
+          text,
+          currentText,
+          currentShared,
+          keepUnchanged,
+        ),
+      );
+    },
+    [],
+  );
+
+  const handleDraftClear = useCallback(
+    (resourceKey: string, fieldKey: string) => {
+      setDraftStore((prev) => clearCatalogDraft(prev, resourceKey, fieldKey));
+      setOpenColumns((prev) => {
+        const active = prev[resourceKey];
+        if (!active || columnDraftKey(active) !== fieldKey) return prev;
+        const next = { ...prev };
+        delete next[resourceKey];
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleEditingColumnChange = useCallback(
+    (resourceKey: string, column: string | null) => {
+      setOpenColumns((prev) => {
+        if (column === null) {
+          if (!Object.hasOwn(prev, resourceKey)) return prev;
+          const next = { ...prev };
+          delete next[resourceKey];
+          return next;
+        }
+        if (prev[resourceKey] === column) return prev;
+        return { ...prev, [resourceKey]: column };
+      });
+    },
+    [],
+  );
+
+  const draftCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const [key, fields] of Object.entries(draftStore)) {
+      const count = Object.keys(fields).length;
+      if (count > 0) counts[key] = count;
+    }
+    return counts;
+  }, [draftStore]);
+
+  const registerDraft = useContext(DraftContext);
+  const hasDrafts = Object.keys(draftCounts).length > 0;
+  const discardAllDrafts = useCallback(() => {
+    setDraftStore({});
+    setOpenColumns({});
+  }, []);
+  useEffect(() => {
+    if (!hasDrafts || !registerDraft) return;
+    return registerDraft({
+      scope: "page",
+      autosave: false,
+      persist: async () => undefined,
+      discard: discardAllDrafts,
+    });
+  }, [hasDrafts, registerDraft, discardAllDrafts]);
+
+  const detailResourceKey = detail.data
+    ? catalogResourceKey(detail.data.connection.id, detail.data.resource)
+    : null;
+
   const firstUnrefreshedDb = useMemo(
     () =>
       connections.find(
@@ -372,6 +466,7 @@ export default function CatalogPage() {
               hasEnvironment={hasEnvironment}
               query={query}
               selected={selected}
+              draftCounts={draftCounts}
               refreshingId={refreshingId}
               onSelect={selectResource}
               onRefreshConnection={(id) => void handleRefreshConnection(id)}
@@ -403,11 +498,16 @@ export default function CatalogPage() {
                     {detail.error}
                   </p>
                 </section>
-              ) : detail.data ? (
+              ) : detail.data && detailResourceKey ? (
                 <CatalogDetail
-                  key={`${detail.data.connection.id}:${detail.data.resource.kind}:${detail.data.resource.schema}:${detail.data.resource.name}`}
+                  key={detailResourceKey}
                   detail={detail.data}
                   matchedColumns={matchedColumns}
+                  drafts={draftStore[detailResourceKey]}
+                  initialEditingColumn={openColumns[detailResourceKey] ?? null}
+                  onDraftChange={handleDraftChange}
+                  onDraftClear={handleDraftClear}
+                  onEditingColumnChange={handleEditingColumnChange}
                   onChanged={refreshSelected}
                   onInspectFile={
                     detail.data.resource.kind === "file"

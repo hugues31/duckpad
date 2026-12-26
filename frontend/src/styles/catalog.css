@@ -254,6 +254,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.catalog-sidebar-draft {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.catalog-sidebar-draft-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+}
 .catalog-coverage {
   display: inline-flex;
   align-items: center;
@@ -525,6 +536,9 @@
 .catalog-columns-table tbody tr.catalog-col-matched {
   background: color-mix(in srgb, var(--accent-soft) 50%, transparent);
 }
+.catalog-columns-table tbody tr.catalog-col-draft {
+  background: color-mix(in srgb, var(--warning) 6%, transparent);
+}
 .catalog-col-ordinal {
   width: 40px;
   color: var(--catalog-subtle);
@@ -598,7 +612,84 @@
 .catalog-inline-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.catalog-draft-preview {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.catalog-draft-resume {
+  text-align: left;
+  padding: 0;
+  color: inherit;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.catalog-draft-resume:hover .catalog-desc-text,
+.catalog-draft-resume:hover .catalog-draft-cleared {
+  color: var(--accent);
+}
+.catalog-draft-cleared {
+  color: var(--catalog-subtle);
+  font-style: italic;
+  line-height: 1.45;
+}
+.catalog-draft-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  flex: none;
+}
+.catalog-draft-badge.conflict {
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+}
+.catalog-draft-conflict {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  font-size: 12px;
+}
+.catalog-draft-conflict-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--warning);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.catalog-draft-conflict-head svg {
+  flex: none;
+  margin-top: 2px;
+}
+.catalog-draft-conflict-current {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.catalog-draft-conflict-current p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .catalog-columns-empty {
   padding: 36px 22px;

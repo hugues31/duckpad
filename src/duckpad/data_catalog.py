@@ -996,12 +996,13 @@ class DataCatalog:
         kind: ResourceKind,
         schema: str,
         name: str,
-        entries: list[tuple[str, str, str]],
+        entries: list[tuple[str, str, str] | tuple[str, str, str, str | None]],
     ) -> Record:
         """Save shared descriptions for one resource directly from the Data Catalog."""
         conn, definition = self.require_connection_editable(user, connection)
         rkey = self._normalize_resource_key(conn, definition, kind, schema, name)
-        for target_kind, column_name, _ in entries:
+        for entry in entries:
+            target_kind, column_name = entry[0], entry[1]
             if target_kind == "column" and not column_name.strip():
                 raise Problem("Specify a column name", 422)
         changed = self.engine.store.save_shared_descriptions(

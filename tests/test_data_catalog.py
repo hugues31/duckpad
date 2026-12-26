@@ -752,3 +752,134 @@ def test_multi_connection_project_search_invalidation_and_history_current(env):
         params={"connection": "warehouse", "kind": "table", "schema": "sales", "name": "orders"},
     ).json()
     assert len(preserved["columns"]) == 7
+
+
+def test_save_descriptions_rejects_stale_expected_value(env):
+    _app, client, _services, _tmp, _db, _st = env
+    assert client.post("/api/data-catalog/connections/warehouse/refresh").status_code == 200
+
+    # Save an initial shared description from an empty expected state.
+    initial = client.put(
+        "/api/data-catalog/descriptions",
+        json={
+            "connection": "warehouse",
+            "kind": "table",
+            "schema": "sales",
+            "name": "orders",
+            "entries": [
+                {
+                    "target": "column",
+                    "column": "currency",
+                    "description": "ISO currency code.",
+                    "expected": "",
+                }
+            ],
+        },
+    )
+    assert initial.status_code == 200
+
+    # Another edit updates the description while a stale draft still expects the empty value.
+    stale = client.put(
+        "/api/data-catalog/descriptions",
+        json={
+            "connection": "warehouse",
+            "kind": "table",
+            "schema": "sales",
+            "name": "orders",
+            "entries": [
+                {
+                    "target": "column",
+                    "column": "currency",
+                    "description": "My competing draft.",
+                    "expected": "",
+                }
+            ],
+        },
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "description_changed"
+    assert stale.json()["detail"]["current"] == "ISO currency code."
+    assert stale.json()["detail"]["author"] == "admin"
+
+    # The existing description and its history are untouched after a refused stale write.
+    hist_after_conflict = client.get(
+        "/api/data-catalog/history",
+        params={"connection": "warehouse", "kind": "table", "schema": "sales", "name": "orders"},
+    ).json()
+    assert hist_after_conflict["current"]["columns"]["currency"] == "ISO currency code."
+    assert len(hist_after_conflict["entries"]) == 1
+
+    # Saving the exact same text with a stale expected value does not conflict or duplicate history.
+    identical = client.put(
+        "/api/data-catalog/descriptions",
+        json={
+            "connection": "warehouse",
+            "kind": "table",
+            "schema": "sales",
+            "name": "orders",
+            "entries": [
+                {
+                    "target": "column",
+                    "column": "currency",
+                    "description": "ISO currency code.",
+                    "expected": "",
+                }
+            ],
+        },
+    )
+    assert identical.status_code == 200
+    assert identical.json()["changed"] is False
+
+    # Confirming with the latest current text succeeds.
+    confirmed = client.put(
+        "/api/data-catalog/descriptions",
+        json={
+            "connection": "warehouse",
+            "kind": "table",
+            "schema": "sales",
+            "name": "orders",
+            "entries": [
+                {
+                    "target": "column",
+                    "column": "currency",
+                    "description": "My competing draft.",
+                    "expected": "ISO currency code.",
+                }
+            ],
+        },
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["changed"] is True
+
+    # Clearing the description concurrently also causes a stale save to conflict with current="".
+    cleared = client.put(
+        "/api/data-catalog/descriptions",
+        json={
+            "connection": "warehouse",
+            "kind": "table",
+            "schema": "sales",
+            "name": "orders",
+            "entries": [{"target": "column", "column": "currency", "description": ""}],
+        },
+    )
+    assert cleared.status_code == 200
+    stale_after_clear = client.put(
+        "/api/data-catalog/descriptions",
+        json={
+            "connection": "warehouse",
+            "kind": "table",
+            "schema": "sales",
+            "name": "orders",
+            "entries": [
+                {
+                    "target": "column",
+                    "column": "currency",
+                    "description": "Updated after clear.",
+                    "expected": "My competing draft.",
+                }
+            ],
+        },
+    )
+    assert stale_after_clear.status_code == 409
+    assert stale_after_clear.json()["detail"]["code"] == "description_changed"
+    assert stale_after_clear.json()["detail"]["current"] == ""

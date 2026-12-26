@@ -510,6 +510,7 @@ class SharedDescriptionEntry(BaseModel):
     target: Literal["resource", "column"]
     column: str = Field(default="", max_length=512)
     description: str = Field(default="", max_length=16000)
+    expected: str | None = Field(default=None, max_length=16000)
 
     @model_validator(mode="after")
     def require_column_name(self):

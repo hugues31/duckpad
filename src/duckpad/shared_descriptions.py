@@ -847,7 +847,7 @@ class SharedDescriptions:
         kind: ResourceKind,
         schema: str,
         name: str,
-        entries: list[tuple[str, str, str]],
+        entries: list[tuple[str, str, str] | tuple[str, str, str, str | None]],
     ) -> Record:
         """Validate access and save shared descriptions for a resource from `worktree`."""
         record = self.engine.projects.get(worktree)
@@ -886,7 +886,8 @@ class SharedDescriptions:
                     {"code": "shared_descriptions_admin_only", "connection": conn["name"]},
                 )
             raise Problem("Your project role does not allow this action", 403)
-        for target_kind, column_name, _ in entries:
+        for entry in entries:
+            target_kind, column_name = entry[0], entry[1]
             if target_kind == "column" and not column_name.strip():
                 raise Problem("Specify a column name", 422)
         changed = self.engine.store.save_shared_descriptions(

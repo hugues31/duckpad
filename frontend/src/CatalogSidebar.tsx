@@ -17,11 +17,12 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { catalogResourceKey } from "./catalogDrafts";
 import type {
   CatalogConnectionSummary,
   CatalogResourceSummary,
 } from "./dataCatalogTypes";
-import { useLanguage, useT } from "./i18n";
+import { countLabel, useLanguage, useT } from "./i18n";
 import type { CatalogResourceRef } from "./navigation";
 import type { PublishedDatasetSummary } from "./publishedDatasets";
 import { fill } from "./variables";
@@ -79,7 +80,7 @@ function resourceKey(
   connectionId: string,
   resource: Pick<CatalogResourceRef, "kind" | "schema" | "name">,
 ) {
-  return `${connectionId}\0${resource.kind}\0${resource.schema || ""}\0${resource.name}`;
+  return catalogResourceKey(connectionId, resource);
 }
 
 /** The datasets that projects publish, listed before the tables they may come from. */
@@ -159,6 +160,7 @@ export default function CatalogSidebar({
   query,
   busy,
   selected,
+  draftCounts,
   refreshingId,
   onSelect,
   onRefreshConnection,
@@ -173,6 +175,8 @@ export default function CatalogSidebar({
   /** Other lists are on their way. */
   busy: boolean;
   selected: CatalogResourceRef | null;
+  /** Unsaved draft counts keyed by `catalogResourceKey`. */
+  draftCounts?: Record<string, number>;
   refreshingId: string | null;
   onSelect: (target: CatalogResourceRef) => void;
   onRefreshConnection: (connectionId: string) => void;
@@ -506,7 +510,18 @@ export default function CatalogSidebar({
       );
     }
     const { connection, resource } = row;
-    const isActive = selectedKey === resourceKey(connection.id, resource);
+    const itemKey = resourceKey(connection.id, resource);
+    const isActive = selectedKey === itemKey;
+    const draftCount = connection.can_edit ? (draftCounts?.[itemKey] ?? 0) : 0;
+    const draftLabel =
+      draftCount > 0
+        ? countLabel(
+            t,
+            draftCount,
+            "catalogUnsavedDescriptionOne",
+            "catalogUnsavedDescriptionsMany",
+          )
+        : "";
     const Icon =
       resource.kind === "file" ? FileText : resource.is_view ? Eye : Table2;
     const pct =
@@ -538,6 +553,12 @@ export default function CatalogSidebar({
       >
         <Icon size={14} className="catalog-resource-icon" aria-hidden="true" />
         <span className="catalog-resource-name">{resource.name}</span>
+        {draftCount > 0 && (
+          <span className="catalog-sidebar-draft" title={draftLabel}>
+            <span className="catalog-sidebar-draft-dot" aria-hidden="true" />
+            <span className="sr-only">{draftLabel}</span>
+          </span>
+        )}
         {resource.total_columns > 0 && (
           <span
             className="catalog-coverage"

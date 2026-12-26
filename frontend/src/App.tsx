@@ -424,7 +424,9 @@ function NavigationGuard({ drafts }: { drafts: DraftRegistry }) {
             new URLSearchParams(nextLocation.search).get(key),
         );
       return (
-        (area === "projectSettings" || area === "instanceSettings") &&
+        (area === "projectSettings" ||
+          area === "instanceSettings" ||
+          area === "catalog") &&
         (leavesPage || changesPartitionContext) &&
         (drafts.dirty("page") || saving)
       );
