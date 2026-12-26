@@ -42,7 +42,9 @@ def router(ctx: Context) -> APIRouter:
             kind=data.kind,
             schema=data.schema_name,
             name=data.name,
-            entries=[(entry.target, entry.column, entry.description) for entry in data.entries],
+            entries=[
+                (entry.target, entry.column, entry.description, entry.expected) for entry in data.entries
+            ],
         )
 
     @api.get("/api/data-catalog/history", response_model=None, dependencies=[Depends(signed_in)])

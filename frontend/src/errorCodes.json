@@ -9,6 +9,7 @@
     "connection_exists": [],
     "connection_missing": [],
     "connector_exists": [],
+    "description_changed": [],
     "edit_conflict": ["id"],
     "edit_conflicts_pending": [],
     "formula_bare_column": ["column"],

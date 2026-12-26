@@ -124,3 +124,68 @@ it("gives each storage connection's browse button a distinct accessible name", (
   );
   expect(onBrowse).toHaveBeenCalledWith(expect.objectContaining({ id: "s2" }));
 });
+
+it("marks resources with unsaved drafts without changing their row title", () => {
+  const connections: CatalogConnectionSummary[] = [
+    {
+      id: "wh",
+      name: "Sales warehouse",
+      connector: "native",
+      connector_name: "DuckDB file",
+      family: "database",
+      description_editors: "editors",
+      can_edit: true,
+      edit_reason: null,
+      refreshed_at: null,
+      truncated: false,
+      last_error: null,
+      last_error_at: null,
+      resources: [
+        {
+          kind: "table",
+          schema: "main",
+          name: "orders",
+          is_view: false,
+          total_columns: 2,
+          described_columns: 1,
+        },
+        {
+          kind: "table",
+          schema: "main",
+          name: "customers",
+          is_view: false,
+          total_columns: 2,
+          described_columns: 0,
+        },
+      ],
+    },
+  ];
+
+  render(
+    <CatalogSidebar
+      datasets={[]}
+      selectedDataset={null}
+      onSelectDataset={vi.fn()}
+      connections={connections}
+      hasEnvironment={true}
+      query=""
+      busy={false}
+      selected={{
+        connection: "wh",
+        kind: "table",
+        schema: "main",
+        name: "customers",
+      }}
+      draftCounts={{ "wh\0table\0main\0orders": 2 }}
+      refreshingId={null}
+      onSelect={vi.fn()}
+      onRefreshConnection={vi.fn()}
+      onBrowseConnection={vi.fn()}
+    />,
+  );
+
+  const ordersRow = screen.getByTitle("orders");
+  expect(ordersRow.textContent).toContain("2 drafts");
+  expect(screen.getByTitle("2 drafts")).toBeTruthy();
+  expect(screen.getByTitle("customers").textContent).not.toContain("draft");
+});

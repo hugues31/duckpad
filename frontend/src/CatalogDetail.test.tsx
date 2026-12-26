@@ -190,3 +190,112 @@ it("displays the origin badge for shared resource descriptions", () => {
   expect(screen.getByText("Order ledger.")).toBeTruthy();
   expect(screen.getByText("Shared")).toBeTruthy();
 });
+
+it("keeps a column draft when switching to another column and preserves cleared descriptions", () => {
+  const detail: CatalogResourceDetail = {
+    connection: {
+      id: "wh",
+      name: "Sales warehouse",
+      connector: "duckdb",
+      connector_name: "DuckDB file",
+      family: "database",
+      description_editors: "editors",
+      can_edit: true,
+      edit_reason: null,
+      refreshed_at: null,
+      truncated: false,
+      last_error: null,
+      last_error_at: null,
+    },
+    environment: {
+      id: "prod",
+      label: "Production",
+      color: "red",
+      confirm_before_run: false,
+      feeds_catalog: true,
+    },
+    resource: { kind: "table", schema: "main", name: "orders", is_view: false },
+    description: {
+      text: "",
+      origin: null,
+      shared_description: "",
+      database_comment: "",
+      updated_by_name: null,
+      updated_at: null,
+    },
+    last_edited: null,
+    column_count: 2,
+    described_count: 1,
+    columns: [
+      {
+        ordinal: 1,
+        name: "amount",
+        type: "BIGINT",
+        description: "Gross amount",
+        origin: "shared",
+        shared_description: "Gross amount",
+        database_comment: "",
+        updated_by_name: "admin",
+        updated_at: "2026-12-23T10:00:00+00:00",
+      },
+      {
+        ordinal: 2,
+        name: "status",
+        type: "VARCHAR",
+        description: "",
+        origin: null,
+        shared_description: "",
+        database_comment: "",
+        updated_by_name: null,
+        updated_at: null,
+      },
+    ],
+    read_by: { readers: [], hidden_project_count: 0 },
+    overrides: { items: [], hidden_project_count: 0 },
+  };
+
+  render(
+    <MemoryRouter>
+      <CatalogDetail
+        detail={detail}
+        onChanged={vi.fn()}
+        onOpenHistory={vi.fn()}
+        onOpenOverrides={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+
+  // Clear an existing description on amount, then switch to status.
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit description · amount" }),
+  );
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Edit description of amount" }),
+    { target: { value: "" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit description · status" }),
+  );
+  expect(screen.getByText("Description cleared")).toBeTruthy();
+  expect(screen.getByText("Unsaved")).toBeTruthy();
+
+  // Type a draft on status, then return to amount.
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Edit description of status" }),
+    { target: { value: "Payment state" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit description · amount" }),
+  );
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit description of amount",
+    }).value,
+  ).toBe("");
+  expect(screen.getByText("Payment state")).toBeTruthy();
+
+  // Cancel discards amount's draft while keeping status's draft intact.
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByText("Gross amount")).toBeTruthy();
+  expect(screen.getByText("Payment state")).toBeTruthy();
+});
