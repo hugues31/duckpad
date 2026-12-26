@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -48,6 +49,7 @@ import {
 } from "../publishedDatasets";
 import { toast } from "../toasts";
 import { useApiResource } from "../useApiResource";
+import { DraftContext } from "../useRevisionDraft";
 import { fill } from "../variables";
 
 function firstResource(
@@ -350,6 +352,22 @@ export default function CatalogPage() {
     }
     return counts;
   }, [draftStore]);
+
+  const registerDraft = useContext(DraftContext);
+  const hasDrafts = Object.keys(draftCounts).length > 0;
+  const discardAllDrafts = useCallback(() => {
+    setDraftStore({});
+    setOpenColumns({});
+  }, []);
+  useEffect(() => {
+    if (!hasDrafts || !registerDraft) return;
+    return registerDraft({
+      scope: "page",
+      autosave: false,
+      persist: async () => undefined,
+      discard: discardAllDrafts,
+    });
+  }, [hasDrafts, registerDraft, discardAllDrafts]);
 
   const detailResourceKey = detail.data
     ? catalogResourceKey(detail.data.connection.id, detail.data.resource)

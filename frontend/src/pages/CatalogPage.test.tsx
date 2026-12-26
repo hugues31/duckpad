@@ -15,6 +15,11 @@ import type {
   CatalogResourceDetail,
 } from "../dataCatalogTypes";
 import type { PublishedDatasetSummary } from "../publishedDatasets";
+import {
+  DraftContext,
+  useDraftRegistry,
+  type DraftRegistry,
+} from "../useRevisionDraft";
 import CatalogPage from "./CatalogPage";
 
 const apiMock =
@@ -646,4 +651,39 @@ it("catches a concurrent edit on save and lets the user overwrite explicitly", a
       savedKey("wh", "table", "main", "orders", "column", "currency")
     ].text,
   ).toBe("My local draft");
+});
+
+it("registers unsaved catalog drafts with DraftContext and clears them on discard", async () => {
+  columns = ["currency"];
+  let registry!: DraftRegistry;
+  function Harness() {
+    const drafts = useDraftRegistry();
+    registry = drafts;
+    return (
+      <DraftContext.Provider value={drafts.register}>
+        <MemoryRouter initialEntries={[ORDERS]}>
+          <CatalogPage />
+        </MemoryRouter>
+      </DraftContext.Provider>
+    );
+  }
+
+  render(<Harness />);
+  await settle();
+  expect(registry.dirty("page")).toBe(false);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Edit description · currency" }),
+  );
+  fireEvent.change(screen.getByLabelText("Edit description of currency"), {
+    target: { value: "Unsaved currency" },
+  });
+  expect(registry.dirty("page")).toBe(true);
+  expect(registry.requiresConfirmation("page")).toBe(true);
+
+  act(() => {
+    registry.discard("page");
+  });
+  expect(registry.dirty("page")).toBe(false);
+  expect(screen.queryByText("1 draft")).toBeNull();
 });

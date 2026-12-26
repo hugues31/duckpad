@@ -189,3 +189,53 @@ it("marks resources with unsaved drafts without changing their row title", () =>
   expect(screen.getByTitle("2 drafts")).toBeTruthy();
   expect(screen.getByTitle("customers").textContent).not.toContain("draft");
 });
+
+it("hides draft indicators for read-only connections", () => {
+  const connections: CatalogConnectionSummary[] = [
+    {
+      id: "wh",
+      name: "Sales warehouse",
+      connector: "native",
+      connector_name: "DuckDB file",
+      family: "database",
+      description_editors: "admins",
+      can_edit: false,
+      edit_reason: "admins_only",
+      refreshed_at: null,
+      truncated: false,
+      last_error: null,
+      last_error_at: null,
+      resources: [
+        {
+          kind: "table",
+          schema: "main",
+          name: "orders",
+          is_view: false,
+          total_columns: 2,
+          described_columns: 1,
+        },
+      ],
+    },
+  ];
+
+  render(
+    <CatalogSidebar
+      datasets={[]}
+      selectedDataset={null}
+      onSelectDataset={vi.fn()}
+      connections={connections}
+      hasEnvironment={true}
+      query=""
+      busy={false}
+      selected={null}
+      draftCounts={{ "wh\0table\0main\0orders": 2 }}
+      refreshingId={null}
+      onSelect={vi.fn()}
+      onRefreshConnection={vi.fn()}
+      onBrowseConnection={vi.fn()}
+    />,
+  );
+
+  expect(screen.getByTitle("orders").textContent).not.toContain("draft");
+  expect(screen.queryByTitle("2 drafts")).toBeNull();
+});

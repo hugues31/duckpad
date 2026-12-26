@@ -512,7 +512,7 @@ export default function CatalogSidebar({
     const { connection, resource } = row;
     const itemKey = resourceKey(connection.id, resource);
     const isActive = selectedKey === itemKey;
-    const draftCount = draftCounts?.[itemKey] ?? 0;
+    const draftCount = connection.can_edit ? (draftCounts?.[itemKey] ?? 0) : 0;
     const draftLabel =
       draftCount > 0
         ? countLabel(

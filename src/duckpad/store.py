@@ -1093,7 +1093,8 @@ class Store:
     ):
         """Upsert or clear shared descriptions for one resource and record every change in history.
 
-        `entries` is an iterable of `(target_kind, column_name, text)` triples. Unchanged texts
+        `entries` is an iterable of `(target_kind, column_name, text)` or
+        `(target_kind, column_name, text, expected)` tuples. Unchanged texts
         write no row and no history entry. Returns whether any entry changed.
         """
         return (

@@ -77,6 +77,197 @@ function DraftConflictNotice({
   );
 }
 
+function InlineDescriptionEditor({
+  ariaLabel,
+  value,
+  autoFocus,
+  pending,
+  error,
+  draft,
+  conflict,
+  onChange,
+  onSave,
+  onDiscard,
+}: {
+  ariaLabel: string;
+  value: string;
+  autoFocus: boolean;
+  pending: boolean;
+  error: string;
+  draft?: CatalogDraft;
+  conflict: ResolvedDraftConflict | null;
+  onChange: (text: string) => void;
+  onSave: () => void;
+  onDiscard: () => void;
+}) {
+  const t = useT();
+  return (
+    <div className="catalog-inline-editor">
+      <textarea
+        rows={2}
+        autoFocus={autoFocus}
+        aria-label={ariaLabel}
+        value={value}
+        disabled={pending}
+        placeholder={t("addDescription")}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onDiscard();
+          } else if (
+            !conflict &&
+            event.key === "Enter" &&
+            (event.metaKey || event.ctrlKey)
+          ) {
+            event.preventDefault();
+            onSave();
+          }
+        }}
+      />
+      {conflict && <DraftConflictNotice conflict={conflict} />}
+      {error && (
+        <p className="inline-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="catalog-inline-actions">
+        <button
+          type="button"
+          className="button primary small"
+          disabled={pending}
+          onClick={onSave}
+        >
+          {t(conflict ? "catalogDraftOverwrite" : "save")}
+        </button>
+        <button
+          type="button"
+          className="button secondary small"
+          disabled={pending}
+          onClick={onDiscard}
+        >
+          {t(conflict ? "catalogDraftKeepCurrent" : "cancel")}
+        </button>
+        {draft && !conflict && (
+          <span className="catalog-draft-badge">{t("catalogDraftBadge")}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Shared save and concurrent-edit conflict handling for resource and column editors. */
+function useDescriptionSave<TSource>({
+  source,
+  editing,
+  draft,
+  value,
+  currentText,
+  currentShared,
+  currentAuthor,
+  databaseComment,
+  onSave,
+  onKeepUnchangedDraft,
+  onConflictRefresh,
+  onSaved,
+  onDiscard,
+}: {
+  source: TSource;
+  editing: boolean;
+  draft?: CatalogDraft;
+  value: string;
+  currentText: string;
+  currentShared: string;
+  currentAuthor: string | null;
+  databaseComment: string;
+  onSave: (text: string, expected: string) => Promise<void>;
+  onKeepUnchangedDraft: () => void;
+  onConflictRefresh: () => Promise<void> | void;
+  onSaved: () => void;
+  onDiscard: () => void;
+}) {
+  // Scope a 409 conflict to the loaded snapshot it occurred on so any newer
+  // server refresh supersedes it instead of sticking over fresher values.
+  const [serverConflict, setServerConflict] = useState<{
+    data: CatalogDraftConflict;
+    source: TSource;
+  } | null>(null);
+  const saveAction = useAsyncAction();
+  const editingRef = useRef(editing);
+  const mountedRef = useRef(true);
+  useLayoutEffect(() => {
+    editingRef.current = editing;
+  });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const activeServerConflict =
+    serverConflict && serverConflict.source === source
+      ? serverConflict.data
+      : null;
+  const conflict = resolveDraftConflict(
+    draft,
+    currentText,
+    currentShared,
+    currentAuthor,
+    databaseComment,
+    activeServerConflict,
+  );
+
+  function discard() {
+    setServerConflict(null);
+    saveAction.setError("");
+    onDiscard();
+  }
+
+  async function commit() {
+    const expected = conflict
+      ? conflict.currentShared
+      : draft
+        ? draft.baseShared
+        : currentShared;
+    let conflicted = false;
+    const ok = await saveAction.run(async () => {
+      try {
+        await onSave(value, expected);
+      } catch (error) {
+        const changed = descriptionChangedConflict(error);
+        if (changed) {
+          conflicted = true;
+          if (!draft) onKeepUnchangedDraft();
+          setServerConflict({ data: changed, source });
+          if (!editingRef.current || !mountedRef.current) {
+            toast.error(error);
+          }
+          void onConflictRefresh();
+          return;
+        }
+        if (!editingRef.current || !mountedRef.current) {
+          toast.error(error);
+        }
+        throw error;
+      }
+    });
+    if (ok && !conflicted) {
+      setServerConflict(null);
+      onSaved();
+    }
+  }
+
+  return {
+    conflict,
+    pending: saveAction.pending,
+    error: saveAction.error,
+    clearError: () => saveAction.setError(""),
+    commit,
+    discard,
+  };
+}
+
 /** Memoized row so editing one column in a 300-column table never re-renders the others. */
 const CatalogColumnRow = memo(function CatalogColumnRow({
   column,
@@ -114,80 +305,34 @@ const CatalogColumnRow = memo(function CatalogColumnRow({
   onConflictRefresh: () => Promise<void> | void;
 }) {
   const t = useT();
-  const [serverConflict, setServerConflict] =
-    useState<CatalogDraftConflict | null>(null);
-  const saveAction = useAsyncAction();
-  const editingRef = useRef(editing);
-  const mountedRef = useRef(true);
-  useLayoutEffect(() => {
-    editingRef.current = editing;
-  });
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
   const SharedIcon = connectionKind === "storage" ? Folder : Database;
   const value = draft ? draft.text : column.description;
-  const conflict = resolveDraftConflict(
+  const editor = useDescriptionSave({
+    source: column,
+    editing,
     draft,
-    column.description,
-    column.shared_description,
-    column.updated_by_name,
-    column.database_comment,
-    serverConflict,
-  );
+    value,
+    currentText: column.description,
+    currentShared: column.shared_description,
+    currentAuthor: column.updated_by_name,
+    databaseComment: column.database_comment,
+    onSave: (text, expected) => onSave(column.name, text, expected),
+    onKeepUnchangedDraft: () =>
+      onDraftChange(
+        column.name,
+        value,
+        column.description,
+        column.shared_description,
+        true,
+      ),
+    onConflictRefresh,
+    onSaved: () => onCloseEdit(column.name),
+    onDiscard: () => onCancelEdit(column.name),
+  });
 
   function beginEdit() {
-    saveAction.setError("");
+    editor.clearError();
     onStartEdit(column.name);
-  }
-
-  function discard() {
-    setServerConflict(null);
-    saveAction.setError("");
-    onCancelEdit(column.name);
-  }
-
-  async function commit() {
-    const expected = conflict
-      ? conflict.currentShared
-      : draft
-        ? draft.baseShared
-        : column.shared_description;
-    let conflicted = false;
-    const ok = await saveAction.run(async () => {
-      try {
-        await onSave(column.name, value, expected);
-      } catch (error) {
-        const changed = descriptionChangedConflict(error);
-        if (changed) {
-          conflicted = true;
-          if (!draft) {
-            onDraftChange(
-              column.name,
-              value,
-              column.description,
-              column.shared_description,
-              true,
-            );
-          }
-          setServerConflict(changed);
-          void onConflictRefresh();
-          return;
-        }
-        if (!editingRef.current || !mountedRef.current) {
-          toast.error(error);
-        }
-        throw error;
-      }
-    });
-    if (ok && !conflicted) {
-      setServerConflict(null);
-      onCloseEdit(column.name);
-    }
   }
 
   const rowClass = [
@@ -208,68 +353,27 @@ const CatalogColumnRow = memo(function CatalogColumnRow({
       </td>
       <td className="catalog-col-desc">
         {editing ? (
-          <div className="catalog-inline-editor">
-            <textarea
-              rows={2}
-              autoFocus={autoFocus}
-              aria-label={fill(t("catalogEditColumnDescription"), {
-                column: column.name,
-              })}
-              value={value}
-              disabled={saveAction.pending}
-              placeholder={t("addDescription")}
-              onChange={(event) =>
-                onDraftChange(
-                  column.name,
-                  event.target.value,
-                  column.description,
-                  column.shared_description,
-                )
-              }
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  discard();
-                } else if (
-                  !conflict &&
-                  event.key === "Enter" &&
-                  (event.metaKey || event.ctrlKey)
-                ) {
-                  event.preventDefault();
-                  void commit();
-                }
-              }}
-            />
-            {conflict && <DraftConflictNotice conflict={conflict} />}
-            {saveAction.error && (
-              <p className="inline-error" role="alert">
-                {saveAction.error}
-              </p>
-            )}
-            <div className="catalog-inline-actions">
-              <button
-                type="button"
-                className="button primary small"
-                disabled={saveAction.pending}
-                onClick={() => void commit()}
-              >
-                {t(conflict ? "catalogDraftOverwrite" : "save")}
-              </button>
-              <button
-                type="button"
-                className="button secondary small"
-                disabled={saveAction.pending}
-                onClick={discard}
-              >
-                {t(conflict ? "catalogDraftKeepCurrent" : "cancel")}
-              </button>
-              {draft && !conflict && (
-                <span className="catalog-draft-badge">
-                  {t("catalogDraftBadge")}
-                </span>
-              )}
-            </div>
-          </div>
+          <InlineDescriptionEditor
+            ariaLabel={fill(t("catalogEditColumnDescription"), {
+              column: column.name,
+            })}
+            value={value}
+            autoFocus={autoFocus}
+            pending={editor.pending}
+            error={editor.error}
+            draft={draft}
+            conflict={editor.conflict}
+            onChange={(text) =>
+              onDraftChange(
+                column.name,
+                text,
+                column.description,
+                column.shared_description,
+              )
+            }
+            onSave={() => void editor.commit()}
+            onDiscard={editor.discard}
+          />
         ) : draft && canEdit ? (
           <div className="catalog-draft-preview">
             <button
@@ -277,7 +381,7 @@ const CatalogColumnRow = memo(function CatalogColumnRow({
               className="catalog-draft-resume"
               onClick={beginEdit}
             >
-              {draft.text ? (
+              {draft.text.trim() ? (
                 <span className="catalog-desc-text">{draft.text}</span>
               ) : (
                 <span className="catalog-draft-cleared">
@@ -286,10 +390,16 @@ const CatalogColumnRow = memo(function CatalogColumnRow({
               )}
             </button>
             <span
-              className={`catalog-draft-badge ${conflict ? "conflict" : ""}`}
+              className={`catalog-draft-badge ${editor.conflict ? "conflict" : ""}`}
             >
-              {conflict && <AlertTriangle size={11} aria-hidden="true" />}
-              {t(conflict ? "catalogDraftConflictBadge" : "catalogDraftBadge")}
+              {editor.conflict && (
+                <AlertTriangle size={11} aria-hidden="true" />
+              )}
+              {t(
+                editor.conflict
+                  ? "catalogDraftConflictBadge"
+                  : "catalogDraftBadge",
+              )}
             </span>
           </div>
         ) : column.description ? (
@@ -380,8 +490,6 @@ export default function CatalogDetail({
     () => detail.connection.can_edit && Boolean(drafts?.[RESOURCE_DRAFT_KEY]),
   );
   const [focusResource, setFocusResource] = useState(false);
-  const [resourceServerConflict, setResourceServerConflict] =
-    useState<CatalogDraftConflict | null>(null);
   const [editingColumn, setEditingColumn] = useState<string | null>(() => {
     if (!detail.connection.can_edit || !initialEditingColumn) return null;
     const hasDraft = Boolean(drafts?.[columnDraftKey(initialEditingColumn)]);
@@ -392,14 +500,6 @@ export default function CatalogDetail({
   });
   const [focusColumn, setFocusColumn] = useState(false);
   const [columnFilter, setColumnFilter] = useState("");
-  const resourceSave = useAsyncAction();
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const updateDraft = useCallback(
     (
@@ -482,14 +582,6 @@ export default function CatalogDetail({
   const resourceValue = resourceDraft
     ? resourceDraft.text
     : detail.description.text;
-  const resourceConflict = resolveDraftConflict(
-    resourceDraft,
-    detail.description.text,
-    detail.description.shared_description,
-    detail.description.updated_by_name,
-    detail.description.database_comment,
-    resourceServerConflict,
-  );
   const unsavedCount = canEdit ? Object.keys(effectiveDrafts).length : 0;
 
   const highlightedSet = useMemo(
@@ -513,85 +605,13 @@ export default function CatalogDetail({
     });
   }, [detail.columns, columnFilter, editingColumn, effectiveDrafts]);
 
-  function beginResourceEdit() {
-    resourceSave.setError("");
-    setFocusResource(true);
-    setEditingResource(true);
-  }
-
-  function discardResourceDraft() {
-    setResourceServerConflict(null);
-    resourceSave.setError("");
-    clearDraft(RESOURCE_DRAFT_KEY);
-    setEditingResource(false);
-  }
-
-  async function saveResourceDescription() {
-    const expected = resourceConflict
-      ? resourceConflict.currentShared
-      : resourceDraft
-        ? resourceDraft.baseShared
-        : detail.description.shared_description;
-    let conflicted = false;
-    const ok = await resourceSave.run(async () => {
-      try {
-        await api(
-          "/data-catalog/descriptions",
-          send(
-            {
-              connection: detail.connection.id,
-              kind: detail.resource.kind,
-              schema: detail.resource.schema,
-              name: detail.resource.name,
-              entries: [
-                {
-                  target: "resource",
-                  column: "",
-                  description: resourceValue,
-                  expected,
-                },
-              ],
-            },
-            "PUT",
-          ),
-        );
-      } catch (error) {
-        const changed = descriptionChangedConflict(error);
-        if (changed) {
-          conflicted = true;
-          if (!resourceDraft) {
-            updateDraft(
-              RESOURCE_DRAFT_KEY,
-              resourceValue,
-              detail.description.text,
-              detail.description.shared_description,
-              true,
-            );
-          }
-          setResourceServerConflict(changed);
-          void onChanged();
-          return;
-        }
-        if (!mountedRef.current) {
-          toast.error(error);
-        }
-        throw error;
-      }
-      notifySharedDescriptionsChanged();
-      try {
-        await onChanged();
-      } finally {
-        clearDraft(RESOURCE_DRAFT_KEY);
-      }
-    });
-    if (ok && !conflicted) {
-      setResourceServerConflict(null);
-      setEditingResource(false);
-    }
-  }
-
-  const handleSaveColumn = useCallback(
-    async (columnName: string, text: string, expected: string) => {
+  const saveDescription = useCallback(
+    async (
+      target: "resource" | "column",
+      columnName: string,
+      text: string,
+      expected: string,
+    ) => {
       await api(
         "/data-catalog/descriptions",
         send(
@@ -601,22 +621,19 @@ export default function CatalogDetail({
             schema: detail.resource.schema,
             name: detail.resource.name,
             entries: [
-              {
-                target: "column",
-                column: columnName,
-                description: text,
-                expected,
-              },
+              { target, column: columnName, description: text, expected },
             ],
           },
           "PUT",
         ),
       );
       notifySharedDescriptionsChanged();
+      const fieldKey =
+        target === "resource" ? RESOURCE_DRAFT_KEY : columnDraftKey(columnName);
       try {
         await onChanged();
       } finally {
-        clearDraft(columnDraftKey(columnName));
+        clearDraft(fieldKey);
       }
     },
     [
@@ -627,6 +644,44 @@ export default function CatalogDetail({
       detail.resource.name,
       onChanged,
     ],
+  );
+
+  const resourceEditor = useDescriptionSave({
+    source: detail.description,
+    editing: editingResource && canEdit,
+    draft: resourceDraft,
+    value: resourceValue,
+    currentText: detail.description.text,
+    currentShared: detail.description.shared_description,
+    currentAuthor: detail.description.updated_by_name,
+    databaseComment: detail.description.database_comment,
+    onSave: (text, expected) => saveDescription("resource", "", text, expected),
+    onKeepUnchangedDraft: () =>
+      updateDraft(
+        RESOURCE_DRAFT_KEY,
+        resourceValue,
+        detail.description.text,
+        detail.description.shared_description,
+        true,
+      ),
+    onConflictRefresh: onChanged,
+    onSaved: () => setEditingResource(false),
+    onDiscard: () => {
+      clearDraft(RESOURCE_DRAFT_KEY);
+      setEditingResource(false);
+    },
+  });
+
+  function beginResourceEdit() {
+    resourceEditor.clearError();
+    setFocusResource(true);
+    setEditingResource(true);
+  }
+
+  const handleSaveColumn = useCallback(
+    (columnName: string, text: string, expected: string) =>
+      saveDescription("column", columnName, text, expected),
+    [saveDescription],
   );
 
   const handleColumnDraftChange = useCallback(
@@ -739,68 +794,25 @@ export default function CatalogDetail({
 
         <div className="catalog-resource-description">
           {editingResource && canEdit ? (
-            <div className="catalog-inline-editor">
-              <textarea
-                rows={2}
-                autoFocus={focusResource}
-                aria-label={t("editDescription")}
-                value={resourceValue}
-                disabled={resourceSave.pending}
-                placeholder={t("addDescription")}
-                onChange={(event) =>
-                  updateDraft(
-                    RESOURCE_DRAFT_KEY,
-                    event.target.value,
-                    detail.description.text,
-                    detail.description.shared_description,
-                  )
-                }
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    discardResourceDraft();
-                  } else if (
-                    !resourceConflict &&
-                    event.key === "Enter" &&
-                    (event.metaKey || event.ctrlKey)
-                  ) {
-                    event.preventDefault();
-                    void saveResourceDescription();
-                  }
-                }}
-              />
-              {resourceConflict && (
-                <DraftConflictNotice conflict={resourceConflict} />
-              )}
-              {resourceSave.error && (
-                <p className="inline-error" role="alert">
-                  {resourceSave.error}
-                </p>
-              )}
-              <div className="catalog-inline-actions">
-                <button
-                  type="button"
-                  className="button primary small"
-                  disabled={resourceSave.pending}
-                  onClick={() => void saveResourceDescription()}
-                >
-                  {t(resourceConflict ? "catalogDraftOverwrite" : "save")}
-                </button>
-                <button
-                  type="button"
-                  className="button secondary small"
-                  disabled={resourceSave.pending}
-                  onClick={discardResourceDraft}
-                >
-                  {t(resourceConflict ? "catalogDraftKeepCurrent" : "cancel")}
-                </button>
-                {resourceDraft && !resourceConflict && (
-                  <span className="catalog-draft-badge">
-                    {t("catalogDraftBadge")}
-                  </span>
-                )}
-              </div>
-            </div>
+            <InlineDescriptionEditor
+              ariaLabel={t("editDescription")}
+              value={resourceValue}
+              autoFocus={focusResource}
+              pending={resourceEditor.pending}
+              error={resourceEditor.error}
+              draft={resourceDraft}
+              conflict={resourceEditor.conflict}
+              onChange={(text) =>
+                updateDraft(
+                  RESOURCE_DRAFT_KEY,
+                  text,
+                  detail.description.text,
+                  detail.description.shared_description,
+                )
+              }
+              onSave={() => void resourceEditor.commit()}
+              onDiscard={resourceEditor.discard}
+            />
           ) : (
             <div className="catalog-resource-desc-display">
               {detail.description.text ? (

@@ -404,6 +404,17 @@ test("catalog page covers refresh, search, inline edit, history restore, overrid
     await expect(resourceEditor).toHaveValue(
       "Orders table draft across switches",
     );
+    // Leaving the Catalog page warns before discarding unsaved drafts.
+    await page.getByRole("link", { name: "Duckpad — Projects" }).click();
+    const leaveDialog = page.getByRole("dialog", { name: "Unsaved changes" });
+    await expect(leaveDialog).toBeVisible();
+    await leaveDialog
+      .getByRole("button", { name: "Stay on this page" })
+      .click();
+    await expect(leaveDialog).toBeHidden();
+    await expect(resourceEditor).toHaveValue(
+      "Orders table draft across switches",
+    );
     await page.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByTitle("1 draft")).toBeHidden();
 

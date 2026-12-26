@@ -53,7 +53,7 @@ export function hasExternalChange(
   return currentText !== draft.baseText || currentShared !== draft.baseShared;
 }
 
-/** Combine loaded detail data and any 409 save response into an active conflict. */
+/** Combine loaded detail data and an active 409 save response into a conflict. */
 export function resolveDraftConflict(
   draft: CatalogDraft | undefined,
   currentText: string,
@@ -62,7 +62,7 @@ export function resolveDraftConflict(
   databaseComment: string,
   serverConflict: CatalogDraftConflict | null,
 ): ResolvedDraftConflict | null {
-  if (serverConflict && serverConflict.current !== currentShared) {
+  if (serverConflict) {
     return {
       currentText: serverConflict.current || databaseComment,
       currentShared: serverConflict.current,
