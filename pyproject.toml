@@ -32,7 +32,7 @@ dependencies = [
     "fastapi>=0.115.7,<1",
     "uvicorn>=0.34,<1",
     # uv bumps its minor version for breaking changes; Python nodes lock and sync with it.
-    "uv>=0.11,<0.14",
+    "uv>=0.11,<0.15",
     # Lineage extends sqlglot's DuckDB parser through private methods.
     "sqlglot>=30.34,<31",
     "pydantic>=2.10,<3",
