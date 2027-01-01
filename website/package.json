@@ -17,15 +17,15 @@
     "releases:update": "node scripts/update-releases.mjs"
   },
   "dependencies": {
-    "@astrojs/markdown-remark": "^7.3.10",
+    "@astrojs/markdown-remark": "^7.4.0",
     "@fontsource-variable/manrope": "^5.2.8",
     "astro": "7.4.12",
     "rehype-sanitize": "^6.0.0"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
-    "@types/node": "^22.20.7",
-    "prettier": "^3.10.1",
+    "@types/node": "^22.20.8",
+    "prettier": "^3.10.3",
     "prettier-plugin-astro": "^1.1.2",
     "typescript": "^5.7.0"
   }
